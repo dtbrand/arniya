@@ -13,6 +13,8 @@
     }
     function dtWholesaleCsvCell(value) {
         var text = String(value == null ? '' : value);
+        // Leading C0 controls and whitespace must be ignored before checking formula markers.
+        // eslint-disable-next-line no-control-regex
         if (/^[\s\u0000-\u001f]*[=+\-@]/.test(text)) text = "'" + text;
         return '"' + text.replace(/"/g, '""') + '"';
     }
@@ -3611,7 +3613,7 @@
             if (typeof window.dtShowConfirmModal === 'function') {
                 window.dtShowConfirmModal('Are you sure you want to remove this address from your Address Book?', performDelete, { title: 'Remove Address', okText: 'Remove' });
             } else {
-                performDelete();
+                (window.showWsToast || showWsToast)('Secure confirmation is unavailable. The address was not removed.', 'error');
             }
         };
 
@@ -3830,8 +3832,9 @@ function toggleWholesaleWishlist(prodOrId, btn) {
             }
             return;
         }
+        var isAdded;
         if (typeof window.dtToggleWishlist === 'function') {
-            var isAdded = window.dtToggleWishlist(prod);
+            isAdded = window.dtToggleWishlist(prod);
             if (btn) {
                 btn.classList.toggle('active', isAdded);
                 btn.setAttribute('aria-pressed', isAdded ? 'true' : 'false');
@@ -3843,7 +3846,7 @@ function toggleWholesaleWishlist(prodOrId, btn) {
         var list = raw ? JSON.parse(raw) : [];
         var prodId = prod.id;
         var idx = list.findIndex(function(x) { return Number(x.id) === Number(prodId); });
-        var isAdded = false;
+        isAdded = false;
         if (idx !== -1) {
             list.splice(idx, 1);
             isAdded = false;
