@@ -93,7 +93,7 @@ function invoke_endpoint(string $scriptRelativePath, ?array $session = null, arr
     }
     if ($seedGuestCart) {
         $code .= "if (method_exists(\$testPdo, 'createFunction')) { \$testPdo->createFunction('NOW', static fn() => gmdate('Y-m-d H:i:s')); } else { \$testPdo->sqliteCreateFunction('NOW', static fn() => gmdate('Y-m-d H:i:s')); }\n";
-        $code .= "\$testPdo->exec(\"CREATE TABLE cart_items (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NULL, session_id TEXT NOT NULL, product_id INTEGER NOT NULL, variant_id INTEGER NULL, color TEXT NULL, size TEXT NULL, lot_type TEXT NOT NULL DEFAULT 'single', quantity INTEGER NOT NULL DEFAULT 1, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)\");\n";
+        $code .= "\$testPdo->exec(\"CREATE TABLE IF NOT EXISTS cart_items (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NULL, session_id TEXT NOT NULL, product_id INTEGER NOT NULL, variant_id INTEGER NULL, color TEXT NULL, size TEXT NULL, lot_type TEXT NOT NULL DEFAULT 'single', quantity INTEGER NOT NULL DEFAULT 1, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)\");\n";
         $code .= "\$testPdo->prepare(\"INSERT INTO cart_items (customer_id, session_id, product_id, variant_id, color, size, lot_type, quantity) VALUES (NULL, ?, 101, NULL, 'Navy', 'M', 'single', 2)\")->execute([session_id()]);\n";
     }
     $code .= "\$_GET = " . var_export($get, true) . ";\n";
@@ -2003,6 +2003,58 @@ run_test("Sec55.4x2a: Cart API rejects malformed selectors and item lists before
         && $badItems['status'] === 400
         && ($badItems['json']['error'] ?? '') === 'invalid_cart'
         && $badQuantity['status'] === 400;
+});
+
+run_test("Sec55.4x2b: Cart API exposes failed persistence and preserves the previous saved cart", function() {
+    $setupSql = [
+        "CREATE TABLE cart_items (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NULL, session_id TEXT NOT NULL, product_id INTEGER NOT NULL, variant_id INTEGER NULL, color TEXT NULL, size TEXT NULL, lot_type TEXT NOT NULL DEFAULT 'single', quantity INTEGER NOT NULL DEFAULT 1, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)",
+        "CREATE TRIGGER reject_cart_delete BEFORE DELETE ON cart_items WHEN OLD.customer_id IS NULL OR OLD.customer_id = 0 BEGIN SELECT RAISE(FAIL, 'cart write unavailable'); END"
+    ];
+    $response = invoke_endpoint('api/cart.php', ['csrf_token' => 'test-csrf'], [], [
+        'action' => 'sync', 'items' => [['product_id' => 202, 'qty' => 1]], 'csrf_token' => 'test-csrf'
+    ], [], $setupSql,
+        'SELECT customer_id, product_id, quantity FROM cart_items ORDER BY id', false, true);
+    $rows = $response['inspect'] ?? [];
+    $syncPreserved = $response['status'] === 503
+        && ($response['json']['error'] ?? '') === 'cart_storage_unavailable'
+        && count($rows) === 1
+        && $rows[0]['customer_id'] === null
+        && (int)($rows[0]['product_id'] ?? 0) === 101
+        && (int)($rows[0]['quantity'] ?? 0) === 2;
+    $mergeSetupSql = [
+        "CREATE TABLE cart_items (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NULL, session_id TEXT NOT NULL, product_id INTEGER NOT NULL, variant_id INTEGER NULL, color TEXT NULL, size TEXT NULL, lot_type TEXT NOT NULL DEFAULT 'single', quantity INTEGER NOT NULL DEFAULT 1, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)",
+        "CREATE TRIGGER reject_customer_cart_insert BEFORE INSERT ON cart_items WHEN NEW.customer_id IS NOT NULL AND NEW.customer_id > 0 BEGIN SELECT RAISE(FAIL, 'customer cart write unavailable'); END"
+    ];
+    $merge = invoke_endpoint('api/cart.php', [
+        'csrf_token' => 'test-csrf', 'user' => ['id' => 2, 'name' => 'Retail Test', 'type' => 'retail']
+    ], [], [
+        'action' => 'merge', 'items' => [['product_id' => 202, 'qty' => 1]], 'csrf_token' => 'test-csrf'
+    ], [], $mergeSetupSql,
+        'SELECT customer_id, product_id, quantity FROM cart_items ORDER BY id', false, true);
+    $mergeRows = $merge['inspect'] ?? [];
+    $insertFailurePreserved = $merge['status'] === 503
+        && ($merge['json']['error'] ?? '') === 'cart_storage_unavailable'
+        && count($mergeRows) === 1
+        && $mergeRows[0]['customer_id'] === null
+        && (int)($mergeRows[0]['product_id'] ?? 0) === 101;
+    $cleanupSetupSql = [
+        "CREATE TABLE cart_items (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NULL, session_id TEXT NOT NULL, product_id INTEGER NOT NULL, variant_id INTEGER NULL, color TEXT NULL, size TEXT NULL, lot_type TEXT NOT NULL DEFAULT 'single', quantity INTEGER NOT NULL DEFAULT 1, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)",
+        "CREATE TRIGGER reject_guest_cart_cleanup BEFORE DELETE ON cart_items WHEN OLD.customer_id IS NULL OR OLD.customer_id = 0 BEGIN SELECT RAISE(FAIL, 'guest cart cleanup unavailable'); END"
+    ];
+    $cleanupFailure = invoke_endpoint('api/cart.php', [
+        'csrf_token' => 'test-csrf', 'user' => ['id' => 2, 'name' => 'Retail Test', 'type' => 'retail']
+    ], [], [
+        'action' => 'merge', 'items' => [['product_id' => 202, 'qty' => 1]], 'csrf_token' => 'test-csrf'
+    ], [], $cleanupSetupSql,
+        'SELECT customer_id, product_id, quantity FROM cart_items ORDER BY id', false, true);
+    $cleanupRows = $cleanupFailure['inspect'] ?? [];
+    return $syncPreserved
+        && $insertFailurePreserved
+        && $cleanupFailure['status'] === 503
+        && ($cleanupFailure['json']['error'] ?? '') === 'cart_storage_unavailable'
+        && count($cleanupRows) === 1
+        && $cleanupRows[0]['customer_id'] === null
+        && (int)($cleanupRows[0]['product_id'] ?? 0) === 101;
 });
 
 run_test("Sec55.4x3: Auth mutations require POST and strict CSRF", function() {
