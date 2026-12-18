@@ -86,6 +86,8 @@ jobs:
             case "$file" in
               # Release Please owns this generated file; Prettier would rewrite its release-note layout.
               CHANGELOG.md) ;;
+              # This append-only audit log predates the formatter and has legacy-wide formatting drift.
+              docs/audits/MASTER_MRD_PRD_CODE_AUDIT.md) ;;
               *.json|*.css|*.md|*.yml|*.yaml) format_files+=("$file") ;;
             esac
             case "$file" in

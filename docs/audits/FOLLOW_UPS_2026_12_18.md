@@ -1,0 +1,25 @@
+# Project Audit Follow-ups — December 18, 2026
+
+## 334. Align sales analytics with canonical order-item totals
+
+- Product performance and category reports summed `order_items.subtotal`, although the canonical production schema and order writer persist `order_items.total_price`. The product detail dossier also counted line items without checking the parent order's payment and cancellation or return state.
+- Sales analytics now sum `total_price` and include only paid, completed, or credit orders that are not cancelled, return-initiated, returned, or refunded in either order status field. Product detail sales totals use the same rules.
+- Validation: Reports & Analytics suite (264/264), product-list controls (8/8), full PHPUnit suite (148 tests, 931 assertions), changed-file PHP lint, and `git diff --check` passed. GitHub candidate quality, security, desktop/mobile E2E, and release workflows passed for commit `2fec383`. No production order data was changed.
+
+## 335. Preserve legacy order-item totals during schema upgrades
+
+- A legacy schema stores order-item amounts in `subtotal`; a later schema migration adds `total_price` with a zero default but did not copy existing amounts. Reports using the canonical column could therefore show zero for old line items after an upgrade.
+- Added an idempotent forward migration that copies `subtotal` only when both columns exist and canonical `total_price` is zero, preserving non-zero canonical amounts. A MySQL CI regression exercises legacy and canonical schema variants, preservation, idempotency, and the no-op path. The no-op uses a prepared `SET` so it produces no stray result set.
+- Validation: migration runner safety (38/38), full PHPUnit (148 tests, 935 assertions), PHP lint, and `git diff --check` passed. The isolated MySQL regression, PHP/API checks, desktop/mobile Playwright suite, and artifact job passed on GitHub. The migration was not run against production; no order data was changed.
+
+## 336. Exclude orders cancelled in either status from stock-out history
+
+- The inventory stock-out page filtered cancelled orders using only `fulfillment_status`, even though cancellation can be recorded in `order_status` independently. A cancelled order could remain in recent stock-out history when the two fields diverged.
+- The log now excludes an order when either saved status is cancelled, using case-insensitive comparisons. Pending orders remain visible because order creation reserves stock before payment capture.
+- Validation: inventory ledger suite (44/44), full PHPUnit (148 tests, 935 assertions), PHP lint, and `git diff --check` passed. No inventory or order data was changed.
+
+## 337. Cloudflare static configuration does not deploy the PHP application
+
+- The latest `wrangler.toml` points static asset hosting at `public/`, whose entrypoints are PHP files that include the application. This config does not supply a PHP runtime or MySQL connection. The Cloudflare account has no Pages project for this app; its `arniya` Worker script has no deployments, and `arniya.dt-brands.workers.dev` returns HTTP 404. The account also has no `jaihanumantex.in` zone, so the production hostname is not available for a custom-domain binding there.
+- The existing public site `https://jaihanumantex.in/` responds HTTP 200. No Cloudflare deployment, DNS update, or origin change was made. A valid Cloudflare path needs either a Cloudflare-managed zone with an origin route to the existing PHP host, or a deliberate application replatform. Static asset configuration alone must not be reported as a live deployment.
+- Validation: read-only Cloudflare API checks for Pages projects, Worker deployments, and zones; public HEAD checks for the Worker URL (404) and current site (200). No production data or DNS was changed.
