@@ -428,10 +428,10 @@ try {
             $pdo = Database::getConnection();
             if ($pdo !== null && !Database::isMockMode()) {
                 try {
-                    $stmt = $pdo->prepare("SELECT id, name, phone, email, type, tier, city, state, credit_limit, status FROM customers WHERE id = ? LIMIT 1");
+                    $stmt = $pdo->prepare("SELECT id, name, phone, email, type, tier, city, state, credit_limit, status, kyc_status FROM customers WHERE id = ? LIMIT 1");
                     $stmt->execute([(int)$_SESSION['user']['id']]);
                     $row = $stmt->fetch(\PDO::FETCH_ASSOC);
-                    if ($row && strtolower((string)($row['status'] ?? '')) === 'active') {
+                    if ($row && dt_api_customer_can_access_account($row)) {
                         $_SESSION['user'] = array_merge($_SESSION['user'], $row);
                         $_SESSION['user_type'] = (string)($row['type'] ?? '');
                         $user = $_SESSION['user'];
