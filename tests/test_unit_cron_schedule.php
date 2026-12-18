@@ -33,6 +33,8 @@ $orderManager = (string)file_get_contents(__DIR__ . '/../src/OrderManager.php');
 $systemManager = (string)file_get_contents(__DIR__ . '/../src/SystemManager.php');
 $runner = (string)file_get_contents(__DIR__ . '/../scripts/run-scheduled-jobs.php');
 $cronAdmin = (string)file_get_contents(__DIR__ . '/../admin/system/cron.php');
+$cronApi = (string)file_get_contents(__DIR__ . '/../api/system.php');
+$systemJs = (string)file_get_contents(__DIR__ . '/../admin/system/system.js');
 $logRotator = (string)file_get_contents(__DIR__ . '/../scripts/rotate-logs.php');
 $cleanupChecks = [
     str_contains($orderManager, 'public static function cancelStalePendingOrders(int $olderThanHours = 24, int $limit = 100)'),
@@ -61,6 +63,19 @@ $cleanupChecks = [
     str_contains($logRotator, "if (PHP_SAPI !== 'cli')"),
     str_contains($logRotator, 'is_link($logDir)'),
     str_contains($logRotator, '!is_link($file)'),
+    str_contains($cronAdmin, '$canManageCron = $sessionRole === \'super_admin\''),
+    str_contains($cronAdmin, 'class="sys-cron-editor" hidden'),
+    str_contains($cronAdmin, 'action: \'cron_save\', job, schedule'),
+    str_contains($cronAdmin, 'checkbox.checked = !enabled'),
+    str_contains($cronAdmin, 'onclick="sysCronEdit(this)"'),
+    str_contains($cronAdmin, 'input.value = input.defaultValue'),
+    str_contains($cronAdmin, 'onchange="sysCronToggle(<?= $jobCodeJs ?>, this.checked, this)"'),
+    str_contains($cronAdmin, "'onclick=\"sysCronRun(' . \$jobCodeJs . ', this)\"'"),
+    str_contains($systemJs, 'window.setTimeout(() => window.location.reload(), 1400)'),
+    str_contains($cronApi, "if (!\\DTBrand\\CronSchedule::isValid(\$schedule))"),
+    str_contains($cronApi, "'error' => 'invalid_schedule'"),
+    str_contains($systemManager, 'public function saveCronSchedule(string $job, string $schedule'),
+    str_contains($runner, "CronSchedule::isDue(\$schedule, \$now)"),
 ];
 if (in_array(false, $cleanupChecks, true)) {
     fwrite(STDERR, "FAIL: cron cleanup wiring/security assertions at indexes: " . implode(',', array_keys($cleanupChecks, false, true)) . "\n");

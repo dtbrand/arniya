@@ -284,6 +284,7 @@
     // shift every following column.
     function csvCell(v) {
         var s = String(v == null ? '' : v);
+        // eslint-disable-next-line no-control-regex -- Keep spreadsheet formula injection protection for control-prefixed cells.
         if (/^(?:[\t\r]|[\s\x00-\x1F]*[=+@-])/.test(s)) s = "'" + s;
         return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
     }

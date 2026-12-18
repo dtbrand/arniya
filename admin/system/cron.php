@@ -21,6 +21,13 @@ $_SESSION['csrf_token'] = $csrf;
 
 $jobs = $sm->getCronJobs();
 $cronRegistryAvailable = $sm->isSystemTableAvailable('cron_jobs');
+$sessionRole = strtolower((string)(
+    $_SESSION['admin_user']['role']
+    ?? $_SESSION['admin_role']
+    ?? $_SESSION['user']['role']
+    ?? ''
+));
+$canManageCron = $sessionRole === 'super_admin';
 
 $active_nav    = 'system';
 $active_subnav = 'cron';
@@ -82,9 +89,10 @@ $page_title    = 'Cron Scheduler — DT Brand\'s';
                             ENT_QUOTES,
                             'UTF-8'
                         );
+                        $jobId = 'cron-' . substr(hash('sha256', $jobCode), 0, 16);
                         $hasHandler = SystemManager::cronJobHasHandler($jobCode);
                     ?>
-                    <div class="sys-list-item">
+                    <div class="sys-list-item" data-job-code="<?= htmlspecialchars($jobCode, ENT_QUOTES, 'UTF-8') ?>">
                         <div class="sys-list-icon" style="background:<?= $enabled ? '#DCFCE7' : '#F1F5F9' ?>;color:<?= $enabled ? '#15803D' : '#94A3B8' ?>;">
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
                         </div>
@@ -95,6 +103,17 @@ $page_title    = 'Cron Scheduler — DT Brand\'s';
                                 &nbsp;|&nbsp; Last run: <?= htmlspecialchars($lastRun ?? 'Never') ?>
                                 &nbsp;|&nbsp; Next: <?= htmlspecialchars($nextRun ?? '—') ?>
                             </div>
+                            <?php if ($canManageCron): ?>
+                            <div class="sys-cron-editor" hidden style="margin-top:10px;max-width:420px;">
+                                <label class="sys-field-label" for="<?= $jobId ?>-schedule">Five-field cron schedule</label>
+                                <input class="sys-input sys-cron-schedule-input" id="<?= $jobId ?>-schedule" type="text" maxlength="64" autocomplete="off" spellcheck="false" value="<?= htmlspecialchars((string)($job['schedule'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" aria-describedby="<?= $jobId ?>-help">
+                                <div id="<?= $jobId ?>-help" class="sys-field-hint">Minute · hour · day of month · month · day of week. Example: <code>*/30 * * * *</code></div>
+                                <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+                                    <button type="button" class="sys-btn-gold" onclick="sysCronSaveSchedule(this)">Save Schedule</button>
+                                    <button type="button" class="sys-btn-pale" onclick="sysCronCloseEditor(this)">Cancel</button>
+                                </div>
+                            </div>
+                            <?php endif; ?>
                         </div>
                         <div class="sys-list-actions">
                             <!-- Last run status badge -->
@@ -110,20 +129,29 @@ $page_title    = 'Cron Scheduler — DT Brand\'s';
                             <span class="sys-health-badge" style="font-size:.65rem;background:#F1F5F9;color:#64748B;">Not run</span>
                             <?php endif; ?>
 
+                            <?php if ($canManageCron): ?>
+                            <button type="button" class="sys-btn-pale" style="font-size:11px;padding:5px 10px;" aria-expanded="false" onclick="sysCronEdit(this)">
+                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"/></svg>
+                                Edit Schedule
+                            </button>
+
                             <!-- Enable/Disable Toggle -->
                             <label class="sys-toggle" title="<?= $enabled ? 'Click to disable' : 'Click to enable' ?>">
                                 <input type="checkbox" <?= $enabled ? 'checked' : '' ?>
-                                onchange="sysCronToggle(<?= $jobCodeJs ?>, this.checked)">
+                                onchange="sysCronToggle(<?= $jobCodeJs ?>, this.checked, this)">
                                 <span class="sys-toggle-slider"></span>
                             </label>
 
                             <!-- Manual Run -->
                             <?php $runLabel = $jobCode === 'order_timeout_cleanup' ? 'Clean Stale Orders' : 'Run Backup Now'; ?>
                             <button class="sys-btn-pale" style="font-size:11px;padding:5px 10px;" <?= $hasHandler ? '' : 'disabled aria-disabled="true" title="No manual handler is implemented for this job."' ?>
-                                <?= $hasHandler ? 'onclick="sysCronRun(' . $jobCodeJs . ')"' : '' ?>>
+                                <?= $hasHandler ? 'onclick="sysCronRun(' . $jobCodeJs . ', this)"' : '' ?>>
                                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><polygon points="5 3 19 12 5 21 5 3"/></svg>
                                 <?= $hasHandler ? htmlspecialchars($runLabel, ENT_QUOTES, 'UTF-8') : 'No Handler' ?>
                             </button>
+                            <?php else: ?>
+                            <span class="sys-health-badge" style="font-size:.65rem;background:#F1F5F9;color:#64748B;">View only</span>
+                            <?php endif; ?>
                         </div>
                     </div>
                     <?php endforeach; ?>
@@ -198,11 +226,59 @@ $page_title    = 'Cron Scheduler — DT Brand\'s';
 <script src="/admin/assets/js/admin.js?v=<?= time() ?>"></script>
 <script src="/admin/system/system.js?v=<?= time() ?>"></script>
 <script>
-async function sysCronToggle(job, enabled) {
+async function sysCronToggle(job, enabled, checkbox) {
     try {
         const data = await sysPost('/api/system.php', { action: 'cron_toggle', job, enabled: enabled ? 1 : 0, _csrf: '<?= htmlspecialchars($csrf) ?>' });
         sysToast(data.message || 'Cron updated.', data.success ? 'success' : 'error');
-    } catch (e) { sysToast('Toggle failed.', 'error'); }
+        if (!data.success && checkbox) checkbox.checked = !enabled;
+        if (data.success && checkbox) checkbox.closest('.sys-toggle').title = enabled ? 'Click to disable' : 'Click to enable';
+    } catch (e) {
+        if (checkbox) checkbox.checked = !enabled;
+        sysToast('Toggle failed.', 'error');
+    }
+}
+function sysCronEdit(button) {
+    const row = button.closest('.sys-list-item');
+    const editor = row && row.querySelector('.sys-cron-editor');
+    if (!editor) return;
+    editor.hidden = false;
+    button.setAttribute('aria-expanded', 'true');
+    const input = editor.querySelector('.sys-cron-schedule-input');
+    if (input) input.focus();
+}
+function sysCronCloseEditor(button) {
+    const row = button.closest('.sys-list-item');
+    const editor = row && row.querySelector('.sys-cron-editor');
+    if (!editor) return;
+    editor.hidden = true;
+    const input = editor.querySelector('.sys-cron-schedule-input');
+    if (input) input.value = input.defaultValue;
+    const trigger = row.querySelector('[aria-expanded="true"]');
+    if (trigger) {
+        trigger.setAttribute('aria-expanded', 'false');
+        trigger.focus();
+    }
+}
+async function sysCronSaveSchedule(button) {
+    const row = button.closest('.sys-list-item');
+    const input = row && row.querySelector('.sys-cron-schedule-input');
+    const job = row && row.dataset.jobCode;
+    const schedule = input ? input.value.trim() : '';
+    if (!job || !input || !schedule) {
+        sysToast('Enter a five-field cron schedule.', 'error');
+        if (input) input.focus();
+        return;
+    }
+    button.disabled = true;
+    try {
+        const data = await sysPost('/api/system.php', { action: 'cron_save', job, schedule });
+        sysToast(data.message || 'Cron schedule save failed.', data.success ? 'success' : 'error');
+        if (data.success) window.location.reload();
+    } catch (e) {
+        sysToast('Cron schedule save failed: ' + e.message, 'error');
+    } finally {
+        button.disabled = false;
+    }
 }
 </script>
 </body>

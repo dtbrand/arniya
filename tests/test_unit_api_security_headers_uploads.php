@@ -603,11 +603,16 @@ run_test("Sec55.4m7: System log page validates filters before loading log storag
         && !str_contains($page, "(string)(\$_GET['level'] ?? '')");
 });
 
-run_test("Sec55.4m8: Cron job codes are JSON-encoded before inline JavaScript use", function() {
+run_test("Sec55.4m8: Cron controls encode job codes, validate schedules, and follow admin roles", function() {
     $page = (string)file_get_contents(__DIR__ . '/../admin/system/cron.php');
+    $api = (string)file_get_contents(__DIR__ . '/../api/system.php');
     return str_contains($page, 'JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT')
-        && str_contains($page, 'onchange="sysCronToggle(<?= $jobCodeJs ?>, this.checked)"')
-        && str_contains($page, "'onclick=\"sysCronRun(' . \$jobCodeJs . ')\"'")
+        && str_contains($page, 'onchange="sysCronToggle(<?= $jobCodeJs ?>, this.checked, this)"')
+        && str_contains($page, "'onclick=\"sysCronRun(' . \$jobCodeJs . ', this)\"'")
+        && str_contains($page, '$canManageCron = $sessionRole === \'super_admin\'')
+        && str_contains($page, 'class="sys-cron-editor" hidden')
+        && str_contains($page, "action: 'cron_save', job, schedule")
+        && str_contains($api, "if (!\\DTBrand\\CronSchedule::isValid(\$schedule))")
         && !str_contains($page, "sysCronToggle('<?= htmlspecialchars(\$job['job_code'] ?? '') ?>'")
         && !str_contains($page, "htmlspecialchars(\$jobCode, ENT_QUOTES, 'UTF-8') .");
 });
