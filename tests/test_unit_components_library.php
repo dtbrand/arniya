@@ -52,6 +52,11 @@ assertTest('components.js contains toast, modal, drawer, tab, bulk methods',
     str_contains($jsContent, 'switchTab:') &&
     str_contains($jsContent, 'initBulkSelection:')
 );
+assertTest('toast messages render as text and toast type classes are allowlisted',
+    str_contains($jsContent, "const safeType = ['success', 'danger', 'warning', 'info', 'error', 'gold'].includes(type) ? type : 'info';") &&
+    str_contains($jsContent, 'messageNode.textContent = String(message == null ?') &&
+    !str_contains($jsContent, '${message}')
+);
 
 $sidebarContent = file_get_contents(__DIR__ . '/../admin/includes/adminsidebar.php');
 assertTest('adminsidebar.php contains link to /admin/components/', str_contains($sidebarContent, '/admin/components/'));

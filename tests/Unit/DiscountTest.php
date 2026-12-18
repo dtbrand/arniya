@@ -30,7 +30,7 @@ class DiscountTest extends TestCase
 
     private function createTestDatabase(): \PDO
     {
-        $pdo = new \PDO('sqlite::memory:');
+        $pdo = dt_test_sqlite_pdo();
         $pdo->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
         $pdo->exec("
             CREATE TABLE coupons (

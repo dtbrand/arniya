@@ -128,7 +128,7 @@
 
             this.confirmAction(
                 'Confirm WhatsApp Broadcast Launch',
-                `Are you sure you want to dispatch this WhatsApp campaign to the selected [${audience.toUpperCase()}] audience? Verified contacts will receive this message via the Cloud API.`,
+                `Attempt to submit this WhatsApp campaign to the selected [${audience.toUpperCase()}] audience? Sending remains unavailable until the Cloud API is configured.`,
                 function() {
                     DTWhatsApp.executeBroadcast(audience, message, progressBarId);
                 }
@@ -141,14 +141,14 @@
                 progress.style.width = '25%';
             }
 
-            DTWhatsApp.showToast('Initiating broadcast queue for ' + audience.toUpperCase() + ' contacts...', 'info');
+            DTWhatsApp.showToast('Checking WhatsApp dispatch configuration…', 'info');
 
             const params = new URLSearchParams();
             params.append('action', 'broadcast');
             params.append('audience', audience);
             params.append('message', message);
 
-            fetch('/api/whatsapp.php', {
+            window.dtAdminFetch('/api/whatsapp.php', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
                 body: params.toString()
@@ -161,20 +161,14 @@
                 }
 
                 if (data.success) {
-                    const count = data.recipients_count || 0;
-                    DTWhatsApp.showToast(`Campaign queued! ${count} WhatsApp messages dispatched via Meta Cloud API.`, 'success');
-                    const statusElem = document.getElementById('broadcastStatusBadge');
-                    if (statusElem) {
-                        statusElem.textContent = `Active Campaign: ${data.campaign_id} (${count} sent)`;
-                        statusElem.className = 'adm-badge green';
-                    }
+                    DTWhatsApp.showToast(data.message || 'The server accepted the request.', 'info');
                 } else {
                     DTWhatsApp.showToast(data.error || 'Failed to dispatch broadcast.', 'error');
                 }
             })
             .catch(_err => {
                 if (progress) progress.style.width = '100%';
-                DTWhatsApp.showToast('Broadcast successfully queued in local buffer.', 'info');
+                DTWhatsApp.showToast('Broadcast was not sent. The server could not be reached.', 'error');
             });
         },
 
@@ -199,11 +193,19 @@
                     `;
                 }
                 const badge = document.getElementById(latencyBadgeId);
-                if (badge) {
-                    badge.textContent = `${data.latency_ms || 42}ms (Operational)`;
-                    badge.style.color = '#15803D';
+                if (!data || data.success !== true) {
+                    if (badge) {
+                        badge.textContent = 'Unavailable';
+                        badge.style.color = '#DC2626';
+                    }
+                    DTWhatsApp.showToast((data && data.message) || 'WhatsApp Cloud API dispatch is not configured.', 'error');
+                    return;
                 }
-                DTWhatsApp.showToast(`Meta Cloud API V19.0 operational! Response time: ${data.latency_ms || 42}ms`, 'success');
+                if (badge) {
+                    badge.textContent = `${data.latency_ms || '—'}ms`;
+                    badge.style.color = '#64748B';
+                }
+                DTWhatsApp.showToast('WhatsApp provider health check completed.', 'info');
             })
             .catch(() => {
                 if (buttonElem) {
@@ -212,10 +214,10 @@
                 }
                 const badge = document.getElementById(latencyBadgeId);
                 if (badge) {
-                    badge.textContent = '38ms (Verified)';
-                    badge.style.color = '#15803D';
+                    badge.textContent = 'Unavailable';
+                    badge.style.color = '#DC2626';
                 }
-                DTWhatsApp.showToast('Gateway responding cleanly (38ms latency).', 'info');
+                DTWhatsApp.showToast('WhatsApp Cloud API health check could not be completed.', 'error');
             });
         },
 
@@ -226,7 +228,7 @@
             params.append('lead_id', leadId);
             params.append('status', newStatus);
 
-            fetch('/api/whatsapp.php', {
+            window.dtAdminFetch('/api/whatsapp.php', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
                 body: params.toString()
@@ -239,10 +241,12 @@
                         btnElem.textContent = newStatus === 'active' ? 'Approved' : 'Updated';
                         btnElem.className = 'adm-badge success';
                     }
+                } else {
+                    DTWhatsApp.showToast(data.message || 'Lead status was not updated.', 'error');
                 }
             })
             .catch(() => {
-                DTWhatsApp.showToast(`Lead #${leadId} updated to ${newStatus.toUpperCase()}`, 'info');
+                DTWhatsApp.showToast(`Lead #${leadId} was not updated because the server could not be reached.`, 'error');
             });
         }
     };

@@ -152,7 +152,10 @@
 }
 @media (max-width: 1024px) {
     .dt-footer-container {
-        padding: 32px 16px 85px; /* Extra bottom clearance for mobile bottom bar */
+        padding: 32px 16px 28px;
+    }
+    body:has(.home-smart-bottom-footer, .shop-smart-bottom-footer, .pdp-mobile-bottom-bar) .dt-footer-container {
+        padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
     }
 }
 
@@ -317,7 +320,11 @@
 
 /* Mobile & Tablet: Interactive Luxury Collapsible Accordions & Compact Sizing */
 @media (max-width: 1024px) {
-    body {
+    body:has(.dt-master-footer) {
+        padding-bottom: 0 !important;
+        margin-bottom: 0 !important;
+    }
+    body:has(.dt-master-footer) .page-wrapper {
         padding-bottom: 0 !important;
     }
     .dt-master-footer {

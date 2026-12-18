@@ -20,6 +20,12 @@ if ($authMode === 'admin') {
         $_SESSION['admin_logged_in'] = true;
         $_SESSION['admin_user'] = ['id' => 1, 'name' => 'CLI Test Admin', 'email' => 'admin@dtbrand.in', 'role' => 'super_admin'];
     }
+    if (empty($_SESSION['csrf_token'])) {
+        $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+    }
+    if ($_SERVER['REQUEST_METHOD'] === 'POST' && empty($_SERVER['HTTP_X_CSRF_TOKEN'])) {
+        $_SERVER['HTTP_X_CSRF_TOKEN'] = $_SESSION['csrf_token'];
+    }
 } elseif ($authMode === 'customer') {
     $_SESSION = [
         'user_id' => 888,
@@ -31,6 +37,7 @@ if ($authMode === 'admin') {
 
 $parsed = parse_url($_SERVER['REQUEST_URI']);
 $path = ltrim($parsed['path'] ?? '', '/');
+$_SERVER['SCRIPT_NAME'] = '/' . $path;
 $queryString = $parsed['query'] ?? '';
 
 $_GET = [];

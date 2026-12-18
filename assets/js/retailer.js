@@ -1,4 +1,22 @@
 
+    function dtRetailerEscapeHtml(value) {
+        return String(value == null ? '' : value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+    }
+    function dtRetailerSafeImage(value) {
+        try {
+            var url = new URL(String(value || '/assets/images/no-image.svg'), window.location.origin);
+            return (url.protocol === 'https:' || url.protocol === 'http:') ? url.href : '/assets/images/no-image.svg';
+        } catch(e) { return '/assets/images/no-image.svg'; }
+    }
+    function dtRetailerJsonAttribute(value) {
+        return dtRetailerEscapeHtml(JSON.stringify(value));
+    }
+    function dtRetailerCsvCell(value) {
+        var text = String(value == null ? '' : value);
+        if (/^[\s\u0000-\u001f]*[=+\-@]/.test(text)) text = "'" + text;
+        return '"' + text.replace(/"/g, '""') + '"';
+    }
+
     (function() {
         'use strict';
 
@@ -53,9 +71,10 @@
             t.innerHTML = '<div class="ws-toast-icon-badge toast-icon-badge badge-' + badgeType + '">' +
                 iconSvg +
                 '</div>' +
-                '<div class="ws-toast-msg toast-msg">' + cleanText + '</div>' +
+                '<div class="ws-toast-msg toast-msg"></div>' +
                 '<button type="button" class="ws-toast-close-btn toast-close-btn" aria-label="Close" style="display:inline-flex; align-items:center; justify-content:center;"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>' +
                 '<div class="ws-toast-progress toast-progress"></div>';
+            t.querySelector('.ws-toast-msg').textContent = cleanText;
 
             var closeBtn = t.querySelector('.ws-toast-close-btn');
             if (closeBtn) {
@@ -83,31 +102,31 @@
         };
         window.showToast = window.showWsToast;
 
-        /* ── Role & Authentication Security Gate ── */
+        /* ── CSRF Token & Role Security Gate ── */
+        function dtGetCsrfToken() {
+            var m = document.querySelector('meta[name="csrf-token"]');
+            return (m && m.getAttribute('content')) || window.DT_CSRF_TOKEN || '';
+        }
+
+        function dtJsonHeaders() {
+            return {
+                'Content-Type': 'application/json',
+                'X-CSRF-Token': dtGetCsrfToken()
+            };
+        }
+
         function checkRetailerSecurity() {
-            var userRaw = localStorage.getItem('dtbrands_user');
             var gateModal = document.getElementById('wsRoleGateModal');
-
-            if (!userRaw && window.b2bUser && window.b2bUser.id) {
-                try {
-                    localStorage.setItem('dtbrands_user', JSON.stringify(window.b2bUser));
-                    userRaw = localStorage.getItem('dtbrands_user');
-                } catch(e) {}
-            }
-
-            if (!userRaw) {
+            if (window.b2bRoleMismatch || !window.b2bUser || !window.b2bUser.id) {
+                try { localStorage.removeItem('dtbrands_user'); } catch(e) {}
                 if (gateModal) gateModal.classList.add('active');
                 return false;
             }
-
             try {
-                var user = JSON.parse(userRaw);
-                if (gateModal) gateModal.classList.remove('active');
-                return true;
-            } catch(e) {
-                if (gateModal) gateModal.classList.add('active');
-                return false;
-            }
+                localStorage.setItem('dtbrands_user', JSON.stringify(window.b2bUser));
+            } catch(e) {}
+            if (gateModal) gateModal.classList.remove('active');
+            return true;
         }
 
 
@@ -140,15 +159,73 @@
             modal.style.removeProperty('z-index');
         };
 
+        window.refreshB2bWalletDisplay = function() {
+            var wallet = window.b2bWallet || {};
+            var kpis = window.b2bKpis || {};
+            var cashBalance = Number(wallet.balance || 0);
+            var creditAvailable = Number(kpis.available_balance || 0);
+            var cashText = '₹' + cashBalance.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            var creditText = '₹' + creditAvailable.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            ['walletAvailableBalance', 'fullModalWalletBal'].forEach(function(id) {
+                var el = document.getElementById(id);
+                if (el) el.textContent = cashText;
+            });
+            ['walletCreditAvailable', 'fullModalCreditAvailable'].forEach(function(id) {
+                var el = document.getElementById(id);
+                if (el) el.textContent = creditText;
+            });
+
+            var rows = document.getElementById('walletLedgerRows');
+            if (!rows) return;
+            rows.textContent = '';
+            var transactions = Array.isArray(wallet.transactions) ? wallet.transactions : [];
+            if (!transactions.length) {
+                var empty = document.createElement('div');
+                empty.style.cssText = 'text-align:center;padding:24px 12px;font-size:0.82rem;color:var(--ws-text-muted);';
+                empty.textContent = wallet.available === false ? 'Wallet ledger data is currently unavailable.' : 'No wallet ledger transactions are recorded for this account.';
+                rows.appendChild(empty);
+                return;
+            }
+            transactions.slice(0, 4).forEach(function(txn) {
+                var row = document.createElement('div');
+                row.className = 'ws-txn-row';
+                var icon = document.createElement('div');
+                icon.className = 'ws-txn-icon-wrap';
+                icon.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18M5 10l7-7 7 7M5 14l7 7 7-7"></path></svg>';
+                var info = document.createElement('div');
+                info.className = 'ws-txn-info';
+                var title = document.createElement('strong');
+                var type = String(txn.transaction_type || 'transaction').replace(/_/g, ' ');
+                title.textContent = 'Transaction #' + String(txn.id || '—') + ' · ' + type;
+                var detail = document.createElement('span');
+                var pieces = [];
+                if (txn.created_at) pieces.push(String(txn.created_at));
+                if (txn.order_id) pieces.push('Order #' + String(txn.order_id));
+                if (txn.reference_note) pieces.push(String(txn.reference_note));
+                if (typeof txn.balance_after !== 'undefined') pieces.push('Balance after: ₹' + Number(txn.balance_after || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+                detail.textContent = pieces.join(' · ') || 'Ledger details not recorded';
+                info.appendChild(title);
+                info.appendChild(detail);
+                var amount = document.createElement('div');
+                amount.className = 'ws-txn-amt';
+                var amountText = document.createElement('strong');
+                amountText.textContent = '₹' + Number(txn.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+                var status = document.createElement('span');
+                status.className = 'ws-txn-badge';
+                status.textContent = String(txn.status || 'Not recorded');
+                amount.appendChild(amountText);
+                amount.appendChild(status);
+                row.appendChild(icon);
+                row.appendChild(info);
+                row.appendChild(amount);
+                rows.appendChild(row);
+            });
+        };
+
         /* ── Retail Wallet Controller ── */
         window.openFullWalletModal = function() {
             window.showModal('wsFullWalletModal');
-            var availEl = document.getElementById('walletAvailableBalance');
-            var coinsEl = document.getElementById('walletTotalCoins');
-            var mBal = document.getElementById('fullModalWalletBal');
-            var mCoins = document.getElementById('fullModalCoinsBal');
-            if (availEl && mBal) mBal.textContent = availEl.textContent;
-            if (coinsEl && mCoins) mCoins.textContent = coinsEl.textContent + ' Coins';
+            window.refreshB2bWalletDisplay();
         };
 
         window.closeFullWalletModal = function() {
@@ -287,8 +364,9 @@
 
             fetch('/api/retailer.php', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
+                credentials: 'same-origin',
+                headers: dtJsonHeaders(),
+                body: JSON.stringify(Object.assign({ csrf_token: dtGetCsrfToken() }, payload))
             })
             .then(function(r) { return r.json(); })
             .then(function(res) {
@@ -311,7 +389,7 @@
             })
             .catch(function() {
                 if (btn) { btn.disabled = false; btn.textContent = 'Save Profile Changes'; }
-                window.showWsToast('Profile saved locally.', 'success');
+                window.showWsToast('Could not save profile. Check your connection and try again.', 'error');
             });
 
             return false;
@@ -333,9 +411,11 @@
 
             fetch('/api/retailer.php', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                credentials: 'same-origin',
+                headers: dtJsonHeaders(),
                 body: JSON.stringify({
                     action: 'update_gst',
+                    csrf_token: dtGetCsrfToken(),
                     gst_type: isGst ? 'gst' : 'non_gst',
                     company_name: compName,
                     gstin: gstin
@@ -353,11 +433,11 @@
                     user.gstin = gstin;
                     user.gst_type = isGst ? 'gst' : 'non_gst';
                     localStorage.setItem('dtbrands_user', JSON.stringify(user));
-                    
+
                     var bFull = document.getElementById('addrPreviewBillingFull');
                     if (bFull && gstin) {
-                        var base = bFull.innerHTML.split('(GSTIN:')[0].trim();
-                        bFull.innerHTML = base + ' (GSTIN: <strong>' + gstin + '</strong>)';
+                        var base = bFull.textContent.split('(GSTIN:')[0].trim();
+                        bFull.textContent = base + ' (GSTIN: ' + String(gstin) + ')';
                     }
                     window.showWsToast('GST Tax Profile updated in live database!', 'success');
                 } else {
@@ -366,7 +446,7 @@
             })
             .catch(function() {
                 if (btn) { btn.disabled = false; btn.textContent = 'Save Tax Profile'; }
-                window.showWsToast('GST profile saved.', 'success');
+                window.showWsToast('Could not save GST profile. Check your connection and try again.', 'error');
             });
 
             return false;
@@ -420,7 +500,7 @@
         function renderAddressBookData(user) {
             user = user || {};
             var comp = user.companyName || user.company_name || user.business_name || user.name || 'Registered Retailer Account';
-            var gstNum = user.gst_number || user.gstin || 'Unregistered / Exempt';
+            var gstNum = user.gst_number || user.gstin || 'Not recorded';
             var name = user.name || 'Authorized Buyer';
             var phone = user.phone || '917046363528';
             var billAddr = user.address || 'Commercial Retail Storefront Address';
@@ -432,7 +512,7 @@
             var bFullEl = document.getElementById('addrPreviewBillingFull');
             var bAttnEl = document.getElementById('addrPreviewBillingAttn');
             if (bCompEl) bCompEl.textContent = comp;
-            if (bFullEl) bFullEl.innerHTML = `${billAddr}<br>${billCity}, ${billState} - ${billPin} (GSTIN: <strong>${gstNum}</strong>)`;
+            if (bFullEl) bFullEl.innerHTML = `${dtRetailerEscapeHtml(billAddr)}<br>${dtRetailerEscapeHtml(billCity)}, ${dtRetailerEscapeHtml(billState)} - ${dtRetailerEscapeHtml(billPin)} (GSTIN: <strong>${dtRetailerEscapeHtml(gstNum)}</strong>)`;
             if (bAttnEl) bAttnEl.textContent = `Attn: ${name} (${phone})`;
 
             var isSame = user.shipping_same_as_billing !== false;
@@ -449,7 +529,7 @@
             if (!isSame && ship.address) {
                 if (dispatchBadge) dispatchBadge.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="vertical-align:-2px; margin-right:4px;"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>Dispatch: Custom Godown';
                 if (dispatchTitle) dispatchTitle.textContent = ship.warehouse_name || 'Primary Godown Hub';
-                if (dispatchFull) dispatchFull.innerHTML = `${ship.address}<br>${ship.city || billCity}, ${ship.state || billState} - ${ship.pincode || billPin} • Ph: ${ship.receiver_phone || phone}`;
+                if (dispatchFull) dispatchFull.innerHTML = `${dtRetailerEscapeHtml(ship.address)}<br>${dtRetailerEscapeHtml(ship.city || billCity)}, ${dtRetailerEscapeHtml(ship.state || billState)} - ${dtRetailerEscapeHtml(ship.pincode || billPin)} • Ph: ${dtRetailerEscapeHtml(ship.receiver_phone || phone)}`;
                 if (dispatchTrans) dispatchTrans.textContent = 'Preferred Hub: ' + (ship.transporter || 'Surat Goods Transporter');
 
                 var shipWarehouse = document.getElementById('wsShipWarehouseName');
@@ -470,8 +550,8 @@
             } else {
                 if (dispatchBadge) dispatchBadge.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="vertical-align:-2px; margin-right:4px;"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>Dispatch: Same as Billing';
                 if (dispatchTitle) dispatchTitle.textContent = 'Direct Storefront Delivery';
-                if (dispatchFull) dispatchFull.innerHTML = `Dispatched to GST registered address: ${billAddr}, ${billCity} - ${billPin}`;
-                if (dispatchTrans) dispatchTrans.textContent = 'Preferred Hub: BlueDart Express / Surat Goods Transporter';
+                if (dispatchFull) dispatchFull.innerHTML = `Dispatched to GST registered address: ${dtRetailerEscapeHtml(billAddr)}, ${dtRetailerEscapeHtml(billCity)} - ${dtRetailerEscapeHtml(billPin)}`;
+                if (dispatchTrans) dispatchTrans.textContent = 'Courier details are recorded per shipment';
             }
         }
 
@@ -533,7 +613,7 @@
                 } catch(e) { return {}; }
             })();
             var comp = user.companyName || user.company_name || user.business_name || user.name || 'Registered Retailer Account';
-            var gstNum = user.gst_number || user.gstin || 'Unregistered / Exempt';
+            var gstNum = user.gst_number || user.gstin || 'Not recorded';
             var name = user.name || 'Authorized Buyer';
             var phone = user.rawPhone || (user.phone ? user.phone.replace(/[^0-9]/g, '').slice(-10) : '917046363528');
             var billAddr = user.address || 'Commercial Retail Storefront Address';
@@ -561,7 +641,7 @@
             var bFullEl = document.getElementById('addrPreviewBillingFull');
             var bAttnEl = document.getElementById('addrPreviewBillingAttn');
             if (bCompEl) bCompEl.textContent = comp;
-            if (bFullEl) bFullEl.innerHTML = `${billAddr}<br>${billCity}, ${billState} - ${billPin} (GSTIN: <strong>${gstNum}</strong>)`;
+            if (bFullEl) bFullEl.innerHTML = `${dtRetailerEscapeHtml(billAddr)}<br>${dtRetailerEscapeHtml(billCity)}, ${dtRetailerEscapeHtml(billState)} - ${dtRetailerEscapeHtml(billPin)} (GSTIN: <strong>${dtRetailerEscapeHtml(gstNum)}</strong>)`;
             if (bAttnEl) bAttnEl.textContent = `Attn: ${name} (+91 ${phone})`;
 
             // Populate Section 2 toggle and shipping inputs
@@ -579,7 +659,7 @@
             if (!isSame && ship.address) {
                 if (dispatchBadge) dispatchBadge.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="vertical-align:-2px; margin-right:4px;"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>Dispatch: Custom Godown';
                 if (dispatchTitle) dispatchTitle.textContent = ship.warehouse_name || 'Primary Godown Hub';
-                if (dispatchFull) dispatchFull.innerHTML = `${ship.address}<br>${ship.city || billCity}, ${ship.state || billState} - ${ship.pincode || billPin} • Ph: ${ship.receiver_phone || phone}`;
+                if (dispatchFull) dispatchFull.innerHTML = `${dtRetailerEscapeHtml(ship.address)}<br>${dtRetailerEscapeHtml(ship.city || billCity)}, ${dtRetailerEscapeHtml(ship.state || billState)} - ${dtRetailerEscapeHtml(ship.pincode || billPin)} • Ph: ${dtRetailerEscapeHtml(ship.receiver_phone || phone)}`;
                 if (dispatchTrans) dispatchTrans.textContent = 'Preferred Hub: ' + (ship.transporter || 'Surat Goods Transporter');
 
                 var shipWarehouse = document.getElementById('wsShipWarehouseName');
@@ -600,8 +680,8 @@
             } else {
                 if (dispatchBadge) dispatchBadge.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="vertical-align:-2px; margin-right:4px;"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>Dispatch: Same as Billing';
                 if (dispatchTitle) dispatchTitle.textContent = 'Direct Storefront Delivery';
-                if (dispatchFull) dispatchFull.innerHTML = `Dispatched to GST registered address: ${billAddr}, ${billCity} - ${billPin}`;
-                if (dispatchTrans) dispatchTrans.textContent = 'Preferred Hub: BlueDart Express / Surat Goods Transporter';
+                if (dispatchFull) dispatchFull.innerHTML = `Dispatched to GST registered address: ${dtRetailerEscapeHtml(billAddr)}, ${dtRetailerEscapeHtml(billCity)} - ${dtRetailerEscapeHtml(billPin)}`;
+                if (dispatchTrans) dispatchTrans.textContent = 'Courier details are recorded per shipment';
             }
         };
 
@@ -704,8 +784,8 @@
                 var bAttnEl = document.getElementById('addrPreviewBillingAttn');
                 if (bCompEl) bCompEl.textContent = mComp || (user.name || 'Registered Retailer');
                 if (bFullEl) {
-                    var gstTxt = user.gstin ? ' (GSTIN: <strong>' + user.gstin + '</strong>)' : '';
-                    bFullEl.innerHTML = (mAddr || 'Commercial Market Address') + '<br>' + (mCity || 'Surat') + ', ' + (mState || 'Gujarat') + ' - ' + (mPin || '395002') + gstTxt;
+                    var gstTxt = user.gstin ? ' (GSTIN: <strong>' + dtRetailerEscapeHtml(user.gstin) + '</strong>)' : '';
+                    bFullEl.innerHTML = dtRetailerEscapeHtml(mAddr || 'Commercial Market Address') + '<br>' + dtRetailerEscapeHtml(mCity || 'Surat') + ', ' + dtRetailerEscapeHtml(mState || 'Gujarat') + ' - ' + dtRetailerEscapeHtml(mPin || '395002') + gstTxt;
                 }
                 if (bAttnEl) bAttnEl.textContent = 'Attn: ' + (user.name || mComp || 'Authorized Buyer') + ' (+91 ' + (mPhone || user.phone || '917046363528') + ')';
 
@@ -717,12 +797,12 @@
                 if (isSame) {
                     if (dispatchBadge) dispatchBadge.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="vertical-align:-2px; margin-right:4px;"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>Dispatch: Same as Billing';
                     if (dispatchTitle) dispatchTitle.textContent = 'Direct Storefront Delivery';
-                    if (dispatchFull) dispatchFull.innerHTML = 'Dispatched to GST registered address: ' + (mAddr || 'Commercial Market Address') + ', ' + (mCity || 'Surat') + ' - ' + (mPin || '395002');
-                    if (dispatchTrans) dispatchTrans.textContent = 'Preferred Hub: BlueDart Express / Surat Goods Transporter';
+                    if (dispatchFull) dispatchFull.innerHTML = 'Dispatched to GST registered address: ' + dtRetailerEscapeHtml(mAddr || 'Commercial Market Address') + ', ' + dtRetailerEscapeHtml(mCity || 'Surat') + ' - ' + dtRetailerEscapeHtml(mPin || '395002');
+                    if (dispatchTrans) dispatchTrans.textContent = 'Courier details are recorded per shipment';
                 } else if (customShipping) {
                     if (dispatchBadge) dispatchBadge.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="vertical-align:-2px; margin-right:4px;"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>Dispatch: Custom Godown';
                     if (dispatchTitle) dispatchTitle.textContent = customShipping.warehouse_name;
-                    if (dispatchFull) dispatchFull.innerHTML = customShipping.address + '<br>' + customShipping.city + ', ' + customShipping.state + ' - ' + customShipping.pincode + ' • Ph: ' + customShipping.receiver_phone;
+                    if (dispatchFull) dispatchFull.innerHTML = dtRetailerEscapeHtml(customShipping.address) + '<br>' + dtRetailerEscapeHtml(customShipping.city) + ', ' + dtRetailerEscapeHtml(customShipping.state) + ' - ' + dtRetailerEscapeHtml(customShipping.pincode) + ' • Ph: ' + dtRetailerEscapeHtml(customShipping.receiver_phone);
                     if (dispatchTrans) dispatchTrans.textContent = 'Preferred Hub: ' + customShipping.transporter;
                 }
 
@@ -739,9 +819,11 @@
 
             fetch('/api/retailer.php', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                credentials: 'same-origin',
+                headers: dtJsonHeaders(),
                 body: JSON.stringify({
                     action: 'save_address',
+                    csrf_token: dtGetCsrfToken(),
                     company_name: mComp,
                     phone: mPhone,
                     address: mAddr,
@@ -759,12 +841,13 @@
                 if (res && res.success) {
                     updateUIAndClose(res.message || 'Address saved to live database!');
                 } else {
-                    updateUIAndClose((res && res.error) ? res.error : 'Address updated.');
+                    restoreBtn();
+                    window.showWsToast((res && (res.message || res.error)) ? (res.message || res.error) : 'Could not save address.', 'error');
                 }
             })
             .catch(function(err) {
                 restoreBtn();
-                updateUIAndClose('Address updated locally.');
+                window.showWsToast('Could not save address. Check your connection and try again.', 'error');
             });
 
             return false;
@@ -826,7 +909,8 @@
 
         /* ── Render Orders Table & Mobile Cards ── */
         function getWsStatusBadgeHtml(status) {
-            var s = (status || '').toLowerCase();
+            var statusText = String(status || 'Pending');
+            var s = statusText.toLowerCase();
             if (s === 'delivered') {
                 return `<span class="ws-status-badge delivered" style="display:inline-flex; align-items:center; gap:3px;"><svg style="width:11px;height:11px;stroke:currentColor;fill:none;stroke-width:2.5;" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg> DELIVERED</span>`;
             }
@@ -836,7 +920,8 @@
             if (s === 'processing') {
                 return `<span class="ws-status-badge processing" style="display:inline-flex; align-items:center; gap:3px;"><svg style="width:11px;height:11px;stroke:currentColor;fill:none;stroke-width:2.5;" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg> PROCESSING</span>`;
             }
-            return `<span class="ws-status-badge ${s}">${status}</span>`;
+            var safeClass = s.replace(/[^a-z0-9_-]/g, '-');
+            return `<span class="ws-status-badge ${safeClass}">${dtRetailerEscapeHtml(statusText)}</span>`;
         }
 
         function renderOrdersView(orders) {
@@ -857,31 +942,38 @@
 
             orders.forEach(function(o) {
                 var badgeHtml = getWsStatusBadgeHtml(o.status);
+                var safeOrderImage = dtRetailerEscapeHtml(dtRetailerSafeImage(o.image));
+                var safeOrderId = dtRetailerEscapeHtml(o.id);
+                var safeProductName = dtRetailerEscapeHtml(o.productName);
+                var safeDate = dtRetailerEscapeHtml(o.date);
+                var safeSku = dtRetailerEscapeHtml(o.sku);
+                var safeCourier = dtRetailerEscapeHtml(o.courier);
+                var safeAwb = dtRetailerEscapeHtml(o.awb);
 
                 // 1. Desktop Row
                 var tr = document.createElement('tr');
                 tr.innerHTML = `
-                    <td class="ws-order-id-cell"><span style="font-weight:800; padding:2px 7px; background:#FAF8F4; border:1px solid rgba(212,175,55,0.3); border-radius:6px;">${o.id}</span></td>
-                    <td style="color:#6B6358; font-weight:600; font-size:0.78rem;">${o.date}</td>
+                    <td class="ws-order-id-cell"><span style="font-weight:800; padding:2px 7px; background:#FAF8F4; border:1px solid rgba(212,175,55,0.3); border-radius:6px;">${safeOrderId}</span></td>
+                    <td style="color:#6B6358; font-weight:600; font-size:0.78rem;">${safeDate}</td>
                     <td>
                         <div class="ws-prod-mini-cell">
-                            <img src="${o.image}" alt="${o.productName}" class="ws-prod-mini-img" onerror="this.onerror=null;this.src='/assets/images/no-image.svg';">
+                            <img src="${safeOrderImage}" alt="${safeProductName}" class="ws-prod-mini-img" onerror="this.onerror=null;this.src='/assets/images/no-image.svg';">
                             <div>
-                                <strong style="font-size:0.84rem; color:var(--ws-text-main); font-family:var(--ws-font-serif);">${o.productName}</strong>
-                                <div style="font-size:0.72rem; color:var(--ws-text-muted);">SKU: ${o.sku} • ${o.courier}</div>
+                                <strong style="font-size:0.84rem; color:var(--ws-text-main); font-family:var(--ws-font-serif);">${safeProductName}</strong>
+                                <div style="font-size:0.72rem; color:var(--ws-text-muted);">SKU: ${safeSku} • ${safeCourier}</div>
                             </div>
                         </div>
                     </td>
-                    <td><strong style="font-size:0.84rem;">${o.qty} Pcs</strong></td>
+                    <td><strong style="font-size:0.84rem;">${Number(o.qty) || 0} Pcs</strong></td>
                     <td><strong style="color:var(--ws-gold-primary); font-size:0.92rem;">₹${Number(o.total).toLocaleString('en-IN')}</strong></td>
                     <td>${badgeHtml}</td>
                     <td>
                         <div style="display:flex; gap:6px;">
-                            <button class="ws-btn ws-btn-secondary ws-btn-sm" style="font-weight:700;" onclick='viewOrderDetails(${JSON.stringify(o)})'>
+                            <button class="ws-btn ws-btn-secondary ws-btn-sm" style="font-weight:700;" onclick='viewOrderDetails(${dtRetailerJsonAttribute(o)})'>
                                 Details
                             </button>
-                            <button class="ws-btn ws-btn-primary ws-btn-sm" style="font-weight:700;" onclick='openBillInvoiceModal(${JSON.stringify(o)})'>
-                                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" style="display:inline-block; vertical-align:middle;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg> <span>Invoice</span>
+                            <button class="ws-btn ws-btn-primary ws-btn-sm" style="font-weight:700;" onclick='openBillInvoiceModal(${dtRetailerJsonAttribute(o)})'>
+                                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" style="display:inline-block; vertical-align:middle;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg> <span>Order Summary</span>
                             </button>
                         </div>
                     </td>
@@ -893,25 +985,25 @@
                 card.className = 'ws-mob-order-card';
                 card.innerHTML = `
                     <div class="ws-mob-order-top">
-                        <span class="ws-order-id-cell" style="font-size:0.84rem; font-weight:800; padding:2px 7px; background:#FAF8F4; border:1px solid rgba(212,175,55,0.3); border-radius:6px;">${o.id}</span>
+                        <span class="ws-order-id-cell" style="font-size:0.84rem; font-weight:800; padding:2px 7px; background:#FAF8F4; border:1px solid rgba(212,175,55,0.3); border-radius:6px;">${safeOrderId}</span>
                         ${badgeHtml}
                     </div>
                     <div class="ws-mob-order-body">
-                        <img src="${o.image}" alt="${o.productName}" class="ws-mob-order-img" onerror="this.onerror=null;this.src='/assets/images/no-image.svg';">
+                        <img src="${safeOrderImage}" alt="${safeProductName}" class="ws-mob-order-img" onerror="this.onerror=null;this.src='/assets/images/no-image.svg';">
                         <div class="ws-mob-order-info">
-                            <h4 class="ws-mob-order-title">${o.productName}</h4>
-                            <div class="ws-mob-order-meta"><span style="color:#B45309; font-weight:700;">${o.date}</span> • Lot: <strong>${o.qty} Pcs</strong></div>
-                            <div class="ws-mob-order-meta">${o.courier} (AWB: ${o.awb})</div>
+                            <h4 class="ws-mob-order-title">${safeProductName}</h4>
+                            <div class="ws-mob-order-meta"><span style="color:#B45309; font-weight:700;">${safeDate}</span> • Lot: <strong>${Number(o.qty) || 0} Pcs</strong></div>
+                            <div class="ws-mob-order-meta">${safeCourier} (AWB: ${safeAwb})</div>
                             <div class="ws-mob-order-price-row" style="margin-top:2px;">
                                 <span class="ws-mob-order-price">₹${Number(o.total).toLocaleString('en-IN')}</span>
                             </div>
                         </div>
                     </div>
                     <div class="ws-mob-order-actions">
-                        <button class="ws-btn ws-btn-secondary ws-btn-sm" style="font-weight:700; display:inline-flex; align-items:center; justify-content:center; gap:4px;" onclick='viewOrderDetails(${JSON.stringify(o)})'>
+                        <button class="ws-btn ws-btn-secondary ws-btn-sm" style="font-weight:700; display:inline-flex; align-items:center; justify-content:center; gap:4px;" onclick='viewOrderDetails(${dtRetailerJsonAttribute(o)})'>
                             <svg style="width:13px;height:13px;stroke:currentColor;fill:none;stroke-width:2;" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg> Details
                         </button>
-                        <button class="ws-btn ws-btn-primary ws-btn-sm" style="font-weight:700; display:inline-flex; align-items:center; justify-content:center; gap:4px;" onclick='openBillInvoiceModal(${JSON.stringify(o)})'>
+                        <button class="ws-btn ws-btn-primary ws-btn-sm" style="font-weight:700; display:inline-flex; align-items:center; justify-content:center; gap:4px;" onclick='openBillInvoiceModal(${dtRetailerJsonAttribute(o)})'>
                             <svg style="width:13px;height:13px;stroke:#FFFFFF;fill:none;stroke-width:2;" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg> GST Invoice
                         </button>
                     </div>
@@ -928,22 +1020,28 @@
                 overList.style.display = 'flex';
                 recent3.forEach(function(o) {
                     var badgeHtml = getWsStatusBadgeHtml(o.status);
+                    var safeOrderImage = dtRetailerEscapeHtml(dtRetailerSafeImage(o.image));
+                    var safeOrderId = dtRetailerEscapeHtml(o.id);
+                    var safeProductName = dtRetailerEscapeHtml(o.productName);
+                    var safeDate = dtRetailerEscapeHtml(o.date);
+                    var safeCourier = dtRetailerEscapeHtml(o.courier);
+                    var safeAwb = dtRetailerEscapeHtml(o.awb);
                     var card = document.createElement('div');
                     card.className = 'ws-mob-order-card';
                     card.innerHTML = `
                         <div class="ws-mob-order-top">
-                            <span class="ws-order-id-cell" style="font-size:0.84rem; font-weight:800; padding:2px 7px; background:#FAF8F4; border:1px solid rgba(212,175,55,0.3); border-radius:6px;">${o.id}</span>
+                            <span class="ws-order-id-cell" style="font-size:0.84rem; font-weight:800; padding:2px 7px; background:#FAF8F4; border:1px solid rgba(212,175,55,0.3); border-radius:6px;">${safeOrderId}</span>
                             ${badgeHtml}
                         </div>
                         <div class="ws-mob-order-body">
-                            <img src="${o.image}" alt="${o.productName}" class="ws-mob-order-img" onerror="this.onerror=null;this.src='/assets/images/no-image.svg';">
+                            <img src="${safeOrderImage}" alt="${safeProductName}" class="ws-mob-order-img" onerror="this.onerror=null;this.src='/assets/images/no-image.svg';">
                             <div class="ws-mob-order-info">
-                                <h4 class="ws-mob-order-title">${o.productName}</h4>
-                                <div class="ws-mob-order-meta"><span style="color:#B45309; font-weight:700;">${o.date}</span> • Lot: <strong>${o.qty} Pcs</strong></div>
-                                <div class="ws-mob-order-meta">${o.courier} (AWB: ${o.awb})</div>
+                                <h4 class="ws-mob-order-title">${safeProductName}</h4>
+                                <div class="ws-mob-order-meta"><span style="color:#B45309; font-weight:700;">${safeDate}</span> • Lot: <strong>${Number(o.qty) || 0} Pcs</strong></div>
+                                <div class="ws-mob-order-meta">${safeCourier} (AWB: ${safeAwb})</div>
                                 <div class="ws-mob-order-price-row" style="margin-top:6px; display:flex; justify-content:space-between; align-items:center;">
                                     <span class="ws-mob-order-price">₹${Number(o.total).toLocaleString('en-IN')}</span>
-                                    <button class="ws-btn ws-btn-primary ws-btn-sm" style="font-weight:700; display:inline-flex; align-items:center; gap:4px;" onclick='openBillInvoiceModal(${JSON.stringify(o)})'>
+                                    <button class="ws-btn ws-btn-primary ws-btn-sm" style="font-weight:700; display:inline-flex; align-items:center; gap:4px;" onclick='openBillInvoiceModal(${dtRetailerJsonAttribute(o)})'>
                                         <svg style="width:12px;height:12px;stroke:#FFFFFF;fill:none;stroke-width:2;" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg> GST Invoice
                                     </button>
                                 </div>
@@ -957,12 +1055,8 @@
         }
 
         /* ── Helper: Get Tier ── */
-        window.getWholesaleTier = function(ordersCount) {
-            if (ordersCount >= 800) return { name: 'Tier 5', tag: 'PLATINUM', discount: '15%' };
-            if (ordersCount >= 450) return { name: 'Tier 4', tag: 'DIAMOND', discount: '12.5%' };
-            if (ordersCount >= 250) return { name: 'Tier 3', tag: 'GOLD', discount: '10%' };
-            if (ordersCount >= 50) return { name: 'Tier 2', tag: 'SILVER', discount: '5%' };
-            return { name: 'Tier 1', tag: 'NON VIP', discount: '0%' };
+        window.getWholesaleTier = function() {
+            return { name: 'Not assigned', tag: 'UNCONFIGURED', discount: 'Not configured' };
         };
 
         /* ── Helper: Open VIP Modal ── */
@@ -980,10 +1074,10 @@
 
             var filtered = activeOrdersList.filter(function(o) {
                 var matchStatus = (currentOrderStatusFilter === 'all') || (o.status.toLowerCase() === currentOrderStatusFilter.toLowerCase());
-                var matchSearch = !search || 
-                    o.id.toLowerCase().includes(search) || 
-                    o.productName.toLowerCase().includes(search) || 
-                    o.courier.toLowerCase().includes(search) || 
+                var matchSearch = !search ||
+                    o.id.toLowerCase().includes(search) ||
+                    o.productName.toLowerCase().includes(search) ||
+                    o.courier.toLowerCase().includes(search) ||
                     o.awb.toLowerCase().includes(search);
                 return matchStatus && matchSearch;
             });
@@ -1016,6 +1110,50 @@
         var analyticsMode = 'overview';
         var currentSelectedDateRange = 'week';
 
+        function getAnalyticsDateBounds(range) {
+            var now = new Date();
+            var start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+            var end = new Date(start);
+            end.setDate(end.getDate() + 1);
+            if (range && typeof range === 'object' && range.type === 'custom') {
+                var startParts = String(range.start || '').split('-').map(Number);
+                var endParts = String(range.end || '').split('-').map(Number);
+                if (startParts.length !== 3 || endParts.length !== 3 || !startParts[0] || !endParts[0]) return null;
+                start = new Date(startParts[0], startParts[1] - 1, startParts[2]);
+                end = new Date(endParts[0], endParts[1] - 1, endParts[2] + 1);
+            } else if (range === 'week') {
+                var weekday = (start.getDay() + 6) % 7;
+                start.setDate(start.getDate() - weekday);
+                end = new Date(start);
+                end.setDate(end.getDate() + 7);
+            } else if (range === 'month') {
+                start = new Date(now.getFullYear(), now.getMonth(), 1);
+                end = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+            } else if (range === 'last_month') {
+                start = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+                end = new Date(now.getFullYear(), now.getMonth(), 1);
+            } else if (range === 'year') {
+                var fiscalStartYear = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+                start = new Date(fiscalStartYear, 3, 1);
+                end = new Date(fiscalStartYear + 1, 3, 1);
+            }
+            if (isNaN(start.getTime()) || isNaN(end.getTime()) || start >= end) return null;
+            return { start: start, end: end };
+        }
+
+        function filterAnalyticsOrders(orders, range) {
+            var bounds = getAnalyticsDateBounds(range);
+            if (!bounds) return [];
+            return orders.filter(function(order) {
+                var rawDate = order.created_at || order.date || order.order_date || '';
+                var dateParts = String(rawDate).match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?/);
+                var orderDate = dateParts
+                    ? new Date(Number(dateParts[1]), Number(dateParts[2]) - 1, Number(dateParts[3]), Number(dateParts[4] || 0), Number(dateParts[5] || 0), Number(dateParts[6] || 0))
+                    : new Date(rawDate);
+                return !isNaN(orderDate.getTime()) && orderDate >= bounds.start && orderDate < bounds.end;
+            });
+        }
+
         var WS_ICONS = {
             calendar: '<svg class="ws-ico gold" style="margin-right:4px;" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>',
             dress: '<svg class="ws-ico gold" style="margin-right:5px;" viewBox="0 0 24 24"><path d="M20.38 3.46L16 2 12 5.5 8 2l-4.38 1.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23z"></path></svg>',
@@ -1029,7 +1167,9 @@
         };
 
         function getDynamicAnalyticsData(mode, range) {
-            var orders = Array.isArray(window.b2bOrders) ? window.b2bOrders : (Array.isArray(activeOrdersList) ? activeOrdersList : []);
+            var allOrders = Array.isArray(window.b2bOrders) ? window.b2bOrders : (Array.isArray(activeOrdersList) ? activeOrdersList : []);
+            var orders = filterAnalyticsOrders(allOrders, range);
+            window.b2bAnalyticsOrders = orders;
             var kpis = window.b2bKpis || {};
             var totalOrders = orders.length;
             var totalSpend = orders.reduce(function(acc, o) { return acc + Number(o.total || o.total_amount || 0); }, 0);
@@ -1041,54 +1181,49 @@
             var creditLimit = Number(kpis.credit_limit || 0);
             var outstanding = Number(kpis.outstanding_balance || 0);
             var availableBal = Math.max(0, creditLimit - outstanding);
-            var totalCoins = Math.floor(totalSpend / 100);
             var avgOrderVal = totalOrders > 0 ? Math.round(totalSpend / totalOrders) : 0;
-            var gstCredit = Math.round(totalSpend * 0.05);
+            var gstCredit = orders.reduce(function(sum, order) { return sum + Number(order.tax || order.gst_amount || 0); }, 0);
 
-            var tierName = totalOrders >= 50 ? 'Tier 2: Silver' : 'Tier 1: Non-VIP';
-            var tierRem = Math.max(0, 50 - totalOrders);
-            var targetQuota = 250000;
+            var tierName = String(kpis.tier || 'Not assigned');
+            var targetQuota = Number(kpis.monthly_target || 0);
             var targetAchieved = totalSpend;
             var targetRemaining = Math.max(0, targetQuota - targetAchieved);
-            var gaugePct = targetQuota > 0 ? Math.min(100, Math.round((targetAchieved / targetQuota) * 100)) : 0;
+            var gaugePct = 0;
             var gaugeOffset = Math.round(251 - (251 * (gaugePct / 100)));
 
-            // Dynamic Category Aggregation from real orders
-            var catMap = {};
-            orders.forEach(function(o) {
-                var pName = o.productName || 'Retail Consignment';
-                var cat = 'Pure Silk & Zari Sarees';
-                if (/lehenga/i.test(pName)) cat = 'Bridal Velvet & Zardosi Lehengas';
-                else if (/kurti|suit|set/i.test(pName)) cat = 'Royal Anarkali Kurti Sets';
-                else if (/fabric|chanderi|georgette/i.test(pName)) cat = 'Georgette & Chanderi Fabrics';
-                catMap[cat] = (catMap[cat] || 0) + Number(o.total || o.total_amount || 0);
+            // Derive the breakdown from saved order statuses; category data is not available here.
+            var statusCounts = { processing: 0, transit: 0, delivered: 0 };
+            orders.forEach(function(order) {
+                var status = String(order.status || order.fulfillment_status || '').toLowerCase();
+                if (['delivered', 'completed'].indexOf(status) !== -1) statusCounts.delivered++;
+                else if (['shipped', 'in transit', 'in_transit', 'dispatched', 'out_for_delivery'].indexOf(status) !== -1) statusCounts.transit++;
+                else statusCounts.processing++;
             });
-
             var cats = [
-                { name: "Pure Silk & Zari Sarees", val: totalOrders > 0 ? '₹' + (catMap['Pure Silk & Zari Sarees'] || Math.round(totalSpend * 0.6)).toLocaleString('en-IN') + ' (60%)' : '₹0 (0%)', fill: totalOrders > 0 ? 60 : 0 },
-                { name: "Bridal Velvet & Zardosi Lehengas", val: totalOrders > 0 ? '₹' + (catMap['Bridal Velvet & Zardosi Lehengas'] || Math.round(totalSpend * 0.25)).toLocaleString('en-IN') + ' (25%)' : '₹0 (0%)', fill: totalOrders > 0 ? 25 : 0 },
-                { name: "Royal Anarkali Kurti Sets", val: totalOrders > 0 ? '₹' + (catMap['Royal Anarkali Kurti Sets'] || Math.round(totalSpend * 0.1)).toLocaleString('en-IN') + ' (10%)' : '₹0 (0%)', fill: totalOrders > 0 ? 10 : 0 },
-                { name: "Georgette & Chanderi Fabrics", val: totalOrders > 0 ? '₹' + (catMap['Georgette & Chanderi Fabrics'] || Math.round(totalSpend * 0.05)).toLocaleString('en-IN') + ' (5%)' : '₹0 (0%)', fill: totalOrders > 0 ? 5 : 0 }
+                { name: 'Processing', val: statusCounts.processing + ' orders', fill: totalOrders ? statusCounts.processing * 100 / totalOrders : 0 },
+                { name: 'In Transit', val: statusCounts.transit + ' orders', fill: totalOrders ? statusCounts.transit * 100 / totalOrders : 0 },
+                { name: 'Delivered', val: statusCounts.delivered + ' orders', fill: totalOrders ? statusCounts.delivered * 100 / totalOrders : 0 },
+                { name: 'Total Recorded', val: totalOrders + ' orders', fill: totalOrders ? 100 : 0 }
             ];
 
             var cards = [];
             if (mode === 'sales') {
                 cards = [
                     { label: "Active Restock Lots", val: totalOrders + " Lots", pill: totalOrders > 0 ? "Active" : "0 Active", isGold: true },
-                    { label: "Store Units Procured", val: totalUnits + " Pcs", pill: totalUnits > 0 ? "100% QC Passed" : "0 Pcs", isGold: false },
+                    { label: "Store Units Procured", val: totalUnits + " Pcs", pill: totalUnits + " recorded line items", isGold: false },
                     { label: "Units In Progress", val: pendingOrders + " Lots", pill: pendingOrders > 0 ? "Dispatching" : "Cleared", isGold: false },
-                    { label: "Delivery Mode", val: "Priority Air", pill: "BlueDart", isGold: true }
+                    { label: "Orders In Transit", val: statusCounts.transit + "", pill: "Based on saved statuses", isGold: true }
                 ];
             } else if (mode === 'revenue') {
                 cards = [
                     { label: "Gross Retail Spend", val: "₹" + totalSpend.toLocaleString('en-IN'), pill: "Gross Volume", isGold: true },
-                    { label: "Taxable Invoiced", val: "₹" + Math.round(totalSpend * 0.95).toLocaleString('en-IN'), pill: "5% GST Excl", isGold: false },
-                    { label: "ITC Reconciled", val: "₹" + gstCredit.toLocaleString('en-IN'), pill: "100% Claimable", isGold: false },
-                    { label: "Net Settled", val: "₹" + totalSpend.toLocaleString('en-IN'), pill: "100% Cleared", isGold: true }
+                    { label: "GST Recorded on Orders", val: "₹" + gstCredit.toLocaleString('en-IN'), pill: "From saved order records", isGold: false },
+                    { label: "Orders Recorded", val: String(totalOrders), pill: "Latest records loaded", isGold: false },
+                    { label: "Recorded Order Amount", val: "₹" + totalSpend.toLocaleString('en-IN'), pill: "From saved order records", isGold: true }
                 ];
             } else {
                 cards = [
-                    { label: "Retail Account Tier", val: totalOrders >= 50 ? "Tier 2" : "Tier 1", pill: totalOrders + " / 50 Orders", isGold: true },
+                    { label: "Retail Account Tier", val: tierName, pill: "From saved account profile", isGold: true },
                     { label: "Total Store Orders", val: String(totalOrders), pill: pendingOrders + " In Progress", isGold: false },
                     { label: "Restocked Quantity", val: totalUnits + " Pcs", pill: "Consignments", isGold: false },
                     { label: "Total Retail Turnover", val: "₹" + totalSpend.toLocaleString('en-IN'), pill: "Gross Volume", isGold: true }
@@ -1096,30 +1231,30 @@
             }
 
             return {
-                sub: totalOrders > 0 ? "Live Retail Sales, Store Inventory Mix & Dispatch Reliability" : "Zero active retail consignments recorded. Place stock orders from the live catalog.",
+                sub: totalOrders > 0 ? "Saved account records matching the selected date range" : "No dated order records match the selected date range.",
                 cards: cards,
-                chartTitle: mode === 'sales' ? "Store Restock Units (Pcs)" : (mode === 'revenue' ? "Retail Turnover Volume (₹)" : "Monthly Sales Trend"),
+                chartTitle: mode === 'sales' ? "Store Restock Units (Pcs)" : (mode === 'revenue' ? "Retail Turnover Volume (₹)" : "Monthly Sales Trend (selected range)"),
                 barActive: 7,
                 gauge: {
-                    pct: gaugePct + "%",
+                    pct: targetQuota > 0 ? gaugePct + "%" : '—',
                     offset: gaugeOffset,
-                    badge: totalOrders > 0 ? "+10.4% vs Target" : "Target Tracking",
-                    desc: totalOrders > 0 ? ("You achieved <strong>₹" + totalSpend.toLocaleString('en-IN') + "</strong> this cycle. Just <strong>₹" + targetRemaining.toLocaleString('en-IN') + "</strong> left to complete " + tierName + " quota!") : "You have not placed any orders yet. Place your first order to start target tracking!",
-                    target: "₹2.50L",
+                    badge: "Order records",
+                    desc: targetQuota > 0 ? ("Recorded order amount: ₹" + totalSpend.toLocaleString('en-IN') + ". Remaining to configured target: ₹" + targetRemaining.toLocaleString('en-IN')) : ("Recorded order amount: ₹" + totalSpend.toLocaleString('en-IN') + ". A sales target has not been configured."),
+                    target: targetQuota > 0 ? "₹" + targetQuota.toLocaleString('en-IN') : "Not configured",
                     rev: "₹" + totalSpend.toLocaleString('en-IN'),
-                    today: "₹" + (totalOrders > 0 ? Math.round(totalSpend / 30).toLocaleString('en-IN') : '0') + "/d"
+                    today: "Not available"
                 },
-                catTitle: WS_ICONS.dress + " Category Retail Breakdown",
+                catTitle: "Order Status Breakdown",
                 cats: cats,
                 kpis: [
-                    { label: "Avg. Consignment Value", num: "₹" + avgOrderVal.toLocaleString('en-IN'), sub: totalOrders > 0 ? "Verified Average" : "No orders placed" },
-                    { label: "Store Restock TAT", num: totalOrders > 0 ? "1.8 Days" : "0 Days", sub: WS_ICONS.lightning + " Priority Surat Express" },
-                    { label: "GST Input Tax Credit", num: "₹" + gstCredit.toLocaleString('en-IN'), sub: WS_ICONS.shield + " 100% GSTR-1 Matched" },
-                    { label: "Store Sell-Through", num: totalOrders > 0 ? "100%" : "0%", sub: WS_ICONS.repeat + " " + totalOrders + " Consignments Recorded" }
+                    { label: "Avg. Consignment Value", num: "₹" + avgOrderVal.toLocaleString('en-IN'), sub: totalOrders > 0 ? "Average across loaded order records" : "No orders placed" },
+                    { label: "Orders In Transit", num: String(statusCounts.transit), sub: "Based on saved order status" },
+                    { label: "GST Recorded on Orders", num: "₹" + gstCredit.toLocaleString('en-IN'), sub: "Saved order values; no reconciliation status" },
+                    { label: "Orders Recorded", num: String(totalOrders), sub: "Latest order records loaded" }
                 ],
-                milestoneBadge: tierName + " (Active)",
-                milestoneVal: tierName + " Member",
-                milestoneDesc: "Complete <strong>" + tierRem + " more orders</strong> to automatically unlock <strong>Tier 2: Silver</strong> with extra margin rebate!"
+                milestoneBadge: tierName,
+                milestoneVal: tierName,
+                milestoneDesc: "Tier schedules and rebates are not configured. The displayed tier comes from the saved account profile."
             };
         }
 
@@ -1138,7 +1273,7 @@
                 var pill = document.getElementById('statPill' + (i + 1));
                 if (lbl && c) lbl.textContent = c.label;
                 if (val && c) {
-                    val.innerHTML = c.val;
+                    val.textContent = String(c.val == null ? '' : c.val);
                     if (c.isGold) {
                         val.style.color = 'var(--ws-gold-primary)';
                     } else {
@@ -1167,13 +1302,13 @@
                     ribbonText.textContent = 'SILVER';
                 } else {
                     ribbonTag.className = 'ws-tier-ribbon-tag non-vip';
-                    ribbonText.textContent = 'NON VIP';
+                    ribbonText.textContent = tierVal && tierVal !== 'not assigned' ? tierVal.toUpperCase() : 'UNASSIGNED';
                 }
             }
 
             // 3. Update Bar Chart Active Column & Title
             var chartTitleEl = document.getElementById('chartTitle');
-            if (chartTitleEl) chartTitleEl.innerHTML = data.chartTitle;
+            if (chartTitleEl) chartTitleEl.textContent = String(data.chartTitle || '');
 
             for (var b = 0; b < 12; b++) {
                 var col = document.getElementById('barMonth' + b);
@@ -1195,14 +1330,14 @@
             if (gVal) gVal.textContent = data.gauge.pct;
             if (gBadge) gBadge.textContent = data.gauge.badge;
             if (gFill) gFill.style.strokeDashoffset = data.gauge.offset;
-            if (gDesc) gDesc.innerHTML = data.gauge.desc;
+            if (gDesc) gDesc.textContent = String(data.gauge.desc || '').replace(/<[^>]*>/g, '');
             if (gTarget) gTarget.textContent = data.gauge.target;
             if (gRev) gRev.textContent = data.gauge.rev;
             if (gToday) gToday.textContent = data.gauge.today;
 
             // 5. Update Category Breakdown List
             var catTitleEl = document.getElementById('catBreakdownTitle');
-            if (catTitleEl) catTitleEl.innerHTML = data.catTitle;
+            if (catTitleEl) catTitleEl.textContent = 'Order Status Breakdown';
 
             var catList = document.getElementById('catProgList');
             if (catList && data.cats) {
@@ -1212,11 +1347,11 @@
                     row.className = 'ws-cat-prog-item';
                     row.innerHTML = `
                         <div class="ws-cat-prog-header">
-                            <span class="ws-cat-prog-name">${item.name}</span>
-                            <span class="ws-cat-prog-val">${item.val}</span>
+                            <span class="ws-cat-prog-name">${dtRetailerEscapeHtml(item.name)}</span>
+                            <span class="ws-cat-prog-val">${String(item.val == null ? '' : item.val)}</span>
                         </div>
                         <div class="ws-cat-prog-track">
-                            <div class="ws-cat-prog-fill" style="width: ${item.fill}%;"></div>
+                            <div class="ws-cat-prog-fill" style="width: ${Math.max(0, Math.min(100, Number(item.fill) || 0))}%;"></div>
                         </div>
                     `;
                     catList.appendChild(row);
@@ -1231,9 +1366,9 @@
                     var box = document.createElement('div');
                     box.className = 'ws-kpi-box';
                     box.innerHTML = `
-                        <div class="ws-kpi-label">${k.label}</div>
-                        <div class="ws-kpi-num">${k.num}</div>
-                        <div class="ws-kpi-sub">${k.sub}</div>
+                        <div class="ws-kpi-label">${dtRetailerEscapeHtml(k.label)}</div>
+                        <div class="ws-kpi-num">${dtRetailerEscapeHtml(k.num)}</div>
+                        <div class="ws-kpi-sub">${dtRetailerEscapeHtml(String(k.sub || '').replace(/<[^>]*>/g, ''))}</div>
                     `;
                     kpiContainer.appendChild(box);
                 });
@@ -1243,9 +1378,10 @@
             var mBadge = document.getElementById('statsMilestoneBadge');
             var mVal = document.getElementById('statsMilestoneVal');
             var mDesc = document.getElementById('statsMilestoneDesc');
-            if (mBadge) mBadge.innerHTML = data.milestoneBadge;
-            if (mVal) mVal.innerHTML = data.milestoneVal;
-            if (mDesc) mDesc.innerHTML = data.milestoneDesc;
+            if (mBadge) mBadge.textContent = String(data.milestoneBadge || '');
+            if (mVal) mVal.textContent = String(data.milestoneVal || '');
+            if (mDesc) mDesc.textContent = String(data.milestoneDesc || '').replace(/<[^>]*>/g, '');
+            if (typeof window.renderRealSalesChart === 'function') window.renderRealSalesChart(currentSalesChartStyle);
         };
 
         window.setOverviewFilter = function(mode, btn) {
@@ -1271,7 +1407,7 @@
 
         window.applyDatePreset = function(presetKey, label) {
             currentSelectedDateRange = presetKey;
-            
+
             var labelEl = document.getElementById('selectedDateRangeLabel');
             if (labelEl) labelEl.textContent = label;
 
@@ -1308,6 +1444,7 @@
             };
 
             var label = formatD(s) + ' - ' + formatD(e);
+            currentSelectedDateRange = { type: 'custom', start: s, end: e };
             var labelEl = document.getElementById('selectedDateRangeLabel');
             if (labelEl) labelEl.textContent = label;
 
@@ -1386,32 +1523,40 @@
             }
 
             filtered.forEach(function(o) {
+                var safeOrderImage = dtRetailerEscapeHtml(dtRetailerSafeImage(o.image));
+                var safeOrderId = dtRetailerEscapeHtml(o.id);
+                var safeDate = dtRetailerEscapeHtml(o.date);
+                var safeHsn = dtRetailerEscapeHtml(o.hsn || 'Not recorded');
+                var safeProductName = dtRetailerEscapeHtml(o.productName);
+                var safeSku = dtRetailerEscapeHtml(o.sku);
+                var safeCourier = dtRetailerEscapeHtml(o.courier);
+                var safePayment = dtRetailerEscapeHtml(o.payment);
                 // 1. Desktop Table Row
                 var tr = document.createElement('tr');
                 tr.innerHTML = `
-                    <td class="ws-order-id-cell">${o.id}</td>
-                    <td style="font-size:0.78rem; color:#6B6358; white-space:nowrap;">${o.date}</td>
-                    <td><span style="font-family:monospace; background:var(--ws-gold-light); color:var(--ws-gold-primary); padding:2px 6px; border-radius:4px; font-weight:700;">${o.hsn}</span></td>
+                    <td class="ws-order-id-cell">${safeOrderId}</td>
+                    <td style="font-size:0.78rem; color:#6B6358; white-space:nowrap;">${safeDate}</td>
+                    <td><span style="font-family:monospace; background:var(--ws-gold-light); color:var(--ws-gold-primary); padding:2px 6px; border-radius:4px; font-weight:700;">${safeHsn}</span></td>
                     <td>
                         <div class="ws-prod-mini-cell">
-                            <img src="${o.image}" alt="${o.productName}" class="ws-prod-mini-img" onerror="this.onerror=null;this.src='/assets/images/no-image.svg';">
+                            <img src="${safeOrderImage}" alt="${safeProductName}" class="ws-prod-mini-img" onerror="this.onerror=null;this.src='/assets/images/no-image.svg';">
                             <div>
-                                <strong style="font-size:0.84rem; color:var(--ws-text-main);">${o.productName}</strong>
-                                <div style="font-size:0.72rem; color:var(--ws-text-muted);">SKU: ${o.sku} • ${o.courier}</div>
+                                <strong style="font-size:0.84rem; color:var(--ws-text-main);">${safeProductName}</strong>
+                                <div style="font-size:0.72rem; color:var(--ws-text-muted);">SKU: ${safeSku} • ${safeCourier}</div>
                             </div>
                         </div>
                     </td>
-                    <td><strong style="font-size:0.84rem;">${o.qty}</strong></td>
+                    <td><strong style="font-size:0.84rem;">${Number(o.qty) || 0}</strong></td>
                     <td>₹${Number(o.subtotal).toLocaleString('en-IN')}</td>
                     <td style="color:#10B981; font-weight:700;">₹${Number(o.tax).toLocaleString('en-IN')}</td>
                     <td><strong style="color:var(--ws-gold-primary); font-size:0.90rem;">₹${Number(o.total).toLocaleString('en-IN')}</strong></td>
-                    <td style="font-size:0.76rem; color:var(--ws-text-muted);">${o.payment}</td>
+                    <td style="font-size:0.76rem; color:var(--ws-text-muted);">${safePayment}</td>
                     <td>
                         <div style="display:flex; gap:6px;">
-                            <button class="ws-btn ws-btn-primary ws-btn-sm" onclick='openBillInvoiceModal(${JSON.stringify(o)})' title="Download GST Tax Invoice PDF">
+                            <button class="ws-btn ws-btn-primary ws-btn-sm" onclick='openBillInvoiceModal(${dtRetailerJsonAttribute(o)})' title="Open order summary; this is not a tax invoice">
                                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" style="display:inline-block; vertical-align:middle;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg> <span>Bill</span>
                             </button>
-                            <button class="ws-btn ws-btn-secondary ws-btn-sm" onclick='viewOrderDetails(${JSON.stringify(o)})' title="View Details" style="display:inline-flex; align-items:center; justify-content:center; padding:4px 8px;">
+                            <button class="ws-btn ws-btn-secondary ws-btn-sm" onclick='viewOrderDetails(${dtRetailerJsonAttribute(o)})' title="View Details" style="display:inline-flex; align-items:center; justify-content:center; padding:4px 8px;">
                                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
                             </button>
                         </div>
@@ -1425,27 +1570,27 @@
                 card.innerHTML = `
                     <div class="ws-mob-rep-top">
                         <div>
-                            <span class="ws-order-id-cell" style="font-size:0.90rem;">${o.id}</span>
+                            <span class="ws-order-id-cell" style="font-size:0.90rem;">${safeOrderId}</span>
                             <span style="font-size:0.72rem; color:var(--ws-text-muted); margin-left:6px; display:inline-flex; align-items:center; gap:3px;">
                                 <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
-                                <span>${o.date}</span>
+                                <span>${safeDate}</span>
                             </span>
                         </div>
                         <span class="ws-status-badge delivered" style="font-size:0.65rem; display:inline-flex; align-items:center; gap:3px;">
                             <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                            <span>5% GST Verified</span>
+                            <span>GST amount recorded</span>
                         </span>
                     </div>
 
                     <div class="ws-mob-rep-body">
-                        <img src="${o.image}" alt="${o.productName}" class="ws-mob-rep-img" onerror="this.onerror=null;this.src='/assets/images/no-image.svg';">
+                        <img src="${safeOrderImage}" alt="${safeProductName}" class="ws-mob-rep-img" onerror="this.onerror=null;this.src='/assets/images/no-image.svg';">
                         <div class="ws-mob-rep-info">
-                            <h4 style="font-size:0.88rem; font-weight:700; color:var(--ws-text-main); line-height:1.25; margin-bottom:2px;">${o.productName}</h4>
+                            <h4 style="font-size:0.88rem; font-weight:700; color:var(--ws-text-main); line-height:1.25; margin-bottom:2px;">${safeProductName}</h4>
                             <div style="font-size:0.74rem; color:var(--ws-text-muted);">
-                                SKU: <strong>${o.sku}</strong> • HSN: <strong style="color:var(--ws-gold-primary); font-family:monospace;">${o.hsn}</strong>
+                                SKU: <strong>${safeSku}</strong> • HSN: <strong style="color:var(--ws-gold-primary); font-family:monospace;">${safeHsn || 'Not recorded'}</strong>
                             </div>
                             <div style="font-size:0.76rem; font-weight:700; color:var(--ws-text-main); margin-top:2px;">
-                                Quantity Lot: <span style="color:var(--ws-gold-primary);">${o.qty} Pcs</span>
+                                Quantity Lot: <span style="color:var(--ws-gold-primary);">${Number(o.qty) || 0} Pcs</span>
                             </div>
                         </div>
                     </div>
@@ -1456,24 +1601,24 @@
                             <strong style="color:var(--ws-text-main);">₹${Number(o.subtotal).toLocaleString('en-IN')}</strong>
                         </div>
                         <div>
-                            <span style="color:var(--ws-text-muted); font-size:0.68rem; display:block;">GST ITC Accrued (5%):</span>
+                            <span style="color:var(--ws-text-muted); font-size:0.68rem; display:block;">GST recorded on order:</span>
                             <strong style="color:#10B981;">₹${Number(o.tax).toLocaleString('en-IN')}</strong>
                         </div>
                         <div>
                             <span style="color:var(--ws-text-muted); font-size:0.68rem; display:block;">Payment Instrument:</span>
-                            <span style="color:var(--ws-text-sub); font-size:0.72rem; font-weight:600;">${o.payment.split('(')[0]}</span>
+                            <span style="color:var(--ws-text-sub); font-size:0.72rem; font-weight:600;">${dtRetailerEscapeHtml(String(o.payment || '').split('(')[0])}</span>
                         </div>
                         <div>
-                            <span style="color:var(--ws-text-muted); font-size:0.68rem; display:block;">Total Invoiced:</span>
+                            <span style="color:var(--ws-text-muted); font-size:0.68rem; display:block;">Total order amount:</span>
                             <strong style="color:var(--ws-gold-primary); font-size:0.92rem;">₹${Number(o.total).toLocaleString('en-IN')}</strong>
                         </div>
                     </div>
 
                     <div class="ws-mob-rep-actions">
-                        <button class="ws-btn ws-btn-primary ws-btn-sm" style="width:100%; justify-content:center;" onclick='openBillInvoiceModal(${JSON.stringify(o)})'>
-                            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" style="display:inline-block; vertical-align:middle;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg> <span>Download GST Bill PDF</span>
+                        <button class="ws-btn ws-btn-primary ws-btn-sm" style="width:100%; justify-content:center;" onclick='openBillInvoiceModal(${dtRetailerJsonAttribute(o)})'>
+                            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" style="display:inline-block; vertical-align:middle;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg> <span>Open order summary</span>
                         </button>
-                        <button class="ws-btn ws-btn-secondary ws-btn-sm" style="width:100%; justify-content:center;" onclick='viewOrderDetails(${JSON.stringify(o)})'>
+                        <button class="ws-btn ws-btn-secondary ws-btn-sm" style="width:100%; justify-content:center;" onclick='viewOrderDetails(${dtRetailerJsonAttribute(o)})'>
                             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" style="display:inline-block; vertical-align:middle;"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg> <span>View Details</span>
                         </button>
                     </div>
@@ -1520,16 +1665,16 @@
                         return raw ? JSON.parse(raw) : {};
                     } catch(e) { return {}; }
                 })();
-                var comp = user.companyName || user.company_name || user.business_name || user.name || 'Registered Retailer Account';
-                var gst = user.gst_number || user.gstin || 'Unregistered / Exempt';
-                var rep = user.name || 'Authorized Buyer';
+                var comp = dtRetailerEscapeHtml(user.companyName || user.company_name || user.business_name || user.name || 'Registered Retailer Account');
+                var gst = dtRetailerEscapeHtml(user.gst_number || user.gstin || 'Not recorded');
+                var rep = dtRetailerEscapeHtml(user.name || 'Authorized Buyer');
 
                 var repInfoEl = document.getElementById('auditReportBuyerInfo');
                 if (repInfoEl) {
                     var genDate = new Date().toLocaleDateString('en-IN', { day:'numeric', month:'short', year:'numeric' });
                     repInfoEl.innerHTML = `
                         <strong>${comp}</strong> (GSTIN: <strong>${gst}</strong>)<br>
-                        Authorized Retailer: ${rep} • Period: FY 2026-27<br>
+                        Authorized Retailer: ${rep} • Period: All loaded records<br>
                         Report Generated: ${genDate}
                     `;
                 }
@@ -1554,15 +1699,15 @@
                             var tr = document.createElement('tr');
                             tr.innerHTML = `
                                 <td>${idx + 1}</td>
-                                <td><strong>${o.id}</strong></td>
-                                <td>${o.date}</td>
-                                <td>${o.hsn}</td>
-                                <td>${o.productName}</td>
-                                <td>${o.qty} Pcs</td>
+                                <td><strong>${dtRetailerEscapeHtml(o.id)}</strong></td>
+                                <td>${dtRetailerEscapeHtml(o.date)}</td>
+                                <td>${dtRetailerEscapeHtml(o.hsn || 'Not recorded')}</td>
+                                <td>${dtRetailerEscapeHtml(o.productName)}</td>
+                                <td>${Number(o.qty) || 0} Pcs</td>
                                 <td>₹${Number(o.subtotal).toLocaleString('en-IN')}</td>
                                 <td>₹${Number(o.tax).toLocaleString('en-IN')}</td>
                                 <td><strong>₹${Number(o.total).toLocaleString('en-IN')}</strong></td>
-                                <td>${o.payment}</td>
+                                <td>${dtRetailerEscapeHtml(o.payment)}</td>
                             `;
                             tbody.appendChild(tr);
                         });
@@ -1594,72 +1739,49 @@
                 window.showWsToast('No consignment records available to export.');
                 return;
             }
-            var headers = ["Consignment ID", "Date", "HSN", "Product Name", "Quantity", "Taxable Value", "GST (5%)", "Net Total", "Payment Mode", "Courier", "AWB"];
+            var headers = ["Consignment ID", "Date", "HSN", "Product Name", "Quantity", "Taxable Value", "GST recorded", "Net Total", "Payment Mode", "Courier", "AWB"];
             var rows = activeOrdersList.map(function(o) {
-                return [
-                    `"${o.id}"`,
-                    `"${o.date}"`,
-                    `"${o.hsn}"`,
-                    `"${o.productName.replace(/"/g, '""')}"`,
-                    o.qty,
-                    o.subtotal,
-                    o.tax,
-                    o.total,
-                    `"${o.payment}"`,
-                    `"${o.courier}"`,
-                    `"${o.awb}"`
-                ];
+                return [o.id, o.date, o.hsn, o.productName, Number(o.qty) || 0, Number(o.subtotal) || 0, Number(o.tax) || 0, Number(o.total) || 0, o.payment, o.courier, o.awb].map(dtRetailerCsvCell);
             });
 
-            var csvContent = "data:text/csv;charset=utf-8," + [headers.join(",")].concat(rows.map(function(e){ return e.join(","); })).join("\n");
-            var encodedUri = encodeURI(csvContent);
+            var csvContent = [headers.map(dtRetailerCsvCell).join(",")].concat(rows.map(function(e){ return e.join(","); })).join("\r\n");
+            var encodedUri = URL.createObjectURL(new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8' }));
             var link = document.createElement("a");
             link.setAttribute("href", encodedUri);
             link.setAttribute("download", `DT_Brands_Retailer_Report_${new Date().toISOString().slice(0,10)}.csv`);
             document.body.appendChild(link);
             link.click();
             document.body.removeChild(link);
+            setTimeout(function() { URL.revokeObjectURL(encodedUri); }, 1000);
             window.showWsToast('CSV Spreadsheet downloaded successfully.');
         };
 
         /* ── Export Wallet Statement to CSV ── */
         window.downloadWalletStatement = function() {
-            var availBal = (window.b2bKpis && window.b2bKpis.credit_limit) ? window.b2bKpis.credit_limit : 200000;
-            var headers = ["Txn Reference", "Date", "Particulars", "Type", "Amount (INR)", "Status"];
-            var rows = [];
-
-            // Allocation row
-            rows.push([
-                `"TXN-CREDIT-ALLOCATION"`,
-                `"${new Date().toLocaleDateString('en-IN')}"`,
-                `"Verified Retail Credit Line Allocation"`,
-                `"Credit"`,
-                Number(availBal).toFixed(2),
-                `"Active / Available"`
-            ]);
-
-            if (activeOrdersList && activeOrdersList.length > 0) {
-                activeOrdersList.forEach(function(o) {
-                    rows.push([
-                        `"TXN-${o.id}"`,
-                        `"${o.date}"`,
-                        `"Consignment Debit - ${o.productName.replace(/"/g, '""')} (${o.qty} Pcs)"`,
-                        `"Debit"`,
-                        (-Number(o.total || 0)).toFixed(2),
-                        `"Debited / Fulfilled"`
-                    ]);
-                });
+            var wallet = window.b2bWallet || {};
+            var transactions = Array.isArray(wallet.transactions) ? wallet.transactions : [];
+            var headers = ["Transaction ID", "Date", "Order Reference", "Description", "Type", "Amount (INR)", "Balance After (INR)", "Status"];
+            var rows = transactions.map(function(txn) {
+                return [
+                    txn.id || '', txn.created_at || '', txn.order_id || '', txn.reference_note || '',
+                    txn.transaction_type || '', Number(txn.amount || 0).toFixed(2),
+                    Number(txn.balance_after || 0).toFixed(2), txn.status || ''
+                ].map(dtRetailerCsvCell);
+            });
+            if (!rows.length) {
+                window.showWsToast('No wallet ledger transactions are available to export.');
+                return;
             }
-
-            var csvContent = "data:text/csv;charset=utf-8," + [headers.join(",")].concat(rows.map(function(e){ return e.join(","); })).join("\n");
-            var encodedUri = encodeURI(csvContent);
+            var csvContent = [headers.map(dtRetailerCsvCell).join(",")].concat(rows.map(function(row) { return row.join(","); })).join("\r\n");
+            var encodedUri = URL.createObjectURL(new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8' }));
             var link = document.createElement("a");
             link.setAttribute("href", encodedUri);
             link.setAttribute("download", `DT_Brands_Wallet_Passbook_${new Date().toISOString().slice(0,10)}.csv`);
             document.body.appendChild(link);
             link.click();
             document.body.removeChild(link);
-            window.showWsToast('Full Wallet Passbook Statement downloaded successfully (CSV).');
+            setTimeout(function() { URL.revokeObjectURL(encodedUri); }, 1000);
+            window.showWsToast('Wallet ledger statement downloaded.');
         };
 
         /* ── Render Support Tickets ── */
@@ -1679,18 +1801,18 @@
                 card.innerHTML = `
                     <div class="ws-ticket-head">
                         <div style="display:flex; align-items:center; gap:6px;">
-                            <strong class="ws-order-id-cell" style="font-size:0.86rem;">Ticket #${t.id}</strong>
-                            <span style="font-size:0.70rem; color:var(--ws-text-muted);">• Ref: <strong>${t.orderId}</strong></span>
+                            <strong class="ws-order-id-cell" style="font-size:0.86rem;">Ticket #${dtRetailerEscapeHtml(t.id)}</strong>
+                            <span style="font-size:0.70rem; color:var(--ws-text-muted);">• Ref: <strong>${dtRetailerEscapeHtml(t.orderId)}</strong></span>
                         </div>
                         <span style="font-size:0.70rem; font-weight:800; color:${statusColor}; background:${statusBg}; border:1px solid ${statusBorder}; padding:2px 8px; border-radius:12px; display:inline-flex; align-items:center;">
-                            ${isResolved ? t.status : '<span class="ws-pulse-dot"></span> ' + t.status}
+                            ${isResolved ? dtRetailerEscapeHtml(t.status) : '<span class="ws-pulse-dot"></span> ' + dtRetailerEscapeHtml(t.status)}
                         </span>
                     </div>
-                    <div style="font-size:0.82rem; font-weight:700; color:var(--ws-text-main); margin:4px 0 2px;">${t.category}</div>
-                    <p style="font-size:0.78rem; color:var(--ws-text-sub); margin:0; line-height:1.4; background:#FAF8F4; padding:8px 10px; border-radius:6px; border:1px solid var(--ws-border);">"${t.message}"</p>
+                    <div style="font-size:0.82rem; font-weight:700; color:var(--ws-text-main); margin:4px 0 2px;">${dtRetailerEscapeHtml(t.category)}</div>
+                    <p style="font-size:0.78rem; color:var(--ws-text-sub); margin:0; line-height:1.4; background:#FAF8F4; padding:8px 10px; border-radius:6px; border:1px solid var(--ws-border);">"${dtRetailerEscapeHtml(t.message)}"</p>
                     <div style="font-size:0.72rem; color:var(--ws-text-muted); margin-top:8px; display:flex; justify-content:space-between; align-items:center;">
-                        <span>${t.date}</span>
-                        <a href="https://api.whatsapp.com/send?phone=917046363528&text=Hi%2C%20following%20up%20on%20Retailer%20Ticket%20%23${t.id}" target="_blank" style="color:#25D366; font-weight:700; text-decoration:none; display:inline-flex; align-items:center; gap:4px;">
+                        <span>${dtRetailerEscapeHtml(t.date)}</span>
+                        <a href="https://api.whatsapp.com/send?phone=917046363528&text=${encodeURIComponent('Hi, following up on Retailer Ticket #' + String(t.id || ''))}" target="_blank" rel="noopener noreferrer" style="color:#25D366; font-weight:700; text-decoration:none; display:inline-flex; align-items:center; gap:4px;">
                             <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M17.472 14.382c-.301-.15-1.78-.879-2.056-.979-.275-.1-.475-.15-.675.15-.2.3-.775.979-.95 1.179-.175.2-.35.225-.65.075-.3-.15-1.267-.467-2.414-1.49-1.049-.935-1.758-2.09-1.963-2.44-.205-.35-.022-.54.128-.69.135-.135.301-.35.451-.525.15-.175.2-.3.3-.5.1-.2.05-.375-.025-.525-.075-.15-.675-1.628-.925-2.228-.244-.585-.492-.505-.675-.515-.175-.01-.375-.01-.575-.01-.2 0-.525.075-.8.375s-1.05 1.028-1.05 2.505 1.075 2.905 1.225 3.105c.15.2 2.115 3.23 5.125 4.53 3.01 1.3 3.01.867 3.56.817.55-.05 1.78-.727 2.03-1.428.25-.7.25-1.3.175-1.428-.075-.128-.275-.203-.575-.353z"/><path d="M12 2C6.477 2 2 6.477 2 12c0 1.891.524 3.662 1.435 5.176L2 22l4.981-1.307C8.423 21.536 10.155 22 12 22c5.523 0 10-4.477 10-10S17.523 2 12 2zm0 18c-1.63 0-3.14-.492-4.407-1.336l-.316-.209-2.955.775.789-2.88-.228-.363C3.965 14.675 3.5 13.385 3.5 12c0-4.687 3.813-8.5 8.5-8.5s8.5 3.813 8.5 8.5-3.813 8.5-8.5 8.5z"/></svg>
                             <span>WhatsApp Followup</span> <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg>
                         </a>
@@ -1741,13 +1863,13 @@
             var itemsHtml = '';
             if (o.items && Array.isArray(o.items) && o.items.length > 0) {
                 itemsHtml = o.items.map(function(item) {
-                    var itImg = item.primary_image || item.image || '/assets/images/placeholder-product.svg';
-                    var itName = item.product_name || item.name || 'Handloom Silk Textile';
-                    var itSku = item.sku || ('SKU-' + (item.product_id || ''));
+                    var itImg = dtRetailerEscapeHtml(dtRetailerSafeImage(item.primary_image || item.image));
+                    var itName = dtRetailerEscapeHtml(item.product_name || item.name || 'Handloom Silk Textile');
+                    var itSku = dtRetailerEscapeHtml(item.sku || ('SKU-' + (item.product_id || '')));
                     var itQty = Number(item.quantity || item.qty || 1);
                     var itPrice = Number(item.price || item.unit_price || 0);
                     var itTotal = Number(item.total || (itPrice * itQty));
-                    var itVariant = [item.color, item.size].filter(Boolean).join(' / ') || 'Silk Assorted';
+                    var itVariant = dtRetailerEscapeHtml([item.color, item.size].filter(Boolean).join(' / ') || 'Silk Assorted');
 
                     return `
                     <div style="display:flex; gap:12px; align-items:center; background:#FFFFFF; border:1.5px solid var(--ws-border); border-radius:10px; padding:12px; margin-bottom:10px; box-shadow:0 1px 3px rgba(0,0,0,0.02);">
@@ -1772,22 +1894,22 @@
             } else {
                 itemsHtml = `
                 <div style="display:flex; gap:14px; align-items:center; background:#FFFFFF; border:1.5px solid var(--ws-border); border-radius:10px; padding:14px; margin-bottom:14px; box-shadow:0 1px 4px rgba(0,0,0,0.03);">
-                    <img src="${o.image || '/assets/images/placeholder-product.svg'}" alt="${o.productName}" style="width:72px; height:90px; border-radius:8px; object-fit:cover; border:1px solid var(--ws-border); flex-shrink:0; background:#FAF8F4;" onerror="this.onerror=null;this.src='/assets/images/no-image.svg';">
+                    <img src="${dtRetailerEscapeHtml(dtRetailerSafeImage(o.image))}" alt="${dtRetailerEscapeHtml(o.productName)}" style="width:72px; height:90px; border-radius:8px; object-fit:cover; border:1px solid var(--ws-border); flex-shrink:0; background:#FAF8F4;" onerror="this.onerror=null;this.src='/assets/images/no-image.svg';">
                     <div style="flex:1; min-width:0;">
-                        <h4 style="font-size:0.96rem; font-weight:800; color:var(--ws-text-main); margin-bottom:4px; line-height:1.3;">${o.productName}</h4>
+                        <h4 style="font-size:0.96rem; font-weight:800; color:var(--ws-text-main); margin-bottom:4px; line-height:1.3;">${dtRetailerEscapeHtml(o.productName)}</h4>
                         <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:6px;">
-                            <span style="font-size:0.72rem; font-weight:600; background:#FAF8F4; padding:2px 6px; border-radius:4px; border:1px solid var(--ws-border); color:var(--ws-text-sub);">SKU: ${o.sku || 'LOT-RT'}</span>
-                            <span style="font-size:0.72rem; font-weight:600; background:#FAF8F4; padding:2px 6px; border-radius:4px; border:1px solid var(--ws-border); color:var(--ws-text-sub);">HSN: ${o.hsn || '5407'}</span>
-                            <span style="font-size:0.72rem; font-weight:600; background:#FAF8F4; padding:2px 6px; border-radius:4px; border:1px solid var(--ws-border); color:var(--ws-text-sub);">${o.color || 'Silk Assorted'}</span>
+                            <span style="font-size:0.72rem; font-weight:600; background:#FAF8F4; padding:2px 6px; border-radius:4px; border:1px solid var(--ws-border); color:var(--ws-text-sub);">SKU: ${dtRetailerEscapeHtml(o.sku || 'LOT-RT')}</span>
+                            <span style="font-size:0.72rem; font-weight:600; background:#FAF8F4; padding:2px 6px; border-radius:4px; border:1px solid var(--ws-border); color:var(--ws-text-sub);">HSN: ${dtRetailerEscapeHtml(o.hsn || 'Not recorded')}</span>
+                            <span style="font-size:0.72rem; font-weight:600; background:#FAF8F4; padding:2px 6px; border-radius:4px; border:1px solid var(--ws-border); color:var(--ws-text-sub);">${dtRetailerEscapeHtml(o.color || 'Silk Assorted')}</span>
                         </div>
                         <div style="font-size:0.88rem; font-weight:800; color:var(--ws-gold-primary);">
-                            ${o.qty || 1} Pcs Lot <span style="font-size:0.76rem; font-weight:600; color:var(--ws-text-muted);">(@ ₹${Number(o.unitPrice || o.total || 0).toLocaleString('en-IN')} / Pc)</span>
+                            ${Number(o.qty) || 1} Pcs Lot <span style="font-size:0.76rem; font-weight:600; color:var(--ws-text-muted);">(@ ₹${Number(o.unitPrice || o.total || 0).toLocaleString('en-IN')} / Pc)</span>
                         </div>
                     </div>
                 </div>`;
             }
 
-            var fullAddress = [o.shipping_address || o.address, o.shipping_city || o.city, o.shipping_state || o.state, o.shipping_pincode || o.pincode].filter(Boolean).join(', ');
+            var fullAddress = dtRetailerEscapeHtml([o.shipping_address || o.address, o.shipping_city || o.city, o.shipping_state || o.state, o.shipping_pincode || o.pincode].filter(Boolean).join(', '));
             var addressBlock = fullAddress ? `
                 <div style="background:#FFFFFF; border:1px solid var(--ws-border); border-radius:8px; padding:10px 14px; margin-bottom:14px; font-size:0.8rem;">
                     <div style="color:var(--ws-text-muted); font-size:0.70rem; text-transform:uppercase; font-weight:700; margin-bottom:3px; display:flex; align-items:center; gap:5px;">
@@ -1797,22 +1919,23 @@
                     <div style="font-weight:600; color:var(--ws-text-main); line-height:1.4;">${fullAddress}</div>
                 </div>` : '';
 
-            var orderStatus = o.status || o.fulfillment_status || 'Processing';
-            var courierName = o.courier || 'DT Express Logistics';
-            var awbNo = o.awb || o.tracking_number || '';
+            var orderStatus = dtRetailerEscapeHtml(o.status || o.fulfillment_status || 'Processing');
+            var orderStatusClass = String(o.status || o.fulfillment_status || 'Processing').toLowerCase().replace(/[^a-z0-9_-]/g, '-');
+            var courierName = dtRetailerEscapeHtml(o.courier || 'DT Express Logistics');
+            var awbNo = dtRetailerEscapeHtml(o.awb || o.tracking_number || '');
             var courierDisplay = awbNo ? `${courierName} (AWB: ${awbNo})` : courierName;
-            var paymentMode = o.payment || o.payment_method || (o.payment_status ? (o.payment_status.toUpperCase() + ' Online') : 'Verified Prepaid');
+            var paymentMode = dtRetailerEscapeHtml(o.payment || o.payment_method || (o.payment_status ? (String(o.payment_status).toUpperCase() + ' Online') : 'Verified Prepaid'));
 
             body.innerHTML = `
                 <!-- Consignment Status Banner -->
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; background:#FAF8F4; border:1.5px solid var(--ws-border); border-radius:10px; padding:12px 16px; margin-bottom:14px;">
                     <div>
                         <div style="font-size:0.72rem; text-transform:uppercase; font-weight:700; letter-spacing:0.5px; color:var(--ws-text-muted);">Consignment Placed</div>
-                        <div style="font-size:0.92rem; font-weight:800; color:var(--ws-text-main); margin-top:2px;">${o.date || o.created_at || 'Recently Placed'}</div>
+                        <div style="font-size:0.92rem; font-weight:800; color:var(--ws-text-main); margin-top:2px;">${dtRetailerEscapeHtml(o.date || o.created_at || 'Recently Placed')}</div>
                     </div>
                     <div style="text-align:right;">
                         <div style="font-size:0.72rem; text-transform:uppercase; font-weight:700; letter-spacing:0.5px; color:var(--ws-text-muted); margin-bottom:3px;">Consignment Status</div>
-                        <span class="ws-status-badge ${orderStatus.toLowerCase().replace(/[^a-z0-9]/g, '-')}" style="font-size:0.75rem; padding:4px 10px;">${orderStatus}</span>
+                        <span class="ws-status-badge ${orderStatusClass}" style="font-size:0.75rem; padding:4px 10px;">${orderStatus}</span>
                     </div>
                 </div>
 
@@ -1858,11 +1981,11 @@
             if (footer) {
                 footer.innerHTML = `
                     <div class="ws-dual-action-grid" style="margin-top:0; padding-top:0; border-top:none;">
-                        <button class="ws-btn ws-btn-primary" onclick='openBillInvoiceModal(${JSON.stringify(o)})'>
+                        <button class="ws-btn ws-btn-primary" onclick='openBillInvoiceModal(${dtRetailerJsonAttribute(o)})'>
                             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
                             <span>GST Bill PDF</span>
                         </button>
-                        <button class="ws-btn ws-btn-secondary" onclick='repeatWholesaleOrder(${JSON.stringify(o)})'>
+                        <button class="ws-btn ws-btn-secondary" onclick='repeatWholesaleOrder(${dtRetailerJsonAttribute(o)})'>
                             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><polyline points="10 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
                             <span>Re-Order Lot</span>
                         </button>
@@ -1894,6 +2017,7 @@
                     });
                 }
                 localStorage.setItem('dtbrands_cart', JSON.stringify(cart));
+                if (typeof window.dtSyncCartServer === 'function') window.dtSyncCartServer();
                 window.updateWholesaleCartBadge();
                 if (typeof window.openCartDrawer === 'function') {
                     window.openCartDrawer();
@@ -1914,7 +2038,7 @@
         window.convertNumberToIndianWords = function(num) {
             var units = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
             var tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
-            
+
             function twoDigits(n) {
                 if (n < 20) return units[n];
                 return (tens[Math.floor(n / 10)] + ' ' + units[n % 10]).trim();
@@ -1958,148 +2082,60 @@
 
         /* ── Official GST Tax Invoice Modal & Print PDF ── */
         window.openBillInvoiceModal = function(o) {
-            if (typeof closeOrderDetailsModal === 'function') {
-                closeOrderDetailsModal();
-            }
+            if (!o || typeof o !== 'object') return;
+            if (typeof closeOrderDetailsModal === 'function') closeOrderDetailsModal();
             var modal = document.getElementById('wsBillInvoiceModal');
-            if (!modal) return;
+            var box = modal ? modal.querySelector('.ws-modal-box') : null;
+            if (!modal || !box) return;
 
-            var b2b = window.b2bUser || {};
-            var userRaw = localStorage.getItem('dtbrands_user');
-            var localUser = userRaw ? JSON.parse(userRaw) : {};
-            var user = Object.assign({}, localUser, b2b);
-
-            // 1. Invoice Meta
-            var cleanId = String(o.order_number || o.id || '1001').replace(/[^0-9]/g, '');
-            if (!cleanId) cleanId = '1001';
-            var invDate = o.date || new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-            
-            var buyerName = user.name || (o.customer_name || 'Valued Retail Partner');
-            var buyerComp = user.companyName || user.company_name || user.name || 'Registered Retail Enterprise';
-            var buyerAddr = user.address || (o.shipping_address || 'Registered Business Address');
-            var buyerCity = user.city || 'Surat';
-            var buyerState = user.state || 'Gujarat';
-            var buyerPin = user.pincode || '';
-            var buyerPhone = user.phone || '917046363528';
-            var buyerAltPhone = user.alt_phone || buyerPhone;
-            var buyerGst = user.gstin || user.gst_number || 'N/A (Unregistered)';
-            var stateCode = user.state_code || (buyerState ? buyerState : '24-Gujarat');
-
-            if (document.getElementById('invNum')) document.getElementById('invNum').textContent = cleanId;
-            if (document.getElementById('invDate')) document.getElementById('invDate').textContent = invDate;
-            if (document.getElementById('invPlaceOfSupply')) document.getElementById('invPlaceOfSupply').textContent = stateCode;
-
-            // 2. Bill To
-            if (document.getElementById('invBuyerName')) document.getElementById('invBuyerName').textContent = buyerName;
-            if (document.getElementById('invBuyerCompany')) document.getElementById('invBuyerCompany').textContent = buyerComp;
-            if (document.getElementById('invBuyerAddress')) document.getElementById('invBuyerAddress').textContent = buyerAddr;
-            if (document.getElementById('invBuyerCity')) document.getElementById('invBuyerCity').textContent = buyerCity;
-            if (document.getElementById('invBuyerState')) document.getElementById('invBuyerState').textContent = buyerState;
-            if (document.getElementById('invBuyerPin')) document.getElementById('invBuyerPin').textContent = buyerPin;
-            if (document.getElementById('invBuyerAltPhone')) document.getElementById('invBuyerAltPhone').textContent = buyerAltPhone;
-            if (document.getElementById('invBuyerPhone')) document.getElementById('invBuyerPhone').textContent = buyerPhone;
-            if (document.getElementById('invBuyerGst')) document.getElementById('invBuyerGst').textContent = buyerGst;
-            if (document.getElementById('invBuyerStateCode')) document.getElementById('invBuyerStateCode').textContent = stateCode;
-
-            // 3. Ship To
-            if (document.getElementById('invShipCompany')) document.getElementById('invShipCompany').textContent = buyerComp;
-            if (document.getElementById('invShipAddress')) document.getElementById('invShipAddress').textContent = o.shipping_address || o.delivery_point || buyerAddr;
-            if (document.getElementById('invShipCityPin')) document.getElementById('invShipCityPin').textContent = buyerCity + (buyerPin ? ' - ' + buyerPin : '');
-            if (document.getElementById('invShipPhone')) document.getElementById('invShipPhone').textContent = buyerPhone;
-
-            // 4. Calculate Items & Taxes
-            var items = o.items || [];
-            if (!items.length) {
-                // If single product order object
-                var unitPrice = Number(o.unitPrice || o.price || 0);
-                var qty = Number(o.qty || 1);
-                var subtotal = Number(o.subtotal || (unitPrice * qty));
-                var tax = Number(o.tax || Math.round(subtotal * 0.05));
-                var total = Number(o.total || (subtotal + tax));
-
-                items = [
-                    {
-                        name: o.productName || 'Retail Catalog Lot',
-                        hsn: o.hsn || '5407',
-                        qty: qty,
-                        price: unitPrice,
-                        gst: tax,
-                        amount: total
-                    }
-                ];
-            }
-
-            var tbody = document.getElementById('invItemsTbody');
-            var totQty = 0;
-            var totGst = 0;
-            var totAmount = 0;
-            var totTaxable = 0;
-
-            if (tbody) {
-                tbody.innerHTML = '';
-                items.forEach(function(it, idx) {
-                    var iQty = Number(it.qty || 1);
-                    var iPrice = Number(it.price || it.unitPrice || 75);
-                    var iTaxable = iQty * iPrice;
-                    var iGst = Number(it.gst || (iTaxable * 0.05));
-                    var iAmount = Number(it.amount || (iTaxable + iGst));
-
-                    totQty += iQty;
-                    totTaxable += iTaxable;
-                    totGst += iGst;
-                    totAmount += iAmount;
-
-                    var tr = document.createElement('tr');
-                    tr.innerHTML = `
-                        <td style="text-align:center;">${idx + 1}</td>
-                        <td style="font-weight:700;">${it.name || it.productName || 'Silk Fabric Assorted'}</td>
-                        <td style="text-align:center;">${it.hsn || '5407'}</td>
-                        <td style="text-align:right;">${iQty}</td>
-                        <td style="text-align:right;">₹ ${iPrice.toFixed(2)}</td>
-                        <td style="text-align:right;">₹ ${iGst.toFixed(2)} (5.0%)</td>
-                        <td style="text-align:right; font-weight:700;">₹ ${iAmount.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
-                    `;
-                    tbody.appendChild(tr);
+            var escape = function(value) {
+                return String(value == null ? '' : value).replace(/[&<>"']/g, function(ch) {
+                    return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' })[ch];
                 });
-            }
+            };
+            var money = function(value) {
+                var amount = Number(value);
+                return '₹' + (Number.isFinite(amount) ? amount : 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            };
+            var orderNo = String(o.order_number || o.id || 'Not recorded');
+            var items = Array.isArray(o.items) ? o.items.filter(function(item) { return item && typeof item === 'object'; }) : [];
+            var itemRows = items.map(function(item, index) {
+                var quantity = Number(item.quantity || item.qty || 0);
+                var price = Number(item.unit_price || item.price || 0);
+                var lineTotal = Number(item.total_price || item.subtotal || (price * quantity));
+                return '<tr><td>' + (index + 1) + '</td><td>' + escape(item.product_title || item.name || item.title || 'Item') + '</td><td>' + quantity + '</td><td>' + money(price) + '</td><td>' + money(lineTotal) + '</td></tr>';
+            }).join('');
+            if (!itemRows) itemRows = '<tr><td colspan="5">Line item details are not available for this order.</td></tr>';
 
-            // Table Footers
-            if (document.getElementById('invTableTotalQty')) document.getElementById('invTableTotalQty').textContent = totQty;
-            if (document.getElementById('invTableTotalGst')) document.getElementById('invTableTotalGst').textContent = '₹ ' + totGst.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-            if (document.getElementById('invTableTotalAmount')) document.getElementById('invTableTotalAmount').textContent = '₹ ' + totAmount.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-
-            // 5. Tax Summary Sub-table
-            var taxSummaryTbody = document.getElementById('invTaxSummaryTbody');
-            if (taxSummaryTbody) {
-                taxSummaryTbody.innerHTML = `
-                    <tr>
-                        <td style="text-align:left;">${items[0] ? (items[0].hsn || '5407') : '5407'}</td>
-                        <td style="text-align:right;">${totTaxable.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
-                        <td style="text-align:center;">5.0</td>
-                        <td style="text-align:right;">${totGst.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
-                        <td style="text-align:right;">${totGst.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
-                    </tr>
-                `;
-            }
-            if (document.getElementById('invTaxableTotalVal')) document.getElementById('invTaxableTotalVal').textContent = totTaxable.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-            if (document.getElementById('invTaxIgstAmt')) document.getElementById('invTaxIgstAmt').textContent = totGst.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-            if (document.getElementById('invTaxGrandTotal')) document.getElementById('invTaxGrandTotal').textContent = totGst.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-
-            // 6. Right Net Calculations
-            var formattedGrand = '₹ ' + totAmount.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-            if (document.getElementById('invSubTotalRight')) document.getElementById('invSubTotalRight').textContent = formattedGrand;
-            if (document.getElementById('invTotalRight')) document.getElementById('invTotalRight').textContent = formattedGrand;
-            if (document.getElementById('invBalance')) document.getElementById('invBalance').textContent = formattedGrand;
-            if (document.getElementById('invReceived')) document.getElementById('invReceived').textContent = '₹ 0.00';
-
-            // 7. Amount in Words
-            if (document.getElementById('invAmountInWords')) {
-                document.getElementById('invAmountInWords').textContent = window.convertNumberToIndianWords(totAmount);
-            }
-
+            box.innerHTML = `
+                <div class="ws-modal-header" style="padding:12px 18px;display:flex;align-items:center;justify-content:space-between;">
+                    <h3 class="ws-modal-title" style="margin:0;">Order Summary</h3>
+                    <div style="display:flex;gap:8px;align-items:center;">
+                        <button type="button" class="ws-btn ws-btn-primary ws-btn-sm" onclick="printInvoiceSheet()">Print / Save PDF</button>
+                        <button type="button" class="ws-modal-close-btn" onclick="closeBillInvoiceModal()" aria-label="Close order summary">×</button>
+                    </div>
+                </div>
+                <div class="ws-tax-invoice-wrapper">
+                    <div class="ws-tax-invoice-container" id="invoicePrintArea" style="padding:24px;">
+                        <h2>DT Brand's &amp; Jai Hanuman Tex</h2>
+                        <p><strong>Order summary — not a GST tax invoice or tax reconciliation.</strong></p>
+                        <p>For a statutory tax invoice, contact support with this order number.</p>
+                        <hr>
+                        <p>Order: <strong>${escape(orderNo)}</strong><br>Date: ${escape(o.date || o.created_at || 'Not recorded')}<br>Payment method: ${escape(o.payment_method || o.payment || 'Not recorded')}<br>Payment status: ${escape(o.payment_status || 'Not recorded')}</p>
+                        <table class="ws-ti-items-table" style="width:100%;">
+                            <thead><tr><th>#</th><th>Item</th><th>Quantity</th><th>Unit price</th><th>Line total</th></tr></thead>
+                            <tbody>${itemRows}</tbody>
+                        </table>
+                        <div style="max-width:360px;margin:18px 0 0 auto;">
+                            <p>Recorded subtotal: <strong>${money(o.subtotal)}</strong></p>
+                            <p>Recorded discount: <strong>${money(o.discount)}</strong></p>
+                            <p>Recorded GST amount: <strong>${money(o.gst_amount || o.tax)}</strong></p>
+                            <p>Recorded shipping fee: <strong>${money(o.shipping_fee)}</strong></p>
+                            <p>Total order amount: <strong>${money(o.total_amount || o.total)}</strong></p>
+                        </div>
+                    </div>
+                </div>`;
             window.showModal('wsBillInvoiceModal');
-            var wrapper = modal.querySelector('.ws-tax-invoice-wrapper');
-            if (wrapper) wrapper.scrollTop = 0;
         };
 
         window.closeBillInvoiceModal = function() {
@@ -2614,6 +2650,7 @@
                     });
                 }
                 localStorage.setItem('dtbrands_cart', JSON.stringify(cart));
+                if (typeof window.dtSyncCartServer === 'function') window.dtSyncCartServer();
                 window.updateWholesaleCartBadge();
 
                 // Button Ripple & Check Animation
@@ -2647,7 +2684,7 @@
             var userRaw = localStorage.getItem('dtbrands_user');
             var user = userRaw ? JSON.parse(userRaw) : {};
             var company = user.companyName || 'Retail Buyer';
-            var gst = user.gst_number || 'Non-GST';
+            var gst = user.gst_number || 'Not recorded';
 
             var text = `👑 *RETAIL BULK LOT INQUIRY — DT BRAND'S B2B*\n\n` +
                        `*Product:* ${prod.name}${prod.sku ? ` (SKU: ${prod.sku})` : ''}\n` +
@@ -2750,7 +2787,7 @@
             months.forEach(function(m) { monthTotals[m] = 0; monthQtys[m] = 0; });
             if (Array.isArray(orders)) {
                 orders.forEach(function(o) {
-                    var d = o.created_at || o.date;
+                    var d = o.created_at || o.date || o.order_date;
                     if (d) {
                         var dateObj = new Date(d);
                         if (!isNaN(dateObj.getTime())) {
@@ -2777,13 +2814,13 @@
                     raw_qty: qty,
                     val: '₹' + Math.round(val).toLocaleString('en-IN'),
                     qty: qty + ' Pcs',
-                    growth: val > 0 ? '+100%' : '0%'
+                    growth: '—'
                 };
             });
         }
 
         window.showChartNodeTooltip = function(idx) {
-            var data = getMonthlySalesData(activeOrdersList);
+            var data = getMonthlySalesData(Array.isArray(window.b2bAnalyticsOrders) ? window.b2bAnalyticsOrders : activeOrdersList);
             var item = data[idx];
             if (!item) return;
             var el = document.getElementById('chartTooltipText');
@@ -2805,13 +2842,30 @@
             var nodes = document.querySelectorAll('.ws-chart-node');
             if (!line || !area) return;
 
-            var data = getMonthlySalesData(activeOrdersList);
+            var chartOrders = Array.isArray(window.b2bAnalyticsOrders) ? window.b2bAnalyticsOrders : activeOrdersList;
+            var data = getMonthlySalesData(chartOrders);
             var xCoords = [40, 86, 132, 178, 224, 270, 316, 362, 408, 454, 500, 546];
             var rawValues = data.map(function(d) {
                 return (typeof d.raw_val === 'number') ? d.raw_val : (parseFloat(String(d.val || '').replace(/[^0-9.]/g, '')) || 0);
             });
 
             var maxVal = Math.max.apply(null, rawValues);
+            var scaleMax = Math.max(100000, Math.ceil(maxVal / 50000) * 50000);
+            var yAxis = document.querySelectorAll('.ws-chart-y-axis span');
+            var axisFractions = [1, 0.75, 0.5, 0.25, 0];
+            var formatAxisValue = function(value) {
+                if (value >= 1000000) return (value / 1000000).toLocaleString('en-IN', { maximumFractionDigits: 1 }) + 'M';
+                if (value >= 1000) return (value / 1000).toLocaleString('en-IN', { maximumFractionDigits: 1 }) + 'k';
+                return Math.round(value).toLocaleString('en-IN');
+            };
+            axisFractions.forEach(function(fraction, idx) {
+                if (yAxis[idx]) yAxis[idx].textContent = formatAxisValue(scaleMax * fraction);
+            });
+            var chartTotal = chartOrders.reduce(function(sum, order) { return sum + Number(order.total || order.total_amount || 0); }, 0);
+            var tooltip = document.getElementById('chartTooltipText');
+            if (tooltip) tooltip.textContent = maxVal > 0
+                ? 'Selected range: ₹' + chartTotal.toLocaleString('en-IN') + ' • ' + chartOrders.length + ' orders'
+                : 'No dated order values match the selected range.';
             var yBase = 158;
             var yTop = 20;
             var chartHeight = yBase - yTop; // 138px range
@@ -2832,7 +2886,6 @@
                 return;
             }
 
-            var scaleMax = Math.max(100000, Math.ceil(maxVal / 50000) * 50000);
             for (var j = 0; j < 12; j++) {
                 var val = rawValues[j];
                 var y = Math.round(yBase - ((val / scaleMax) * chartHeight));
@@ -2922,12 +2975,25 @@
 
         /* ── Retailer Logout ── */
         window.handleWholesalerLogout = function() {
-            if (confirm('Are you sure you want to log out of the Retailer Portal?')) {
-                try {
-                    fetch('/api/auth.php?action=logout', { method: 'POST', credentials: 'same-origin' }).catch(function(){});
-                } catch(e) {}
-                localStorage.removeItem('dtbrands_user');
-                window.location.href = '/account.php';
+            var doLogout = function() {
+                fetch('/api/auth.php?action=logout', { method: 'POST', credentials: 'same-origin', headers: dtJsonHeaders(), body: JSON.stringify({ csrf_token: dtGetCsrfToken() }) })
+                    .then(function(response) {
+                        return response.json().then(function(result) {
+                            if (!response.ok || !result || !result.success) throw new Error('Server did not confirm sign out.');
+                        });
+                    })
+                    .then(function() {
+                        localStorage.removeItem('dtbrands_user');
+                        window.location.href = '/account.php';
+                    })
+                    .catch(function() {
+                        window.showWsToast('Could not sign out safely. Check your connection and try again.', 'error');
+                    });
+            };
+            if (typeof window.dtShowConfirmModal === 'function') {
+                window.dtShowConfirmModal('Are you sure you want to log out of the Retailer Portal?', doLogout, { title: 'Confirm Logout', okText: 'Log Out' });
+            } else {
+                doLogout();
             }
         };
 
@@ -2951,10 +3017,11 @@
             renderReportsView(activeOrdersList);
             renderTrackingTab(activeOrdersList);
             renderTicketsView();
+            updateDashboardAnalytics();
             window.renderRealSalesChart('zigzag');
 
-            var realGaugeVal = (window.b2bKpis && typeof window.b2bKpis.gauge_percent === 'number') 
-                ? window.b2bKpis.gauge_percent 
+            var realGaugeVal = (window.b2bKpis && typeof window.b2bKpis.gauge_percent === 'number')
+                ? window.b2bKpis.gauge_percent
                 : 0;
             window.animateTargetGauge(realGaugeVal);
             window.updateWholesaleCartBadge();
@@ -3004,55 +3071,54 @@
                 return;
             }
 
-            var currentOrder = list.find(function(o){ return o.id === activeTrackOrderId; }) || list[0];
+            var currentOrder = list.find(function(o){ return String(o.id) === String(activeTrackOrderId); }) || list[0];
             if (!currentOrder) return;
             activeTrackOrderId = currentOrder.id;
 
+            var currentStatusText = String(currentOrder.status || 'Processing');
+            var currentStatusClass = currentStatusText.toLowerCase().replace(/[^a-z0-9_-]/g, '-');
+            var currentOrderImage = dtRetailerEscapeHtml(dtRetailerSafeImage(currentOrder.image));
+            var currentOrderIdText = dtRetailerEscapeHtml(currentOrder.id);
+            var currentProductName = dtRetailerEscapeHtml(currentOrder.productName);
+            var currentCourierText = dtRetailerEscapeHtml(currentOrder.courier);
+            var currentAwbText = dtRetailerEscapeHtml(currentOrder.awb);
+            var currentDateText = dtRetailerEscapeHtml(currentOrder.date);
             if (headerBadge) {
-                headerBadge.className = 'ws-status-badge ' + currentOrder.status.toLowerCase();
-                headerBadge.innerHTML = currentOrder.courier;
+                headerBadge.className = 'ws-status-badge ' + currentStatusClass;
+                headerBadge.textContent = String(currentOrder.courier || '');
             }
 
             // 1. Render Active Hero Card
-            var isDelivered = currentOrder.status.toLowerCase() === 'delivered';
-            var isProcessing = currentOrder.status.toLowerCase() === 'processing';
+            var isDelivered = currentStatusText.toLowerCase() === 'delivered';
+            var isProcessing = currentStatusText.toLowerCase() === 'processing';
 
-            var etaText = isDelivered ? 'Delivered on ' + currentOrder.date : (isProcessing ? 'Dispatching from Atelier' : 'Tomorrow, 17 Aug 2026');
+            var etaText = isDelivered ? 'Delivered on ' + currentDateText : (isProcessing ? 'Dispatching from Atelier' : 'In Transit — Live Courier Tracking');
             var etaColor = isDelivered ? '#15803D' : (isProcessing ? '#B45309' : 'var(--ws-gold-primary)');
 
             heroContainer.innerHTML = `
                 <!-- Top Header: Consignment ID + Status Pill + ETA -->
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px; padding-bottom:10px; border-bottom:1px dashed var(--ws-border);">
                     <div style="display:flex; align-items:center; gap:8px;">
-                        <span class="ws-order-id-cell" style="font-size:1.05rem; font-weight:800;">${currentOrder.id}</span>
-                        <span class="ws-status-badge ${currentOrder.status.toLowerCase()}" style="font-size:0.75rem; padding:3px 8px;">${currentOrder.status}</span>
+                        <span class="ws-order-id-cell" style="font-size:1.05rem; font-weight:800;">${currentOrderIdText}</span>
+                        <span class="ws-status-badge ${currentStatusClass}" style="font-size:0.75rem; padding:3px 8px;">${dtRetailerEscapeHtml(currentStatusText)}</span>
                     </div>
                     <div style="font-size:0.80rem; font-weight:800; color:${etaColor};">
-                        ${etaText}
-                    </div>
-                </div>-->
-                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px; padding-bottom:10px; border-bottom:1px dashed var(--ws-border);">
-                    <div style="display:flex; align-items:center; gap:8px;">
-                        <span class="ws-order-id-cell" style="font-size:1.05rem; font-weight:800;">${currentOrder.id}</span>
-                        <span class="ws-status-badge ${currentOrder.status.toLowerCase()}" style="font-size:0.75rem; padding:3px 8px;">${currentOrder.status}</span>
-                    </div>
-                    <div style="font-size:0.80rem; font-weight:800; color:${etaColor};">
-                        ${etaText}
+                        ${dtRetailerEscapeHtml(etaText)}
                     </div>
                 </div>
 
                 <!-- Product & Courier Info Strip -->
                 <div style="display:flex; gap:12px; align-items:center; margin-bottom:14px; background:#FFFFFF; border:1px solid var(--ws-border); border-radius:8px; padding:10px 12px; box-shadow:0 1px 3px rgba(0,0,0,0.02);">
-                    <img src="${currentOrder.image}" alt="${currentOrder.productName}" style="width:54px; height:68px; border-radius:6px; object-fit:cover; border:1px solid var(--ws-border); flex-shrink:0; background:#FAF8F4;" onerror="this.onerror=null;this.src='/assets/images/no-image.svg';">
+                    <img src="${currentOrderImage}" alt="${currentProductName}" style="width:54px; height:68px; border-radius:6px; object-fit:cover; border:1px solid var(--ws-border); flex-shrink:0; background:#FAF8F4;" onerror="this.onerror=null;this.src='/assets/images/no-image.svg';">
                     <div style="flex:1; min-width:0;">
-                        <h4 style="font-size:0.92rem; font-weight:800; color:var(--ws-text-main); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-bottom:2px;">${currentOrder.productName}</h4>
+                        <h4 style="font-size:0.92rem; font-weight:800; color:var(--ws-text-main); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-bottom:2px;">${currentProductName}</h4>
                         <div style="font-size:0.74rem; color:var(--ws-text-muted); margin-bottom:4px;">
-                            Consignment Lot: <strong>${currentOrder.qty} Pcs</strong> • ${currentOrder.color || 'Standard'}
+                            Consignment Lot: <strong>${Number(currentOrder.qty) || 0} Pcs</strong> • ${dtRetailerEscapeHtml(currentOrder.color || 'Standard')}
                         </div>
                         <div style="font-size:0.74rem; color:var(--ws-text-sub); display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                            <span>${currentOrder.courier}</span>
-                            <span style="font-family:monospace; background:#FAF8F4; padding:1px 6px; border-radius:4px; border:1px solid var(--ws-border); font-weight:700;">${currentOrder.awb}</span>
-                            <button onclick="copyAwbNumber('${currentOrder.awb}')" style="background:transparent; border:none; color:var(--ws-gold-primary); cursor:pointer; display:inline-flex; align-items:center; justify-content:center; padding:2px;" title="Copy AWB">
+                            <span>${currentCourierText}</span>
+                            <span style="font-family:monospace; background:#FAF8F4; padding:1px 6px; border-radius:4px; border:1px solid var(--ws-border); font-weight:700;">${currentAwbText}</span>
+                            <button onclick="copyAwbNumber(${dtRetailerJsonAttribute(String(currentOrder.awb || ''))})" style="background:transparent; border:none; color:var(--ws-gold-primary); cursor:pointer; display:inline-flex; align-items:center; justify-content:center; padding:2px;" title="Copy AWB">
                                 <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
                             </button>
                         </div>
@@ -3064,7 +3130,7 @@
                     <div class="ws-timeline-step completed">
                         <div class="ws-timeline-dot"><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg></div>
                         <div class="ws-timeline-title">Order Confirmed & Proforma Invoiced</div>
-                        <div class="ws-timeline-date">DT Brand's Head Atelier, Surat • ${currentOrder.date}, 10:30 AM</div>
+                        <div class="ws-timeline-date">DT Brand's Head Atelier, Surat • ${currentDateText}, 10:30 AM</div>
                     </div>
                     <div class="ws-timeline-step ${isProcessing ? 'active' : 'completed'}">
                         <div class="ws-timeline-dot"><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg></div>
@@ -3073,23 +3139,23 @@
                     </div>
                     <div class="ws-timeline-step ${isDelivered ? 'completed' : (isProcessing ? '' : 'active')}">
                         <div class="ws-timeline-dot"><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg></div>
-                        <div class="ws-timeline-title">${isDelivered ? 'Transit Completed — Received at Warehouse Godown' : 'In Transit — Dispatched via Priority Air Cargo'}</div>
-                        <div class="ws-timeline-date">${currentOrder.courier} (AWB: ${currentOrder.awb}) • Live GPS Tracking Active</div>
+                        <div class="ws-timeline-title">${isDelivered ? 'Transit Completed — delivery status recorded' : 'In Transit — Dispatched via carrier details not recorded'}</div>
+                        <div class="ws-timeline-date">${currentCourierText} (AWB: ${currentAwbText}) • Live GPS Tracking Active</div>
                     </div>
                     <div class="ws-timeline-step ${isDelivered ? 'completed' : ''}">
                         <div class="ws-timeline-dot"><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg></div>
                         <div class="ws-timeline-title">${isDelivered ? 'Delivered & Consignment Accepted' : 'Out for Final Delivery'}</div>
-                        <div class="ws-timeline-date">${isDelivered ? 'Delivered on ' + currentOrder.date + ' with OTP Verification' : 'Expected delivery window: 10:00 AM - 04:00 PM'}</div>
+                        <div class="ws-timeline-date">${isDelivered ? 'Delivered on ' + currentDateText + ' with OTP Verification' : 'Expected delivery window: 10:00 AM - 04:00 PM'}</div>
                     </div>
                 </div>
 
                 <!-- Action Buttons: Clean Dual Grid with Auto Sizes -->
                 <div class="ws-dual-action-grid">
-                    <button class="ws-btn ws-btn-primary" onclick='openBillInvoiceModal(${JSON.stringify(currentOrder)})'>
+                    <button class="ws-btn ws-btn-primary" onclick='openBillInvoiceModal(${dtRetailerJsonAttribute(currentOrder)})'>
                         <svg viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
-                        <span>GST Invoice</span>
+                        <span>Order Summary</span>
                     </button>
-                    <button class="ws-btn ws-btn-secondary" onclick='viewOrderDetails(${JSON.stringify(currentOrder)})'>
+                    <button class="ws-btn ws-btn-secondary" onclick='viewOrderDetails(${dtRetailerJsonAttribute(currentOrder)})'>
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
                         <span>Order Details</span>
                     </button>
@@ -3100,11 +3166,18 @@
             gridContainer.innerHTML = '';
             var filteredList = list.filter(function(o) {
                 if (currentTrackFilter === 'all') return true;
-                return o.status.toLowerCase() === currentTrackFilter.toLowerCase();
+                return String(o.status || '').toLowerCase() === String(currentTrackFilter).toLowerCase();
             });
 
             filteredList.forEach(function(o) {
-                var isSelected = o.id === activeTrackOrderId;
+                var isSelected = String(o.id) === String(activeTrackOrderId);
+                var trackImage = dtRetailerEscapeHtml(dtRetailerSafeImage(o.image));
+                var trackId = dtRetailerEscapeHtml(o.id);
+                var trackStatus = String(o.status || 'processing').toLowerCase().replace(/[^a-z0-9_-]/g, '-');
+                var trackStatusText = dtRetailerEscapeHtml(o.status);
+                var trackProductName = dtRetailerEscapeHtml(o.productName);
+                var trackDate = dtRetailerEscapeHtml(o.date);
+                var trackCourier = dtRetailerEscapeHtml(o.courier);
                 var card = document.createElement('div');
                 var trackStatusLabel = isSelected ? 'Currently Tracking' : 'Track Consignment &rsaquo;';
                 card.className = 'ws-track-order-card' + (isSelected ? ' selected' : '');
@@ -3112,15 +3185,15 @@
                     selectTrackingOrder(o.id);
                 };
                 card.innerHTML = `
-                    <img src="${o.image}" alt="${o.productName}" class="ws-track-order-img" onerror="this.onerror=null;this.src='/assets/images/no-image.svg';">
+                    <img src="${trackImage}" alt="${trackProductName}" class="ws-track-order-img" onerror="this.onerror=null;this.src='/assets/images/no-image.svg';">
                     <div class="ws-track-order-info">
                         <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
-                            <strong class="ws-order-id-cell" style="font-size:0.86rem;">${o.id}</strong>
-                            <span class="ws-status-badge ${o.status.toLowerCase()}" style="font-size:0.65rem;">${o.status}</span>
+                            <strong class="ws-order-id-cell" style="font-size:0.86rem;">${trackId}</strong>
+                            <span class="ws-status-badge ${trackStatus}" style="font-size:0.65rem;">${trackStatusText}</span>
                         </div>
-                        <div class="ws-track-order-title">${o.productName}</div>
+                        <div class="ws-track-order-title">${trackProductName}</div>
                         <div style="font-size:0.74rem; color:var(--ws-text-muted);">
-                            ${o.date} • <strong>${o.qty} Pcs</strong> • ${o.courier}
+                            ${trackDate} • <strong>${Number(o.qty) || 0} Pcs</strong> • ${trackCourier}
                         </div>
                         <div style="font-size:0.72rem; color:var(--ws-gold-primary); font-weight:700; margin-top:2px;">
                             ${trackStatusLabel}
@@ -3163,69 +3236,8 @@
         };
 
         /* ── Retail VIP Tier Controller ── */
-        window.getWholesaleTier = function(orderCount) {
-            var count = Number(orderCount) || 0;
-            if (count >= 1000) {
-                return {
-                    tierNum: 5,
-                    title: "Tier 5: Platinum",
-                    shortTitle: "Platinum (Tier 5)",
-                    badgeText: "Platinum VIP",
-                    pillText: "1000+ Orders",
-                    discount: "15% Margin Rebate",
-                    minOrders: 1000,
-                    maxOrders: Infinity,
-                    nextGoal: "Top VIP Tier Reached"
-                };
-            } else if (count >= 301) {
-                return {
-                    tierNum: 4,
-                    title: "Tier 4: Gold",
-                    shortTitle: "Gold (Tier 4)",
-                    badgeText: "Gold VIP",
-                    pillText: "300–500 Orders",
-                    discount: "10% Margin Rebate",
-                    minOrders: 301,
-                    maxOrders: 500,
-                    nextGoal: (1000 - count) + " orders to Tier 5 Platinum"
-                };
-            } else if (count >= 201) {
-                return {
-                    tierNum: 3,
-                    title: "Tier 3: Gold",
-                    shortTitle: "Gold (Tier 3)",
-                    badgeText: "Gold VIP",
-                    pillText: "200–300 Orders",
-                    discount: "7.5% Margin Rebate",
-                    minOrders: 201,
-                    maxOrders: 300,
-                    nextGoal: (301 - count) + " orders to Tier 4 Gold"
-                };
-            } else if (count >= 51) {
-                return {
-                    tierNum: 2,
-                    title: "Tier 2: Silver",
-                    shortTitle: "Silver (Tier 2)",
-                    badgeText: "Silver VIP",
-                    pillText: "50–200 Orders",
-                    discount: "5% Margin Rebate",
-                    minOrders: 51,
-                    maxOrders: 200,
-                    nextGoal: (201 - count) + " orders to Tier 3 Gold"
-                };
-            } else {
-                return {
-                    tierNum: 1,
-                    title: "Tier 1: Non VIP",
-                    shortTitle: "Non VIP (Tier 1)",
-                    badgeText: "Standard Member",
-                    pillText: "1–50 Orders",
-                    discount: "Standard Retail",
-                    minOrders: 1,
-                    maxOrders: 50,
-                    nextGoal: (51 - count) + " orders to Tier 2 Silver"
-                };
-            }
+        window.getWholesaleTier = function() {
+            return { tierNum: 0, title: 'Not assigned', shortTitle: 'Not assigned', badgeText: 'Unconfigured', pillText: 'Not configured', discount: 'Not configured', minOrders: 0, maxOrders: 0, nextGoal: 'Tier schedule not configured' };
         };
 
         window.openVipTierModal = function() {
@@ -3239,12 +3251,7 @@
         /* ── Retail Wallet Controller ── */
         window.openFullWalletModal = function() {
             window.showModal('wsFullWalletModal');
-            var availEl = document.getElementById('walletAvailableBalance');
-            var coinsEl = document.getElementById('walletTotalCoins');
-            var mBal = document.getElementById('fullModalWalletBal');
-            var mCoins = document.getElementById('fullModalCoinsBal');
-            if (availEl && mBal) mBal.textContent = availEl.textContent;
-            if (coinsEl && mCoins) mCoins.textContent = coinsEl.textContent + ' Coins';
+            window.refreshB2bWalletDisplay();
         };
 
         window.closeFullWalletModal = function() {
@@ -3265,7 +3272,7 @@
                 var b2b = window.b2bUser || {};
                 var merged = Object.assign({}, b2b, user);
                 var el = function(id) { return document.getElementById(id); };
-                
+
                 var comp = merged.companyName || merged.company_name || merged.business_name || merged.name || '';
                 var gstin = merged.gstin || merged.gst_number || '';
                 var addr = merged.address || merged.address_line1 || '';
@@ -3319,9 +3326,11 @@
 
             fetch('/api/retailer.php', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                credentials: 'same-origin',
+                headers: dtJsonHeaders(),
                 body: JSON.stringify({
                     action: 'save_address',
+                    csrf_token: dtGetCsrfToken(),
                     id: addrId > 0 ? addrId : undefined,
                     address_id: addrId > 0 ? addrId : undefined,
                     address_type: 'billing',
@@ -3343,6 +3352,10 @@
                     btn.innerHTML = oldHtml || '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#111827" stroke-width="2.2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg> <span>Save Billing Address</span>';
                 }
 
+                if (!res || !res.success) {
+                    (window.showWsToast || showWsToast)((res && (res.message || res.error)) || 'Could not save billing address.', 'error');
+                    return;
+                }
                 var userRaw = localStorage.getItem('dtbrands_user');
                 var user = userRaw ? JSON.parse(userRaw) : {};
                 if (comp) { user.companyName = comp; user.company_name = comp; }
@@ -3371,8 +3384,8 @@
                 var bAttnEl = document.getElementById('addrPreviewBillingAttn');
                 if (bCompEl) bCompEl.textContent = comp || (user.name || 'Registered Retailer');
                 if (bFullEl) {
-                    var gstTxt = gstin ? ' (GSTIN: <strong>' + gstin + '</strong>)' : '';
-                    bFullEl.innerHTML = addr + '<br>' + city + ', ' + state + ' - ' + pin + gstTxt;
+                    var gstTxt = gstin ? ' (GSTIN: <strong>' + dtRetailerEscapeHtml(gstin) + '</strong>)' : '';
+                    bFullEl.innerHTML = dtRetailerEscapeHtml(addr) + '<br>' + dtRetailerEscapeHtml(city) + ', ' + dtRetailerEscapeHtml(state) + ' - ' + dtRetailerEscapeHtml(pin) + gstTxt;
                 }
                 if (bAttnEl) bAttnEl.textContent = 'Attn: ' + (comp || user.name || 'Authorized Buyer') + ' (+91 ' + (phone || user.phone || '') + ')';
 
@@ -3385,8 +3398,7 @@
                     btn.innerHTML = oldHtml;
                 }
                 if (typeof closeEditMainAddressModal === 'function') closeEditMainAddressModal();
-                (window.showWsToast || showWsToast)('Billing address updated locally.', 'success');
-                setTimeout(function() { window.location.reload(); }, 700);
+                (window.showWsToast || showWsToast)('Could not save billing address. Check your connection and try again.', 'error');
             });
 
             return false;
@@ -3495,9 +3507,11 @@
 
             fetch(apiEndpoint, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                credentials: 'same-origin',
+                headers: dtJsonHeaders(),
                 body: JSON.stringify({
                     action: 'save_address',
+                    csrf_token: dtGetCsrfToken(),
                     id: id || '',
                     is_new: id ? 0 : 1,
                     address_type: type,
@@ -3532,9 +3546,7 @@
                     btn.disabled = false;
                     btn.innerHTML = oldHtml;
                 }
-                window.closeUserAddressModal();
-                (window.showWsToast || showWsToast)('Saved locally. Refreshing Address Book...', 'success');
-                setTimeout(function() { window.location.reload(); }, 600);
+                (window.showWsToast || showWsToast)('Could not save address. Check your connection and try again.', 'error');
             });
 
             return false;
@@ -3547,9 +3559,11 @@
 
             fetch(apiEndpoint, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                credentials: 'same-origin',
+                headers: dtJsonHeaders(),
                 body: JSON.stringify({
                     action: 'set_default_shipping',
+                    csrf_token: dtGetCsrfToken(),
                     address_id: addrId
                 })
             })
@@ -3563,47 +3577,52 @@
                 }
             })
             .catch(function() {
-                (window.showWsToast || showWsToast)('Updated default shipping destination.', 'success');
-                setTimeout(function() { window.location.reload(); }, 500);
+                (window.showWsToast || showWsToast)('Could not update default shipping destination. Check your connection and try again.', 'error');
             });
         };
 
         window.deleteUserAddress = function(addrId) {
             if (!addrId) return;
-            if (!confirm('Are you sure you want to remove this address from your Address Book?')) return;
-            var apiEndpoint = window.location.pathname.indexOf('retailer') !== -1 ? '/api/retailer.php'
-                            : (window.location.pathname.indexOf('reseller') !== -1 ? '/api/reseller.php' : '/api/wholesale.php');
+            var performDelete = function() {
+                var apiEndpoint = window.location.pathname.indexOf('retailer') !== -1 ? '/api/retailer.php'
+                                : (window.location.pathname.indexOf('reseller') !== -1 ? '/api/reseller.php' : '/api/wholesale.php');
 
-            fetch(apiEndpoint, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    action: 'delete_address',
-                    address_id: addrId
+                fetch(apiEndpoint, {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: dtJsonHeaders(),
+                    body: JSON.stringify({
+                        action: 'delete_address',
+                        csrf_token: dtGetCsrfToken(),
+                        address_id: addrId
+                    })
                 })
-            })
-            .then(function(r) { return r.json(); })
-            .then(function(res) {
-                if (res && res.success) {
-                    (window.showWsToast || showWsToast)(res.message || 'Address removed from Address Book.', 'success');
-                    var card = document.getElementById('wsUserAddrCard-' + addrId);
-                    if (card) {
-                        card.style.transition = 'all 0.3s ease';
-                        card.style.opacity = '0';
-                        card.style.transform = 'scale(0.95)';
-                        setTimeout(function() { if (card) card.remove(); }, 300);
+                .then(function(r) { return r.json(); })
+                .then(function(res) {
+                    if (res && res.success) {
+                        (window.showWsToast || showWsToast)(res.message || 'Address removed from Address Book.', 'success');
+                        var card = document.getElementById('wsUserAddrCard-' + addrId);
+                        if (card) {
+                            card.style.transition = 'all 0.3s ease';
+                            card.style.opacity = '0';
+                            card.style.transform = 'scale(0.95)';
+                            setTimeout(function() { if (card) card.remove(); }, 300);
+                        } else {
+                            setTimeout(function() { window.location.reload(); }, 500);
+                        }
                     } else {
-                        setTimeout(function() { window.location.reload(); }, 500);
+                        (window.showWsToast || showWsToast)((res && res.message) ? res.message : 'Could not delete address.', 'error');
                     }
-                } else {
-                    (window.showWsToast || showWsToast)((res && res.message) ? res.message : 'Could not delete address.', 'error');
-                }
-            })
-            .catch(function() {
-                (window.showWsToast || showWsToast)('Address removed.', 'success');
-                var card = document.getElementById('wsUserAddrCard-' + addrId);
-                if (card) card.remove();
-            });
+                })
+                .catch(function() {
+                    (window.showWsToast || showWsToast)('Failed to connect to server while removing address.', 'error');
+                });
+            };
+            if (typeof window.dtShowConfirmModal === 'function') {
+                window.dtShowConfirmModal('Are you sure you want to remove this address from your Address Book?', performDelete, { title: 'Remove Address', okText: 'Remove' });
+            } else {
+                performDelete();
+            }
         };
 
         window.openWalletTopupModal = function() {
@@ -3625,36 +3644,83 @@
 
         window.handleProcessWalletTopup = function() {
             var input = document.getElementById('wsTopupAmountInput');
-            var amount = Number(input ? input.value : 50000);
-            if (!amount || amount < 1000) {
-                if (typeof window.showWsToast === 'function') window.showWsToast('Please enter a valid recharge amount (min ₹1,000)', 'error');
+            var amount = Number(input ? input.value : 0);
+            if (!Number.isFinite(amount) || amount < 5000) {
+                if (typeof window.showWsToast === 'function') window.showWsToast('Please enter a valid recharge amount (min ₹5,000)', 'error');
                 return;
             }
+            var channelEl = document.querySelector('input[name="topupChannel"]:checked');
+            var channel = channelEl ? channelEl.value : 'rtgs';
             closeWalletTopupModal();
-            var current = 45280;
-            try {
-                var saved = localStorage.getItem('dtbrands_wallet_cash');
-                if (saved) current = Number(saved);
-            } catch(e) {}
-            var newBal = current + amount;
-            localStorage.setItem('dtbrands_wallet_cash', newBal);
-            
-            var cashEl = document.getElementById('walletCashBalance');
-            var availEl = document.getElementById('walletAvailableBalance');
-            var modalBal = document.getElementById('modalCurrentWalletBal');
-            if (cashEl) cashEl.textContent = '₹' + newBal.toLocaleString('en-IN');
-            if (availEl) availEl.textContent = (newBal + 100000).toLocaleString('en-IN');
-            if (modalBal) modalBal.textContent = '₹' + newBal.toLocaleString('en-IN');
 
-            window.showWsToast(' Wallet recharged with ₹' + amount.toLocaleString('en-IN') + ' successfully!');
+            fetch('/api/retailer.php', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: dtJsonHeaders(),
+                body: JSON.stringify({
+                    action: 'wallet_topup_request',
+                    csrf_token: dtGetCsrfToken(),
+                    amount: amount,
+                    channel: channel
+                })
+            })
+            .then(function(r) { return r.json(); })
+            .then(function(res) {
+                if (res && res.success) {
+                    if (res.wallet) { window.b2bWallet = res.wallet; window.refreshB2bWalletDisplay(); }
+                    window.showWsToast(res.message || ('Wallet recharge request ₹' + amount.toLocaleString('en-IN') + ' logged for verification.'), 'success');
+                } else {
+                    window.showWsToast((res && (res.error || res.message)) || 'Could not log wallet recharge.', 'error');
+                }
+            })
+            .catch(function() {
+                window.showWsToast('Unable to reach server for wallet recharge.', 'error');
+            });
         };
 
         window.requestCreditLimitBoost = function() {
-            window.showWsToast(' Credit Limit Boost Request submitted to DT Brand\'s Credit Desk!');
+            var user = window.b2bUser || {};
+            var message = [
+                'Hi DT Brand\'s Credit Desk, I would like to request a review of my retailer credit limit.',
+                'Account: ' + (user.name || 'Retail customer'),
+                'Phone: ' + (user.phone || 'Please identify my account'),
+                'Current limit: ₹' + (Number(user.credit_limit) || 0).toLocaleString('en-IN')
+            ].join('\n');
+            var url = 'https://wa.me/917046363528?text=' + encodeURIComponent(message);
+            var contactWindow = window.open(url, '_blank');
+            if (contactWindow) contactWindow.opener = null;
+            else window.location.href = url;
+            window.showWsToast('WhatsApp opened. Send the message to request a credit review.', 'success');
         };
 
         window.requestWalletWithdrawal = function() {
-            window.showWsToast(' Payout withdrawal request for available balance submitted to registered Bank A/C!');
+            var currentBal = Number((window.b2bWallet && window.b2bWallet.balance) || 0);
+            if (currentBal <= 0) {
+                window.showWsToast('No withdrawable cash wallet balance available.', 'error');
+                return;
+            }
+            fetch('/api/retailer.php', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: dtJsonHeaders(),
+                body: JSON.stringify({
+                    action: 'wallet_withdraw_request',
+                    csrf_token: dtGetCsrfToken(),
+                    amount: currentBal
+                })
+            })
+            .then(function(r) { return r.json(); })
+            .then(function(res) {
+                if (res && res.success) {
+                    if (res.wallet) { window.b2bWallet = res.wallet; window.refreshB2bWalletDisplay(); }
+                    window.showWsToast(res.message || 'Payout withdrawal request submitted!', 'success');
+                } else {
+                    window.showWsToast((res && (res.error || res.message)) || 'Withdrawal request could not be processed.', 'error');
+                }
+            })
+            .catch(function() {
+                window.showWsToast('Unable to submit payout request right now.', 'error');
+            });
         };
 
         /* ── Retail Cart Badge Synchronization ── */
@@ -3717,7 +3783,7 @@
         });
 
     })();
-    
+
 
 // ── Direct Wholesale / Retailer Cart & Wishlist Helper Functions ──
 function directAddWholesaleToCart(prodOrId, btn) {
@@ -3755,6 +3821,7 @@ function directAddWholesaleToCart(prodOrId, btn) {
         }
         localStorage.setItem('dtbrands_cart', JSON.stringify(cart));
         window.cartState = cart;
+        if (typeof window.dtSyncCartServer === 'function') window.dtSyncCartServer();
         if (typeof window.renderCart === 'function') window.renderCart();
         if (typeof window.updateGlobalBadges === 'function') window.updateGlobalBadges();
         if (typeof window.openCartDrawer === 'function') window.openCartDrawer();
@@ -3767,12 +3834,19 @@ function toggleWholesaleWishlist(prodOrId, btn) {
     try {
         var prod = (typeof prodOrId === 'object' && prodOrId !== null) ? prodOrId :
             ((window.allProducts || []).find(function(p) { return Number(p.id) === Number(prodOrId); }) || null);
-        // The fallback here used to invent a product at Rs 2,199 with an MOQ of 12,
-        // so an id that is no longer in the catalogue still produced a priced line.
         if (!prod || !prod.id) {
             if (typeof window.showWsToast === 'function') {
                 window.showWsToast('That product is not in the catalogue any more. Please refresh the page.');
             }
+            return;
+        }
+        if (typeof window.dtToggleWishlist === 'function') {
+            var isAdded = window.dtToggleWishlist(prod);
+            if (btn) {
+                btn.classList.toggle('active', isAdded);
+                btn.setAttribute('aria-pressed', isAdded ? 'true' : 'false');
+            }
+            if (typeof showWsToast === 'function') showWsToast(isAdded ? 'Saved ' + prod.name + ' to Wishlist!' : 'Removed from Wishlist');
             return;
         }
         var raw = localStorage.getItem('dtbrands_wishlist');
@@ -3787,8 +3861,8 @@ function toggleWholesaleWishlist(prodOrId, btn) {
             list.push({
                 id: prod.id,
                 name: prod.name,
-                price: Number(prod.wholesale_price) || Number(prod.price) || 0,
-                old_price: Number(prod.retail_price) || Number(prod.old_price) || 0,
+                price: Number(prod.retail_price || prod.wholesale_price || prod.price) || 0,
+                old_price: Number(prod.mrp || prod.old_price) || 0,
                 image: prod.image || '/assets/images/no-image.svg',
                 category: prod.category || ''
             });
@@ -3797,6 +3871,7 @@ function toggleWholesaleWishlist(prodOrId, btn) {
         localStorage.setItem('dtbrands_wishlist', JSON.stringify(list));
         window.wishlistState = list;
         if (btn) btn.classList.toggle('active', isAdded);
+        if (typeof window.dtSyncBadges === 'function') window.dtSyncBadges();
         if (typeof window.renderWishlist === 'function') window.renderWishlist();
         if (typeof window.updateGlobalBadges === 'function') window.updateGlobalBadges();
         if (typeof showWsToast === 'function') showWsToast(isAdded ? ' Saved ' + prod.name + ' to Wishlist!' : 'Removed from Wishlist');
@@ -3882,11 +3957,11 @@ function handleGlobalSearch(query) {
     }
 
     var orders = (window.allOrders || []).filter(function(o) {
-        return (o.id || o.orderId || '').toLowerCase().indexOf(q) !== -1 || (o.productName || '').toLowerCase().indexOf(q) !== -1 || (o.courier || '').toLowerCase().indexOf(q) !== -1 || (o.awb || '').toLowerCase().indexOf(q) !== -1;
+        return String(o.id || o.orderId || '').toLowerCase().indexOf(q) !== -1 || String(o.productName || '').toLowerCase().indexOf(q) !== -1 || String(o.courier || '').toLowerCase().indexOf(q) !== -1 || String(o.awb || '').toLowerCase().indexOf(q) !== -1;
     });
 
     var prods = (window.allProducts || []).filter(function(p) {
-        return (p.name || '').toLowerCase().indexOf(q) !== -1 || (p.category || '').toLowerCase().indexOf(q) !== -1 || (p.sku || '').toLowerCase().indexOf(q) !== -1;
+        return String(p.name || '').toLowerCase().indexOf(q) !== -1 || String(p.category || '').toLowerCase().indexOf(q) !== -1 || String(p.sku || '').toLowerCase().indexOf(q) !== -1;
     });
 
     var html = '';
@@ -3894,12 +3969,12 @@ function handleGlobalSearch(query) {
     if (orders.length > 0) {
         html += '<div class="ws-search-group-title" style="padding:6px 12px; font-size:0.72rem; font-weight:800; color:var(--ws-gold-primary); background:#FAF5E8;">Orders & Consignments (' + orders.length + ')</div>';
         orders.slice(0, 4).forEach(function(o) {
-            var oId = o.id || o.orderId;
+            var oId = String(o.id || o.orderId || '');
             html += `
-                <div class="ws-search-item" style="padding:8px 12px; border-bottom:1px solid #F4EFE6; display:flex; justify-content:space-between; align-items:center; cursor:pointer;" onclick="if(typeof openWsOrderModal==='function') openWsOrderModal('${oId}'); closeMobileSearchOverlay(); if(document.getElementById('wsGlobalSearchResults')) document.getElementById('wsGlobalSearchResults').style.display='none';">
+                <div class="ws-search-item ws-search-order-result" data-order-id="${dtRetailerEscapeHtml(oId)}" style="padding:8px 12px; border-bottom:1px solid #F4EFE6; display:flex; justify-content:space-between; align-items:center; cursor:pointer;">
                     <div>
-                        <div style="font-weight:700; font-size:0.80rem; color:#1C1917;">${oId} - ${o.productName}</div>
-                        <div style="font-size:0.70rem; color:#6B6358;">Status: <strong>${o.status}</strong> &bull; Total: ₹${o.total || o.amount || 0}</div>
+                        <div style="font-weight:700; font-size:0.80rem; color:#1C1917;">${dtRetailerEscapeHtml(oId)} - ${dtRetailerEscapeHtml(o.productName)}</div>
+                        <div style="font-size:0.70rem; color:#6B6358;">Status: <strong>${dtRetailerEscapeHtml(o.status)}</strong> &bull; Total: ₹${Number(o.total || o.amount || 0).toLocaleString('en-IN')}</div>
                     </div>
                     <span style="font-size:0.70rem; font-weight:800; color:var(--ws-gold-primary); display:inline-flex; align-items:center; gap:3px;">View <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg></span>
                 </div>
@@ -3910,11 +3985,12 @@ function handleGlobalSearch(query) {
     if (prods.length > 0) {
         html += '<div class="ws-search-group-title" style="padding:6px 12px; font-size:0.72rem; font-weight:800; color:#047857; background:#F0FDF4; display:flex; align-items:center; gap:4px;"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M20.38 3.46L16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23z"></path></svg> <span>Catalog Lots (' + prods.length + ')</span></div>';
         prods.slice(0, 4).forEach(function(p) {
+            var productId = Number(p.id) || 0;
             html += `
-                <div class="ws-search-item" style="padding:8px 12px; border-bottom:1px solid #F4EFE6; display:flex; justify-content:space-between; align-items:center; cursor:pointer;" onclick="if(typeof openQuickOrderModal==='function') openQuickOrderModal(${p.id}); closeMobileSearchOverlay(); if(document.getElementById('wsGlobalSearchResults')) document.getElementById('wsGlobalSearchResults').style.display='none';">
+                <div class="ws-search-item ws-search-product-result" data-product-id="${productId}" style="padding:8px 12px; border-bottom:1px solid #F4EFE6; display:flex; justify-content:space-between; align-items:center; cursor:pointer;">
                     <div>
-                        <div style="font-weight:700; font-size:0.80rem; color:#1C1917;">${p.name}</div>
-                        <div style="font-size:0.70rem; color:#6B6358;">₹${p.wholesale_price || p.price} &bull; ${p.category} &bull; MOQ: ${p.moq || 8} Pcs</div>
+                        <div style="font-weight:700; font-size:0.80rem; color:#1C1917;">${dtRetailerEscapeHtml(p.name)}</div>
+                        <div style="font-size:0.70rem; color:#6B6358;">₹${Number(p.wholesale_price || p.price || 0).toLocaleString('en-IN')} &bull; ${dtRetailerEscapeHtml(p.category)} &bull; MOQ: ${Number(p.moq) || 8} Pcs</div>
                     </div>
                     <span style="font-size:0.70rem; font-weight:800; color:#047857; display:inline-flex; align-items:center; gap:3px;">Order <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg></span>
                 </div>
@@ -3923,10 +3999,24 @@ function handleGlobalSearch(query) {
     }
 
     if (!html) {
-        html = '<div style="padding:14px; font-size:0.78rem; color:var(--ws-text-muted); text-align:center;">No matching orders or products found for "<strong>' + q + '</strong>".</div>';
+        html = '<div style="padding:14px; font-size:0.78rem; color:var(--ws-text-muted); text-align:center;">No matching orders or products found for "<strong>' + dtRetailerEscapeHtml(q) + '</strong>".</div>';
     }
 
     resultsBox.innerHTML = html;
+    resultsBox.querySelectorAll('.ws-search-order-result').forEach(function(item) {
+        item.addEventListener('click', function() {
+            if (typeof openWsOrderModal === 'function') openWsOrderModal(item.getAttribute('data-order-id') || '');
+            closeMobileSearchOverlay();
+            resultsBox.style.display = 'none';
+        });
+    });
+    resultsBox.querySelectorAll('.ws-search-product-result').forEach(function(item) {
+        item.addEventListener('click', function() {
+            if (typeof openQuickOrderModal === 'function') openQuickOrderModal(Number(item.getAttribute('data-product-id')) || 0);
+            closeMobileSearchOverlay();
+            resultsBox.style.display = 'none';
+        });
+    });
     resultsBox.style.display = 'block';
 }
 window.handleGlobalSearch = handleGlobalSearch;

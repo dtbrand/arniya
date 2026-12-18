@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before editing site content. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * about.php - DT Brand's Admin About Us & Heritage Story Editor
@@ -7,6 +13,30 @@
  */
 $page_title = "About Us & Heritage Story Editor";
 $active_nav = "cms";
+
+require_once __DIR__ . '/../../src/Database.php';
+use DTBrand\Database;
+
+$aboutCfg = [];
+$aboutContentReadStatus = 'unavailable';
+try {
+    if (Database::getConnection() !== null && !Database::isMockMode()) {
+        foreach (Database::query("SELECT key_name, `value` FROM settings WHERE key_name LIKE 'about_%'") as $row) {
+            $aboutCfg[$row['key_name']] = (string)($row['value'] ?? '');
+        }
+        $aboutContentReadStatus = 'database';
+    }
+} catch (\Throwable $e) {
+    $aboutContentReadStatus = 'query_error';
+}
+
+$aboutHeadline = trim($aboutCfg['about_headline'] ?? '');
+$aboutNarrative = trim($aboutCfg['about_narrative'] ?? '');
+$aboutLoomsStat = trim($aboutCfg['about_looms_stat'] ?? '');
+$aboutWholesaleStat = trim($aboutCfg['about_wholesale_stat'] ?? '');
+$aboutMetaDesc = trim($aboutCfg['about_meta_desc'] ?? '');
+$aboutContentSaved = $aboutContentReadStatus === 'database' && $aboutHeadline !== '' && $aboutNarrative !== '';
+$aboutCanEdit = $aboutContentReadStatus === 'database';
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -43,13 +73,13 @@ $active_nav = "cms";
                         <span>About Us &amp; Heritage Story Editor</span>
                         <span class="adm-badge gold" style="font-size:0.68rem;">CMS Page Editor</span>
                     </h1>
-                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Update Surat weaving legacy narrative, craftsmanship credentials, and brand values displayed on /about-us.</p>
+                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Edit the saved brand story and optional business details displayed on /about-us.</p>
                 </div>
                     <a href="/admin/cms/" class="dt-btn dt-btn-pale" style="text-decoration:none; height:32px; font-size:12px; font-weight:700; display:inline-flex; align-items:center; gap:5px;">
                         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
                         <span>CMS Hub</span>
                     </a>
-                    <a href="/about-us" target="_blank" class="dt-btn dt-btn-pale" style="text-decoration:none; height:32px; font-size:12px; font-weight:700; color:#1D4ED8; display:inline-flex; align-items:center; gap:5px;">
+                    <a href="/about-us" target="_blank" rel="noopener noreferrer" class="dt-btn dt-btn-pale" style="text-decoration:none; height:32px; font-size:12px; font-weight:700; color:#1D4ED8; display:inline-flex; align-items:center; gap:5px;">
                         <span>View Live Page</span>
                         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
                     </a>
@@ -63,43 +93,43 @@ $active_nav = "cms";
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18M3 10h18M5 10v11M19 10v11M9 10v11M15 10v11M12 2L2 7h20L12 2z"></path></svg>
                         <span>Brand Heritage Story Editor</span>
                     </h3>
-                    <span class="adm-badge" style="background:#DCFCE7; color:#15803D; font-weight:700; font-size:11.5px; display:inline-flex; align-items:center; gap:5px;">
-                        <svg width="8" height="8" viewBox="0 0 24 24" fill="#15803D" stroke="none"><circle cx="12" cy="12" r="10"></circle></svg>
-                        <span>Published Live</span>
+                    <span class="adm-badge" style="background:<?= $aboutContentSaved ? '#DCFCE7' : '#FEF3C7' ?>; color:<?= $aboutContentSaved ? '#15803D' : '#92400E' ?>; font-weight:700; font-size:11.5px; display:inline-flex; align-items:center; gap:5px;">
+                        <svg width="8" height="8" viewBox="0 0 24 24" fill="<?= $aboutContentSaved ? '#15803D' : '#B45309' ?>" stroke="none"><circle cx="12" cy="12" r="10"></circle></svg>
+                        <span><?= $aboutContentReadStatus !== 'database' ? 'Storage unavailable' : ($aboutContentSaved ? 'Saved content' : 'Not saved') ?></span>
                     </span>
                 </div>
-                <form onsubmit="event.preventDefault(); window.showToast('About Us story updated and published live!');" style="padding:18px 20px;">
+                <form id="admAboutForm" onsubmit="return window.saveAboutCms(event);" style="padding:18px 20px;">
                     <div style="display:flex; flex-direction:column; gap:16px;">
                         <div>
                             <label style="font-size:0.75rem; font-weight:700; color:#181512; display:block; margin-bottom:4px;">Main Heritage Headline *</label>
-                            <input type="text" value="3 Decades of Handloom Mastery &amp; Surat Weaving Heritage" required style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; padding:0 12px; font-weight:700; box-sizing:border-box;">
+                            <input type="text" id="aboutHeadline" name="about_headline" value="<?= htmlspecialchars($aboutHeadline, ENT_QUOTES, 'UTF-8') ?>" placeholder="Enter the brand story headline" required <?= $aboutCanEdit ? '' : 'disabled aria-disabled="true"' ?> style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; padding:0 12px; font-weight:700; box-sizing:border-box;">
                         </div>
 
                         <div>
                             <label style="font-size:0.75rem; font-weight:700; color:#181512; display:block; margin-bottom:4px;">Brand Narrative &amp; Mission Statement *</label>
-                            <textarea rows="5" required style="width:100%; border:1.5px solid #EAE5D9; border-radius:8px; padding:12px; font-weight:600; font-size:12.5px; line-height:1.5; box-sizing:border-box; resize:vertical;">DT Brand's (Jai Hanuman Tex) is a premier textile manufacturing and direct-to-retail/wholesale powerhouse based in Surat, Gujarat. We specialize in authentic handcrafted Pure Silk Sarees, Royal Banarasi Kadwa Brocades, Kanjivaram Bridal Silks, and Designer Festive Lehengas. Our mission is to deliver authentic handloom grandeur directly from our Surat powerlooms to boutiques and homes worldwide.</textarea>
+                            <textarea id="aboutNarrative" name="about_narrative" rows="5" placeholder="Write the verified company story and product information" required <?= $aboutCanEdit ? '' : 'disabled aria-disabled="true"' ?> style="width:100%; border:1.5px solid #EAE5D9; border-radius:8px; padding:12px; font-weight:600; font-size:12.5px; line-height:1.5; box-sizing:border-box; resize:vertical;"><?= htmlspecialchars($aboutNarrative, ENT_QUOTES, 'UTF-8') ?></textarea>
                         </div>
 
                         <div class="dt-cms-grid">
                             <div>
-                                <label style="font-size:0.75rem; font-weight:700; color:#181512; display:block; margin-bottom:4px;">Powerlooms &amp; Artisans Stat Badge</label>
-                                <input type="text" value="120+ Active Looms | 450 Master Artisans" style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; padding:0 12px; font-weight:600; box-sizing:border-box;">
+                                <label style="font-size:0.75rem; font-weight:700; color:#181512; display:block; margin-bottom:4px;">Loom Capacity Badge</label>
+                                <input type="text" id="aboutLoomsStat" name="about_looms_stat" value="<?= htmlspecialchars($aboutLoomsStat, ENT_QUOTES, 'UTF-8') ?>" placeholder="Optional; enter a verified capacity" <?= $aboutCanEdit ? '' : 'disabled aria-disabled="true"' ?> style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; padding:0 12px; font-weight:600; box-sizing:border-box;">
                             </div>
                             <div>
-                                <label style="font-size:0.75rem; font-weight:700; color:#181512; display:block; margin-bottom:4px;">Wholesale Footprint Badge</label>
-                                <input type="text" value="1,200+ Wholesale Boutiques Worldwide" style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; padding:0 12px; font-weight:600; box-sizing:border-box;">
+                                <label style="font-size:0.75rem; font-weight:700; color:#181512; display:block; margin-bottom:4px;">Established / Heritage Badge</label>
+                                <input type="text" id="aboutWholesaleStat" name="about_wholesale_stat" value="<?= htmlspecialchars($aboutWholesaleStat, ENT_QUOTES, 'UTF-8') ?>" placeholder="Optional; enter a verified establishment detail" <?= $aboutCanEdit ? '' : 'disabled aria-disabled="true"' ?> style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; padding:0 12px; font-weight:600; box-sizing:border-box;">
                             </div>
                         </div>
 
                         <div>
                             <label style="font-size:0.75rem; font-weight:700; color:#181512; display:block; margin-bottom:4px;">SEO Meta Description</label>
-                            <input type="text" value="Explore the royal heritage of DT Brand's &amp; Jai Hanuman Tex — Surat's leading manufacturer of handcrafted Pure Silk &amp; Banarasi Sarees." style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; padding:0 12px; font-weight:600; box-sizing:border-box;">
+                            <input type="text" id="aboutMetaDesc" name="about_meta_desc" value="<?= htmlspecialchars($aboutMetaDesc, ENT_QUOTES, 'UTF-8') ?>" placeholder="Optional search result description" <?= $aboutCanEdit ? '' : 'disabled aria-disabled="true"' ?> style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; padding:0 12px; font-weight:600; box-sizing:border-box;">
                         </div>
                     </div>
 
                     <div style="margin-top:20px; display:flex; justify-content:flex-end; gap:10px;">
                         <a href="/admin/cms/" class="dt-btn dt-btn-pale" style="text-decoration:none;">Cancel</a>
-                        <button type="submit" class="dt-btn dt-btn-gold" style="display:inline-flex; align-items:center; gap:6px;">
+                        <button type="submit" id="saveAboutBtn" class="dt-btn dt-btn-gold" <?= $aboutCanEdit ? '' : 'disabled aria-disabled="true"' ?> style="display:inline-flex; align-items:center; gap:6px;">
                             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="#111827" stroke-width="2.8"><polyline points="20 6 9 17 4 12"></polyline></svg>
                             <span>Save &amp; Publish Changes</span>
                         </button>
@@ -111,5 +141,39 @@ $active_nav = "cms";
     </div>
 </div>
 <script src="/admin/assets/js/admin.js?v=<?php echo time(); ?>"></script>
+<script>
+window.saveAboutCms = function(e) {
+    if (e) e.preventDefault();
+    var btn = document.getElementById('saveAboutBtn');
+    if (btn) btn.disabled = true;
+    var settings = {
+        about_headline: document.getElementById('aboutHeadline').value.trim(),
+        about_narrative: document.getElementById('aboutNarrative').value.trim(),
+        about_looms_stat: document.getElementById('aboutLoomsStat').value.trim(),
+        about_wholesale_stat: document.getElementById('aboutWholesaleStat').value.trim(),
+        about_meta_desc: document.getElementById('aboutMetaDesc').value.trim()
+    };
+    window.dtAdminFetch('/api/settings.php', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'save', settings: settings })
+    })
+    .then(function(r) { return r.json().catch(function(){return {};}).then(function(d){ return { ok: r.ok, d: d }; }); })
+    .then(function(res) {
+        if (btn) btn.disabled = false;
+        if (!res.ok || !res.d || !res.d.success) {
+            if (typeof window.showToast === 'function') window.showToast((res.d && res.d.message) || 'Failed to save About Us story.');
+            return;
+        }
+        if (typeof window.showToast === 'function') window.showToast('About Us content saved.');
+    })
+    .catch(function() {
+        if (btn) btn.disabled = false;
+        if (typeof window.showToast === 'function') window.showToast('Network error saving About Us content.');
+    });
+    return false;
+};
+</script>
 </body>
 </html>

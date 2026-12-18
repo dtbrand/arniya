@@ -25,6 +25,7 @@ class DatabaseSeeder
             'seeded_customers' => 0,
             'seeded_banners' => 0,
             'seeded_coupons' => 0,
+            'admin_user' => 'not_checked',
             'timestamp' => date('Y-m-d H:i:s'),
         ];
 
@@ -57,17 +58,32 @@ class DatabaseSeeder
         }
 
         // ── 2. Admin user ──
-        $adminEmail = 'admin@jaihanumantex.in';
-        $checkAdmin = $pdo->prepare('SELECT id FROM users WHERE email = ? LIMIT 1');
-        $checkAdmin->execute([$adminEmail]);
-        if ($checkAdmin->fetch() === false) {
-            $hash = password_hash('DtBrand@Admin2026', PASSWORD_BCRYPT);
-            $insUser = $pdo->prepare(
-                "INSERT INTO users (name, email, password_hash, role, status, created_at)
-                 VALUES ('DT Brand Admin', ?, ?, 'super_admin', 'active', NOW())"
-            );
-            $insUser->execute([$adminEmail, $hash]);
-            $report['seeded_customers']++;
+        $adminEmail = trim((string)(getenv('INITIAL_ADMIN_EMAIL') ?: 'admin@jaihanumantex.in'));
+        if (!filter_var($adminEmail, FILTER_VALIDATE_EMAIL)) {
+            $report['admin_user'] = 'skipped_invalid_email';
+        } else {
+            $checkAdmin = $pdo->prepare('SELECT id FROM users WHERE email = ? LIMIT 1');
+            $checkAdmin->execute([$adminEmail]);
+            if ($checkAdmin->fetch() !== false) {
+                $report['admin_user'] = 'already_exists';
+            } else {
+                $initialAdminPassword = getenv('INITIAL_ADMIN_PASSWORD');
+                if (!is_string($initialAdminPassword) || strlen($initialAdminPassword) < 12) {
+                    $report['admin_user'] = 'skipped_secure_password_not_configured';
+                } else {
+                    $hash = password_hash($initialAdminPassword, PASSWORD_BCRYPT, ['cost' => 12]);
+                    if (!is_string($hash) || $hash === '') {
+                        $report['admin_user'] = 'failed_password_hash';
+                    } else {
+                        $insUser = $pdo->prepare(
+                            "INSERT INTO users (name, email, password_hash, role, status, created_at)
+                             VALUES ('DT Brand Admin', ?, ?, 'super_admin', 'active', NOW())"
+                        );
+                        $insUser->execute([$adminEmail, $hash]);
+                        $report['admin_user'] = 'created';
+                    }
+                }
+            }
         }
 
         // ── 3. Default coupon codes ──

@@ -178,7 +178,7 @@ $rawProduct = [
             'id' => 1,
             'color' => 'Red',
             'size' => 'M',
-            'price' => 500,
+            'price' => 900,
             'retail_price' => 500,
             'customer_price' => 800,
             'customer_sale_price' => 750,
@@ -187,7 +187,17 @@ $rawProduct = [
             'full_set_retailer_price' => 480,
             'full_set_wholesale_price' => 420
         ]
-    ]
+    ],
+    'full_set_variants' => [[
+        'id' => 1, 'price' => 900, 'retail_price' => 500, 'customer_price' => 800,
+        'reseller_price' => 450, 'wholesale_price' => 400,
+        'full_set_retailer_price' => 480, 'full_set_wholesale_price' => 420
+    ]],
+    'wholesaler_mcq_variants' => [[
+        'id' => 1, 'price' => 900, 'retail_price' => 500, 'customer_price' => 800,
+        'reseller_price' => 450, 'wholesale_price' => 400,
+        'full_set_retailer_price' => 480, 'full_set_wholesale_price' => 420
+    ]]
 ];
 
 // Guest Masking
@@ -198,6 +208,9 @@ assertEqual($guestMasked['retail_price'], null, 'Guest cannot see retail_price')
 assertEqual($guestMasked['reseller_price'], null, 'Guest cannot see reseller_price');
 assertEqual($guestMasked['full_set_wholesale_price'], null, 'Guest cannot see full_set_wholesale_price');
 assertEqual($guestMasked['variants'][0]['wholesale_price'], null, 'Guest cannot see variant wholesale_price');
+assertEqual($guestMasked['variants'][0]['price'], 500.0, 'Guest variant generic price uses the resolved customer price');
+assertEqual($guestMasked['full_set_variants'][0]['wholesale_price'], null, 'Guest cannot see full-set variant wholesale_price');
+assertEqual($guestMasked['wholesaler_mcq_variants'][0]['full_set_wholesale_price'], null, 'Guest cannot see MCQ variant wholesale price');
 
 // Customer Masking
 $custMasked = $rawProduct;
@@ -225,6 +238,18 @@ ProductCatalog::maskRolePrices($wholesaleMasked, 'wholesale');
 assertEqual($wholesaleMasked['customer_price'], null, 'Wholesaler cannot see customer_price');
 assertEqual($wholesaleMasked['reseller_price'], null, 'Wholesaler cannot see reseller_price');
 assertEqual($wholesaleMasked['full_set_retailer_price'], null, 'Wholesaler cannot see full_set_retailer_price');
+assertEqual($wholesaleMasked['full_set_variants'][0]['full_set_retailer_price'], null, 'Wholesaler cannot see full-set variant retailer price');
+assertEqual($wholesaleMasked['wholesaler_mcq_variants'][0]['reseller_price'], null, 'Wholesaler cannot see MCQ variant reseller price');
+
+$unknownRoleMasked = $rawProduct;
+ProductCatalog::maskRolePrices($unknownRoleMasked, 'unrecognized_role');
+assertEqual($unknownRoleMasked['wholesale_price'], null, 'Unknown roles fail closed to guest price visibility');
+$spoofedAdminMasked = $rawProduct;
+ProductCatalog::maskRolePrices($spoofedAdminMasked, 'admin', false);
+assertEqual($spoofedAdminMasked['wholesale_price'], null, 'Admin role text alone cannot bypass price masking');
+$authorizedAdminCopy = $rawProduct;
+ProductCatalog::maskRolePrices($authorizedAdminCopy, 'admin', true);
+assertEqual($authorizedAdminCopy['wholesale_price'], 400, 'Explicitly authorized admin can retain wholesale price');
 
 // ── Test 5: Sections 39 & 40 Specification End-to-End Matrix
 echo "\n[5] Testing Specification Sections 39 & 40 (Single Piece & Full Set Matrix)...\n";

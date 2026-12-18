@@ -5,6 +5,23 @@
     var currentProduct = window.currentProductData || {};
     window.currentPdpProduct = currentProduct;
 
+    function escapePdpHtml(value) {
+        return String(value == null ? '' : value).replace(/[&<>"']/g, function(ch) {
+            return {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[ch];
+        });
+    }
+
+    function safePdpMediaUrl(value, embedOnly) {
+        try {
+            var url = new URL(String(value || ''), window.location.origin);
+            if (url.protocol !== 'https:' && url.protocol !== 'http:') return '';
+            if (embedOnly && !/(^|\.)youtube\.com$|(^|\.)youtube-nocookie\.com$|(^|\.)youtu\.be$|(^|\.)vimeo\.com$/i.test(url.hostname)) return '';
+            return url.href;
+        } catch (e) {
+            return '';
+        }
+    }
+
     // ── Automatic Recently Viewed Product Recording ──
     try {
         var pToTrack = window.currentProductData || window.currentPdpProduct || {};
@@ -51,6 +68,7 @@
 
         var lower = raw.toLowerCase();
         var badgeType = explicitType || 'success';
+        if (['cart', 'wishlist', 'filter', 'order', 'success', 'error'].indexOf(badgeType) === -1) badgeType = 'success';
         var iconSvg = '';
 
         if (explicitType === 'cart' || lower.indexOf('cart') !== -1 || lower.indexOf('bag') !== -1 || lower.indexOf('lot') !== -1 || lower.indexOf('pcs') !== -1) {
@@ -77,7 +95,7 @@
         t.innerHTML = '<div class="ws-toast-icon-badge toast-icon-badge badge-' + badgeType + '">' +
             iconSvg +
             '</div>' +
-            '<div class="ws-toast-msg toast-msg">' + cleanText + '</div>' +
+            '<div class="ws-toast-msg toast-msg">' + escapePdpHtml(cleanText) + '</div>' +
             '<button type="button" class="ws-toast-close-btn toast-close-btn" aria-label="Close" style="display:inline-flex; align-items:center; justify-content:center;"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>' +
             '<div class="ws-toast-progress toast-progress"></div>';
 
@@ -191,11 +209,13 @@
 
     function startGalleryAutoTimer() {
         if (galleryAutoTimer) clearInterval(galleryAutoTimer);
+        if (totalSlides <= 1) return;
         galleryAutoTimer = setInterval(function() {
+            if (document.hidden || (document.body && document.body.classList.contains('pdp-popup-active'))) return;
             var sliderBox = document.getElementById('pdpGallerySlider');
             if (sliderBox && !isElementInViewport(sliderBox)) return;
             window.slidePdpGallery(1);
-        }, 4000);
+        }, 4500);
     }
 
     function pauseGalleryAutoTimer() {
@@ -211,7 +231,7 @@
 
     function restartGalleryAutoTimer() {
         pauseGalleryAutoTimer();
-        galleryResumeTimeout = setTimeout(startGalleryAutoTimer, 3500);
+        galleryResumeTimeout = setTimeout(startGalleryAutoTimer, 4000);
     }
 
     if (track) {
@@ -230,72 +250,25 @@
             sliderBox.addEventListener('mouseleave', startGalleryAutoTimer);
         }
 
-        // Smart Touch Swipe Hand Scrolling
-        var isTouchDrag = false;
-        var touchStartX = 0, touchStartY = 0;
-        var touchCurrentX = 0, touchCurrentY = 0;
-        var touchStartScroll = 0;
-        var isHorizontalSwipe = false;
-
-        track.addEventListener('touchstart', function(e) {
+        // Passive Touch Listeners (native CSS scroll-snap handles swipe smoothly without blocking page vertical scroll)
+        track.addEventListener('touchstart', function() {
             pauseGalleryAutoTimer();
-            isTouchDrag = true;
-            touchStartX = e.touches[0].clientX;
-            touchStartY = e.touches[0].clientY;
-            touchCurrentX = touchStartX;
-            touchCurrentY = touchStartY;
-            touchStartScroll = track.scrollLeft;
-            isHorizontalSwipe = false;
         }, { passive: true });
 
-        track.addEventListener('touchmove', function(e) {
-            if (!isTouchDrag) return;
-            touchCurrentX = e.touches[0].clientX;
-            touchCurrentY = e.touches[0].clientY;
-            var diffX = touchCurrentX - touchStartX;
-            var diffY = touchCurrentY - touchStartY;
-
-            if (!isHorizontalSwipe) {
-                if (Math.abs(diffX) > 6 || Math.abs(diffY) > 6) {
-                    if (Math.abs(diffX) >= Math.abs(diffY)) {
-                        isHorizontalSwipe = true;
-                    } else {
-                        isTouchDrag = false;
-                        return; // Normal vertical page scrolling
-                    }
-                }
-            }
-
-            if (isHorizontalSwipe) {
-                if (e.cancelable) e.preventDefault();
-                track.scrollLeft = touchStartScroll - diffX;
-            }
-        }, { passive: false });
-
         track.addEventListener('touchend', function() {
-            if (isTouchDrag && isHorizontalSwipe) {
-                var diffX = touchCurrentX - touchStartX;
-                if (diffX < -40) {
-                    window.slidePdpGallery(1);
-                } else if (diffX > 40) {
-                    window.slidePdpGallery(-1);
-                } else {
-                    window.goToSlide(currentSlideIdx);
-                }
-            }
-            isTouchDrag = false;
-            isHorizontalSwipe = false;
             restartGalleryAutoTimer();
         }, { passive: true });
 
-        // Mouse Dragging on Desktop
+        // Mouse Dragging & Click-to-Zoom on Desktop/Touch
         var isMouseDrag = false;
+        var mouseDragged = false;
         var mouseStartX = 0;
         var mouseStartScroll = 0;
 
         track.addEventListener('mousedown', function(e) {
             pauseGalleryAutoTimer();
             isMouseDrag = true;
+            mouseDragged = false;
             mouseStartX = e.clientX;
             mouseStartScroll = track.scrollLeft;
             track.classList.add('dragging');
@@ -304,6 +277,7 @@
         window.addEventListener('mousemove', function(e) {
             if (!isMouseDrag) return;
             var diffX = e.clientX - mouseStartX;
+            if (Math.abs(diffX) > 6) mouseDragged = true;
             track.scrollLeft = mouseStartScroll - diffX;
         });
 
@@ -321,6 +295,37 @@
             }
             restartGalleryAutoTimer();
         });
+
+        track.addEventListener('click', function(e) {
+            if (mouseDragged) {
+                mouseDragged = false;
+                return;
+            }
+            var slideEl = e.target && e.target.closest ? e.target.closest('.pdp-slide:not(.pdp-slide-empty)') : null;
+            if (slideEl && e.target.tagName === 'IMG' && typeof window.openFullscreenImage === 'function') {
+                var idx = Number(slideEl.getAttribute('data-idx'));
+                window.openFullscreenImage(isNaN(idx) ? currentSlideIdx : idx);
+            }
+        });
+    }
+
+    // Helper: sync PDP modal state (scroll lock + mobile sticky bar + popup class)
+    window.syncPdpModalState = function() {
+        var anyPdpOpen = !!document.querySelector('#pdpLightboxOverlay.open, .pdp-modal-overlay.open');
+        document.body.classList.toggle('pdp-popup-active', anyPdpOpen);
+        if (anyPdpOpen) {
+            if (typeof window.hidePdpMobileBar === 'function') window.hidePdpMobileBar();
+        } else {
+            if (typeof window.showPdpMobileBar === 'function') window.showPdpMobileBar();
+        }
+        if (typeof window.dtSyncBodyScrollLock === 'function') {
+            window.dtSyncBodyScrollLock();
+        } else {
+            document.body.style.overflow = anyPdpOpen ? 'hidden' : '';
+        }
+    };
+
+    if (track) {
 
         // Scroll listener for syncing counter and dots
         track.addEventListener('scroll', function() {
@@ -357,7 +362,7 @@
 
         var availableSizes = {};
         matchingVariants.forEach(function (v) {
-            if (v.size) {
+            if (v.size && String(v.status || 'active').toLowerCase() === 'active' && Number(v.stock_qty) > 0) {
                 availableSizes[String(v.size).toLowerCase().trim()] = v;
             }
         });
@@ -413,7 +418,8 @@
             : 1;
         currentQty += delta * step;
         if (currentQty < step) currentQty = step;
-        if (currentQty > 500) currentQty = 500;
+        var maxValidQty = Math.max(step, Math.floor(500 / step) * step);
+        if (currentQty > maxValidQty) currentQty = maxValidQty;
         var qEl = document.getElementById('pdpQtyVal');
         if (qEl) qEl.textContent = currentQty;
 
@@ -456,22 +462,6 @@
 
     // Reads the shopper's actual choice (MCQ, Full Set, or Normal Color+Size)
     function pdpSelection() {
-        if (window.isWholesaleUser && (currentProduct.selling_type || 'single_piece') === 'single_piece') {
-            var mcqCount = Math.max(1, parseInt(currentProduct.wholesaler_mcq || window.wholesalerMcq, 10) || 1);
-            var colCount = (currentProduct.colors && currentProduct.colors.length) ? currentProduct.colors.length : 1;
-            var szCount = (currentProduct.size && currentProduct.size.length) ? currentProduct.size.length : 1;
-            return {
-                variant_id: null,
-                sku: currentProduct.sku || '',
-                color: 'All Colors (' + colCount + ')',
-                size: 'All Sizes (' + szCount + ')',
-                price: currentProduct.price || 0,
-                stock: currentProduct.stock_qty || 100,
-                selling_type: 'single_piece',
-                mcq: mcqCount
-            };
-        }
-
         var mcqRadio = document.querySelector('input[name="pdp_variant_mcq"]:checked');
         if (mcqRadio) {
             var vId = parseInt(mcqRadio.dataset.variantId, 10) || null;
@@ -495,7 +485,7 @@
                 color: 'All Configured Colors',
                 size: 'All Configured Sizes',
                 price: currentProduct.price || 0,
-                stock: currentProduct.stock_qty || 10,
+                stock: Number(currentProduct.stock_qty) || 0,
                 selling_type: 'full_set',
                 mcq: fPieces
             };
@@ -522,7 +512,9 @@
             price: (matched && matched.price) ? matched.price : (currentProduct.price || 0),
             stock: (matched && matched.stock_qty !== undefined) ? matched.stock_qty : (currentProduct.stock_qty || 0),
             selling_type: currentProduct.selling_type || 'single_piece',
-            mcq: 1
+            mcq: (window.isWholesaleUser && (currentProduct.selling_type || 'single_piece') === 'single_piece')
+                ? Math.max(1, parseInt(currentProduct.wholesaler_mcq || window.wholesalerMcq, 10) || 1)
+                : 1
         };
     }
     window.pdpSelection = pdpSelection;
@@ -546,13 +538,13 @@
                 }
                 var txt = wishBtn.querySelector('.pdp-wish-text');
                 if (txt) {
-                    txt.textContent = inWish ? 'Saved' : 'Wishlist';
+                    txt.textContent = inWish ? 'Saved to Wishlist' : 'Save to Wishlist';
                 }
             }
         } catch { /* ignore */ }
     };
 
-    // Add To Bag Function (Integrates directly with Cart Drawer)
+    // Add To Bag Function (Integrates directly with Cart Drawer & real-time sync)
     window.handlePdpAddToCart = function() {
         var sel = pdpSelection();
         var itemData = {
@@ -573,26 +565,31 @@
         };
 
         if (typeof window.dtAddToCart === 'function') {
-            window.dtAddToCart(itemData, currentQty, sel.size, sel.color);
+            window.dtAddToCart(itemData, {
+                qty: currentQty,
+                size: sel.size,
+                color: sel.color,
+                variant_id: sel.variant_id,
+                mcq: itemData.mcq,
+                openDrawer: true
+            });
         } else if (typeof window.addToCart === 'function') {
             window.addToCart(itemData, { qty: currentQty, size: sel.size, color: sel.color, mcq: itemData.mcq });
+            window.showToast('Added ' + (currentProduct.name || 'item') + ' to Bag!');
+            if (typeof window.openCartDrawer === 'function') window.openCartDrawer();
         } else {
-            // Local fallback
             try {
                 var cart = JSON.parse(localStorage.getItem('dtbrands_cart') || '[]');
                 cart.push(itemData);
                 localStorage.setItem('dtbrands_cart', JSON.stringify(cart));
             } catch { /* ignore */ }
+            window.showToast('Added ' + (currentProduct.name || 'item') + ' to Bag!');
         }
 
-        window.showToast('Added ' + (currentProduct.name || 'item') + ' to Bag!');
         if (typeof window.syncPdpHeaderState === 'function') window.syncPdpHeaderState();
-        if (typeof window.openCartDrawer === 'function') {
-            window.openCartDrawer();
-        }
     };
 
-    // Buy Now (Instant Checkout Flow)
+    // Buy Now (Instant Checkout Flow without popping open Cart Drawer behind Checkout)
     window.handlePdpBuyNow = function() {
         var sel = pdpSelection();
         var itemData = {
@@ -612,30 +609,33 @@
             mcq: sel.mcq || (currentProduct.selling_type === 'full_set' ? (currentProduct.full_set_pieces || 1) : 1)
         };
 
+        if (typeof window.dtBuyNow === 'function') {
+            window.dtBuyNow(itemData, {
+                qty: currentQty,
+                size: sel.size,
+                color: sel.color,
+                variant_id: sel.variant_id,
+                mcq: itemData.mcq
+            });
+            if (typeof window.syncPdpHeaderState === 'function') window.syncPdpHeaderState();
+            return;
+        }
+
         if (typeof window.dtAddToCart === 'function') {
-            window.dtAddToCart(itemData, currentQty, sel.size, sel.color);
+            window.dtAddToCart(itemData, { qty: currentQty, size: sel.size, color: sel.color, openDrawer: false });
         } else if (typeof window.addToCart === 'function') {
-            window.addToCart(itemData, { qty: currentQty, size: sel.size, color: sel.color, mcq: itemData.mcq });
+            window.addToCart(itemData, { qty: currentQty, size: sel.size, color: sel.color, mcq: itemData.mcq, openDrawer: false });
         }
 
         if (typeof window.syncPdpHeaderState === 'function') window.syncPdpHeaderState();
+        if (typeof window.closeCartDrawer === 'function') window.closeCartDrawer();
 
-        // Close cart drawer if open
-        if (typeof window.closeCartDrawer === 'function') {
-            window.closeCartDrawer();
-        }
-
-        // Open checkout modal directly
         if (typeof window.openCheckoutModal === 'function') {
-            setTimeout(function() {
-                window.openCheckoutModal();
-            }, 80);
+            setTimeout(function() { window.openCheckoutModal(); }, 60);
         } else if (typeof window.openCheckout === 'function') {
-            setTimeout(function() {
-                window.openCheckout();
-            }, 80);
+            setTimeout(function() { window.openCheckout(); }, 60);
         } else {
-            window.location.href = 'checkout.php';
+            window.location.href = 'checkout.php?buy_id=' + encodeURIComponent(currentProduct.id) + '&qty=' + currentQty;
         }
     };
 
@@ -659,9 +659,8 @@
     // no pincode table -- so this cannot promise a delivery date or COD. It used
     // to answer any six digits with "Fast Delivery by <today + 3 days>" and
     // "Cash on Delivery Available for <pin>", which is a delivery promise and a
-    // payment-method promise the shop had not actually checked. It now states the
-    // usual dispatch window as an estimate and sends the shopper to WhatsApp for
-    // a confirmed date and COD availability.
+    // payment-method promise the shop had not actually checked. It asks the
+    // shopper to confirm serviceability, delivery timing, charges, and COD.
     window.checkPincodeDelivery = function() {
         var input = document.getElementById('pdpPincodeInput');
         var res = document.getElementById('pdpPincodeResult');
@@ -683,10 +682,9 @@
 
         res.style.display = 'block';
         res.style.color = '#5A5348';
-        res.innerHTML = 'Orders usually dispatch in 24–48 hours and reach most Indian pincodes in 3–5 working days. ' +
-            'We have not checked courier serviceability for <strong>' + pin + '</strong> yet — ' +
+        res.innerHTML = 'We have not checked delivery serviceability for <strong>' + pin + '</strong> yet. ' +
             '<a href="' + waHref + '" target="_blank" rel="noopener" style="color:#15803D; font-weight:800;">' +
-            'ask us on WhatsApp</a> and we will confirm the date and whether COD is available there.';
+            'Ask us on WhatsApp</a> to confirm delivery timing, charges, and whether COD is available for this destination.';
     };
 
     // ═════════════════════════════════════════════════════════════
@@ -709,7 +707,8 @@
         var rawImgs = [].concat(p.gallery || [], p.images || [], p.image ? [p.image] : []);
         rawImgs.forEach(function(img) {
             var s = String(img || '').trim();
-            if (s && s !== '/assets/images/no-image.svg' && s.indexOf('no-image.svg') === -1 && s.indexOf('data:') !== 0 && !lbMediaList.some(function(x) { return x.src === s; })) {
+            s = safePdpMediaUrl(s);
+            if (s && s.indexOf('no-image.svg') === -1 && !lbMediaList.some(function(x) { return x.src === s; })) {
                 lbMediaList.push({ kind: 'image', src: s, title: p.name || 'Photo' });
             }
         });
@@ -718,7 +717,8 @@
         if (lbMediaList.length === 0) {
             document.querySelectorAll('#pdpSliderTrack .pdp-slide img').forEach(function(img) {
                 var s = img.getAttribute('src') || img.src;
-                if (s && s.indexOf('no-image.svg') === -1 && s.indexOf('data:') !== 0 && !lbMediaList.some(function(x) { return x.src === s; })) {
+                s = safePdpMediaUrl(s);
+                if (s && s.indexOf('no-image.svg') === -1 && !lbMediaList.some(function(x) { return x.src === s; })) {
                     lbMediaList.push({ kind: 'image', src: s, title: p.name || 'Photo' });
                 }
             });
@@ -730,7 +730,8 @@
         var rawVids = [].concat(p.videos || [], window.pdpVideosData || [], p.video ? [p.video] : []);
         rawVids.forEach(function(v) {
             var sv = (typeof v === 'object' && v !== null && v.src) ? String(v.src).trim() : String(v || '').trim();
-            if (sv && sv.indexOf('data:') !== 0 && !lbMediaList.some(function(x) { return x.src === sv; })) {
+            sv = safePdpMediaUrl(sv);
+            if (sv && !lbMediaList.some(function(x) { return x.src === sv; })) {
                 lbMediaList.push({ kind: 'video', src: sv, poster: posterImg, title: p.name || 'HD Video' });
             }
         });
@@ -739,6 +740,7 @@
         var rawEmbs = [].concat(p.embeds || [], p.embed ? [p.embed] : []);
         rawEmbs.forEach(function(em) {
             var sem = (typeof em === 'object' && em !== null && em.src) ? String(em.src).trim() : String(em || '').trim();
+            sem = safePdpMediaUrl(sem, true);
             if (sem && !lbMediaList.some(function(x) { return x.src === sem; })) {
                 lbMediaList.push({ kind: 'embed', src: sem, title: p.name || 'Featured Video' });
             }
@@ -760,18 +762,18 @@
             if (item.kind === 'video') {
                 return '<div class="pdp-lb-slide" data-idx="' + idx + '" data-kind="video">' +
                     '<div class="pdp-lb-video-wrap">' +
-                        '<video src="' + item.src + '" ' + (item.poster ? 'poster="' + item.poster + '"' : '') + ' controls autoplay playsinline preload="auto"></video>' +
+                        '<video src="' + escapePdpHtml(item.src) + '" ' + (item.poster ? 'poster="' + escapePdpHtml(item.poster) + '"' : '') + ' controls autoplay playsinline preload="auto"></video>' +
                     '</div>' +
                 '</div>';
             } else if (item.kind === 'embed') {
                 return '<div class="pdp-lb-slide" data-idx="' + idx + '" data-kind="embed">' +
                     '<div class="pdp-lb-video-wrap">' +
-                        '<iframe src="' + item.src + '" title="' + item.title + '" allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>' +
+                        '<iframe src="' + escapePdpHtml(item.src) + '" title="' + escapePdpHtml(item.title) + '" allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>' +
                     '</div>' +
                 '</div>';
             } else {
                 return '<div class="pdp-lb-slide" data-idx="' + idx + '" data-kind="image">' +
-                    '<img src="' + item.src + '" alt="' + item.title + '" draggable="false" ondblclick="toggleLightboxZoom(this)" />' +
+                    '<img src="' + escapePdpHtml(item.src) + '" alt="' + escapePdpHtml(item.title) + '" draggable="false" ondblclick="toggleLightboxZoom(this)" />' +
                 '</div>';
             }
         }).join('');
@@ -782,7 +784,7 @@
                 var thumbSrc = item.kind === 'image' ? item.src : (item.poster || (lbMediaList[0] ? lbMediaList[0].src : ''));
                 var isVid = item.kind !== 'image';
                 return '<div class="pdp-lb-thumb ' + (idx === 0 ? 'active' : '') + '" data-idx="' + idx + '" onclick="goToLightboxSlide(' + idx + ')">' +
-                    '<img src="' + thumbSrc + '" alt="Thumb ' + (idx + 1) + '" />' +
+                    '<img src="' + escapePdpHtml(thumbSrc) + '" alt="Thumb ' + (idx + 1) + '" />' +
                     (isVid ? '<div class="pdp-lb-thumb-video-badge"><svg viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3"/></svg></div>' : '') +
                 '</div>';
             }).join('');
@@ -791,9 +793,10 @@
         var targetIdx = typeof startIdx === 'number' ? startIdx : currentSlideIdx;
         if (targetIdx < 0 || targetIdx >= lbMediaList.length) targetIdx = 0;
 
+        pauseGalleryAutoTimer();
         lbOverlay.classList.add('open');
         lbOverlay.setAttribute('aria-hidden', 'false');
-        document.body.style.overflow = 'hidden';
+        if (typeof window.syncPdpModalState === 'function') window.syncPdpModalState();
 
         window.goToLightboxSlide(targetIdx);
         bindLightboxEvents();
@@ -804,7 +807,7 @@
         if (lbOverlay) {
             lbOverlay.classList.remove('open');
             lbOverlay.setAttribute('aria-hidden', 'true');
-            document.body.style.overflow = '';
+            if (typeof window.syncPdpModalState === 'function') window.syncPdpModalState();
 
             // Pause all videos
             if (lbSlider) {
@@ -814,6 +817,7 @@
                 });
             }
             window.resetLightboxZoom();
+            restartGalleryAutoTimer();
         }
     };
 
@@ -908,6 +912,15 @@
             }
         });
 
+        // Tap empty backdrop outside media in lightbox to close
+        if (lbOverlay) {
+            lbOverlay.addEventListener('click', function(e) {
+                if (e.target === lbOverlay || e.target.id === 'pdpLbStage' || (e.target.classList && e.target.classList.contains('pdp-lb-slide'))) {
+                    window.closeFullscreenImage();
+                }
+            });
+        }
+
         // Touch Swipe
         var vp = document.getElementById('pdpLbViewport');
         if (vp) {
@@ -925,6 +938,14 @@
                 }
             }, { passive: true });
         }
+    }
+
+    function normalizeIndianMobile(rawValue) {
+        var digits = String(rawValue == null ? '' : rawValue).replace(/\D/g, '');
+        if (digits.length === 14 && digits.startsWith('0091')) digits = digits.substring(4);
+        else if (digits.length === 12 && digits.startsWith('91')) digits = digits.substring(2);
+        else if (digits.length === 11 && digits.startsWith('0')) digits = digits.substring(1);
+        return /^[6-9][0-9]{9}$/.test(digits) ? digits : '';
     }
 
     function restoreUserSavedAddress() {
@@ -956,10 +977,8 @@
         var pinVal = (savedAddr && savedAddr.pincode) ? savedAddr.pincode : (user && user.pincode ? user.pincode : '');
 
         if (nameField && nameVal) nameField.value = nameVal;
-        if (phoneField && phoneVal) {
-            var cleanP = phoneVal.replace(/[^0-9]/g, '');
-            phoneField.value = cleanP ? cleanP.slice(-10) : '';
-        }
+        var savedMobile = normalizeIndianMobile(phoneVal);
+        if (phoneField && savedMobile) phoneField.value = savedMobile;
         if (addrField && addrVal) addrField.value = addrVal;
         if (cityField && cityVal) cityField.value = cityVal;
         if (stateField && stateVal) stateField.value = stateVal;
@@ -999,9 +1018,12 @@
         var qtyEl = document.getElementById('pdpWaModalQty');
         if (qtyEl) qtyEl.textContent = currentQty;
         var prEl = document.getElementById('pdpWaModalPrice');
-        var unitPrice = Number(currentProduct.price) || 0;
+        var unitPrice = Number(sel.price) || Number(currentProduct.price) || 0;
+        var setMultiplier = currentProduct.selling_type === 'full_set'
+            ? Math.max(1, parseInt(currentProduct.full_set_pieces, 10) || 1)
+            : 1;
         if (prEl) prEl.textContent = unitPrice > 0
-            ? '₹' + (unitPrice * currentQty).toLocaleString('en-IN')
+            ? '₹' + (unitPrice * currentQty * setMultiplier).toLocaleString('en-IN')
             : 'Price on request';
 
         // Hide collapsible address section by default to keep form compact and clean
@@ -1014,6 +1036,7 @@
         restoreUserSavedAddress();
 
         modal.classList.add('open');
+        if (typeof window.syncPdpModalState === 'function') window.syncPdpModalState();
     };
 
     window.selectPdpWaPayment = function(type) {
@@ -1036,6 +1059,7 @@
     window.closePdpWhatsAppOrderModal = function() {
         var modal = document.getElementById('pdpWhatsAppOrderModal');
         if (modal) modal.classList.remove('open');
+        if (typeof window.syncPdpModalState === 'function') window.syncPdpModalState();
     };
 
     window.submitPdpWhatsAppOrder = function(e) {
@@ -1066,17 +1090,9 @@
             return;
         }
 
-        // Clean phone number (handles +91, spaces, 0 prefix, dashes)
-        var cleanPhone = rawPhone.replace(/[^0-9]/g, '');
-        if (cleanPhone.length > 10 && cleanPhone.startsWith('91')) {
-            cleanPhone = cleanPhone.substring(2);
-        }
-        if (cleanPhone.length > 10 && cleanPhone.startsWith('0')) {
-            cleanPhone = cleanPhone.substring(1);
-        }
-
-        if (cleanPhone.length < 10) {
-            window.showToast('Please enter a valid 10-digit WhatsApp mobile number.');
+        var cleanPhone = normalizeIndianMobile(rawPhone);
+        if (!cleanPhone) {
+            window.showToast('Enter a valid Indian mobile number with 10 digits.');
             if (phoneInput) phoneInput.focus();
             return;
         }
@@ -1099,8 +1115,11 @@
 
         var sel = pdpSelection();
 
-        var unitPrice = Number(currentProduct.price) || 0;
-        var totalPrice = (unitPrice * currentQty).toLocaleString('en-IN');
+        var unitPrice = Number(sel.price) || Number(currentProduct.price) || 0;
+        var setMultiplier = currentProduct.selling_type === 'full_set'
+            ? Math.max(1, parseInt(currentProduct.full_set_pieces, 10) || 1)
+            : 1;
+        var totalPrice = (unitPrice * currentQty * setMultiplier).toLocaleString('en-IN');
         var productUrl = window.location.href;
         var fullLoc = city ? (city + (state ? (", " + state) : "") + (pincode ? (" - " + pincode) : "")) : '';
 
@@ -1108,11 +1127,12 @@
         // 'KLN-ETH-01', and Color / Size printed 'Standard' / 'Free Size' for
         // products with no such variant -- the shop then had to guess what the
         // customer had actually ordered.
-        var waMessage = "🛍️ *NEW INSTANT ORDER — DT BRAND'S LUXURY ETHNIC*\n" +
+        var waMessage = "🛍️ *NEW ORDER REQUEST — DT BRAND'S LUXURY ETHNIC*\n" +
             "━━━━━━━━━━━━━━━━━━━━\n" +
             "👗 *Product:* " + (currentProduct.name || 'Product') + "\n";
-        if (currentProduct.sku) {
-            waMessage += "🏷️ *SKU:* " + currentProduct.sku + "\n";
+        var selectedSku = sel.sku || currentProduct.sku || '';
+        if (selectedSku) {
+            waMessage += "🏷️ *SKU:* " + selectedSku + "\n";
         }
         if (sel.color) {
             waMessage += "🎨 *Color:* " + sel.color + "\n";
@@ -1122,8 +1142,8 @@
         }
         waMessage += "🔢 *Quantity:* " + currentQty + "\n" +
             (unitPrice > 0
-                ? "💰 *Total Amount:* ₹" + totalPrice + "\n"
-                : "💰 *Total Amount:* to be confirmed\n") +
+                ? "💰 *Estimated Product Total:* ₹" + totalPrice + " (confirm final total, delivery charges, and payment option)\n"
+                : "💰 *Product Total:* to be confirmed\n") +
             "━━━━━━━━━━━━━━━━━━━━\n" +
             "👤 *Customer:* " + name + "\n" +
             "📱 *WhatsApp Phone:* +91 " + cleanPhone + "\n";
@@ -1141,7 +1161,7 @@
         waMessage += "💳 *Payment Preference:* " + paymentMethod + "\n" +
             "━━━━━━━━━━━━━━━━━━━━\n" +
             "🔗 *Item Link:* " + productUrl + "\n\n" +
-            "Please confirm my order and share estimated dispatch details. Thank you! 🙏✨";
+            "Please confirm product availability, final total, delivery timing, and payment option before treating this as an order. Thank you! 🙏✨";
 
         var waNumber = window.pdpWhatsAppNumber || '917046363528';
         var waUrl = "https://api.whatsapp.com/send?phone=" + encodeURIComponent(waNumber) + "&text=" + encodeURIComponent(waMessage);
@@ -1180,18 +1200,14 @@
             });
 
             modal.classList.add('open');
-            document.body.style.overflow = 'hidden';
-            document.body.classList.add('pdp-popup-active');
-            if (typeof window.hidePdpMobileBar === 'function') window.hidePdpMobileBar();
+            if (typeof window.syncPdpModalState === 'function') window.syncPdpModalState();
         }
     };
     window.closeSizeGuideModal = function() {
         var modal = document.getElementById('pdpSizeChartModal') || document.getElementById('pdpSizeGuideModal');
         if (modal) {
             modal.classList.remove('open');
-            document.body.style.overflow = '';
-            document.body.classList.remove('pdp-popup-active');
-            if (typeof window.showPdpMobileBar === 'function') window.showPdpMobileBar();
+            if (typeof window.syncPdpModalState === 'function') window.syncPdpModalState();
         }
     };
 
@@ -1201,18 +1217,14 @@
         var modal = document.getElementById('pdpWriteReviewModal');
         if (modal) {
             modal.classList.add('open');
-            document.body.style.overflow = 'hidden';
-            document.body.classList.add('pdp-popup-active');
-            if (typeof window.hidePdpMobileBar === 'function') window.hidePdpMobileBar();
+            if (typeof window.syncPdpModalState === 'function') window.syncPdpModalState();
         }
     };
     window.closeWriteReviewModal = function() {
         var modal = document.getElementById('pdpWriteReviewModal');
         if (modal) {
             modal.classList.remove('open');
-            document.body.style.overflow = '';
-            document.body.classList.remove('pdp-popup-active');
-            if (typeof window.showPdpMobileBar === 'function') window.showPdpMobileBar();
+            if (typeof window.syncPdpModalState === 'function') window.syncPdpModalState();
         }
     };
 
@@ -1220,11 +1232,20 @@
     document.addEventListener('click', function(e) {
         if (e.target && e.target.classList && e.target.classList.contains('pdp-modal-overlay')) {
             e.target.classList.remove('open');
-            document.body.style.overflow = '';
-            document.body.classList.remove('pdp-popup-active');
-            if (typeof window.showPdpMobileBar === 'function') window.showPdpMobileBar();
+            if (typeof window.syncPdpModalState === 'function') window.syncPdpModalState();
         }
     });
+
+    // Trigger pincode check on Enter key
+    var pincodeInputEl = document.getElementById('pdpPincodeInput');
+    if (pincodeInputEl) {
+        pincodeInputEl.addEventListener('keydown', function(e) {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                if (typeof window.checkPincodeDelivery === 'function') window.checkPincodeDelivery();
+            }
+        });
+    }
     window.setReviewRating = function(val) {
         currentSelectedRating = val;
         var stars = document.querySelectorAll('#pdpStarRatingSelector span');
@@ -1263,11 +1284,21 @@
         }
 
         var btn = document.getElementById('revSubmitBtn');
-        if (btn) { btn.disabled = true; btn.textContent = 'Submitting...'; }
+        var btnOrigHtml = btn ? btn.innerHTML : '';
+        if (btn) {
+            btn.disabled = true;
+            var btnLabel = btn.querySelector('span');
+            if (btnLabel) btnLabel.textContent = 'Submitting...';
+            else btn.textContent = 'Submitting...';
+        }
 
+        var csrfMeta = document.querySelector('meta[name="csrf-token"]');
         fetch('/api/reviews.php', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRF-Token': csrfMeta ? csrfMeta.content : ''
+            },
             body: JSON.stringify({
                 product_id: productId,
                 name: name,
@@ -1278,7 +1309,7 @@
         })
         .then(function(res) { return res.json().catch(function() { return {}; }); })
         .then(function(payload) {
-            if (btn) { btn.disabled = false; btn.textContent = 'Submit Review'; }
+            if (btn) { btn.disabled = false; btn.innerHTML = btnOrigHtml; }
             if (!payload || payload.success !== true) {
                 window.showToast((payload && payload.message) || 'Could not save your review. Please try again.');
                 return;
@@ -1297,7 +1328,7 @@
             }
         })
         .catch(function() {
-            if (btn) { btn.disabled = false; btn.textContent = 'Submit Review'; }
+            if (btn) { btn.disabled = false; btn.innerHTML = btnOrigHtml; }
             window.showToast('Network problem — your review was not saved. Please try again.');
         });
     };
@@ -1399,6 +1430,7 @@
         if (revAutoSlideTimer) clearInterval(revAutoSlideTimer);
         if (!revTrack || revTrack.scrollWidth <= (revTrack.clientWidth + 10)) return;
         revAutoSlideTimer = setInterval(function() {
+            if (document.hidden || (document.body && document.body.classList.contains('pdp-popup-active'))) return;
             var carouselWrap = document.getElementById('pdpRevCarouselWrap');
             if (carouselWrap && !isElementInViewport(carouselWrap)) return;
             window.slidePdpReviews(1);
@@ -1633,6 +1665,7 @@
         if (relAutoSlideTimer) clearInterval(relAutoSlideTimer);
         if (!relTrack || relTrack.scrollWidth <= (relTrack.clientWidth + 10)) return;
         relAutoSlideTimer = setInterval(function() {
+            if (document.hidden || (document.body && document.body.classList.contains('pdp-popup-active'))) return;
             var relWrap = document.getElementById('pdpRelCarouselWrap');
             if (relWrap && !isElementInViewport(relWrap)) return;
             window.slidePdpRelated(1);

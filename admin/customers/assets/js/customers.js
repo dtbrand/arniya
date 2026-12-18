@@ -24,7 +24,8 @@
             iconSvg = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#EF4444" stroke-width="2.5"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg>';
         }
 
-        toast.innerHTML = `<span>${iconSvg}</span><span>${message}</span>`;
+        toast.innerHTML = `<span>${iconSvg}</span><span></span>`;
+        toast.querySelector('span:last-child').textContent = String(message == null ? '' : message);
         container.appendChild(toast);
 
         setTimeout(() => {

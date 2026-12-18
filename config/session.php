@@ -7,6 +7,9 @@
  * Include this file at the very top of your PHP scripts.
  */
 
+if (!defined('DT_SESSION_IDLE_TIMEOUT_SECONDS')) define('DT_SESSION_IDLE_TIMEOUT_SECONDS', 7200);
+if (!defined('DT_SESSION_ABSOLUTE_TIMEOUT_SECONDS')) define('DT_SESSION_ABSOLUTE_TIMEOUT_SECONDS', 43200);
+
 // Only configure if sessions haven't started yet
 if (session_status() === PHP_SESSION_NONE) {
     
@@ -31,11 +34,11 @@ if (session_status() === PHP_SESSION_NONE) {
     // Lax allows normal navigation, Strict blocks cross-site entirely
     ini_set('session.cookie_samesite', 'Lax');
     
-    // Cookie lifetime - 2 hours for active sessions
-    ini_set('session.cookie_lifetime', '7200'); // 2 hours
+    // Cookie lifetime follows the configured idle session timeout.
+    ini_set('session.cookie_lifetime', (string)DT_SESSION_IDLE_TIMEOUT_SECONDS);
     
     // Garbage collection - clean up old sessions
-    ini_set('session.gc_maxlifetime', '7200');
+    ini_set('session.gc_maxlifetime', (string)DT_SESSION_IDLE_TIMEOUT_SECONDS);
     ini_set('session.gc_probability', '1');
     ini_set('session.gc_divisor', '100');
     
@@ -139,21 +142,28 @@ function dt_session_start(): void
         $_SESSION = [];
     }
     
-    // Enforce idle timeout (2 hours / 7200s) and absolute timeout (12 hours / 43200s)
+    // Enforce the configured idle and absolute timeouts.
+    // Keep the absolute start separate from `_created`, which is refreshed when
+    // the session ID rotates every 30 minutes.
     $now = time();
-    if (!empty($_SESSION['_last_activity']) && ($now - $_SESSION['_last_activity']) > 7200) {
+    if (!empty($_SESSION['_last_activity']) && ($now - $_SESSION['_last_activity']) > DT_SESSION_IDLE_TIMEOUT_SECONDS) {
         // Idle timeout exceeded: invalidate existing session
         $_SESSION = [];
         if (session_status() === PHP_SESSION_ACTIVE) {
             session_regenerate_id(true);
         }
     }
-    if (!empty($_SESSION['_created']) && ($now - $_SESSION['_created']) > 43200) {
+    $absoluteCreated = $_SESSION['_absolute_created'] ?? $_SESSION['_created'] ?? $now;
+    if (is_numeric($absoluteCreated) && ($now - (int)$absoluteCreated) > DT_SESSION_ABSOLUTE_TIMEOUT_SECONDS) {
         // Absolute timeout exceeded: invalidate existing session
         $_SESSION = [];
         if (session_status() === PHP_SESSION_ACTIVE) {
             session_regenerate_id(true);
         }
+    }
+
+    if (!isset($_SESSION['_absolute_created']) || !is_numeric($_SESSION['_absolute_created']) || (int)$_SESSION['_absolute_created'] <= 0) {
+        $_SESSION['_absolute_created'] = $now;
     }
 
     // Regenerate session ID periodically for security (every 30 minutes)
@@ -196,7 +206,7 @@ function dt_session_destroy(): void
 /**
  * Check if session is still valid (not expired)
  */
-function dt_session_is_valid(int $maxIdle = 7200): bool
+function dt_session_is_valid(int $maxIdle = DT_SESSION_IDLE_TIMEOUT_SECONDS): bool
 {
     dt_session_start();
     

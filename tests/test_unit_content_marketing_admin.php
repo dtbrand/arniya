@@ -6,6 +6,8 @@
 
 declare(strict_types=1);
 
+putenv('APP_ENV=testing');
+
 require_once __DIR__ . '/../src/Database.php';
 require_once __DIR__ . '/../src/ContentManager.php';
 require_once __DIR__ . '/../src/ProductCatalog.php';
@@ -32,6 +34,193 @@ echo "\n=======================================================\n";
 echo "   DT BRAND'S SECTION 29 MARKETING ADMIN TEST SUITE   \n";
 echo "=======================================================\n\n";
 
+// Direct marketing admin forms must stop before ContentManager can mutate demo-only in-memory records.
+$directWritePages = ['banners', 'sliders', 'homepage', 'collections', 'announcements', 'social', 'share-templates', 'seo', 'curation'];
+$liveStorageGuarded = true;
+foreach ($directWritePages as $page) {
+    $pageSource = file_get_contents(__DIR__ . '/../admin/marketing/' . $page . '.php');
+    if (!str_contains($pageSource, "_require_live_content_storage.php")) {
+        $liveStorageGuarded = false;
+        break;
+    }
+}
+assertTest($liveStorageGuarded, 'All direct marketing ContentManager write pages fail closed when live storage is unavailable');
+
+assertTest(is_file(__DIR__ . '/../admin/marketing/_require_live_content_storage.php'), 'Shared live content storage guard is present');
+
+$aboutPageSource = (string)file_get_contents(__DIR__ . '/../about-us.php');
+$aboutEditorSource = (string)file_get_contents(__DIR__ . '/../admin/cms/about.php');
+$contactEditorSource = (string)file_get_contents(__DIR__ . '/../admin/cms/contact.php');
+assertTest(str_contains($aboutPageSource, "getContactSetting('about_narrative', '', \$contactSettings)")
+    && !str_contains($aboutPageSource, '100% Genuine Mill Guarantee')
+    && !str_contains($aboutPageSource, '120+ Active Looms')
+    && !str_contains($aboutPageSource, '24AAACR4920M1Z2'),
+    'Public About page renders saved story content without invented factory or tax claims');
+assertTest(str_contains($aboutEditorSource, "trim(\$aboutCfg['about_headline'] ?? '')")
+    && str_contains($aboutEditorSource, '$aboutContentReadStatus')
+    && str_contains($aboutEditorSource, 'Storage unavailable')
+    && str_contains($aboutEditorSource, 'Not saved')
+    && !str_contains($aboutEditorSource, '120+ Active Looms')
+    && !str_contains($aboutEditorSource, '1994 (Surat, Gujarat)'),
+    'About editor uses saved content, marks read availability, and has no fabricated default copy');
+assertTest(str_contains($aboutEditorSource, 'disabled aria-disabled="true"')
+    && str_contains($aboutEditorSource, 'window.dtAdminFetch(\'/api/settings.php\'')
+    && !str_contains($aboutEditorSource, 'Published Live')
+    && !str_contains($aboutEditorSource, 'published live!'),
+    'About editor disables writes on unavailable storage and reports only successful persistence');
+assertTest(str_contains($contactEditorSource, "getContactVal('contact_showroom_address', '', \$contactSettings)")
+    && str_contains($contactEditorSource, "getContactVal('contact_support_email', '', \$contactSettings)")
+    && !str_contains($contactEditorSource, '24AAACG1289F1Z4')
+    && !str_contains($contactEditorSource, 'Ring Road Textile Market, Surat, Gujarat - 395002'),
+    'Contact editor does not prefill unverified address, email, or GSTIN values');
+assertTest(str_contains($contactEditorSource, '$contactCanEdit')
+    && str_contains($contactEditorSource, 'Saved contact details could not be confirmed')
+    && str_contains($contactEditorSource, 'window.dtAdminFetch(\'/api/settings.php\'')
+    && !str_contains($contactEditorSource, "fetch('/api/settings.php'"),
+    'Contact editor is read-only when storage is unavailable and uses the CSRF helper for saves');
+$cmsHubSource = (string)file_get_contents(__DIR__ . '/../admin/cms/index.php');
+$cmsHomepageSource = (string)file_get_contents(__DIR__ . '/../admin/cms/homepage.php');
+$cmsApiSource = (string)file_get_contents(__DIR__ . '/../api/content.php');
+assertTest(str_contains($cmsHubSource, 'data-id="<?= (int)$p[\'id\'] ?>"')
+    && str_contains($cmsHubSource, "id: Number(document.getElementById('cmsEditId').value || 0)")
+    && str_contains($cmsHubSource, "\$cmsCanPublish = \\DTBrand\\AdminSecurityManager::checkCurrentPermission('marketing', 'publish')"),
+    'CMS editor sends saved page identity and exposes publication controls only with the publish grant');
+assertTest(str_contains($cmsApiSource, "SELECT id, status FROM cms_pages WHERE id = ? AND slug = ? LIMIT 1")
+    && str_contains($cmsApiSource, 'A CMS page already uses this slug.')
+    && str_contains($cmsApiSource, "!in_array(\$status, ['draft', 'published', 'archived'], true)")
+    && str_contains($cmsApiSource, 'strlen($content) > 1048576'),
+    'CMS API validates page fields, prevents slug overwrite, and binds edits to the saved ID');
+$cmsPublicSource = (string)file_get_contents(__DIR__ . '/../cms-page.php');
+$sitemapSource = (string)file_get_contents(__DIR__ . '/../sitemap.php');
+assertTest(str_contains($cmsPublicSource, "status = 'published'")
+    && str_contains($cmsPublicSource, 'htmlspecialchars(trim($paragraph), ENT_QUOTES | ENT_SUBSTITUTE, \'UTF-8\')')
+    && str_contains($cmsHubSource, "'/cms-page.php?' . http_build_query(['slug' => \$pageSlug]")
+    && str_contains($sitemapSource, "SELECT slug, updated_at FROM cms_pages WHERE status = 'published'"),
+    'Public CMS route renders only published pages as escaped text and links valid page URLs into the sitemap');
+assertTest(str_contains($cmsHomepageSource, '$sectionsReadStatus')
+    && str_contains($cmsHomepageSource, 'data-initial-active')
+    && str_contains($cmsHomepageSource, "dtAdminFetch('/api/content.php'")
+    && str_contains($cmsApiSource, 'Homepage sections changed since this page was loaded.')
+    && str_contains($cmsApiSource, "checkCurrentPermission('marketing', 'publish')"),
+    'Homepage layout fails closed on unavailable storage, preserves complete rows, and requires publish permission for visibility changes');
+
+$subcategoryView = (string)file_get_contents(__DIR__ . '/../admin/catalogue/subcategories/view.php');
+$merchIncludePosition = strpos($subcategoryView, "include_once __DIR__ . '/../components/merchandising-panel.php'");
+$merchParentContextPosition = strpos($subcategoryView, "'id' => (int)(\$subcat['category_id'] ?? 0)");
+assertTest($merchParentContextPosition !== false && $merchIncludePosition !== false && $merchParentContextPosition < $merchIncludePosition,
+    'Subcategory merchandising panel receives the saved parent category ID');
+
+$subcategoryAdd = (string)file_get_contents(__DIR__ . '/../admin/catalogue/subcategories/add.php');
+$subcategoryEdit = (string)file_get_contents(__DIR__ . '/../admin/catalogue/subcategories/edit.php');
+$subcategoryForm = (string)file_get_contents(__DIR__ . '/../admin/catalogue/components/subcategory-form.php');
+$subcategoryJs = (string)file_get_contents(__DIR__ . '/../admin/catalogue/assets/js/subcategories.js');
+$subcategoryReorder = (string)file_get_contents(__DIR__ . '/../admin/catalogue/subcategories/reorder.php');
+assertTest(str_contains($subcategoryAdd, 'components/subcategory-form.php') && str_contains($subcategoryEdit, 'components/subcategory-form.php')
+    && str_contains($subcategoryForm, 'subcategoryParent') && str_contains($subcategoryJs, 'update_subcategory')
+    && str_contains($subcategoryJs, 'create_subcategory'),
+    'Subcategory create and edit pages use their dedicated subcategory API form');
+assertTest(str_contains($subcategoryEdit, 'SELECT id, name, category_id, description, status FROM subcategories WHERE id = ?')
+    && !str_contains($subcategoryEdit, 'Kanjivaram Silk'),
+    'Subcategory edit loads the requested database record instead of demo data');
+assertTest(str_contains($subcategoryReorder, 'not available in the current database schema')
+    && !str_contains($subcategoryReorder, "action: 'reorder'"),
+    'Subcategory reorder page cannot accidentally reorder parent categories');
+
+$merchApi = (string)file_get_contents(__DIR__ . '/../api/content.php');
+$merchPanel = (string)file_get_contents(__DIR__ . '/../admin/catalogue/components/merchandising-panel.php');
+assertTest(str_contains($merchApi, '$seenPositions[$position]')
+    && str_contains($merchApi, '!array_is_list($rawMerchItems)')
+    && str_contains($merchPanel, 'new Set(positions).size !== positions.length'),
+    'Merchandising rejects malformed rows and duplicate positions instead of silently saving a partial order');
+
+$categoryForm = (string)file_get_contents(__DIR__ . '/../admin/catalogue/components/category-form.php');
+$categoryEdit = (string)file_get_contents(__DIR__ . '/../admin/catalogue/categories/edit.php');
+$categoryTree = (string)file_get_contents(__DIR__ . '/../admin/catalogue/components/hierarchy-tree.php');
+$categoryReorder = (string)file_get_contents(__DIR__ . '/../admin/catalogue/categories/reorder.php');
+$categoryApi = (string)file_get_contents(__DIR__ . '/../api/categories.php');
+assertTest(!str_contains($categoryForm, 'catParent') && !str_contains($categoryForm, 'Featured Category')
+    && !str_contains($categoryForm, 'Show in Header Mega Menu') && !str_contains($categoryForm, 'Catalogue Display Style'),
+    'Category form no longer advertises parent, featured, menu, or layout settings absent from the schema');
+assertTest(str_contains($categoryTree, 'data-cat-id=') && str_contains($categoryReorder, 'n.dataset.catId')
+    && str_contains($categoryApi, 'The category list changed. Reload it before saving the order.'),
+    'Category reorder serializes real IDs and API requires the complete current category set');
+assertTest(str_contains($categoryEdit, 'No saved category matches this ID.')
+    && str_contains($categoryForm, '$categoryFormDisabled ? \'disabled\' :'),
+    'Category edit fails closed when the requested database row is missing');
+
+$categoryTable = (string)file_get_contents(__DIR__ . '/../admin/catalogue/components/category-table.php');
+$categoryView = (string)file_get_contents(__DIR__ . '/../admin/catalogue/categories/view.php');
+$catalogSource = (string)file_get_contents(__DIR__ . '/../src/ProductCatalog.php');
+assertTest(str_contains($categoryTable, 'subcategory_count') && str_contains($categoryTable, '<th>Media</th>')
+    && !str_contains($categoryTable, '<th>Display Style</th>'),
+    'Category table shows real subcategory totals and labels the saved media field accurately');
+assertTest(str_contains($categoryView, 'Category not found') && !str_contains($categoryView, "'name' => 'Unknown category'")
+    && str_contains($categoryView, 'SELECT MIN(named.id)'),
+    'Category detail fails closed and uses the same single-category legacy attribution rule as the catalog');
+assertTest(str_contains($catalogSource, 'COUNT(DISTINCT p.id) AS n')
+    && str_contains($catalogSource, 'SELECT MIN(named.id)')
+    && !str_contains($catalogSource, 'str_contains($lname, \'lehenga\')'),
+    'Category product totals use exact saved names or IDs without double-counting mismatched legacy rows or textile-name heuristics');
+
+$catalogueDashboard = (string)file_get_contents(__DIR__ . '/../admin/catalogue/index.php');
+assertTest(str_contains($catalogueDashboard, 'getSubcategories(0, false)')
+    && str_contains($catalogueDashboard, '$totalSubcategories ?> Subcategories')
+    && str_contains($catalogueDashboard, '$dashboardCollectionCount === null')
+    && !str_contains($catalogueDashboard, '$totalCats * 2')
+    && !str_contains($catalogueDashboard, '$totalCats ?> Curated Collections'),
+    'Catalogue dashboard flow uses saved subcategory and collection totals instead of multiplying category counts');
+
+$categoryPreview = (string)file_get_contents(__DIR__ . '/../admin/catalogue/components/category-preview.php');
+assertTest(str_contains($categoryPreview, 'getCategoriesWithDetails(false)')
+    && str_contains($categoryPreview, 'getAll(false)')
+    && str_contains($categoryPreview, 'data-preview-width')
+    && str_contains($categoryPreview, 'category_slug=')
+    && !str_contains($categoryPreview, 'Kanjivaram Gold Zari'),
+    'Catalogue preview uses saved category/public products, working viewport controls, and the storefront slug route');
+
+$seoPanel = (string)file_get_contents(__DIR__ . '/../admin/catalogue/components/seo-panel.php');
+$subcategoryDetail = (string)file_get_contents(__DIR__ . '/../admin/catalogue/subcategories/view.php');
+$catalogueJs = (string)file_get_contents(__DIR__ . '/../admin/catalogue/assets/js/catalogue.js');
+assertTest(str_contains($seoPanel, '$seoCategoryContext')
+    && str_contains($seoPanel, '$seoCategoryIdWasRequested')
+    && str_contains($seoPanel, '$seoCollectionIdWasRequested')
+    && str_contains($seoPanel, 'disabled')
+    && str_contains($subcategoryDetail, 'does not have a dedicated public URL yet')
+    && !str_contains($subcategoryDetail, "include_once __DIR__ . '/../components/seo-panel.php'"),
+    'SEO editor cannot fall back to another record or homepage when the selected category or collection is missing');
+assertTest(str_contains($seoPanel, 'Generate SEO Draft')
+    && str_contains($catalogueJs, 'generateSeoDraft: function')
+    && str_contains($catalogueJs, 'generateCategoryDescriptionDraft: function')
+    && !str_contains($catalogueJs, 'AI SEO Meta Generated'),
+    'Local SEO and description templates are labeled as drafts rather than AI generation');
+
+$bannerAddPage = (string)file_get_contents(__DIR__ . '/../admin/catalogue/banners/add.php');
+$bannerEditPage = (string)file_get_contents(__DIR__ . '/../admin/catalogue/banners/edit.php');
+$catalogueClient = (string)file_get_contents(__DIR__ . '/../admin/catalogue/assets/js/catalogue.js');
+assertTest(str_contains($bannerAddPage, 'bannerPreviewTitleDesk') && str_contains($bannerEditPage, 'bannerPreviewTitleDesk')
+    && str_contains($bannerAddPage, 'bannerPreviewCtaMob') && str_contains($catalogueClient, 'updateBannerCopyPreview')
+    && str_contains($catalogueClient, "targetImgId === 'deskBannerPreview'")
+    && !str_contains($bannerAddPage, '₹2,850') && !str_contains($bannerEditPage, '₹3,200'),
+    'Banner preview reflects edited copy and uploaded media without invented product cards');
+assertTest(str_contains($bannerAddPage, 'generateBannerCopyDraft') && str_contains($bannerEditPage, 'generateBannerCopyDraft')
+    && !str_contains($catalogueClient, 'AI Generated Banner Headlines & CTA'),
+    'Banner copy helper is accurately labeled as a neutral draft generator');
+assertTest(!str_contains($bannerAddPage, 'deskRatioSelect') && !str_contains($bannerEditPage, 'mobileRatioSelect')
+    && !str_contains($bannerAddPage, 'Desktop Text Alignment') && !str_contains($bannerEditPage, 'Mobile Behavior')
+    && str_contains($bannerAddPage, 'Upload a desktop banner image before saving.')
+    && str_contains($bannerEditPage, 'No saved banner matches this ID.'),
+    'Banner forms no longer expose unsaved layout controls, require a real desktop image, and fail closed for missing edit IDs');
+$contentApi = (string)file_get_contents(__DIR__ . '/../api/content.php');
+assertTest(str_contains($contentApi, "SELECT id FROM banners WHERE id = ? LIMIT 1")
+    && str_contains($contentApi, 'Banner not found. Reload the banner list and try again.'),
+    'Banner update API returns not found instead of success for a stale ID');
+$bannerManager = (string)file_get_contents(__DIR__ . '/../admin/catalogue/components/banner-manager.php');
+assertTest(str_contains($contentApi, 'Banner not found. It may already have been removed.')
+    && str_contains($bannerManager, 'aria-pressed=')
+    && str_contains($bannerManager, 'aria-label="Toggle status for')
+    && str_contains($bannerManager, 'aria-label="Delete banner'),
+    'Banner deletion reports stale IDs and list actions are keyboard accessible');
+
 // ── TEST GROUP 1: Banners & Sliders CRUD ──
 echo "--- Group 1: Banners & Sliders CRUD ---\n";
 $banners = ContentManager::getBanners(true, 'hero');
@@ -46,15 +235,24 @@ $testBannerId = ContentManager::createBanner([
     'placement' => 'hero',
     'image_url' => '/assets/images/test.jpg',
     'link_url' => '/shop?category=test',
+    'button_text' => 'View Silk',
     'status' => 'active'
 ]);
 assertTest($testBannerId > 0, "ContentManager::createBanner creates new banner ID: {$testBannerId}");
 
-$updateOk = ContentManager::updateBanner($testBannerId, ['title' => 'Updated Silk Weave 2026']);
-assertTest($updateOk, "ContentManager::updateBanner updates title");
+$updateOk = ContentManager::updateBanner($testBannerId, ['status' => 'inactive']);
+$updatedBanner = null;
+foreach (ContentManager::getBanners(false) as $banner) {
+    if ((int)($banner['id'] ?? 0) === $testBannerId) { $updatedBanner = $banner; break; }
+}
+assertTest($updateOk && ($updatedBanner['title'] ?? '') === 'Test Silk Weave 2026'
+    && ($updatedBanner['cta_url'] ?? '') === '/shop?category=test'
+    && ($updatedBanner['status'] ?? '') === 'inactive',
+    'Partial banner status update preserves title and destination');
 
 $deleteOk = ContentManager::deleteBanner($testBannerId);
 assertTest($deleteOk, "ContentManager::deleteBanner deletes banner");
+assertTest(!ContentManager::deleteBanner($testBannerId), 'ContentManager::deleteBanner reports stale or missing banner IDs as not found');
 
 
 // ── TEST GROUP 2: Homepage Sections Architecture ──
@@ -78,6 +276,14 @@ assertTest($reorderOk, "ContentManager::reorderHomepageSections reorders success
 
 // ── TEST GROUP 3: Curated Collections Studio ──
 echo "\n--- Group 3: Curated Collections Studio ---\n";
+$collectionFormHandler = (string)file_get_contents(__DIR__ . '/../admin/catalogue/collections/form-handler.php');
+$collectionForm = (string)file_get_contents(__DIR__ . '/../admin/catalogue/components/collection-form.php');
+assertTest(str_contains($collectionForm, 'maxlength="255"')
+    && str_contains($collectionFormHandler, 'strlen($imageUrl) > 255')
+    && str_contains($collectionFormHandler, "status IN ('in_stock', 'low_stock', 'out_of_stock')")
+    && str_contains($collectionFormHandler, '!is_string($_POST[$field])')
+    && str_contains($collectionFormHandler, 'array_is_list($rawIds)'),
+    'Collection admin validates schema-sized safe image URLs and only assigns published catalog products');
 $collections = ContentManager::getCuratedCollections(true);
 assertTest(is_array($collections) && count($collections) >= 3, "ContentManager::getCuratedCollections returns active collections");
 
@@ -90,10 +296,17 @@ $newColId = ContentManager::createCuratedCollection([
     'slug' => 'test-royal-georgette',
     'tagline' => 'Partywear Georgette',
     'image_url' => '/assets/images/test-geo.jpg',
-    'item_count' => 10,
+    'product_ids' => [1, 2, 2, 0],
     'status' => 'active'
 ]);
 assertTest($newColId > 0, "ContentManager::createCuratedCollection creates collection ID: {$newColId}");
+
+$partialCollectionUpdate = ContentManager::updateCuratedCollection($newColId, ['status' => 'inactive']);
+$preservedCollection = ContentManager::getCuratedCollectionBySlug('test-royal-georgette');
+assertTest($partialCollectionUpdate && ($preservedCollection['title'] ?? '') === 'Test Royal Georgette'
+    && ($preservedCollection['status'] ?? '') === 'inactive'
+    && ($preservedCollection['product_ids_json'] ?? '') === '[1,2]',
+    'Partial collection status update preserves metadata and assigned products');
 
 $delColOk = ContentManager::deleteCuratedCollection($newColId);
 assertTest($delColOk, "ContentManager::deleteCuratedCollection deletes collection");
@@ -126,8 +339,15 @@ $newAnnId = ContentManager::createAnnouncement([
 ]);
 assertTest($newAnnId > 0, "ContentManager::createAnnouncement creates announcement ID: {$newAnnId}");
 
-$updAnnOk = ContentManager::updateAnnouncement($newAnnId, ['message' => 'Updated Loom Notice']);
-assertTest($updAnnOk, "ContentManager::updateAnnouncement updates message");
+$updAnnOk = ContentManager::updateAnnouncement($newAnnId, ['status' => 'inactive']);
+$updatedAnnouncement = null;
+foreach (ContentManager::getAnnouncements(false) as $announcement) {
+    if ((int)($announcement['id'] ?? 0) === $newAnnId) { $updatedAnnouncement = $announcement; break; }
+}
+assertTest($updAnnOk && ($updatedAnnouncement['message'] ?? '') === 'Loom Maintenance Alert for Weekend'
+    && ($updatedAnnouncement['link_url'] ?? '') === '/shop'
+    && ($updatedAnnouncement['status'] ?? '') === 'inactive',
+    'Partial announcement status update preserves message and destination');
 
 $delAnnOk = ContentManager::deleteAnnouncement($newAnnId);
 assertTest($delAnnOk, "ContentManager::deleteAnnouncement deletes announcement");
@@ -157,6 +377,8 @@ assertTest(is_array($templates) && count($templates) > 0, "ContentManager::getSh
 
 $tpl = ContentManager::getShareTemplateByKey('reseller_product_card');
 assertTest($tpl !== null && !empty($tpl['content_body']), "ContentManager::getShareTemplateByKey('reseller_product_card') returns template");
+$missingTpl = ContentManager::getShareTemplateByKey('missing-template-key');
+assertTest($missingTpl === null, 'Unknown share-template key does not return an unrelated template');
 
 $rendered = ContentManager::renderShareTemplate("Product: {product_title} | Price: Rs {reseller_price}", [
     'product_title' => 'Pure Paithani',
@@ -178,6 +400,99 @@ foreach ($channels as $c) {
     }
 }
 assertTest($hasWa, "Verified official WhatsApp concierge exists in channels list");
+
+$testChannelId = ContentManager::createSocialChannel([
+    'channel_key' => 'test_social',
+    'title' => 'Test Social',
+    'url' => 'https://example.com/test',
+    'status' => 'active'
+]);
+$testChannelUpdated = ContentManager::updateSocialChannel($testChannelId, ['status' => 'inactive']);
+$inactiveChannels = ContentManager::getSocialChannels(false);
+$inactiveChannel = null;
+foreach ($inactiveChannels as $channel) {
+    if ((int)($channel['id'] ?? 0) === $testChannelId) { $inactiveChannel = $channel; break; }
+}
+$activeChannels = ContentManager::getSocialChannels(true);
+$activeChannelIds = array_map(static fn($channel) => (int)($channel['id'] ?? 0), $activeChannels);
+assertTest($testChannelUpdated && ($inactiveChannel['status'] ?? '') === 'inactive'
+    && !in_array($testChannelId, $activeChannelIds, true),
+    'Social-channel status update removes the channel from active results');
+ContentManager::deleteSocialChannel($testChannelId);
+
+$previousSocialPdo = Database::getConnection();
+$previousSocialMock = Database::isMockMode();
+$socialFixture = new \PDO('sqlite::memory:');
+$socialFixture->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
+$socialFixture->exec("CREATE TABLE social_channels (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    platform TEXT NOT NULL UNIQUE,
+    display_name TEXT NOT NULL,
+    handle TEXT NULL,
+    account_url TEXT NOT NULL,
+    icon_key TEXT NOT NULL DEFAULT 'globe',
+    is_active INTEGER NOT NULL DEFAULT 0,
+    sort_order INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+)");
+Database::setPdo($socialFixture, false);
+$dbInactiveId = ContentManager::createSocialChannel([
+    'channel_key' => 'db_inactive', 'title' => 'Database Fixture', 'handle' => '@fixture',
+    'url' => 'https://example.com/fixture', 'display_order' => '4', 'status' => 'inactive'
+]);
+$dbUpdateSafe = $dbInactiveId > 0 && ContentManager::updateSocialChannel($dbInactiveId, [
+    'title' => ' Updated Fixture ', 'handle' => ' @updated ', 'url' => ' https://example.com/updated ',
+    'display_order' => '7', 'status' => 'inactive'
+]);
+$normalizedSocialRow = $dbInactiveId > 0
+    ? $socialFixture->query('SELECT display_name, handle, account_url, sort_order FROM social_channels WHERE id = ' . (int)$dbInactiveId)->fetch(\PDO::FETCH_ASSOC)
+    : false;
+$unsafeCreatedId = ContentManager::createSocialChannel([
+    'channel_key' => 'bad_scheme', 'title' => 'Unsafe Scheme', 'url' => 'javascript:alert(1)', 'status' => 'active'
+]);
+$socialFixture->exec("INSERT INTO social_channels (platform, display_name, account_url, icon_key, is_active, sort_order) VALUES ('legacy_bad_url', 'Legacy Unsafe URL', 'javascript:alert(2)', 'globe', 1, 5)");
+$socialDbRows = ContentManager::getSocialChannels(false);
+$fixtureInactive = null;
+$fixtureLegacyBadUrl = null;
+foreach ($socialDbRows as $socialRow) {
+    if ((int)($socialRow['id'] ?? 0) === $dbInactiveId) $fixtureInactive = $socialRow;
+    if (($socialRow['platform'] ?? '') === 'legacy_bad_url') $fixtureLegacyBadUrl = $socialRow;
+}
+$dbUpdateUnsafeUrl = $dbInactiveId > 0 && ContentManager::updateSocialChannel($dbInactiveId, ['url' => 'data:text/html,unsafe']);
+$activeSocialRows = ContentManager::getSocialChannels(true);
+$activeSocialIds = array_map(static fn(array $row): int => (int)($row['id'] ?? 0), $activeSocialRows);
+Database::setPdo($previousSocialPdo, $previousSocialMock);
+assertTest($dbInactiveId > 0 && ($fixtureInactive['channel_key'] ?? '') === 'db_inactive'
+    && ($fixtureInactive['handle'] ?? '') === '@updated' && ($fixtureInactive['status'] ?? '') === 'inactive'
+    && !in_array($dbInactiveId, $activeSocialIds, true)
+    && $dbUpdateSafe && ($normalizedSocialRow['display_name'] ?? '') === 'Updated Fixture'
+    && ($normalizedSocialRow['handle'] ?? '') === '@updated' && ($normalizedSocialRow['account_url'] ?? '') === 'https://example.com/updated'
+    && (int)($normalizedSocialRow['sort_order'] ?? -1) === 7,
+    'Social channel writes match the persisted schema, map platform/handle fields, and honor inactive creation status');
+assertTest($unsafeCreatedId === 0 && !$dbUpdateUnsafeUrl && ($fixtureLegacyBadUrl['url'] ?? null) === '',
+    'Social channel writes reject non-HTTP URLs and unsafe legacy links are not returned as clickable URLs');
+assertTest(ContentManager::isValidSocialChannelUrl('https://example.com/channel')
+    && !ContentManager::isValidSocialChannelUrl('javascript:alert(1)')
+    && !ContentManager::isValidSocialChannelUrl('https://user@example.com/channel'),
+    'Social channel URL validation accepts public HTTP(S) links and rejects script or credential-bearing URLs');
+
+$socialEditorSource = (string)file_get_contents(__DIR__ . '/../admin/marketing/social.php');
+$socialManagerSource = (string)file_get_contents(__DIR__ . '/../src/ContentManager.php');
+$socialMigrationSource = (string)file_get_contents(__DIR__ . '/../database/migrations/2026_12_18_000002_add_social_channel_handle.sql');
+assertTest(str_contains($socialManagerSource, 'INSERT INTO `social_channels` (`platform`, `display_name`, `handle`, `account_url`, `icon_key`, `is_active`, `sort_order`)')
+    && !str_contains($socialManagerSource, '`channel_key`, `platform`')
+    && str_contains($socialMigrationSource, "COLUMN_NAME = 'handle'")
+    && str_contains($socialEditorSource, "'status' => \$readPostText('status')"),
+    'Social channel writer matches the base table columns, adds the handle compatibly, and saves the selected status');
+assertTest(str_contains($socialEditorSource, 'ContentManager::isValidSocialChannelUrl($rawChannelUrl)')
+    && str_contains($socialEditorSource, 'rel="noopener noreferrer"')
+    && str_contains($socialEditorSource, 'Preview unavailable'),
+    'Social editor disables unsafe stored links and isolates safe external previews');
+assertTest(str_contains($socialEditorSource, 'window.requestSocialChannelDelete')
+    && str_contains($socialEditorSource, 'window.confirmSocialChannelDelete')
+    && str_contains($socialEditorSource, 'aria-modal="true"')
+    && !str_contains($socialEditorSource, 'confirm('),
+    'Social channel removal uses the accessible styled confirmation dialog instead of a browser prompt');
 
 
 // ── TEST GROUP 9: Public API (api/content.php) Simulation ──
@@ -201,6 +516,235 @@ assertTest(isset($apiHomepage['data']['hero_banners']), "api/content.php?action=
 $apiBanners = simulateApi('banners');
 assertTest(($apiBanners['success'] ?? false) === true && isset($apiBanners['banners']), "api/content.php?action=banners responds with banners array");
 
+$bannerRenderer = (string)file_get_contents(__DIR__ . '/../src/BannerRenderer.php');
+$homepageSource = (string)file_get_contents(__DIR__ . '/../index.php');
+$recSectionStart = strpos($homepageSource, 'SECTION 20: CATALOG BROWSE');
+$recSectionEnd = strpos($homepageSource, 'SECTION 21: RECENTLY VIEWED');
+$recommendationMarkup = ($recSectionStart !== false && $recSectionEnd !== false && $recSectionEnd > $recSectionStart)
+    ? substr($homepageSource, $recSectionStart, $recSectionEnd - $recSectionStart)
+    : '';
+$reviewSectionStart = strpos($homepageSource, 'SECTION 26: PUBLISHED CUSTOMER REVIEWS');
+$reviewSectionEnd = strpos($homepageSource, 'SECTION 29: PRODUCT VIDEO FEED');
+$reviewMarkup = ($reviewSectionStart !== false && $reviewSectionEnd !== false && $reviewSectionEnd > $reviewSectionStart)
+    ? substr($homepageSource, $reviewSectionStart, $reviewSectionEnd - $reviewSectionStart)
+    : '';
+$legacyBannerAdmin = (string)file_get_contents(__DIR__ . '/../admin/marketing/banners.php');
+$contentApiSource = (string)file_get_contents(__DIR__ . '/../api/content.php');
+$shopPage = (string)file_get_contents(__DIR__ . '/../shop.php');
+$shopScript = (string)file_get_contents(__DIR__ . '/../assets/js/shop.js');
+$collectionPage = (string)file_get_contents(__DIR__ . '/../collection.php');
+$checkoutComponent = (string)file_get_contents(__DIR__ . '/../Shared/checkout.php');
+$footerPartial = (string)file_get_contents(__DIR__ . '/../includes/footer.php');
+assertTest(str_contains($shopPage, "BannerRenderer::render('category_header')")
+    && str_contains($shopPage, "BannerRenderer::render('whatsapp_catalog')")
+    && str_contains($collectionPage, "BannerRenderer::render('collection_spotlight')")
+    && str_contains($checkoutComponent, "BannerRenderer::render('checkout_offer'")
+    && str_contains($footerPartial, "BannerRenderer::render('footer_ribbon'"),
+    'Every configurable non-hero banner placement is rendered by its storefront route');
+assertTest(str_contains($bannerRenderer, 'htmlspecialchars((string)$value')
+    && str_contains($bannerRenderer, "!str_starts_with(\$url")
+    && str_contains($bannerRenderer, "=== 'https'")
+    && str_contains($bannerRenderer, 'image_mobile')
+    && str_contains($bannerRenderer, '$image ==='),
+    'Banner rendering escapes output, restricts external links to HTTPS, and selects mobile media safely');
+assertTest(str_contains($homepageSource, "'image_mobile' => \$mobileSlideImage")
+    && str_contains($homepageSource, '<source media="(max-width: 640px)" srcset=')
+    && str_contains($homepageSource, "str_contains(\$slideLink, '\\\\')")
+    && str_contains($contentApiSource, "str_contains(\$url, '\\\\')")
+    && !str_contains($contentApiSource, "preg_match('/[\\r\\n\\x00\\\\]/'"),
+    'Homepage uses configured mobile hero media and homepage/API links reject backslashes without malformed regular expressions');
+$bannerAdminList = (string)file_get_contents(__DIR__ . '/../admin/catalogue/components/banner-manager.php');
+assertTest(str_contains($bannerAdminList, 'ORDER BY display_order ASC, id DESC')
+    && str_contains((string)file_get_contents(__DIR__ . '/../src/ContentManager.php'), 'ORDER BY `display_order` ASC, `id` DESC'),
+    'Banner admin list uses the same deterministic priority tie-breaker as storefront banner queries');
+assertTest(str_contains($homepageSource, "BannerRenderer::render('promo_banner', 'dt-placement-banner--strip')")
+    && str_contains($legacyBannerAdmin, "\$p === 'promo_banner' || \$p === 'promo_strip'")
+    && str_contains((string)file_get_contents(__DIR__ . '/../src/ContentManager.php'), "'promo_strip' => 'promo_banner'"),
+    'Legacy marketing Promo Strip aliases render on the homepage and count in the admin KPI');
+assertTest($recommendationMarkup !== ''
+    && str_contains($recommendationMarkup, 'ProductCatalog::getPriceDisplay($p, $currentUserRole)')
+    && str_contains($recommendationMarkup, "\$p['reviews_count']")
+    && str_contains($recommendationMarkup, 'data-category-filter=')
+    && !str_contains($recommendationMarkup, 'array_merge($products, $products)')
+    && !str_contains($recommendationMarkup, 'AI PERSONALIZED PICKS')
+    && !str_contains($recommendationMarkup, '98% Match Rate')
+    && !str_contains($recommendationMarkup, '4.9')
+    && !str_contains($recommendationMarkup, 'round($p[\'price\'] * 0.4)'),
+    'Homepage catalog cards use role-safe prices and saved review/sale data without duplicate or fabricated recommendation metrics');
+assertTest($reviewMarkup !== ''
+    && str_contains($reviewMarkup, 'foreach ($dbApprovedReviews as $revRow)')
+    && str_contains($reviewMarkup, 'if (!empty($reviewsReadAvailable))')
+    && !str_contains($reviewMarkup, '50,000+')
+    && !str_contains($reviewMarkup, '4.9/5')
+    && !str_contains($reviewMarkup, 'Verified Storefront Review')
+    && !str_contains($reviewMarkup, 'Sunita Mehta')
+    && str_contains($homepageSource, '$reviewStmt = $db->query(')
+    && str_contains($homepageSource, 'fetchAll(\\PDO::FETCH_ASSOC)')
+    && str_contains($homepageSource, "r.rating BETWEEN 1 AND 5")
+    && str_contains($homepageSource, 'TRIM(COALESCE(r.review_text'),
+    'Homepage review section displays only successfully read approved customer records and removes fabricated aggregate claims and testimonials');
+
+$dealSectionStart = strpos($homepageSource, 'SECTION 11: CURRENT CATALOG OFFERS');
+$dealSectionEnd = strpos($homepageSource, 'SECTION 19: COLLECTION BANNERS');
+$dealMarkup = ($dealSectionStart !== false && $dealSectionEnd !== false && $dealSectionEnd > $dealSectionStart)
+    ? substr($homepageSource, $dealSectionStart, $dealSectionEnd - $dealSectionStart)
+    : '';
+$reelSectionStart = strpos($homepageSource, 'SECTION 29: PRODUCT VIDEO FEED');
+$reelSectionEnd = strpos($homepageSource, 'SECTION 30: WHATSAPP CONCIERGE CTA');
+$reelMarkup = ($reelSectionStart !== false && $reelSectionEnd !== false && $reelSectionEnd > $reelSectionStart)
+    ? substr($homepageSource, $reelSectionStart, $reelSectionEnd - $reelSectionStart)
+    : '';
+$homeScript = (string)file_get_contents(__DIR__ . '/../assets/js/home.js');
+assertTest($dealMarkup !== ''
+    && str_contains($homepageSource, 'ProductCatalog::getPriceDisplay($dealCandidate, $currentUserRole)')
+    && str_contains($dealMarkup, 'ProductCatalog::getPriceDisplay($p, $currentUserRole)')
+    && str_contains($dealMarkup, '$dealStockQty = (int)($p[\'stock_qty\'] ?? 0)')
+    && !str_contains($dealMarkup, 'Deal of the Day — Up to 30% OFF')
+    && !str_contains($dealMarkup, 'dealCountdownBox')
+    && !str_contains($dealMarkup, "?? 12")
+    && !str_contains($dealMarkup, '$dealStockQty = 8'),
+    'Homepage deal cards use role-aware catalog prices and saved in-stock inventory without fixed discount claims, fake countdowns, or guessed stock');
+assertTest($reelMarkup !== ''
+    && !str_contains($reelMarkup, '$homeReelProducts = $products')
+    && str_contains($reelMarkup, 'ProductCatalog::getPriceDisplay($rp, $currentUserRole)')
+    && str_contains($reelMarkup, 'PRODUCT VIDEO')
+    && str_contains($reelMarkup, "event.key==='Enter'||event.key===' '")
+    && !str_contains($reelMarkup, 'LIVE VIDEO')
+    && !str_contains($reelMarkup, "'ORIGINAL'")
+    && !str_contains($reelMarkup, '100% authentic silk'),
+    'Homepage video rail is limited to products with video media and uses role-aware prices and accurate labels');
+assertTest(!str_contains($homeScript, 'function startDealCountdown') && !str_contains($homeScript, 'cdHours'),
+    'Homepage no longer runs a fabricated end-of-day countdown without a scheduled campaign');
+$categorySectionStart = strpos($homepageSource, 'SECTION 5: SHOP BY CATEGORY');
+$categorySectionEnd = strpos($homepageSource, 'SECTION 6: TRENDING NOW');
+$categoryMarkup = ($categorySectionStart !== false && $categorySectionEnd !== false && $categorySectionEnd > $categorySectionStart)
+    ? substr($homepageSource, $categorySectionStart, $categorySectionEnd - $categorySectionStart)
+    : '';
+$heroMarkup = ($categorySectionStart !== false) ? substr($homepageSource, 0, $categorySectionStart) : '';
+assertTest(str_contains($homepageSource, '!empty($cd[\'image\'])')
+    && str_contains($homepageSource, "'img' => '/assets/images/no-image.svg'")
+    && str_contains($categoryMarkup, '<a class="home-cat-card" href=')
+    && str_contains($homepageSource, 'if ($cCount < 1) continue')
+    && str_contains($categoryMarkup, '<?php if (!empty($categoriesList)): ?>')
+    && !str_contains($homepageSource, 'Verified Mill')
+    && !str_contains($homepageSource, 'Direct Surat Wholesale')
+    && !str_contains($homepageSource, "'/assets/images/product' . (($idx % 8) + 1)")
+    && !str_contains($homepageSource, 'Exclusive Collection'),
+    'Homepage category cards use saved category photos and real links, with a neutral fallback instead of rotating unrelated product photos or invented mill claims');
+assertTest(str_contains($heroMarkup, 'FEATURED COLLECTION')
+    && !str_contains($heroMarkup, 'NEW ARRIVALS 2026')
+    && !str_contains($heroMarkup, 'Surat Factory Rates. Zero Middlemen.')
+    && !str_contains($heroMarkup, 'Watch Live Draping')
+    && !str_contains($heroMarkup, 'FACTORY DIRECT B2B')
+    && !str_contains($homepageSource, 'available live on WhatsApp')
+    && str_contains($homepageSource, 'rel="noopener noreferrer" class="home-wa-btn"')
+    && !str_contains($homepageSource, 'coyu-sound-toggle'),
+    'Homepage fallback campaign and support copy avoid unverifiable live claims and do not display audio controls for image slides');
+assertTest(str_contains($homepageSource, '<a href="/shop.php" class="quick-card card-shop">')
+    && str_contains($homepageSource, '<a href="#section-deals" class="quick-card card-offers">')
+    && str_contains($homepageSource, '<?php if (!empty($dealProducts)): ?><a href="#section-deals"')
+    && !str_contains($homepageSource, '#section-offers')
+    && !str_contains($homepageSource, "getElementById('section-trending').scrollIntoView")
+    && str_contains($homepageSource, 'Browse Products by Discount')
+    && str_contains($homepageSource, 'href="/shop.php?sort=discount"')
+    && str_contains($shopScript, "new URLSearchParams(window.location.search).get('sort')")
+    && str_contains($shopScript, "window.masterFilterState.sortBy = requestedSort")
+    && str_contains($shopScript, "st.sortBy === 'newest'")
+    && str_contains($shopScript, 'Date.parse(a.dataset.createdAt')
+    && str_contains($shopPage, 'data-created-at=')
+    && str_contains((string)file_get_contents(__DIR__ . '/../src/ProductCatalog.php'), '\'created_at\' => trim((string)($r[\'created_at\'] ?? \'\'))')
+    && str_contains($shopScript, 'ptbSort.value = window.masterFilterState.sortBy'),
+    'Homepage shortcuts avoid dead anchors, hide offers when no eligible deals exist, and the discount browse link selects a real role-aware sort');
+$homepageCss = (string)file_get_contents(__DIR__ . '/../assets/css/home.css');
+$productCardStart = strpos($homepageSource, '<article class="product-card" role="listitem"');
+$productCardEnd = strpos($homepageSource, '</article>', $productCardStart !== false ? $productCardStart : 0);
+$productCardMarkup = ($productCardStart !== false && $productCardEnd !== false && $productCardEnd > $productCardStart)
+    ? substr($homepageSource, $productCardStart, $productCardEnd - $productCardStart)
+    : '';
+assertTest($productCardMarkup !== ''
+    && !str_contains($productCardMarkup, 'aria-hidden="true"')
+    && str_contains($productCardMarkup, 'aria-label="Quick view <?= htmlspecialchars((string)$p[\'name\']')
+    && str_contains($homepageCss, '.product-card:focus-within .card-quick-view')
+    && str_contains($productCardMarkup, "this.src='/assets/images/no-image.svg'")
+    && !str_contains($productCardMarkup, "this.src='/assets/images/product1.png'"),
+    'Homepage product quick-view controls are named and keyboard-visible, and broken product images use a neutral placeholder');
+$zoomRestrictedPages = [];
+foreach ([
+    'index.php', 'shop.php', 'product.php', 'cart.php', 'checkout.php', 'account.php', 'contact.php',
+    'shipping.php', 'track.php', 'reseller.php', 'retailer.php', 'wholesale.php', 'privacy.php', 'terms.php',
+    'admin/index.php', 'admin/login.php', 'admin/orders.php', 'admin/products.php', 'admin/categories.php',
+    'adminlogin.php', 'Shared/Auth/myaccount.php'
+] as $viewportPath) {
+    $viewportSource = (string)file_get_contents(__DIR__ . '/../' . $viewportPath);
+    if (str_contains($viewportSource, 'user-scalable=no') || str_contains($viewportSource, 'maximum-scale=1.0')) {
+        $zoomRestrictedPages[] = $viewportPath;
+    }
+}
+assertTest($zoomRestrictedPages === [], 'Storefront, account, checkout, trade, and core admin pages allow mobile zoom');
+$shopHeroStart = strpos($shopPage, 'CATALOG CATEGORY SLIDER');
+$shopHeroEnd = strpos($shopPage, 'ROUND SUB-CATEGORY SLIDER');
+$shopHeroMarkup = ($shopHeroStart !== false && $shopHeroEnd !== false && $shopHeroEnd > $shopHeroStart)
+    ? substr($shopPage, $shopHeroStart, $shopHeroEnd - $shopHeroStart)
+    : '';
+assertTest($shopHeroMarkup !== ''
+    && str_contains($shopPage, '\'category\' => $categoryName')
+    && str_contains($shopPage, '\'count\' => count($categoryProducts)')
+    && str_contains($shopHeroMarkup, 'Browse Category')
+    && !str_contains($shopHeroMarkup, 'FESTIVE SILK UTSAV')
+    && !str_contains($shopHeroMarkup, 'Flat 25% OFF')
+    && !str_contains($shopHeroMarkup, 'From ₹1,499')
+    && !str_contains($shopHeroMarkup, 'Complimentary Custom Fit')
+    && !str_contains($shopHeroMarkup, '/assets/images/product1.png')
+    && !str_contains($shopHeroMarkup, '/assets/images/product5.png')
+    && !str_contains($shopHeroMarkup, '/assets/images/product6.png'),
+    'Shop hero slides use only categories with visible catalog products and remove unsupported campaign claims and unrelated fixed images');
+assertTest(str_contains($shopScript, "var bannerTotal = bannerSlides.length")
+    && str_contains($shopScript, "slide.inert = inactive")
+    && !str_contains($shopScript, 'startBannerAutoplay')
+    && str_contains($shopScript, 'window.scrollTo({ top: Math.max(0, top), behavior: \'smooth\' })')
+    && str_contains((string)file_get_contents(__DIR__ . '/../assets/css/shop.css'), ".hero-banner-dot {\n    width: 28px;")
+    && str_contains((string)file_get_contents(__DIR__ . '/../assets/css/shop.css'), "width: 40px;\n    height: 40px;"),
+    'Shop category slider follows the saved slide count, keeps inactive slides out of focus, and takes users to filtered results without autoplay');
+assertTest(str_contains($shopPage, "'Out of Stock' ?>")
+    && str_contains($shopPage, 'data-sf-val="Out of Stock"')
+    && !str_contains($shopPage, 'data-sf-val="Pre-Order"')
+    && !str_contains($shopPage, 'Pre-Order')
+    && !str_contains($shopPage, '<button class="'),
+    'Shop availability filters match saved stock state and every page button declares its button type');
+assertTest(str_contains($shopPage, 'Full-set products are available to Retailer and Wholesale account types.')
+    && str_contains($shopPage, 'Sign in with an eligible account to view full-set prices and order.')
+    && !str_contains($shopPage, 'verified Retail')
+    && !str_contains($shopPage, 'sign in with a wholesale account')
+    && str_contains((string)file_get_contents(__DIR__ . '/../src/ProductCatalog.php'), "['admin', 'retailer', 'wholesale']"),
+    'Shop full-set notice describes both account roles that the shared price/access rule actually permits');
+assertTest(str_contains($shopPage, '$shopFacetColorsByKey')
+    && str_contains($shopPage, 'foreach ($shopFacetColors as $facetColor)')
+    && str_contains($shopPage, 'foreach ($shopFacetSizes as $facetSize)')
+    && str_contains($shopPage, 'foreach ($shopFacetFabrics as $facetFabric)')
+    && str_contains($shopPage, 'foreach ($shopDiscountThresholds as $threshold)')
+    && !str_contains($shopPage, 'data-sf-val="Navy"')
+    && !str_contains($shopPage, 'data-sf-val="Free Size"')
+    && !str_contains($shopPage, 'data-sf-val="Pure Silk"')
+    && str_contains($shopPage, 'data-color="<?= htmlspecialchars(implode(\', \', $pCols)')
+    && str_contains($shopScript, "sw.setAttribute('aria-pressed', isActive ? 'true' : 'false')"),
+    'Shop color, size, fabric, and discount filters come from the visible catalog and expose selected state to assistive technology');
+assertTest(str_contains($shopPage, '$shopObservedMaxPrice')
+    && str_contains($shopPage, '$shopPriceMax = max(30000, (int)(ceil($shopObservedMaxPrice / 100) * 100))')
+    && str_contains($shopPage, 'window.shopPriceMin = <?= (int)$shopPriceMin ?>')
+    && str_contains($shopPage, 'window.shopPriceMax = <?= (int)$shopPriceMax ?>')
+    && str_contains($shopPage, 'max="<?= (int)$shopPriceMax ?>"')
+    && str_contains($shopPage, 'foreach ($shopPricePresets as $pricePreset)')
+    && str_contains($shopScript, 'function hasActivePriceFilter(state)')
+    && str_contains($shopScript, 'minPrice: shopPriceMin')
+    && str_contains($shopScript, 'maxPrice: shopPriceMax')
+    && !str_contains($shopScript, 'minPrice: 500')
+    && !str_contains($shopScript, 'maxPrice: 30000'),
+    'Shop price bounds, presets, filter badges, and reset state follow role-visible product prices above and below the old fixed range');
+assertTest(!str_contains($shopPage, 'aria-hidden="true">' . "\n" . '                        <button type="button" class="quick-view-btn"')
+    && str_contains((string)file_get_contents(__DIR__ . '/../assets/css/shop.css'), '.product-card:focus-within .card-quick-view')
+    && str_contains($shopPage, 'aria-label="Quick view <?= htmlspecialchars($pName'),
+    'Shop product quick-view controls have accessible names and appear when keyboard focused');
+
 $apiAnnounce = simulateApi('announcements');
 assertTest(($apiAnnounce['success'] ?? false) === true && isset($apiAnnounce['announcements']), "api/content.php?action=announcements responds with announcements array");
 
@@ -209,6 +753,29 @@ assertTest(($apiSeo['success'] ?? false) === true && isset($apiSeo['seo']), "api
 
 $apiShare = simulateApi('share_template');
 assertTest(($apiShare['success'] ?? false) === true && isset($apiShare['rendered']), "api/content.php?action=share_template renders message");
+
+$originalContentEnv = getenv('APP_ENV');
+putenv('APP_ENV=production');
+Database::setPdo(null, true);
+$productionHasNoDemoContent = ContentManager::getBanners(true) === []
+    && ContentManager::getHomepageSections(true) === []
+    && ContentManager::getCuratedCollections(true) === []
+    && ContentManager::getAnnouncements(true) === []
+    && ContentManager::getCuratedProductIds('featured') === []
+    && ContentManager::getCuratedProducts('featured') === []
+    && ContentManager::getSeoMetadata('/') === []
+    && ContentManager::getShareTemplates() === []
+    && ContentManager::getSocialChannels(true) === [];
+assertTest($productionHasNoDemoContent, 'Production mode suppresses saved mock objects and built-in demo fallbacks when content storage is unavailable');
+$productionMockWritesBlocked = ContentManager::createBanner(['title' => 'Unavailable', 'image_url' => '/assets/images/test.jpg']) === 0
+    && ContentManager::saveHomepageSection('production_guard_test', []) === false
+    && ContentManager::createCuratedCollection(['title' => 'Unavailable']) === 0
+    && ContentManager::setCuratedProducts('featured', [1]) === false
+    && ContentManager::createAnnouncement(['title' => 'Unavailable']) === 0
+    && ContentManager::saveSeoMetadata('/production-guard-test', []) === false
+    && ContentManager::createSocialChannel(['title' => 'Unavailable']) === 0;
+assertTest($productionMockWritesBlocked, 'ContentManager mutations fail instead of reporting mock storage as a production save');
+putenv('APP_ENV=' . ($originalContentEnv !== false ? $originalContentEnv : 'testing'));
 
 
 // ── TEST GROUP 10: Admin Files Dual Adminguard & Real SVG Compliance ──
@@ -234,6 +801,10 @@ foreach ($adminFiles as $af) {
     assertTest(strpos($content, '<svg') !== false, "File admin/marketing/{$af} uses 100% real vector SVG icons");
     assertTest(strpos($content, 'dt-btn-') !== false, "File admin/marketing/{$af} adheres to luxury styled button classes");
 }
+
+$couponUsagePage = (string)file_get_contents(__DIR__ . '/../admin/marketing/usage.php');
+assertTest(str_contains($couponUsagePage, 'window.dtDownloadCsv(') && !str_contains($couponUsagePage, 'href="/admin/marketing/usage.php?export=csv'), 'Coupon usage CSV uses the shared downloader to show server errors in the page');
+assertTest(str_contains($couponUsagePage, 'COUNT(*) AS total_redemptions') && str_contains($couponUsagePage, 'COALESCE(SUM(discount_amount), 0) AS total_savings') && str_contains($couponUsagePage, 'Showing the latest') && str_contains($couponUsagePage, 'Total Recorded Discounts'), 'Coupon usage totals aggregate the full ledger while the table declares its latest-100 scope');
 
 echo "\n=======================================================\n";
 echo "  SECTION 29 TEST RESULTS: {$passedTests} / {$totalTests} PASSED\n";

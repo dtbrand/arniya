@@ -1,32 +1,69 @@
 /**
  * categories.js — Category Management Actions & Live Form Previews
  */
-window.DT_CATEGORIES = {
-    toggleFeatured: function(btn, catId, catName) {
-        const isActive = btn.classList.contains('active');
-        if (isActive) {
-            btn.classList.remove('active');
-            btn.style.color = '#c3c4c7';
-            window.DT_CATALOGUE.showToast(`"${catName}" removed from Featured`);
-        } else {
-            btn.classList.add('active');
-            btn.style.color = '#D4AF37';
-            window.DT_CATALOGUE.showToast(`"${catName}" marked as Featured!`);
-        }
-    },
+function dtLegacyCatalogueEscapeHtml(value) {
+    return String(value == null ? '' : value)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+}
 
-    saveCategoryForm: function(e) {
+function dtLegacyCatalogueImageUrl(value) {
+    const raw = String(value == null ? '' : value).trim();
+    try {
+        const url = new URL(raw, window.location.origin);
+        return (url.protocol === 'http:' || url.protocol === 'https:') ? url.href : '/assets/images/product1.png';
+    } catch (_) {
+        return '/assets/images/product1.png';
+    }
+}
+
+window.DT_CATEGORIES = {
+    saveCategoryForm: async function(e) {
         if (e) e.preventDefault();
-        const name = document.getElementById('catName')?.value;
+        const catId = Number(document.getElementById('catId')?.value || 0);
+        const name = (document.getElementById('catName')?.value || '').trim();
+        const slug = (document.getElementById('catSlug')?.value || '').trim();
+        const description = (document.getElementById('catDesc')?.value || '').trim();
+        const activeChk = document.getElementById('catActiveChk');
+        const status = (!activeChk || activeChk.checked) ? 'active' : 'inactive';
         if (!name) {
             if (typeof window.showToast === 'function') window.showToast('Please enter Category Name', 'warning');
             else if (window.DT_CATALOGUE) window.DT_CATALOGUE.showToast('Please enter Category Name');
             return false;
         }
-        window.DT_CATALOGUE.showToast('Category saved successfully!', 'gold');
-        setTimeout(() => {
-            window.location.href = '/admin/catalogue/categories/';
-        }, 800);
+        const uploadsReady = await window.DT_CATALOGUE.waitForImageUploads(['catThumbPreview', 'catBannerPreview']);
+        if (!uploadsReady) return false;
+        const payload = {
+            action: catId > 0 ? 'update' : 'create',
+            name: name,
+            slug: slug,
+            description: description,
+            status: status,
+            image: document.getElementById('catImage')?.value || '',
+            banner_image: document.getElementById('catBannerImage')?.value || ''
+        };
+        if (catId > 0) payload.id = catId;
+
+        window.dtAdminFetch('/api/categories.php', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        })
+        .then(function(r) { return r.json().catch(function(){return {};}).then(function(d){ return { ok: r.ok, d: d }; }); })
+        .then(function(res) {
+            if (!res.ok || !res.d || !res.d.success) {
+                window.DT_CATALOGUE.showToast((res.d && res.d.message) || 'Failed to save category in database.');
+                return;
+            }
+            window.DT_CATALOGUE.showToast(res.d.message || 'Category saved to MariaDB!', 'gold');
+            setTimeout(() => {
+                window.location.href = '/admin/catalogue/categories/';
+            }, 600);
+        })
+        .catch(function() {
+            window.DT_CATALOGUE.showToast('Network error saving category.');
+        });
         return false;
     }
 };
@@ -47,10 +84,10 @@ window.DT_COLLECTIONS = {
         item.className = 'dt-assign-item';
         item.innerHTML = `
             <div style="display:flex; align-items:center; gap:8px;">
-                <img src="${img}" style="width:28px; height:28px; border-radius:4px; object-fit:cover;">
+                <img src="${dtLegacyCatalogueEscapeHtml(dtLegacyCatalogueImageUrl(img))}" style="width:28px; height:28px; border-radius:4px; object-fit:cover;">
                 <div>
-                    <strong>${name}</strong>
-                    <div style="font-size:10px; color:#64748b;">${sku} • ${price}</div>
+                    <strong>${dtLegacyCatalogueEscapeHtml(name)}</strong>
+                    <div style="font-size:10px; color:#64748b;">${dtLegacyCatalogueEscapeHtml(sku)} • ${dtLegacyCatalogueEscapeHtml(price)}</div>
                 </div>
             </div>
             <button type="button" class="dt-btn-action-sm danger" onclick="this.closest('.dt-assign-item').remove()" style="height:22px; padding:0 6px; font-size:10px;">Remove</button>
@@ -97,8 +134,8 @@ window.DT_NAVIGATION = {
         li.innerHTML = `
             <div style="display:flex; align-items:center; gap:8px;">
                 <span style="cursor:grab; color:#94a3b8; display:inline-flex; align-items:center;"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg></span>
-                <strong>${title}</strong>
-                <code style="font-size:10.5px; color:#64748b;">${url || '#'}</code>
+                <strong>${dtLegacyCatalogueEscapeHtml(title)}</strong>
+                <code style="font-size:10.5px; color:#64748b;">${dtLegacyCatalogueEscapeHtml(url || '#')}</code>
             </div>
             <div style="display:flex; gap:4px;">
                 <button type="button" class="dt-btn-action-sm pale-gold" onclick="window.DT_NAVIGATION.toggleIndent(this)" style="height:24px; padding:0 8px; font-size:10.5px;">Indent</button>
@@ -135,7 +172,7 @@ window.DT_MERCH = {
         } else {
             card.classList.add('is-pinned');
             btn.textContent = 'Pinned';
-            window.DT_CATALOGUE.showToast(`"${prodName}" pinned to Category Top!`);
+            window.DT_CATALOGUE.showToast(`"${prodName}" marked as pinned`);
         }
     },
 
@@ -150,7 +187,7 @@ window.DT_MERCH = {
         } else {
             card.classList.add('is-hidden');
             btn.textContent = 'Hidden';
-            window.DT_CATALOGUE.showToast(`"${prodName}" hidden from catalogue view`);
+            window.DT_CATALOGUE.showToast(`"${prodName}" marked hidden`);
         }
     }
 };

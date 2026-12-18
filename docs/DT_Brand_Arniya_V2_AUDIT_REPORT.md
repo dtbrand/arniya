@@ -73,7 +73,7 @@ Following an exhaustive audit against Master Specification V2, all core pillars 
 
 ## 6. Database Audit
 
-- **Schema Engine**: MySQL 8.0 on production Hostinger live server (`localhost:3306`, database: `u602484543_demodt121`).
+- **Schema Engine**: MySQL 8.0 on production Hostinger live server (`localhost:3306`, database: `[REDACTED_DATABASE]`).
 - **Migrations Applied**:
   - `2026_09_09_000001_add_master_price_fields.sql`: Added base price and discount columns.
   - `2026_09_11_000001_add_full_price_matrix_columns.sql`: Added complete single piece and full set role columns (`retailer_sale_price`, `reseller_sale_price`, `wholesale_sale_price`, `full_set_retailer_price`, `full_set_retailer_sale_price`, `full_set_wholesale_price`, `full_set_wholesale_sale_price`).

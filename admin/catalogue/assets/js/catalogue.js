@@ -4,6 +4,7 @@
  */
 
 window.DT_CATALOGUE = {
+    imageUploads: Object.create(null),
     // Show Toast notification using Admin Toast or fallback
     showToast: function(msg, _type = 'gold') {
         if (typeof window.showToast === 'function') {
@@ -19,7 +20,8 @@ window.DT_CATALOGUE = {
         }
         const toast = document.createElement('div');
         toast.style.cssText = 'background:#181512; color:#fff; border:1px solid #D4AF37; border-radius:6px; padding:10px 16px; font-size:12px; font-weight:700; box-shadow:0 4px 14px rgba(0,0,0,0.25); display:flex; align-items:center; gap:8px; animation:fadeIn 0.2s ease;';
-        toast.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" fill="#D4AF37"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg> <span>${msg}</span>`;
+        toast.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" fill="#D4AF37"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg> <span></span>`;
+        toast.querySelector('span').textContent = String(msg == null ? '' : msg);
         container.appendChild(toast);
         setTimeout(() => {
             toast.style.opacity = '0';
@@ -67,102 +69,180 @@ window.DT_CATALOGUE = {
         checks.forEach(c => c.checked = master.checked);
     },
 
-    // Apply Bulk Actions
+    _confirm: function(msg, onConfirm) {
+        var old = document.getElementById('dtCatConfirmDlg');
+        if (old) old.remove();
+        var el = document.createElement('div');
+        el.id = 'dtCatConfirmDlg';
+        el.style.cssText = 'position:fixed;inset:0;background:rgba(17,24,39,0.55);z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px;';
+        el.innerHTML = '<div style="background:#fff;border-radius:12px;max-width:390px;width:100%;border:1.5px solid #D4AF37;box-shadow:0 20px 45px rgba(0,0,0,0.3);overflow:hidden;font-family:Inter,sans-serif;">' +
+            '<div style="padding:12px 16px;background:#181512;color:#D4AF37;font-weight:800;font-size:13.5px;">Confirm Catalogue Action</div>' +
+            '<div class="dt-cat-msg" style="padding:16px;font-size:13px;color:#1F2937;line-height:1.5;"></div>' +
+            '<div style="padding:10px 16px;display:flex;justify-content:flex-end;gap:8px;background:#F9FAFB;border-top:1px solid #E5E7EB;">' +
+                '<button type="button" class="dt-btn-action-sm pale-gold dt-cnf-no">Cancel</button>' +
+                '<button type="button" class="dt-btn-action-sm gold dt-cnf-yes">Confirm</button>' +
+            '</div></div>';
+        el.querySelector('.dt-cat-msg').textContent = msg;
+        el.querySelector('.dt-cnf-no').onclick = function() { el.remove(); };
+        el.querySelector('.dt-cnf-yes').onclick = function() { el.remove(); onConfirm(); };
+        el.onclick = function(e) { if (e.target === el) el.remove(); };
+        document.body.appendChild(el);
+    },
+
+    // Apply Bulk Actions (real SQL persistence via /api/categories.php)
     applyBulkAction: function(selectId, checkClass) {
+        const self = this;
         const select = document.getElementById(selectId);
-        if (!select || !select.value) {
+        const action = select ? select.value : String(selectId || '');
+        if (!action) {
             this.showToast('Please select a bulk action from the dropdown.');
             return;
         }
-        const action = select.value;
         const checkedBoxes = Array.from(document.querySelectorAll('.' + checkClass + ':checked'));
         if (checkedBoxes.length === 0) {
             this.showToast('Please select at least one item first.');
             return;
         }
 
-        const count = checkedBoxes.length;
-        if (action === 'activate') {
-            checkedBoxes.forEach(chk => {
-                const row = chk.closest('tr');
-                if (row) {
-                    row.setAttribute('data-status', 'active');
-                    const badge = row.querySelector('.dt-badge.red, .dt-badge.gray');
-                    if (badge) {
-                        badge.className = 'dt-badge green';
-                        badge.textContent = 'Active';
+        const runBulk = function() {
+            const requests = checkedBoxes.map(chk => {
+                const idVal = Number(chk.value || String(chk.closest('tr')?.id || '').replace(/[^0-9]/g, ''));
+                if (!idVal) return Promise.resolve({ success: false });
+                let payload;
+                if (action === 'activate') {
+                    payload = { action: 'update', id: idVal, status: 'active' };
+                } else if (action === 'deactivate') {
+                    payload = { action: 'update', id: idVal, status: 'inactive' };
+                } else if (action === 'delete') {
+                    payload = { action: 'delete', id: idVal };
+                } else {
+                    return Promise.resolve({ success: false });
+                }
+                return window.dtAdminFetch('/api/categories.php', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                }).then(r => r.json()).then(d => ({ d, chk })).catch(() => ({ d: { success: false }, chk }));
+            });
+
+            Promise.all(requests).then(results => {
+                let okCount = 0;
+                let failedCount = 0;
+                let lastErr = '';
+                results.forEach(({ d, chk }) => {
+                    if (d && d.success) {
+                        okCount++;
+                        const row = chk.closest('tr');
+                        if (!row) return;
+                        if (action === 'delete') {
+                            row.style.transition = 'all 0.25s ease';
+                            row.style.opacity = '0';
+                            setTimeout(() => row.remove(), 250);
+                        } else if (action === 'activate') {
+                            row.setAttribute('data-status', 'active');
+                            const badge = row.querySelector('.dt-badge.red, .dt-badge.gray');
+                            if (badge) { badge.className = 'dt-badge green'; badge.textContent = 'Active'; }
+                        } else if (action === 'deactivate') {
+                            row.setAttribute('data-status', 'inactive');
+                            const badge = row.querySelector('.dt-badge.green');
+                            if (badge) { badge.className = 'dt-badge gray'; badge.textContent = 'Inactive'; }
+                        }
+                    } else if (d && d.message) {
+                        failedCount++;
+                        lastErr = d.message;
+                    } else {
+                        failedCount++;
                     }
+                });
+                if (okCount > 0) {
+                    self.showToast(`Updated ${okCount} of ${checkedBoxes.length} category item(s).${failedCount ? ' ' + failedCount + ' failed: ' + lastErr : ''}`);
+                } else {
+                    self.showToast(lastErr || 'Bulk action could not be completed.');
                 }
             });
-            this.showToast(`Activated ${count} selected categories!`);
-        } else if (action === 'deactivate') {
-            checkedBoxes.forEach(chk => {
-                const row = chk.closest('tr');
-                if (row) {
-                    row.setAttribute('data-status', 'inactive');
-                    const badge = row.querySelector('.dt-badge.green');
-                    if (badge) {
-                        badge.className = 'dt-badge gray';
-                        badge.textContent = 'Inactive';
-                    }
-                }
-            });
-            this.showToast(`Deactivated ${count} selected categories!`);
-        } else if (action === 'feature') {
-            checkedBoxes.forEach(chk => {
-                const row = chk.closest('tr');
-                if (row) {
-                    const starBtn = row.querySelector('.wp-star-btn');
-                    if (starBtn) {
-                        starBtn.classList.add('active');
-                        starBtn.style.color = '#D4AF37';
-                    }
-                }
-            });
-            this.showToast(`Marked ${count} categories as Featured!`);
-        } else if (action === 'delete') {
-            if (!confirm(`Are you sure you want to delete ${count} selected categories?`)) return;
-            checkedBoxes.forEach(chk => {
-                const row = chk.closest('tr');
-                if (row) {
-                    row.style.transition = 'all 0.25s ease';
-                    row.style.opacity = '0';
-                    row.style.transform = 'translateX(20px)';
-                    setTimeout(() => row.remove(), 250);
-                }
-            });
-            this.showToast(`Deleted ${count} selected categories!`);
+        };
+
+        if (action === 'delete') {
+            this._confirm(`Are you sure you want to permanently delete ${checkedBoxes.length} selected category(ies)?`, runBulk);
+        } else {
+            runBulk();
         }
     },
 
-    // Delete row with smooth animation
+    // Delete row in live SQL DB with smooth animation
     deleteRow: function(rowId, itemName) {
-        if (!confirm(`Are you sure you want to delete "${itemName}"?`)) return;
+        const self = this;
         const row = document.getElementById(rowId);
         if (!row) return;
-
-        row.style.transition = 'all 0.25s ease';
-        row.style.opacity = '0';
-        row.style.transform = 'translateX(20px)';
-        setTimeout(() => {
-            row.remove();
-            this.showToast(`"${itemName}" deleted successfully!`);
-        }, 250);
+        const catId = Number(row.querySelector('.cat-row-chk')?.value || String(rowId).replace(/[^0-9]/g, ''));
+        this._confirm(`Are you sure you want to permanently delete "${itemName}" from database?`, function() {
+            window.dtAdminFetch('/api/categories.php', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'delete', id: catId })
+            })
+            .then(r => r.json())
+            .then(res => {
+                if (!res || !res.success) {
+                    self.showToast((res && res.message) || `Cannot delete "${itemName}".`);
+                    return;
+                }
+                row.style.transition = 'all 0.25s ease';
+                row.style.opacity = '0';
+                row.style.transform = 'translateX(20px)';
+                setTimeout(() => {
+                    row.remove();
+                    self.showToast(res.message || `"${itemName}" deleted from database!`);
+                }, 250);
+            })
+            .catch(() => self.showToast('Network error deleting category.'));
+        });
     },
 
     // Image preview helper for file inputs
     previewImage: function(input, targetImgId) {
-        if (input.files && input.files[0]) {
-            const reader = new FileReader();
-            reader.onload = function(e) {
-                const img = document.getElementById(targetImgId);
-                if (img) {
-                    img.src = e.target.result;
-                    img.style.display = 'block';
-                }
-            };
-            reader.readAsDataURL(input.files[0]);
+        const file = input && input.files && input.files[0];
+        if (!file) return Promise.resolve(false);
+        const img = document.getElementById(targetImgId);
+        if (!/^image\/(jpeg|png|webp|gif)$/i.test(file.type) || file.size < 1 || file.size > 10485760) {
+            input.value = '';
+            this.showToast('Choose a JPG, PNG, WebP, or GIF image up to 10 MB.');
+            return Promise.resolve(false);
         }
+        const localPreview = URL.createObjectURL(file);
+        if (img) { img.src = localPreview; img.style.display = 'block'; }
+        const liveImageId = targetImgId === 'deskBannerPreview' ? 'liveDeskImg' : (targetImgId === 'mobileBannerPreview' ? 'liveMobImg' : '');
+        const liveImage = liveImageId ? document.getElementById(liveImageId) : null;
+        if (liveImage) liveImage.src = localPreview;
+        const form = new FormData();
+        form.append('file', file);
+        const upload = window.dtAdminFetch('/api/upload.php', { method: 'POST', credentials: 'same-origin', body: form })
+            .then(r => r.json().then(data => ({ ok: r.ok, data })))
+            .then(({ok, data}) => {
+                if (!ok || !data || !data.success || typeof data.url !== 'string') throw new Error((data && data.message) || 'Image upload failed.');
+                if (img) img.src = data.url;
+                if (liveImage) liveImage.src = data.url;
+                this.showToast('Image uploaded successfully.');
+                return data.url;
+            })
+            .catch(error => {
+                const fallbackUrl = img ? (img.dataset.savedUrl || '/assets/images/no-image.svg') : '/assets/images/no-image.svg';
+                if (img) img.src = fallbackUrl;
+                if (liveImage) liveImage.src = fallbackUrl;
+                input.value = '';
+                this.showToast(error.message || 'Image upload failed.');
+                return false;
+            })
+            .finally(() => URL.revokeObjectURL(localPreview));
+        this.imageUploads[targetImgId] = upload;
+        return upload;
+    },
+
+    waitForImageUploads: async function(ids) {
+        const results = await Promise.all((ids || []).map(id => this.imageUploads[id] || Promise.resolve(true)));
+        return results.every(Boolean);
     },
 
     // Auto Slug Generator
@@ -177,8 +257,8 @@ window.DT_CATALOGUE = {
         }
     },
 
-    // ════ AI SEO Auto-Generator ════
-    generateAiSeo: function(catName, catSlug) {
+    // Create a neutral SEO draft from the saved page name; this is a local template, not AI.
+    generateSeoDraft: function(catName, catSlug) {
         const titleInput = document.getElementById('seoTitleInput');
         const descInput = document.getElementById('seoDescInput');
         const titleDisplay = document.getElementById('serpTitleDisplay');
@@ -186,23 +266,10 @@ window.DT_CATALOGUE = {
         const titleCount = document.getElementById('seoTitleCount');
         const descCount = document.getElementById('seoDescCount');
 
-        const cleanName = catName || 'Silk Sarees & Handlooms';
+        const cleanName = String(catName || 'Category').trim();
         const cleanSlug = catSlug || cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-
-        const aiTitles = [
-            `Pure ${cleanName} Wholesale | Direct Surat Factory Rates`,
-            `Buy Authentic ${cleanName} Wholesale Catalogues | DT Brand's`,
-            `Surat ${cleanName} Central Depot Wholesale Ready Stock Lots`
-        ];
-
-        const aiDescriptions = [
-            `Buy authentic pure ${cleanName.toLowerCase()} at direct Surat factory wholesale rates. Certified handloom and luxury weaves with fast 24h ready depot dispatch across India.`,
-            `Explore Surat's finest ${cleanName.toLowerCase()} collection. Exclusive wholesale lot deals, GST invoicing, verified Silk Mark quality, and instant WhatsApp support.`,
-            `Premium ${cleanName.toLowerCase()} wholesale assortment from Surat central depot. Best reseller profit margins, low MOQ lot bundles, and express doorstep delivery.`
-        ];
-
-        const selectedTitle = aiTitles[Math.floor(Math.random() * aiTitles.length)];
-        const selectedDesc = aiDescriptions[Math.floor(Math.random() * aiDescriptions.length)];
+        const selectedTitle = `${cleanName} | DT Brand's & Jai Hanuman Tex`;
+        const selectedDesc = `Explore ${cleanName} and shop the latest selections from DT Brand's & Jai Hanuman Tex.`;
 
         const slugDisplay = document.getElementById('serpSlugDisplay');
         if (slugDisplay) slugDisplay.textContent = cleanSlug;
@@ -219,24 +286,18 @@ window.DT_CATALOGUE = {
             if (descCount) descCount.textContent = selectedDesc.length + ' / 160';
         }
 
-        this.showToast(`AI SEO Meta Generated for "${cleanName}"!`);
+        this.showToast(`SEO draft generated for "${cleanName}". Review it before saving.`);
     },
 
-    // ════ AI Category Description Auto-Generator ════
-    generateAiCategoryDesc: function(targetTextareaId, catName) {
+    // Create a neutral category description draft from its name; this is not AI.
+    generateCategoryDescriptionDraft: function(targetTextareaId, catName) {
         const textarea = document.getElementById(targetTextareaId);
         if (!textarea) return;
 
-        const cleanName = catName || 'Silk Sarees & Handlooms';
-        const aiDescs = [
-            `Surat central depot master collection of pure ${cleanName.toLowerCase()}. Sourced directly from registered master weavers with certified zari purity, authentic border weaving, and 24-hour priority dispatch for wholesale buyers and boutiques.`,
-            `Handcrafted and premium powerloom ${cleanName.toLowerCase()} manufactured in Surat textile hub. High colorfastness, rich pallu motifs, standard wholesale bundle packaging, and verified reseller price margins.`,
-            `Exclusive festive and bridal ${cleanName.toLowerCase()} assortment featuring heavy zari embroidery, soft drape fabrics, and Silk Mark certified handloom lots tailored for top retail boutiques.`
-        ];
-
-        const selected = aiDescs[Math.floor(Math.random() * aiDescs.length)];
+        const cleanName = String(catName || 'Category').trim();
+        const selected = `Explore the ${cleanName} range from DT Brand's & Jai Hanuman Tex. Browse available designs, product details, and current stock online.`;
         textarea.value = selected;
-        this.showToast(`AI Generated Description for "${cleanName}"!`);
+        this.showToast(`Description draft generated for "${cleanName}". Review it before saving.`);
     },
 
     // ════ Interactive Device Preview Switcher (Desktop vs Mobile) ════
@@ -259,88 +320,40 @@ window.DT_CATALOGUE = {
         }
     },
 
-    // ════ Banner Ratio Change Handler ════
-    updateBannerRatio: function(type, ratio) {
-        if (type === 'desk') {
-            const deskImg = document.getElementById('deskBannerPreview');
-            const liveDeskImg = document.getElementById('liveDeskImg');
-            if (deskImg) {
-                if (ratio === '1-1') deskImg.style.height = '180px';
-                else if (ratio === '4-1') deskImg.style.height = '70px';
-                else deskImg.style.height = '90px';
-            }
-            if (liveDeskImg) {
-                if (ratio === '1-1') liveDeskImg.style.height = '180px';
-                else if (ratio === '4-1') liveDeskImg.style.height = '70px';
-                else liveDeskImg.style.height = '90px';
-            }
-            this.showToast(`Desktop banner aspect ratio set to ${ratio}!`);
-        } else {
-            const mobImg = document.getElementById('mobileBannerPreview');
-            const slot = document.getElementById('mobBannerSlot');
-            const sizeTag = document.getElementById('mobileSizeTag');
-
-            if (ratio === '1080-520') {
-                if (mobImg) { mobImg.style.width = '100%'; mobImg.style.maxWidth = '240px'; mobImg.style.height = '115px'; }
-                if (slot) slot.style.height = '105px';
-                if (sizeTag) sizeTag.textContent = 'Selected: 1080 × 520 px (2:1)';
-            } else if (ratio === '1080-600') {
-                if (mobImg) { mobImg.style.width = '100%'; mobImg.style.maxWidth = '240px'; mobImg.style.height = '130px'; }
-                if (slot) slot.style.height = '120px';
-                if (sizeTag) sizeTag.textContent = 'Selected: 1080 × 600 px (16:9)';
-            } else if (ratio === '4-5') {
-                if (mobImg) { mobImg.style.width = '140px'; mobImg.style.height = '175px'; }
-                if (slot) slot.style.height = '220px';
-                if (sizeTag) sizeTag.textContent = 'Selected: 1080 × 1350 px (4:5)';
-            } else if (ratio === '1-1') {
-                if (mobImg) { mobImg.style.width = '140px'; mobImg.style.height = '140px'; }
-                if (slot) slot.style.height = '190px';
-                if (sizeTag) sizeTag.textContent = 'Selected: 1080 × 1080 px (1:1)';
-            } else if (ratio === '9-16') {
-                if (mobImg) { mobImg.style.width = '110px'; mobImg.style.height = '195px'; }
-                if (slot) slot.style.height = '310px';
-                if (sizeTag) sizeTag.textContent = 'Selected: 1080 × 1920 px (9:16)';
-            } else if (ratio === '2-1') {
-                if (mobImg) { mobImg.style.width = '200px'; mobImg.style.height = '85px'; }
-                if (slot) slot.style.height = '85px';
-                if (sizeTag) sizeTag.textContent = 'Selected: 750 × 320 px (2.3:1)';
-            }
-            this.showToast(`Mobile banner size set to ${ratio.replace('-', ' × ')} px!`);
-        }
-    },
-
-    // ════ AI Banner Copy Auto-Generator ════
-    generateAiBannerCopy: function() {
+    // Create a neutral local copy draft; this is a template, not AI.
+    generateBannerCopyDraft: function() {
         const titleInput = document.getElementById('bannerTitle');
         const subInput = document.getElementById('bannerSubtitle');
         const ctaInput = document.getElementById('bannerCta');
+        if (titleInput) titleInput.value = 'Explore the latest collection';
+        if (subInput) subInput.value = 'Browse available products and current selections.';
+        if (ctaInput) ctaInput.value = 'Explore now';
+        this.updateBannerCopyPreview();
+        this.showToast('Banner copy draft added. Review it before saving.');
+    },
 
-        const headlines = [
-            {
-                title: "Surat Central Depot Mega Festival 2026",
-                sub: "Authentic Pure Silk & Handloom Sarees • Direct Weaver Wholesale Pricing",
-                cta: "Explore Wholesale Catalogues"
-            },
-            {
-                title: "Royal Bridal & Velvet Heritage Edit",
-                sub: "Heavy Hand Embroidered Zardosi Lehengas for Boutique Collections",
-                cta: "View Bridal Assortment"
-            },
-            {
-                title: "Reseller Low MOQ Deals (MOQ 4)",
-                sub: "High Profit Resale Bundles • 24-Hour Express Depot Dispatch Across India",
-                cta: "Order Wholesale Lots"
-            }
-        ];
-
-        const chosen = headlines[Math.floor(Math.random() * headlines.length)];
-        if (titleInput) titleInput.value = chosen.title;
-        if (subInput) subInput.value = chosen.sub;
-        if (ctaInput) ctaInput.value = chosen.cta;
-
-        this.showToast(`AI Generated Banner Headlines & CTA!`);
+    updateBannerCopyPreview: function() {
+        const values = {
+            title: (document.getElementById('bannerTitle')?.value || '').trim() || 'Banner title',
+            subtitle: (document.getElementById('bannerSubtitle')?.value || '').trim(),
+            cta: (document.getElementById('bannerCta')?.value || '').trim()
+        };
+        const titleTargets = ['bannerPreviewTitleDesk', 'bannerPreviewTitleMob'];
+        const subtitleTargets = ['bannerPreviewSubtitleDesk', 'bannerPreviewSubtitleMob'];
+        const ctaTargets = ['bannerPreviewCtaDesk', 'bannerPreviewCtaMob'];
+        titleTargets.forEach(id => { const el = document.getElementById(id); if (el) el.textContent = values.title; });
+        subtitleTargets.forEach(id => { const el = document.getElementById(id); if (el) el.textContent = values.subtitle; });
+        ctaTargets.forEach(id => { const el = document.getElementById(id); if (el) { el.textContent = values.cta || 'Explore'; el.style.display = values.cta ? '' : 'none'; } });
     }
 };
+
+document.addEventListener('DOMContentLoaded', function() {
+    ['bannerTitle', 'bannerSubtitle', 'bannerCta'].forEach(function(id) {
+        var input = document.getElementById(id);
+        if (input) input.addEventListener('input', function() { window.DT_CATALOGUE.updateBannerCopyPreview(); });
+    });
+    if (window.DT_CATALOGUE && document.getElementById('bannerTitle')) window.DT_CATALOGUE.updateBannerCopyPreview();
+});
 
 // ════ Master Display Settings Controller (2-Level User-Wise & Placement Engine) ════
 window.DT_DISPLAY = {
@@ -832,7 +845,7 @@ window.DT_DISPLAY = {
 
         const pagInfo = document.getElementById('livePaginationInfo');
         if (pagInfo) {
-            pagInfo.innerHTML = `Showing <strong>${matchCount}</strong> matched simulated products (Filter: "${query}")`;
+            pagInfo.textContent = `Showing ${matchCount} matched simulated products (Filter: "${query}")`;
         }
     },
 

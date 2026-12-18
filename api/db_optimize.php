@@ -16,6 +16,14 @@ use DTBrand\Database;
 
 dt_api_require_admin('optimize database tables');
 
+if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'POST') {
+    http_response_code(405);
+    header('Allow: POST');
+    echo json_encode(['success' => false, 'message' => 'Use POST to optimize database tables.']);
+    exit;
+}
+dt_api_require_csrf();
+
 $sessionRole = strtolower((string)($_SESSION['admin_user']['role'] ?? ''));
 if ($sessionRole !== 'super_admin') {
     http_response_code(403);
@@ -43,7 +51,7 @@ try {
             $details[] = $msgTable . ': ' . $msgText;
             $optimized++;
         } catch (\Throwable $e) {
-            $details[] = $safe . ': skipped (' . $e->getMessage() . ')';
+            $details[] = $safe . ': skipped (database error; see server log)';
         }
     }
     echo json_encode([
@@ -55,5 +63,5 @@ try {
     ]);
 } catch (\Throwable $e) {
     http_response_code(500);
-    echo json_encode(['success' => false, 'message' => 'Optimize failed: ' . $e->getMessage()]);
+    echo json_encode(['success' => false, 'message' => 'Database optimization could not be completed. Please try again shortly.']);
 }

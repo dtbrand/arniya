@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = __DIR__ . '/../includes/adminguard.php'; if (!is_file($__dtg)) $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling customer data. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * wholesalers.php — Wholesale B2B Master Partner Hub
@@ -12,6 +18,7 @@ use DTBrand\CustomerManager;
 use DTBrand\Database;
 
 $customersList = CustomerManager::getAll();
+$customerReadStatus = CustomerManager::getReadStatus();
 $wholesaleCount = 0;
 $wholesaleSpend = 0.0;
 foreach ($customersList as $c) {
@@ -51,9 +58,9 @@ $active_filter = "wholesale";
                     <div class="dt-cust-title-group">
                         <h1 class="dt-cust-title">
                             <span>Wholesale B2B Master Directory</span>
-                            <span class="dt-cust-badge gold"><?php echo number_format($wholesaleCount); ?> Wholesalers</span>
+                            <span class="dt-cust-badge gold"><?php echo $customerReadStatus === 'database' ? number_format($wholesaleCount) . ' Wholesalers' : 'Unavailable'; ?></span>
                         </h1>
-                        <p class="dt-cust-subtitle">Manage verified textile wholesalers, regional depot accounts, GSTIN/PAN compliance, credit limits, and full-set / master bale volume pricing.</p>
+                        <p class="dt-cust-subtitle">Manage accounts saved with the wholesale type. GSTIN, PAN, credit limits, and account details reflect saved records and are not independently verified here.</p>
                     </div>
                     <div class="dt-cust-actions">
                         <a href="/admin/customers/index.php" class="dt-btn dt-btn-pale">
@@ -64,7 +71,7 @@ $active_filter = "wholesale";
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-right:4px;"><path d="M9 12l2 2 4-4"></path><circle cx="12" cy="12" r="10"></circle></svg>
                             <span>Trade Approvals</span>
                         </a>
-                        <a href="/admin/customers/export.php?type=wholesale" class="dt-btn dt-btn-gold">
+                        <a href="/admin/customers/export.php?scope=wholesale" class="dt-btn dt-btn-gold">
                             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="#181512" stroke-width="2.3" style="margin-right:4px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                             <span>Export Wholesalers CSV</span>
                         </a>
@@ -90,7 +97,7 @@ $active_filter = "wholesale";
 </div>
 
 <script>
-    window.dbCustomersData = <?= json_encode($customersList) ?>;
+    window.dbCustomersData = <?= json_encode($customersList, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) ?>;
 </script>
 <script src="/admin/customers/assets/js/customers.js?v=<?php echo time(); ?>"></script>
 <script src="/admin/customers/assets/js/customer-list.js?v=<?php echo time(); ?>"></script>

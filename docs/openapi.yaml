@@ -180,9 +180,116 @@ paths:
           in: query
           schema:
             type: string
+        - name: limit
+          in: query
+          description: Page size, clamped by the API to 1–100.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: offset
+          in: query
+          description: Number of filtered products to skip, clamped to 0–1,000,000.
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 1000000
+            default: 0
       responses:
         '200':
-          description: "Products list returned"
+          description: "Current product page and total filtered result count returned"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, count, total_count, limit, offset, has_more, categories, products]
+                properties:
+                  success:
+                    type: boolean
+                  count:
+                    type: integer
+                    description: Products in this page.
+                  total_count:
+                    type: integer
+                    description: Products matching visibility and filters before pagination.
+                  limit:
+                    type: integer
+                  offset:
+                    type: integer
+                  has_more:
+                    type: boolean
+                  categories:
+                    type: array
+                    items:
+                      type: object
+                  products:
+                    type: array
+                    items:
+                      type: object
+
+  /api/search.php:
+    get:
+      summary: "Search the Published Product Catalogue"
+      description: "Returns role-visible products, active categories, and saved featured suggestions. Search text is limited to 120 characters; category filters are limited to 100 characters."
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 120
+        - name: category
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 100
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 30
+            default: 15
+      responses:
+        '200':
+          description: "Search suggestions and total match count returned"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      query:
+                        type: string
+                      total:
+                        type: integer
+                      limit:
+                        type: integer
+                      has_more:
+                        type: boolean
+                      categories:
+                        type: array
+                        items:
+                          type: object
+                      products:
+                        type: array
+                        items:
+                          type: object
+                      suggestions:
+                        type: array
+                        items:
+                          type: string
+                      trending:
+                        type: array
+                        items:
+                          type: string
 
   /api/coupons.php:
     post:
@@ -256,7 +363,7 @@ paths:
   /api/payments.php:
     get:
       summary: "Get Payment Gateway Methods"
-      description: "Returns enabled payment channels (Razorpay, Direct UPI, COD, RTGS Bank Transfer, Reseller Wallet)."
+      description: "Returns the active, checkout-supported gateways and safe public configuration for the requested channel. Gateway entries reflect saved active configuration; Razorpay and Cashfree are disabled when their public application key is missing. Unsupported wallet and hardcoded bank-transfer entries are omitted."
       parameters:
         - name: channel
           in: query
@@ -266,10 +373,12 @@ paths:
             default: retail
       responses:
         '200':
-          description: "List of payment gateways and credentials returned"
+          description: "Configured payment methods returned without provider secrets"
+        '400':
+          description: "Unknown channel value"
     post:
-      summary: "Create Order or Verify Signature"
-      description: "Generates server-side payment order or validates gateway callback."
+      summary: "Legacy payment actions (retired)"
+      description: "Write actions return HTTP 410. Use /api/payment/create_order.php and /api/payment/verify.php, which validate order ownership, saved amount, and gateway capture."
       requestBody:
         required: true
         content:
@@ -279,14 +388,14 @@ paths:
               properties:
                 action:
                   type: string
-                  enum: [create_order, verify_signature]
+                  enum: [create_order, verify_signature, cod_init]
                 amount:
                   type: number
                 order_number:
                   type: string
       responses:
-        '200':
-          description: "Payment order created or signature verified"
+        '410':
+          description: "Legacy action retired; use current owner-checked payment endpoints"
 
   /api/settings.php:
     get:

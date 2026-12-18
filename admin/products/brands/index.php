@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling product data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * brands/index.php — DT Brand's House Labels & Brand Suite (Wholesale Dashboard & Luxury Shop Standard)
@@ -141,7 +147,7 @@ foreach ($brands as $b) {
             <div class="wp-heading-wrap" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
                 <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
                     <h1 class="wp-heading-inline" style="font-size:22px; font-weight:800; color:#181512; margin:0;">Brands &amp; House Labels</h1>
-                    <span class="adm-badge gold" style="font-weight:700; font-size:11px; padding:3px 8px;"><?= count($brands) ?> Live Labels</span>
+                    <span class="adm-badge gold" style="font-weight:700; font-size:11px; padding:3px 8px;"><?= count($brands) ?> Brands</span>
                 </div>
 
                 <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
@@ -184,8 +190,9 @@ foreach ($brands as $b) {
                         <div style="font-size:11px; color:#646970; font-weight:600;">CATALOG ASSIGNED SKUS</div>
                         <?php
                         $brAllProds = \DTBrand\ProductCatalog::getAll(true);
+                        $brAssignedProds = array_values(array_filter($brAllProds, static fn(array $product): bool => (int)($product['brand_id'] ?? 0) > 0));
                         ?>
-                        <div style="font-size:17px; font-weight:800; color:#15803D;"><?= count($brAllProds) ?> Products</div>
+                        <div style="font-size:17px; font-weight:800; color:#15803D;"><?= count($brAssignedProds) ?> Assigned Products</div>
                     </div>
                 </div>
 
@@ -194,10 +201,10 @@ foreach ($brands as $b) {
                         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
                     </div>
                     <div>
-                        <div style="font-size:11px; color:#646970; font-weight:600;">B2B CATALOG VALUATION</div>
+                        <div style="font-size:11px; color:#646970; font-weight:600;">ASSIGNED PRODUCT VALUATION</div>
                         <?php
                         $brVal = 0.0;
-                        foreach ($brAllProds as $p) {
+                        foreach ($brAssignedProds as $p) {
                             $brVal += ((int)($p['stock_qty'] ?? 0) * (float)($p['wholesale_price'] ?? 0));
                         }
                         $brValTxt = $brVal >= 100000
@@ -213,8 +220,8 @@ foreach ($brands as $b) {
                         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
                     </div>
                     <div>
-                        <div style="font-size:11px; color:#646970; font-weight:600;">SURAT CENTRAL READY STOCK</div>
-                        <?php $brStock = array_sum(array_column($brAllProds, 'stock_qty')); ?>
+                        <div style="font-size:11px; color:#646970; font-weight:600;">ASSIGNED PRODUCT STOCK</div>
+                        <?php $brStock = array_sum(array_column($brAssignedProds, 'stock_qty')); ?>
                         <div style="font-size:17px; font-weight:800; color:#B45309;"><?= (int)$brStock ?> Units</div>
                     </div>
                 </div>
@@ -264,12 +271,12 @@ foreach ($brands as $b) {
                                 </td>
                                 <td style="padding:12px 10px;">
                                     <span class="adm-badge" style="background:#DCFCE7; color:#15803D; font-weight:700; font-size:11px; padding:3px 8px; border-radius:12px;">
-                                        <?= $b['status'] === 'active' ? 'Active & Live' : htmlspecialchars($b['status']) ?>
+                                        <?= $b['status'] === 'active' ? 'Active & Live' : 'Inactive' ?>
                                     </span>
                                 </td>
                                 <td style="padding:12px 12px; text-align:right;">
                                     <div style="display:flex; gap:5px; justify-content:flex-end;">
-                                        <button type="button" class="dt-btn-action-pill" onclick="openEditBrandModal(<?= (int)$b['id'] ?>, '<?= htmlspecialchars(addslashes($b['name'])) ?>', '<?= htmlspecialchars(addslashes($b['tier'])) ?>', '<?= htmlspecialchars(addslashes($b['description'])) ?>', '<?= htmlspecialchars($b['initials']) ?>', '<?= htmlspecialchars(addslashes($b['logo_url'])) ?>')" style="background:#FAF5E8; border:1px solid #D4AF37; color:#8A681F;">
+                                        <button type="button" class="dt-btn-action-pill" onclick="openEditBrandModal(<?= (int)$b['id'] ?>, <?php echo htmlspecialchars(json_encode((string)($b['name'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($b['tier'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($b['description'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($b['initials'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($b['logo_url'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)" style="background:#FAF5E8; border:1px solid #D4AF37; color:#8A681F;">
                                             <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
                                             <span>Edit</span>
                                         </button>
@@ -318,12 +325,12 @@ foreach ($brands as $b) {
                         DT
                     </div>
                     <div style="flex:1;">
-                        <input type="file" id="editBrandLogoFile" accept="image/*" style="display:none;" onchange="previewBrandLogoUpload(this, 'editBrandLogoPreview')">
+                        <input type="file" id="editBrandLogoFile" accept="image/jpeg,image/png,image/webp" style="display:none;" onchange="previewBrandLogoUpload(this, 'editBrandLogoPreview')">
                         <button type="button" class="dt-btn dt-btn-pale" onclick="document.getElementById('editBrandLogoFile').click()" style="height:32px; font-size:11.5px; font-weight:700; display:inline-flex; align-items:center; gap:6px; cursor:pointer; padding:0 12px; border-radius:5px;">
                             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
                             <span>Change Brand Logo</span>
                         </button>
-                        <div style="font-size:11px; color:#64748B; margin-top:4px;">Upload PNG, JPG, WebP or SVG emblem</div>
+                        <div style="font-size:11px; color:#64748B; margin-top:4px;">JPG, PNG, or WebP · max 5 MB</div>
                     </div>
                 </div>
             </div>
@@ -385,12 +392,12 @@ foreach ($brands as $b) {
                         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#D4AF37" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
                     </div>
                     <div style="flex:1;">
-                        <input type="file" id="newBrandLogoFile" accept="image/*" style="display:none;" onchange="previewBrandLogoUpload(this, 'newBrandLogoPreview')">
+                        <input type="file" id="newBrandLogoFile" accept="image/jpeg,image/png,image/webp" style="display:none;" onchange="previewBrandLogoUpload(this, 'newBrandLogoPreview')">
                         <button type="button" class="dt-btn dt-btn-pale" onclick="document.getElementById('newBrandLogoFile').click()" style="height:32px; font-size:11.5px; font-weight:700; display:inline-flex; align-items:center; gap:6px; cursor:pointer; padding:0 12px; border-radius:5px;">
                             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
                             <span>Upload Brand Logo</span>
                         </button>
-                        <div style="font-size:11px; color:#64748B; margin-top:4px;">Upload PNG, JPG, WebP or SVG emblem</div>
+                        <div style="font-size:11px; color:#64748B; margin-top:4px;">JPG, PNG, or WebP · max 5 MB</div>
                     </div>
                 </div>
             </div>
@@ -426,11 +433,23 @@ foreach ($brands as $b) {
 <script>
 function previewBrandLogoUpload(input, previewId) {
     if (input.files && input.files[0]) {
+        const file = input.files[0];
+        if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size < 1 || file.size > 5 * 1024 * 1024) {
+            input.value = '';
+            if (typeof window.showToast === 'function') window.showToast('Choose a JPG, PNG, or WebP logo under 5 MB.', 'error');
+            return;
+        }
         const reader = new FileReader();
         reader.onload = function(e) {
             const el = document.getElementById(previewId);
             if (el) {
-                el.innerHTML = `<img src="${e.target.result}" style="width:100%; height:100%; object-fit:cover;">`;
+                const image = document.createElement('img');
+                image.src = String(e.target.result || '');
+                image.alt = 'Brand logo preview';
+                image.style.width = '100%';
+                image.style.height = '100%';
+                image.style.objectFit = 'cover';
+                el.replaceChildren(image);
             }
         };
         reader.readAsDataURL(input.files[0]);
@@ -447,9 +466,15 @@ function openEditBrandModal(id, name, tier, tagline, initials, logoUrl) {
     const previewEl = document.getElementById('editBrandLogoPreview');
     if (previewEl) {
         if (logoUrl && logoUrl !== '') {
-            previewEl.innerHTML = `<img src="${logoUrl}" style="width:100%; height:100%; object-fit:cover;">`;
+            const image = document.createElement('img');
+            image.src = logoUrl;
+            image.alt = `${name} logo`;
+            image.style.width = '100%';
+            image.style.height = '100%';
+            image.style.objectFit = 'cover';
+            previewEl.replaceChildren(image);
         } else {
-            previewEl.innerHTML = initials || 'DT';
+            previewEl.textContent = initials || 'DT';
         }
     }
     const fileInput = document.getElementById('editBrandLogoFile');
@@ -490,10 +515,10 @@ function submitEditBrandModal() {
         formData.append('logo', fileInput.files[0]);
     }
 
-    fetch('/api/brands.php', { method: 'POST', body: formData, credentials: 'same-origin' })
-        .then(r => r.json())
-        .then(res => {
-            if (res.success) {
+    window.dtAdminFetch('/api/brands.php', { method: 'POST', body: formData, credentials: 'same-origin' })
+        .then(r => r.json().then(res => ({ ok: r.ok, res })))
+        .then(({ ok, res }) => {
+            if (ok && res?.success === true) {
                 if (typeof window.showToast === 'function') {
                     window.showToast('Brand updated successfully!');
                 }
@@ -508,7 +533,7 @@ function submitEditBrandModal() {
         })
         .catch(err => {
             console.error(err);
-            window.location.reload();
+            if (typeof window.showToast === 'function') window.showToast(err.message || 'Brand update failed. Please retry.', 'error');
         });
 }
 
@@ -546,10 +571,10 @@ function submitNewBrand() {
         formData.append('logo', fileInput.files[0]);
     }
 
-    fetch('/api/brands.php', { method: 'POST', body: formData, credentials: 'same-origin' })
-        .then(r => r.json())
-        .then(res => {
-            if (res.success) {
+    window.dtAdminFetch('/api/brands.php', { method: 'POST', body: formData, credentials: 'same-origin' })
+        .then(r => r.json().then(res => ({ ok: r.ok, res })))
+        .then(({ ok, res }) => {
+            if (ok && res?.success === true) {
                 if (typeof window.showToast === 'function') {
                     window.showToast('Brand created successfully!');
                 }
@@ -564,7 +589,7 @@ function submitNewBrand() {
         })
         .catch(err => {
             console.error(err);
-            window.location.reload();
+            if (typeof window.showToast === 'function') window.showToast(err.message || 'Brand creation failed. Please retry.', 'error');
         });
 }
 
@@ -573,12 +598,19 @@ function deleteBrandRow(id) {
         const formData = new FormData();
         formData.append('action', 'delete');
         formData.append('id', id);
-        fetch('/api/brands.php', { method: 'POST', body: formData, credentials: 'same-origin' })
-            .then(() => {
+        window.dtAdminFetch('/api/brands.php', { method: 'POST', body: formData, credentials: 'same-origin' })
+            .then(response => response.json().then(data => ({ ok: response.ok && data?.success === true, data })))
+            .then(({ ok, data }) => {
+                if (!ok) {
+                    if (typeof window.showToast === 'function') window.showToast(data?.message || 'Brand could not be deleted.', 'error');
+                    return;
+                }
                 if (typeof window.showToast === 'function') window.showToast('Brand deleted.', 'success');
                 setTimeout(() => window.location.reload(), 400);
             })
-            .catch(() => window.location.reload());
+            .catch(() => {
+                if (typeof window.showToast === 'function') window.showToast('Could not reach the server. The brand was not confirmed as deleted.', 'error');
+            });
     };
 
     if (window.DTProducts && typeof window.DTProducts.confirmModal === 'function') {

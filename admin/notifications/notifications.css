@@ -117,6 +117,12 @@
     border: 1px solid #BBF7D0;
 }
 
+.dt-status-badge.demo {
+    background: #FAF5E8;
+    color: #705114;
+    border: 1px solid #D4AF37;
+}
+
 .dt-status-badge.sent {
     background: #EFF6FF;
     color: #1D4ED8;

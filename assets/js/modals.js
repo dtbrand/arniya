@@ -14,6 +14,16 @@
     var currentQvLot = 'single';
     var currentQvMoq = 1;
 
+    function escapeModalHtml(value) {
+        return String(value == null ? '' : value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+    }
+    function safeModalImage(value) {
+        try {
+            var url = new URL(String(value || '/assets/images/no-image.svg'), window.location.origin);
+            return (url.protocol === 'https:' || url.protocol === 'http:') ? url.href : '/assets/images/no-image.svg';
+        } catch(e) { return '/assets/images/no-image.svg'; }
+    }
+
     // ════════════ 1. CART DRAWER ════════════
     window.openCartDrawer = function () {
         var overlay = document.getElementById('dtCartDrawerOverlay');
@@ -33,7 +43,8 @@
     };
 
     window.renderCartDrawerItems = function () {
-        var cart = window.getCart();
+        var storedCart = window.getCart();
+        var cart = Array.isArray(storedCart) ? storedCart.filter(function(item) { return item && typeof item === 'object'; }) : [];
         var list = document.getElementById('dtCartItemsList');
         var empty = document.getElementById('dtCartEmptyState');
         var footer = document.getElementById('dtCartDrawerFooter');
@@ -62,15 +73,15 @@
             subtotal += itemTotal;
 
             html += '<div class="dt-cart-item">' +
-                '<img src="' + (item.image || '/assets/images/product1.png') + '" class="dt-cart-item-thumb" alt="' + item.name + '" />' +
+                '<img src="' + escapeModalHtml(safeModalImage(item.image)) + '" class="dt-cart-item-thumb" alt="' + escapeModalHtml(item.name || 'Product') + '" />' +
                 '<div class="dt-cart-item-info">' +
-                '<div class="dt-cart-item-title">' + item.name + '</div>' +
-                '<div class="dt-cart-item-meta">Color: ' + (item.color || 'Default') + ' | ' + (item.lot_type || 'Single') + '</div>' +
+                '<div class="dt-cart-item-title">' + escapeModalHtml(item.name || 'Product') + '</div>' +
+                '<div class="dt-cart-item-meta">Color: ' + escapeModalHtml(item.color || 'Default') + ' | ' + escapeModalHtml(item.lot_type || 'Single') + '</div>' +
                 '<div class="dt-cart-item-bottom">' +
                 '<div class="dt-cart-item-price">₹' + itemTotal.toLocaleString('en-IN') + '</div>' +
                 '<div class="dt-cart-qty-stepper">' +
                 '<button type="button" onclick="updateCartItemQty(' + idx + ', -1)">−</button>' +
-                '<span>' + item.qty + '</span>' +
+                '<span>' + Math.max(1, Math.min(999, Number(item.qty) || 1)) + '</span>' +
                 '<button type="button" onclick="updateCartItemQty(' + idx + ', 1)">+</button>' +
                 '</div>' +
                 '</div>' +
@@ -241,7 +252,8 @@
     };
 
     window.renderWishlistItems = function () {
-        var wish = window.getWishlist();
+        var storedWish = window.getWishlist();
+        var wish = Array.isArray(storedWish) ? storedWish.filter(function(item) { return item && typeof item === 'object'; }) : [];
         var list = document.getElementById('dtWishlistItemsList');
         var empty = document.getElementById('dtWishlistEmptyState');
         var footer = document.getElementById('dtWishlistDrawerFooter');
@@ -263,9 +275,9 @@
         var html = '';
         wish.forEach(function (item, idx) {
             html += '<div class="dt-cart-item">' +
-                '<img src="' + (item.image || '/assets/images/product1.png') + '" class="dt-cart-item-thumb" alt="' + item.name + '" />' +
+                '<img src="' + escapeModalHtml(safeModalImage(item.image)) + '" class="dt-cart-item-thumb" alt="' + escapeModalHtml(item.name || 'Product') + '" />' +
                 '<div class="dt-cart-item-info">' +
-                '<div class="dt-cart-item-title">' + item.name + '</div>' +
+                '<div class="dt-cart-item-title">' + escapeModalHtml(item.name || 'Product') + '</div>' +
                 '<div class="dt-cart-item-price">₹' + Number(item.price).toLocaleString('en-IN') + '</div>' +
                 '<div class="dt-cart-item-bottom">' +
                 '<button type="button" class="dt-btn-gold" style="padding:4px 10px; font-size:0.75rem;" onclick="moveWishlistItemToCart(' + idx + ')">Move to Bag</button>' +
@@ -419,7 +431,7 @@
 
         fetch('/api/orders.php', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': (window.DT_CSRF_TOKEN || document.querySelector('meta[name="csrf-token"]')?.content || '') },
             body: JSON.stringify(payload)
         })
             .then(function (r) { return r.json(); })
@@ -440,12 +452,9 @@
             .catch(function () {
                 window.dtIsPlacingOrder = false;
                 if (btn) { btn.disabled = false; btn.innerHTML = '<span>Place Order</span>'; }
-                // Graceful fallback
-                var ordNum = document.getElementById('dtSuccessOrderNumber');
-                if (ordNum) ordNum.textContent = window.dtActiveOrderNumber || ('DT-ORD-' + Math.floor(100000 + Math.random() * 900000));
-                window.dtActiveOrderNumber = null;
-                window.saveCart([]);
-                window.goToCheckoutStep(3);
+                if (typeof window.showToast === 'function') {
+                    window.showToast('Order could not be confirmed. Your cart is still saved; please retry.', 'error');
+                }
             });
     };
 
@@ -482,15 +491,26 @@
         if (tReg) tReg.classList.toggle('active', tab === 'register');
     };
 
+    function dtAuthCsrfToken() {
+        var meta = document.querySelector('meta[name="csrf-token"]');
+        var token = (window.DT_CSRF_TOKEN || (meta && meta.content) || '').trim();
+        if (token) return Promise.resolve(token);
+        return fetch('/api/auth.php?action=session', { credentials: 'same-origin' })
+            .then(function (response) { return response.json(); })
+            .then(function (data) { return data && data.csrf_token ? data.csrf_token : ''; });
+    }
+
     window.handleAuthLogin = function (e) {
         e.preventDefault();
         var id = (document.getElementById('dtLoginIdentity') || {}).value;
         var pass = (document.getElementById('dtLoginPassword') || {}).value;
 
-        fetch('/api/auth.php?action=login', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ phone: id, password: pass })
+        dtAuthCsrfToken().then(function (csrfToken) {
+            return fetch('/api/auth.php?action=login', {
+                method: 'POST', credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+                body: JSON.stringify({ phone: id, password: pass, csrf_token: csrfToken })
+            });
         })
             .then(function (r) { return r.json(); })
             .then(function (res) {
@@ -536,10 +556,13 @@
             payload.pan = ((document.getElementById('dtRegPan') || {}).value || '').trim();
         }
 
-        fetch('/api/auth.php?action=register', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
+        dtAuthCsrfToken().then(function (csrfToken) {
+            payload.csrf_token = csrfToken;
+            return fetch('/api/auth.php?action=register', {
+                method: 'POST', credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+                body: JSON.stringify(payload)
+            });
         })
             .then(function (r) { return r.json(); })
             .then(function (res) {

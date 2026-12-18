@@ -45,27 +45,28 @@ class AuthTest extends TestCase
      */
     private function createSqliteAuthDb(): PDO
     {
-        $pdo = new PDO('sqlite::memory:');
+        $pdo = dt_test_sqlite_pdo();
         $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
         $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
 
-        if (method_exists($pdo, 'sqliteCreateFunction')) {
-            $pdo->sqliteCreateFunction('NOW', static fn() => date('Y-m-d H:i:s'));
-            $pdo->sqliteCreateFunction('now', static fn() => date('Y-m-d H:i:s'));
-        }
+        dt_test_sqlite_create_function($pdo, 'NOW', static fn() => date('Y-m-d H:i:s'));
+        dt_test_sqlite_create_function($pdo, 'now', static fn() => date('Y-m-d H:i:s'));
 
         $pdo->exec("
             CREATE TABLE customers (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
+                business_name TEXT DEFAULT NULL,
                 phone TEXT NOT NULL,
                 email TEXT DEFAULT '',
-                password_hash TEXT NOT NULL,
+                password_hash TEXT DEFAULT NULL,
                 type TEXT DEFAULT 'customer',
                 tier TEXT DEFAULT 'Standard',
                 city TEXT DEFAULT '',
                 state TEXT DEFAULT '',
                 gstin TEXT DEFAULT NULL,
+                gst_verified INTEGER DEFAULT 0,
+                kyc_status TEXT DEFAULT 'unverified',
                 pan TEXT DEFAULT NULL,
                 credit_limit REAL DEFAULT 0,
                 outstanding_balance REAL DEFAULT 0,
@@ -79,7 +80,7 @@ class AuthTest extends TestCase
                 name TEXT NOT NULL,
                 email TEXT NOT NULL UNIQUE,
                 phone TEXT DEFAULT NULL,
-                password_hash TEXT NOT NULL,
+                password_hash TEXT DEFAULT NULL,
                 role TEXT DEFAULT 'admin',
                 status TEXT DEFAULT 'active',
                 last_login TEXT DEFAULT NULL,
@@ -130,6 +131,36 @@ class AuthTest extends TestCase
         $res = Auth::login('9876543210', 'Password@123');
         $this->assertFalse($res['success']);
         $this->assertStringContainsString('unavailable', strtolower((string)($res['message'] ?? '')));
+    }
+
+    public function testVerifiedCurrentUserRefreshesLiveRoleAndClearsInactiveOrUnverifiedSession(): void
+    {
+        $pdo = $this->createSqliteAuthDb();
+        Database::setPdo($pdo, false);
+        $pdo->prepare("INSERT INTO customers (name, phone, password_hash, type, status, kyc_status) VALUES ('Live Partner', '9876500001', ?, 'reseller', 'active', 'verified')")
+            ->execute([password_hash('Partner@123', PASSWORD_BCRYPT)]);
+        $customerId = (int)$pdo->lastInsertId();
+
+        $_SESSION['user'] = ['id' => $customerId, 'name' => 'Stale Name', 'type' => 'retail'];
+        $activeUser = Auth::getVerifiedCurrentUser();
+        $this->assertSame('Live Partner', $activeUser['name']);
+        $this->assertSame('reseller', $activeUser['type']);
+        $this->assertSame('active', $activeUser['status']);
+
+        $pdo->exec("UPDATE customers SET kyc_status = 'pending' WHERE id = " . $customerId);
+        $this->assertNull(Auth::getVerifiedCurrentUser());
+        $this->assertFalse(Auth::isLoggedIn());
+        $pdo->exec("UPDATE customers SET kyc_status = 'verified' WHERE id = " . $customerId);
+        $_SESSION['user'] = ['id' => $customerId, 'name' => 'Stale Name', 'type' => 'reseller'];
+
+        $pdo->exec("UPDATE customers SET status = 'pending' WHERE id = " . $customerId);
+        $this->assertNull(Auth::getVerifiedCurrentUser());
+        $this->assertFalse(Auth::isLoggedIn());
+
+        Database::setPdo(null, true);
+        $_SESSION['user'] = ['id' => $customerId, 'name' => 'Offline Stale', 'type' => 'wholesale'];
+        $this->assertNull(Auth::getVerifiedCurrentUser());
+        $this->assertFalse(Auth::isLoggedIn());
     }
 
     public function testLogoutClearsCustomerSession(): void
@@ -197,38 +228,78 @@ class AuthTest extends TestCase
 
     // ─── In-Memory SQLite Fixture Tests ─────────────────────────────────────
 
-    public function testRegisterCustomerAndVerifyBcryptInSqlite(): void
+    public function testTradeRegistrationWaitsForApprovalAndCannotLoginBeforeApproval(): void
     {
         $pdo = $this->createSqliteAuthDb();
         Database::setPdo($pdo, false);
-
-        $payload = [
-            'name' => 'Radhika Textiles',
-            'phone' => '9876543210',
-            'email' => 'radhika@textiles.in',
-            'password' => 'Wholesale@2026',
-            'type' => 'wholesale',
-            'city' => 'Surat',
-            'state' => 'Gujarat',
-            'gstin' => '24ABCDE1234F1Z5'
-        ];
-
-        $res = Auth::register($payload);
+        $res = Auth::register([
+            'name' => 'Radhika Textiles', 'phone' => '9876543210', 'email' => 'radhika@textiles.in',
+            'password' => 'Wholesale@2026', 'type' => 'wholesale', 'city' => 'Surat', 'state' => 'Gujarat',
+            'business_name' => 'Radhika Textiles', 'gstin' => '24AAACT1234F1Z5',
+        ]);
         $this->assertTrue($res['success']);
-        $this->assertGreaterThan(0, $res['user']['id']);
-        $this->assertEquals('Radhika Textiles', $res['user']['name']);
-        $this->assertEquals('wholesale', $res['user']['type']);
-        $this->assertEquals('Surat', $res['user']['city']);
-
-        // Assert session was set
-        $this->assertTrue(Auth::isLoggedIn());
-        $this->assertEquals($res['user']['id'], Auth::getCurrentUser()['id']);
-
-        // Verify password hash in database is valid bcrypt
-        $stored = $pdo->query("SELECT * FROM customers WHERE id = " . (int)$res['user']['id'])->fetch();
-        $this->assertNotEmpty($stored['password_hash']);
+        $storedPhone = $pdo->query("SELECT phone FROM customers WHERE email = 'radhika@textiles.in'")->fetchColumn();
+        $this->assertSame('9876543210', $storedPhone);
+        $this->assertTrue($res['pending_approval']);
+        $this->assertArrayNotHasKey('user', $res);
+        $this->assertFalse(Auth::isLoggedIn());
+        $stored = $pdo->query("SELECT * FROM customers WHERE phone = '9876543210'")->fetch();
+        $this->assertSame('pending', $stored['status']);
+        $this->assertSame('pending', $stored['kyc_status']);
         $this->assertTrue(password_verify('Wholesale@2026', $stored['password_hash']));
-        $this->assertFalse(password_verify('WrongPassword', $stored['password_hash']));
+        $this->assertFalse(Auth::login('9876543210', 'Wholesale@2026')['success']);
+        // Even a direct status change cannot bypass the persisted KYC gate.
+        $pdo->exec("UPDATE customers SET status = 'active' WHERE phone = '9876543210'");
+        $this->assertFalse(Auth::login('9876543210', 'Wholesale@2026')['success']);
+        $pdo->exec("UPDATE customers SET kyc_status = 'verified' WHERE phone = '9876543210'");
+        $this->assertTrue(Auth::login('9876543210', 'Wholesale@2026')['success']);
+    }
+
+    public function testRetailerBusinessRegistrationAlsoWaitsForKycApproval(): void
+    {
+        $pdo = $this->createSqliteAuthDb();
+        Database::setPdo($pdo, false);
+        $res = Auth::register(['name' => 'Boutique Owner', 'phone' => '9876543299', 'password' => 'Retailer@2026', 'type' => 'retailer', 'business_name' => 'Boutique House', 'pan' => 'ABCDE1234F']);
+        $this->assertTrue($res['success']);
+        $this->assertTrue($res['pending_approval']);
+        $this->assertFalse(Auth::isLoggedIn());
+        $stored = $pdo->query("SELECT status, kyc_status FROM customers WHERE phone = '9876543299'")->fetch();
+        $this->assertSame('pending', $stored['status']);
+        $this->assertSame('pending', $stored['kyc_status']);
+    }
+
+    public function testRetailRegistrationIsActiveAndSignsIn(): void
+    {
+        $pdo = $this->createSqliteAuthDb();
+        Database::setPdo($pdo, false);
+        $res = Auth::register(['name' => 'Retail Buyer', 'phone' => '9876543211', 'password' => 'Retail@2026', 'type' => 'retail']);
+        $this->assertTrue($res['success']);
+        $this->assertArrayHasKey('user', $res);
+        $this->assertTrue(Auth::isLoggedIn());
+        $this->assertSame('active', $pdo->query("SELECT status FROM customers WHERE phone = '9876543211'")->fetchColumn());
+    }
+
+    public function testPasswordlessGuestRowCannotBeClaimedDuringRegistration(): void
+    {
+        $pdo = $this->createSqliteAuthDb();
+        Database::setPdo($pdo, false);
+        $pdo->prepare("INSERT INTO customers (name, phone, email, password_hash, type, status) VALUES ('Guest', ?, '', NULL, 'retail', 'active')")->execute(['9876543212']);
+        $res = Auth::register(['name' => 'Attacker', 'phone' => '9876543212', 'password' => 'Claim@2026', 'type' => 'wholesale']);
+        $this->assertFalse($res['success']);
+        $this->assertFalse(Auth::isLoggedIn());
+        $row = $pdo->query("SELECT name, password_hash, type FROM customers WHERE phone = '9876543212'")->fetch();
+        $this->assertSame('Guest', $row['name']);
+        $this->assertNull($row['password_hash']);
+        $this->assertSame('retail', $row['type']);
+    }
+
+    public function testRegisterFailsClosedWhenDatabaseOffline(): void
+    {
+        Database::setPdo(null, true);
+        $res = Auth::register(['name' => 'Buyer', 'phone' => '9876543213', 'password' => 'Password@2026', 'type' => 'retail']);
+        $this->assertFalse($res['success']);
+        $this->assertStringContainsString('unavailable', strtolower($res['message']));
+        $this->assertFalse(Auth::isLoggedIn());
     }
 
     public function testRegisterDuplicatePhoneIsRejected(): void
@@ -290,6 +361,38 @@ class AuthTest extends TestCase
         $this->assertStringContainsString('invalid', strtolower((string)($badPass['message'] ?? '')));
     }
 
+    public function testRegistrationDoesNotTreatForeignPhoneSuffixAsDuplicate(): void
+    {
+        $pdo = $this->createSqliteAuthDb();
+        Database::setPdo($pdo, false);
+        $pdo->prepare("INSERT INTO customers (name, phone, email, password_hash, type, status) VALUES (?, ?, ?, ?, 'retail', 'active')")
+            ->execute(['Foreign Customer', '+1 98765 43210', 'foreign@example.test', password_hash('ForeignPass123', PASSWORD_BCRYPT)]);
+
+        $result = Auth::register([
+            'name' => 'Indian Customer', 'phone' => '+91 98765 43210', 'email' => 'indian@example.test',
+            'password' => 'IndianPass123'
+        ]);
+        $stored = $pdo->query("SELECT phone FROM customers WHERE email = 'indian@example.test'")->fetchColumn();
+        $this->assertTrue($result['success']);
+        $this->assertSame('9876543210', $stored);
+    }
+
+    public function testCustomerPhoneLoginSelectsExactNormalizedNumberAmongSuffixCandidates(): void
+    {
+        $pdo = $this->createSqliteAuthDb();
+        Database::setPdo($pdo, false);
+        $pdo->prepare("INSERT INTO customers (name, phone, email, password_hash, type, status) VALUES (?, ?, ?, ?, 'retail', 'active')")
+            ->execute(['Indian Customer', '+91 98765 43210', 'indian@example.test', password_hash('IndianPass123', PASSWORD_BCRYPT)]);
+        $pdo->prepare("INSERT INTO customers (name, phone, email, password_hash, type, status) VALUES (?, ?, ?, ?, 'retail', 'active')")
+            ->execute(['Foreign Customer', '+1 98765 43210', 'foreign@example.test', password_hash('ForeignPass123', PASSWORD_BCRYPT)]);
+
+        $result = Auth::login('09876543210', 'IndianPass123');
+        $this->assertTrue($result['success']);
+        $this->assertSame('indian@example.test', $result['user']['email']);
+        $invalidIdentity = Auth::login('text 9876543210', 'IndianPass123');
+        $this->assertFalse($invalidIdentity['success']);
+    }
+
     public function testUpdateProfileAndChangePasswordInSqlite(): void
     {
         $pdo = $this->createSqliteAuthDb();
@@ -315,16 +418,25 @@ class AuthTest extends TestCase
         // 1. Update Profile
         $updRes = Auth::updateProfile($customerId, [
             'name' => 'Ananya S. Sharma',
-            'city' => 'Pune'
+            'city' => 'Pune',
+            'phone' => '+91 91234 56789'
         ]);
         $this->assertTrue($updRes['success']);
 
         // Verify in DB and session
-        $row = $pdo->query("SELECT name, city FROM customers WHERE id = $customerId")->fetch();
+        $row = $pdo->query("SELECT name, city, phone FROM customers WHERE id = $customerId")->fetch();
         $this->assertEquals('Ananya S. Sharma', $row['name']);
         $this->assertEquals('Pune', $row['city']);
+        $this->assertEquals('9123456789', $row['phone']);
         $this->assertEquals('Ananya S. Sharma', $_SESSION['user']['name']);
         $this->assertEquals('Pune', $_SESSION['user']['city']);
+        $this->assertEquals('9123456789', $_SESSION['user']['phone']);
+
+        $invalidPhoneUpdate = Auth::updateProfile($customerId, ['phone' => '+1 91234 56789']);
+        $phoneAfterInvalidUpdate = $pdo->query("SELECT phone FROM customers WHERE id = $customerId")->fetchColumn();
+        $this->assertFalse($invalidPhoneUpdate['success']);
+        $this->assertSame('invalid_phone', $invalidPhoneUpdate['error']);
+        $this->assertSame('9123456789', $phoneAfterInvalidUpdate);
 
         // 2. Change Password with wrong old password -> fails
         $badOld = Auth::changePassword($customerId, 'WrongOldPass', 'NewPass@456');

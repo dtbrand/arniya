@@ -16,10 +16,104 @@ if ($method === 'OPTIONS') {
 
 require_once __DIR__ . '/../src/Database.php';
 require_once __DIR__ . '/../src/CustomerManager.php';
+require_once __DIR__ . '/../src/AuditManager.php';
 require_once __DIR__ . '/_guard.php';
 
 use DTBrand\CustomerManager;
 use DTBrand\Database;
+use DTBrand\AuditManager;
+
+$requestMethod = strtoupper((string)$method);
+$rawInput = '';
+$jsonData = [];
+$requestData = $_POST;
+if (!in_array($requestMethod, ['GET', 'HEAD'], true)) {
+    $rawInput = (string)file_get_contents('php://input');
+    $decodedInput = json_decode($rawInput, true);
+    if (is_array($decodedInput)) {
+        $jsonData = $decodedInput;
+        $requestData = array_merge($_POST, $decodedInput);
+    }
+}
+$rawRequestedAction = $requestData['action'] ?? ($_GET['action'] ?? (in_array($requestMethod, ['GET', 'HEAD'], true) ? 'list' : ($requestMethod === 'DELETE' ? 'delete' : 'create')));
+if (!is_string($rawRequestedAction) || strlen($rawRequestedAction) > 30) {
+    http_response_code(400);
+    echo json_encode(['success' => false, 'error' => 'invalid_action', 'message' => 'Customer action must be bounded plain text.']);
+    exit;
+}
+$requestedAction = trim($rawRequestedAction);
+$allowedActions = in_array($requestMethod, ['GET', 'HEAD'], true)
+    ? ['list']
+    : ($requestMethod === 'DELETE' ? ['delete'] : ($requestMethod === 'POST'
+        ? ['create', 'update', 'delete', 'update_status', 'update_type', 'update_kyc_status', 'update_credit', 'log_export']
+        : []));
+if (!in_array($requestedAction, $allowedActions, true)) {
+    http_response_code($allowedActions === [] ? 405 : 400);
+    echo json_encode(['success' => false, 'error' => $allowedActions === [] ? 'method_not_allowed' : 'invalid_action', 'message' => 'Customer action is not supported for this method.']);
+    exit;
+}
+if (!in_array($requestMethod, ['GET', 'HEAD'], true)) {
+    foreach (['id'] as $field) {
+        $value = $requestData[$field] ?? ($_GET[$field] ?? null);
+        if ($value === null || $value === '') continue;
+        if (!(is_int($value) && $value >= 0 && $value <= 9999999999) && !(is_string($value) && preg_match('/^[0-9]{1,10}$/D', $value))) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_id', 'field' => $field, 'message' => 'Customer ID must be a non-negative integer.']);
+            exit;
+        }
+    }
+    $customerTextLimits = [
+        'name' => 150, 'first_name' => 100, 'last_name' => 100, 'phone' => 30, 'email' => 254,
+        'business_name' => 150, 'company_name' => 150, 'gstin' => 20, 'gst_number' => 20,
+        'pan' => 20, 'type' => 30, 'tier' => 80, 'city' => 100, 'state' => 100,
+        'status' => 20, 'kyc_status' => 20, 'review_note' => 500, 'address' => 255,
+        'address_line1' => 255, 'landmark' => 255, 'address_line2' => 255,
+        'postal_code' => 20, 'pincode' => 20, 'password' => 1024, 'format' => 20, 'scope' => 30,
+    ];
+    foreach ($customerTextLimits as $field => $maxLength) {
+        if (!array_key_exists($field, $requestData)) continue;
+        if (!is_string($requestData[$field]) || strlen($requestData[$field]) > $maxLength) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_field', 'field' => $field, 'message' => 'Customer field must be bounded plain text.']);
+            exit;
+        }
+    }
+    foreach (['credit_limit' => 9999999999.99, 'outstanding_balance' => 9999999999.99, 'commission_rate' => 100.0] as $field => $maxValue) {
+        if (!array_key_exists($field, $requestData)) continue;
+        $value = $requestData[$field];
+        if (!(is_int($value) || is_float($value) || (is_string($value) && preg_match('/^[0-9]{1,10}(?:\\.[0-9]{1,2})?$/D', $value)))
+            || !is_finite((float)$value) || (float)$value < 0 || (float)$value > $maxValue
+            || round((float)$value, 2) !== (float)$value) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_amount', 'field' => $field, 'message' => 'Customer financial values must fit their column range and use at most two decimal places.']);
+            exit;
+        }
+    }
+}
+if (in_array($requestMethod, ['GET', 'HEAD'], true)) {
+    $rawCustomerId = $_GET['id'] ?? null;
+    $rawCustomerType = $_GET['type'] ?? '';
+    $rawCustomerSearch = $_GET['search'] ?? '';
+    $validCustomerId = $rawCustomerId === null
+        || (is_int($rawCustomerId) && $rawCustomerId >= 0)
+        || (is_string($rawCustomerId) && preg_match('/^[0-9]{1,10}$/D', $rawCustomerId));
+    if (!$validCustomerId || !is_string($rawCustomerType) || strlen($rawCustomerType) > 40
+        || !is_string($rawCustomerSearch) || strlen($rawCustomerSearch) > 120) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => 'invalid_query', 'message' => 'Customer ID, type, or search has an invalid format.']);
+        exit;
+    }
+    $readCustomerId = $rawCustomerId !== null ? (int)$rawCustomerId : 0;
+    $readCustomerType = trim($rawCustomerType);
+    $readCustomerSearch = trim($rawCustomerSearch);
+}
+$adminIntent = match ($requestedAction) {
+    'create' => 'create customers',
+    'delete' => 'delete customers',
+    'update', 'update_status', 'update_type', 'update_kyc_status', 'update_credit' => 'edit customers',
+    'log_export' => 'export customers',
+    default => in_array($requestMethod, ['GET', 'HEAD'], true) ? 'view customers' : 'edit customers',
+};
 
 // Admin-only in full. Every action here touches customer records — names,
 // phone numbers, GSTINs, credit limits and outstanding balances — so even the
@@ -27,28 +121,149 @@ use DTBrand\Database;
 // all: anyone who knew the URL could list the entire customer book or edit and
 // delete records. Customers manage their own profile through /api/auth.php,
 // which scopes every change to their own session.
-dt_api_require_admin('manage customers');
+dt_api_require_admin($adminIntent);
+if (!in_array($requestMethod, ['GET', 'HEAD'], true)) {
+    dt_api_require_csrf();
+}
+
+$persistCustomerAudit = static function (\PDO $pdo, AuditManager $audit, string $action, int $customerId, ?array $oldValues, ?array $newValues, string $details): bool {
+    $logId = $audit->log([
+        'action' => $action,
+        'entity_type' => 'customer',
+        'entity_id' => (string)$customerId,
+        'old_values' => $oldValues,
+        'new_values' => $newValues,
+        'details' => $details,
+    ]);
+    if ($logId <= 0) return false;
+    $check = $pdo->prepare("SELECT id FROM audit_logs WHERE id = ? AND action = ? AND entity_type = 'customer' AND entity_id = ? LIMIT 1");
+    $check->execute([$logId, $action, (string)$customerId]);
+    return $check->fetchColumn() !== false;
+};
+$customerAuditSnapshot = static function (array $customer): array {
+    $snapshot = [];
+    foreach (['type', 'tier', 'status', 'credit_limit', 'outstanding_balance', 'commission_rate'] as $field) {
+        if (array_key_exists($field, $customer)) $snapshot[$field] = $customer[$field];
+    }
+    return $snapshot;
+};
+$runAuditedCustomerMutation = static function (int $customerId, string $auditAction, callable $mutator, callable $snapshot, string $failureMessage, int $failureStatus = 400) use ($persistCustomerAudit): array {
+    $audit = AuditManager::getInstance();
+    $pdo = Database::getConnection();
+    if (!$audit->isAvailable() || $pdo === null || Database::isMockMode()) {
+        return ['success' => false, 'status' => 503, 'message' => 'Audit storage is unavailable. The customer record was not changed.'];
+    }
+    $before = CustomerManager::getById($customerId);
+    if (!$before) return ['success' => false, 'status' => 404, 'message' => 'Customer not found.'];
+
+    $ownsTransaction = !$pdo->inTransaction();
+    try {
+        if ($ownsTransaction) $pdo->beginTransaction();
+        if (!$mutator()) {
+            if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
+            return ['success' => false, 'status' => $failureStatus, 'message' => $failureMessage];
+        }
+        $after = CustomerManager::getById($customerId);
+        if (!$after || !$persistCustomerAudit($pdo, $audit, $auditAction, $customerId, $snapshot($before), $snapshot($after), 'Customer financial or account-classification setting changed through the admin customer API.')) {
+            throw new \RuntimeException('Customer field update audit could not be confirmed.');
+        }
+        if ($ownsTransaction) $pdo->commit();
+        return ['success' => true, 'customer' => $after];
+    } catch (\Throwable $e) {
+        if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
+        error_log('Customer mutation and audit failed: ' . $e->getMessage());
+        return ['success' => false, 'status' => 503, 'message' => 'The customer change could not be saved with its audit record. No change was committed.'];
+    }
+};
 
 try {
-    $method = $_SERVER['REQUEST_METHOD'];
+    $method = $requestMethod;
 
     // ── 1. WRITE ACTIONS (POST / PUT / DELETE) ──
     if ($method === 'POST' || $method === 'PUT' || $method === 'DELETE') {
-        $rawInput = file_get_contents('php://input');
-        $jsonData = json_decode($rawInput, true) ?: [];
-        $data = array_merge($_POST, $jsonData);
+        $data = $requestData;
 
-        $action = trim($data['action'] ?? ($method === 'DELETE' ? 'delete' : 'create'));
+        $action = trim($rawRequestedAction);
         $targetId = (int)($data['id'] ?? ($_GET['id'] ?? 0));
 
+        if ($action === 'log_export') {
+            $format = strtolower(trim((string)($data['format'] ?? '')));
+            $scope = strtolower(trim((string)($data['scope'] ?? '')));
+            $rowCount = filter_var($data['row_count'] ?? null, FILTER_VALIDATE_INT);
+            $fieldCount = filter_var($data['field_count'] ?? null, FILTER_VALIDATE_INT);
+            $validScopes = ['all', 'vip', 'frequent', 'gujarat', 'wholesale', 'reseller', 'retailer', 'retail', 'active', 'pending', 'dormant'];
+            if (!in_array($format, ['csv', 'excel', 'pdf'], true) || !in_array($scope, $validScopes, true)
+                || $rowCount === false || $rowCount < 1 || $rowCount > 100000
+                || $fieldCount === false || $fieldCount < 1 || $fieldCount > 40) {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'message' => 'Invalid customer export metadata.']);
+                exit;
+            }
+            $audit = AuditManager::getInstance();
+            $pdo = Database::getConnection();
+            if (!$audit->isAvailable() || $pdo === null) {
+                http_response_code(503);
+                echo json_encode(['success' => false, 'message' => 'Audit storage is unavailable; customer export was stopped.']);
+                exit;
+            }
+            $event = 'customer_export_downloaded';
+            $logId = $audit->log([
+                'action' => $event,
+                'entity_type' => 'export',
+                'entity_id' => 'customers',
+                'new_values' => ['format' => $format, 'scope' => $scope, 'row_count' => $rowCount, 'field_count' => $fieldCount],
+                'details' => 'Customer data export generated by an authorized administrator.',
+            ]);
+            $check = $logId > 0 ? $pdo->prepare("SELECT id FROM audit_logs WHERE id = ? AND action = ? AND entity_type = 'export' AND entity_id = 'customers' LIMIT 1") : false;
+            if ($check === false) {
+                http_response_code(503);
+                echo json_encode(['success' => false, 'message' => 'Customer export audit could not be saved.']);
+                exit;
+            }
+            $check->execute([$logId, $event]);
+            if ($check->fetchColumn() === false) {
+                http_response_code(503);
+                echo json_encode(['success' => false, 'message' => 'Customer export audit could not be confirmed.']);
+                exit;
+            }
+            echo json_encode(['success' => true, 'message' => 'Export recorded.']);
+            exit;
+        }
+
         if ($action === 'create') {
-            $res = CustomerManager::create($data);
-            if ($res['success']) {
+            $audit = AuditManager::getInstance();
+            $pdo = Database::getConnection();
+            if (!$audit->isAvailable() || $pdo === null) {
+                http_response_code(503);
+                echo json_encode(['success' => false, 'message' => 'Audit storage is unavailable. Customer was not created.'], JSON_PRETTY_PRINT);
+                exit;
+            }
+            $ownsTransaction = !$pdo->inTransaction();
+            try {
+                if ($ownsTransaction) $pdo->beginTransaction();
+                $res = CustomerManager::create($data);
+                if (empty($res['success']) || (int)($res['id'] ?? 0) <= 0) {
+                    if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
+                    http_response_code(400);
+                    echo json_encode($res, JSON_PRETTY_PRINT);
+                    exit;
+                }
+                $createdCustomer = CustomerManager::getById((int)$res['id']);
+                if (!$createdCustomer || !$persistCustomerAudit($pdo, $audit, 'customer_created', (int)$res['id'], null, [
+                    'type' => (string)($createdCustomer['type'] ?? 'retail'),
+                    'status' => (string)($createdCustomer['status'] ?? 'unknown'),
+                    'kyc_status' => (string)($createdCustomer['kyc_status'] ?? 'unverified'),
+                ], 'Customer account created through the admin customer API.')) {
+                    throw new \RuntimeException('Customer creation audit could not be confirmed.');
+                }
+                if ($ownsTransaction) $pdo->commit();
                 http_response_code(201);
                 echo json_encode($res, JSON_PRETTY_PRINT);
-            } else {
-                http_response_code(400);
-                echo json_encode($res, JSON_PRETTY_PRINT);
+            } catch (\Throwable $e) {
+                if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
+                error_log('Customer creation and audit failed: ' . $e->getMessage());
+                http_response_code(503);
+                echo json_encode(['success' => false, 'message' => 'Customer could not be created with its audit record. No change was committed.'], JSON_PRETTY_PRINT);
             }
             exit;
         }
@@ -59,8 +274,56 @@ try {
                 echo json_encode(['success' => false, 'message' => 'Customer ID required.'], JSON_PRETTY_PRINT);
                 exit;
             }
-            $res = CustomerManager::update($targetId, $data);
-            echo json_encode($res, JSON_PRETTY_PRINT);
+            $beforeUpdate = CustomerManager::getById($targetId);
+            if (!$beforeUpdate) {
+                http_response_code(404);
+                echo json_encode(['success' => false, 'message' => 'Customer not found.'], JSON_PRETTY_PRINT);
+                exit;
+            }
+            $audit = AuditManager::getInstance();
+            $pdo = Database::getConnection();
+            if (!$audit->isAvailable() || $pdo === null) {
+                http_response_code(503);
+                echo json_encode(['success' => false, 'message' => 'Audit storage is unavailable. Customer profile was not changed.'], JSON_PRETTY_PRINT);
+                exit;
+            }
+            $categoryFields = [
+                'name' => 'contact profile', 'phone' => 'contact profile', 'email' => 'contact profile',
+                'business_name' => 'business identity', 'gstin' => 'business identity', 'gst_number' => 'business identity', 'pan' => 'business identity',
+                'city' => 'location', 'state' => 'location', 'type' => 'account classification', 'tier' => 'account classification',
+                'status' => 'account status', 'credit_limit' => 'financial terms',
+                'outstanding_balance' => 'financial terms', 'commission_rate' => 'financial terms',
+            ];
+            $changedCategories = [];
+            foreach ($categoryFields as $field => $category) {
+                if (isset($data[$field])) $changedCategories[$category] = true;
+            }
+            $ownsTransaction = !$pdo->inTransaction();
+            try {
+                if ($ownsTransaction) $pdo->beginTransaction();
+                $res = CustomerManager::update($targetId, $data);
+                if (empty($res['success'])) {
+                    if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
+                    http_response_code(400);
+                    echo json_encode($res, JSON_PRETTY_PRINT);
+                    exit;
+                }
+                $afterUpdate = CustomerManager::getById($targetId);
+                $safeCategories = array_keys($changedCategories);
+                if (!$afterUpdate || !$persistCustomerAudit($pdo, $audit, 'customer_profile_updated', $targetId,
+                    $customerAuditSnapshot($beforeUpdate),
+                    $customerAuditSnapshot($afterUpdate) + ['changed_categories' => $safeCategories],
+                    'Admin updated customer profile categories: ' . implode(', ', $safeCategories) . '. Sensitive field values were excluded.')) {
+                    throw new \RuntimeException('Customer profile audit could not be confirmed.');
+                }
+                if ($ownsTransaction) $pdo->commit();
+                echo json_encode($res, JSON_PRETTY_PRINT);
+            } catch (\Throwable $e) {
+                if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
+                error_log('Customer profile update and audit failed: ' . $e->getMessage());
+                http_response_code(503);
+                echo json_encode(['success' => false, 'message' => 'Customer profile could not be saved with its audit record. No change was committed.'], JSON_PRETTY_PRINT);
+            }
             exit;
         }
 
@@ -70,8 +333,42 @@ try {
                 echo json_encode(['success' => false, 'message' => 'Customer ID required.'], JSON_PRETTY_PRINT);
                 exit;
             }
-            $ok = CustomerManager::delete($targetId);
-            echo json_encode(['success' => $ok, 'id' => $targetId, 'message' => $ok ? 'Customer deleted.' : 'Failed to delete.'], JSON_PRETTY_PRINT);
+            $beforeDelete = CustomerManager::getById($targetId);
+            if (!$beforeDelete) {
+                http_response_code(404);
+                echo json_encode(['success' => false, 'message' => 'Customer not found.'], JSON_PRETTY_PRINT);
+                exit;
+            }
+            $audit = AuditManager::getInstance();
+            $pdo = Database::getConnection();
+            if (!$audit->isAvailable() || $pdo === null) {
+                http_response_code(503);
+                echo json_encode(['success' => false, 'message' => 'Audit storage is unavailable. Customer was not deleted.'], JSON_PRETTY_PRINT);
+                exit;
+            }
+            $ownsTransaction = !$pdo->inTransaction();
+            try {
+                if ($ownsTransaction) $pdo->beginTransaction();
+                if (!CustomerManager::delete($targetId)) {
+                    if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
+                    http_response_code(400);
+                    echo json_encode(['success' => false, 'id' => $targetId, 'message' => 'Customer could not be deleted.'], JSON_PRETTY_PRINT);
+                    exit;
+                }
+                $deletedAudit = $persistCustomerAudit($pdo, $audit, 'customer_deleted', $targetId, [
+                    'type' => (string)($beforeDelete['type'] ?? 'retail'),
+                    'status' => (string)($beforeDelete['status'] ?? 'unknown'),
+                    'kyc_status' => (string)($beforeDelete['kyc_status'] ?? 'unverified'),
+                ], null, 'Customer account deleted through the admin customer API. PII was excluded from this audit event.');
+                if (!$deletedAudit) throw new \RuntimeException('Customer deletion audit could not be confirmed.');
+                if ($ownsTransaction) $pdo->commit();
+                echo json_encode(['success' => true, 'id' => $targetId, 'message' => 'Customer deleted.'], JSON_PRETTY_PRINT);
+            } catch (\Throwable $e) {
+                if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
+                error_log('Customer deletion and audit failed: ' . $e->getMessage());
+                http_response_code(503);
+                echo json_encode(['success' => false, 'id' => $targetId, 'message' => 'Customer could not be deleted with its audit record. No change was committed.'], JSON_PRETTY_PRINT);
+            }
             exit;
         }
 
@@ -87,17 +384,149 @@ try {
                 echo json_encode(['success' => false, 'message' => 'Status must be active, pending or suspended.'], JSON_PRETTY_PRINT);
                 exit;
             }
-            $ok = CustomerManager::updateStatus($targetId, $newStatus);
-            if (!$ok) {
-                http_response_code(400);
-                echo json_encode([
-                    'success' => false,
-                    'id' => $targetId,
-                    'message' => 'That customer could not be updated — the account may no longer exist.',
-                ], JSON_PRETTY_PRINT);
+            $statusBefore = CustomerManager::getById($targetId);
+            if (!$statusBefore) {
+                http_response_code(404);
+                echo json_encode(['success' => false, 'message' => 'Customer not found.'], JSON_PRETTY_PRINT);
+                exit;
+            }
+            $statusAudit = AuditManager::getInstance();
+            if (!$statusAudit->isAvailable()) {
+                http_response_code(503);
+                echo json_encode(['success' => false, 'message' => 'Audit storage is unavailable. Account status was not changed.'], JSON_PRETTY_PRINT);
+                exit;
+            }
+            $pdo = Database::getConnection();
+            $ownsTransaction = $pdo !== null && !$pdo->inTransaction();
+            $statusFailureCode = 503;
+            try {
+                if ($pdo === null) throw new \RuntimeException('Customer database is unavailable.');
+                if ($ownsTransaction) $pdo->beginTransaction();
+                $ok = CustomerManager::updateStatus($targetId, $newStatus);
+                if (!$ok) {
+                    $statusFailureCode = 400;
+                    throw new \RuntimeException('Customer status could not be updated.');
+                }
+                $previousStatus = strtolower((string)($statusBefore['status'] ?? 'unknown'));
+                if ($previousStatus !== $newStatus) {
+                    $statusLogId = $statusAudit->log([
+                        'action' => 'customer_status_updated',
+                        'entity_type' => 'customer',
+                        'entity_id' => (string)$targetId,
+                        'old_values' => ['account_status' => $previousStatus],
+                        'new_values' => ['account_status' => $newStatus],
+                        'details' => 'Customer account status changed through the admin customer API.',
+                    ]);
+                    $statusAuditCheck = $pdo->prepare("SELECT id FROM audit_logs WHERE id = ? AND action = ? AND entity_type = ? AND entity_id = ? LIMIT 1");
+                    $statusAuditCheck->execute([$statusLogId, 'customer_status_updated', 'customer', (string)$targetId]);
+                    if ($statusLogId <= 0 || !$statusAuditCheck->fetchColumn()) {
+                        throw new \RuntimeException('Customer status audit could not be confirmed.');
+                    }
+                }
+                if ($ownsTransaction) $pdo->commit();
+            } catch (\Throwable $e) {
+                if ($ownsTransaction && $pdo && $pdo->inTransaction()) $pdo->rollBack();
+                error_log('Customer status change and audit failed: ' . $e->getMessage());
+                if ($newStatus === 'active' && in_array(strtolower((string)($statusBefore['type'] ?? '')), ['wholesale', 'retailer', 'reseller'], true)
+                    && strtolower((string)($statusBefore['kyc_status'] ?? 'unverified')) !== 'verified') {
+                    $statusFailureCode = 409;
+                }
+                http_response_code($statusFailureCode);
+                echo json_encode(['success' => false, 'id' => $targetId, 'message' => $statusFailureCode === 409
+                    ? 'Verify trade KYC before activating this account.'
+                    : 'Account status could not be saved with its audit record. No change was committed.'], JSON_PRETTY_PRINT);
                 exit;
             }
             echo json_encode(['success' => true, 'id' => $targetId, 'status' => $newStatus], JSON_PRETTY_PRINT);
+            exit;
+        }
+
+        if ($action === 'update_kyc_status') {
+            if ($targetId <= 0 || !isset($data['kyc_status']) || !is_string($data['kyc_status'])) {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'message' => 'Customer ID and a valid KYC status are required.'], JSON_PRETTY_PRINT);
+                exit;
+            }
+            $newKycStatus = strtolower(trim($data['kyc_status']));
+            if (!in_array($newKycStatus, ['unverified', 'pending', 'verified', 'rejected'], true)) {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'message' => 'KYC status must be unverified, pending, verified, or rejected.'], JSON_PRETTY_PRINT);
+                exit;
+            }
+            $rawReviewNote = $data['review_note'] ?? '';
+            if (!is_string($rawReviewNote)) {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'message' => 'Review note must be plain text.'], JSON_PRETTY_PRINT);
+                exit;
+            }
+            $reviewNote = trim((string)preg_replace('/[\x00-\x1F\x7F]/', ' ', $rawReviewNote));
+            $reviewNoteLength = function_exists('mb_strlen') ? mb_strlen($reviewNote, 'UTF-8') : strlen($reviewNote);
+            if ($reviewNoteLength > 500 || ($newKycStatus === 'rejected' && $reviewNote === '')) {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'message' => $newKycStatus === 'rejected'
+                    ? 'A short review reason is required when rejecting KYC.'
+                    : 'Review note must be 500 characters or fewer.'], JSON_PRETTY_PRINT);
+                exit;
+            }
+            $beforeKyc = CustomerManager::getById($targetId);
+            if (!$beforeKyc) {
+                http_response_code(404);
+                echo json_encode(['success' => false, 'message' => 'Customer not found.'], JSON_PRETTY_PRINT);
+                exit;
+            }
+            if ($newKycStatus === 'verified') {
+                $verificationBlock = CustomerManager::getKycVerificationBlockReason($targetId);
+                if ($verificationBlock !== null) {
+                    http_response_code(409);
+                    echo json_encode(['success' => false, 'message' => $verificationBlock], JSON_PRETTY_PRINT);
+                    exit;
+                }
+            }
+            $audit = AuditManager::getInstance();
+            if (!$audit->isAvailable()) {
+                http_response_code(503);
+                echo json_encode(['success' => false, 'message' => 'Audit storage is unavailable. KYC status was not changed.'], JSON_PRETTY_PRINT);
+                exit;
+            }
+            $pdo = Database::getConnection();
+            $ownsTransaction = $pdo !== null && !$pdo->inTransaction();
+            $failureCode = 503;
+            try {
+                if ($pdo === null) throw new \RuntimeException('Customer database is unavailable.');
+                if ($ownsTransaction) $pdo->beginTransaction();
+                if (!CustomerManager::updateKycStatus($targetId, $newKycStatus)) {
+                    $failureCode = 400;
+                    throw new \RuntimeException('KYC status could not be updated.');
+                }
+                $afterKyc = CustomerManager::getById($targetId);
+                $logId = $audit->log([
+                    'action' => 'customer_kyc_status_updated',
+                    'entity_type' => 'customer',
+                    'entity_id' => (string)$targetId,
+                    'old_values' => [
+                        'kyc_status' => (string)($beforeKyc['kyc_status'] ?? 'unverified'),
+                        'account_status' => (string)($beforeKyc['status'] ?? 'unknown'),
+                    ],
+                    'new_values' => [
+                        'kyc_status' => $newKycStatus,
+                        'account_status' => (string)($afterKyc['status'] ?? 'unknown'),
+                    ],
+                    'details' => 'KYC decision recorded from the trade account approval queue.' . ($reviewNote !== '' ? ' Review note: ' . $reviewNote : ''),
+                ]);
+                $auditCheck = $pdo->prepare("SELECT id FROM audit_logs WHERE id = ? AND action = ? AND entity_type = ? AND entity_id = ? LIMIT 1");
+                $auditCheck->execute([$logId, 'customer_kyc_status_updated', 'customer', (string)$targetId]);
+                if ($logId <= 0 || !$auditCheck->fetchColumn()) {
+                    throw new \RuntimeException('KYC audit entry could not be confirmed.');
+                }
+                if ($ownsTransaction) $pdo->commit();
+            } catch (\Throwable $e) {
+                if ($ownsTransaction && $pdo && $pdo->inTransaction()) $pdo->rollBack();
+                error_log('Customer KYC decision and audit failed: ' . $e->getMessage());
+                http_response_code($failureCode);
+                echo json_encode(['success' => false, 'message' => 'KYC decision could not be saved with its audit record. No change was committed.'], JSON_PRETTY_PRINT);
+                exit;
+            }
+            echo json_encode(['success' => true, 'id' => $targetId, 'kyc_status' => $newKycStatus, 'message' => 'KYC review status saved.'], JSON_PRETTY_PRINT);
             exit;
         }
 
@@ -108,13 +537,26 @@ try {
                 exit;
             }
             $newType = strtolower(trim($data['type']));
-            if (!in_array($newType, ['customer', 'wholesale', 'reseller', 'retail', 'retailer'], true)) {
+            // `customer` is an application/session role; the persisted
+            // customers.type ENUM uses `retail` for that account class.
+            if ($newType === 'customer') {
+                $newType = 'retail';
+            }
+            if (!in_array($newType, ['wholesale', 'reseller', 'retail', 'retailer'], true)) {
                 http_response_code(400);
-                echo json_encode(['success' => false, 'message' => 'Type must be customer, wholesale, reseller, retail, or retailer.'], JSON_PRETTY_PRINT);
+                echo json_encode(['success' => false, 'message' => 'Type must be retail, retailer, wholesale, or reseller.'], JSON_PRETTY_PRINT);
                 exit;
             }
-            $ok = CustomerManager::updateType($targetId, $newType);
-            echo json_encode(['success' => $ok, 'id' => $targetId, 'type' => $newType], JSON_PRETTY_PRINT);
+            $typeResult = $runAuditedCustomerMutation(
+                $targetId,
+                'customer_type_updated',
+                static fn(): bool => CustomerManager::updateType($targetId, $newType),
+                static fn(array $customer): array => ['type' => (string)($customer['type'] ?? '')],
+                'Verify trade KYC before assigning an active wholesale, retailer, or reseller account.',
+                409
+            );
+            if (empty($typeResult['success'])) http_response_code((int)$typeResult['status']);
+            echo json_encode(['success' => (bool)$typeResult['success'], 'id' => $targetId, 'type' => $newType, 'message' => $typeResult['message'] ?? 'Customer account type updated and audited.'], JSON_PRETTY_PRINT);
             exit;
         }
 
@@ -124,32 +566,57 @@ try {
                 echo json_encode(['success' => false, 'message' => 'Customer ID and credit limit required.'], JSON_PRETTY_PRINT);
                 exit;
             }
-            $ok = CustomerManager::updateCreditLimit($targetId, (float)$data['credit_limit']);
-            echo json_encode(['success' => $ok, 'id' => $targetId, 'credit_limit' => $data['credit_limit']], JSON_PRETTY_PRINT);
+            if (!is_numeric($data['credit_limit']) || !is_finite((float)$data['credit_limit']) || (float)$data['credit_limit'] < 0 || (float)$data['credit_limit'] > 9999999999.99) {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'message' => 'Credit limit must be a finite amount between 0 and 9,999,999,999.99.'], JSON_PRETTY_PRINT);
+                exit;
+            }
+            $creditLimit = (float)$data['credit_limit'];
+            $creditResult = $runAuditedCustomerMutation(
+                $targetId,
+                'customer_credit_limit_updated',
+                static fn(): bool => CustomerManager::updateCreditLimit($targetId, $creditLimit),
+                static fn(array $customer): array => ['credit_limit' => (float)($customer['credit_limit'] ?? 0)],
+                'Credit limit was not changed. Check the amount and customer record.'
+            );
+            if (empty($creditResult['success'])) http_response_code((int)$creditResult['status']);
+            echo json_encode(['success' => (bool)$creditResult['success'], 'id' => $targetId, 'credit_limit' => $creditResult['customer']['credit_limit'] ?? null, 'message' => $creditResult['message'] ?? 'Customer credit limit updated and audited.'], JSON_PRETTY_PRINT);
             exit;
         }
+
+        http_response_code(400);
+        echo json_encode(['success' => false, 'message' => 'Unsupported customer action.'], JSON_PRETTY_PRINT);
+        exit;
     }
 
     // ── 2. READ ACTIONS (GET) ──
-    $id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
-    $type = isset($_GET['type']) ? trim($_GET['type']) : '';
-    $search = isset($_GET['search']) ? trim($_GET['search']) : '';
+    $id = $readCustomerId;
+    $type = $readCustomerType;
+    $search = $readCustomerSearch;
 
     if ($id > 0) {
         $customer = CustomerManager::getById($id);
         if ($customer) {
             echo json_encode(['success' => true, 'customer' => $customer], JSON_PRETTY_PRINT);
         } else {
-            http_response_code(404);
-            echo json_encode(['success' => false, 'message' => 'Customer not found.'], JSON_PRETTY_PRINT);
+            $lookupStatus = CustomerManager::getLookupStatus();
+            $notFound = $lookupStatus === 'not_found';
+            http_response_code($notFound ? 404 : 503);
+            echo json_encode(['success' => false, 'error' => $notFound ? 'customer_not_found' : 'customer_data_unavailable', 'data_status' => $lookupStatus, 'message' => $notFound ? 'Customer not found.' : 'Customer data could not be confirmed. Try again shortly.'], JSON_PRETTY_PRINT);
         }
         exit;
     }
 
-    if (!empty($type) && $type !== 'all') {
-        $customers = CustomerManager::getByType($type);
-    } else {
-        $customers = CustomerManager::getAll();
+    $allCustomers = CustomerManager::getAll();
+    $customerReadStatus = CustomerManager::getReadStatus();
+    if ($customerReadStatus !== 'database') {
+        http_response_code(503);
+        echo json_encode(['success' => false, 'error' => 'customer_data_unavailable', 'data_status' => $customerReadStatus, 'message' => 'Customer records could not be confirmed. An empty result is not authoritative.'], JSON_PRETTY_PRINT);
+        exit;
+    }
+    $customers = $allCustomers;
+    if ($type !== '' && $type !== 'all') {
+        $customers = array_values(array_filter($customers, static fn(array $customer): bool => strcasecmp((string)($customer['type'] ?? ''), $type) === 0));
     }
 
     if (!empty($search)) {
@@ -165,11 +632,11 @@ try {
     echo json_encode([
         'success' => true,
         'count' => count($customers),
-        'stats' => CustomerManager::getStats(),
+        'stats' => CustomerManager::getStats($allCustomers),
         'customers' => $customers
     ], JSON_PRETTY_PRINT);
 
 } catch (\Throwable $e) {
     http_response_code(500);
-    echo json_encode(['success' => false, 'message' => 'Customer API Error: ' . $e->getMessage()], JSON_PRETTY_PRINT);
+    echo json_encode(['success' => false, 'message' => 'Customer request could not be completed. Please try again shortly.'], JSON_PRETTY_PRINT);
 }

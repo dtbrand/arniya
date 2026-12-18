@@ -85,7 +85,11 @@ class AuditManager
         if (!$this->isMock && $this->pdo !== null) {
             $this->ensureTableStructure();
         } else {
-            $this->initMockData();
+            // Seed demonstration events only when an explicit test fixture flag is set.
+            // An offline production admin must never see invented audit history.
+            if (defined('DT_ENABLE_AUDIT_FIXTURES') && DT_ENABLE_AUDIT_FIXTURES === true) {
+                $this->initMockData();
+            }
         }
     }
 
@@ -183,10 +187,16 @@ class AuditManager
                 }
             }
         } catch (\Throwable $e) {
-            // Fall back gracefully to mock mode if DB permissions are restricted
+            // Stay unavailable when schema setup fails; do not seed sample records.
             $this->isMock = true;
-            $this->initMockData();
+            $this->mockLogs = [];
         }
+    }
+
+    /** Whether audit records can be read from persistent storage. */
+    public function isAvailable(): bool
+    {
+        return !$this->isMock && $this->pdo !== null;
     }
 
     /**
@@ -209,7 +219,7 @@ class AuditManager
                 'new_values' => ['method' => 'password', 'mfa' => false, 'device' => 'Desktop Chrome / Windows 11'],
                 'status' => 'success',
                 'details' => 'Staff super_admin authenticated successfully from verified static IP',
-                'ip_address' => '147.93.99.134',
+                'ip_address' => '192.0.2.1',
                 'user_agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/128.0.0.0',
                 'created_at' => date('Y-m-d H:i:s', $now - 86400),
             ],
@@ -277,7 +287,7 @@ class AuditManager
                 'new_values' => ['wholesale_price' => 1199.00, 'reseller_price' => 1399.00, 'retailer_price' => 1599.00, 'customer_price' => 1849.00],
                 'status' => 'success',
                 'details' => 'Festival seasonal price markdown applied across all 4 customer tiers',
-                'ip_address' => '147.93.99.134',
+                'ip_address' => '192.0.2.1',
                 'user_agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
                 'created_at' => date('Y-m-d H:i:s', $now - 50400),
             ],
@@ -328,7 +338,7 @@ class AuditManager
                 'new_values' => ['status' => 'captured', 'amount' => 24500.00, 'gateway' => 'instant_upi', 'verified_by' => 'Gautam Sethi'],
                 'status' => 'success',
                 'details' => 'Manual 12-digit UTR verification approved for wholesale bulk booking',
-                'ip_address' => '147.93.99.134',
+                'ip_address' => '192.0.2.1',
                 'user_agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
                 'created_at' => date('Y-m-d H:i:s', $now - 28800),
             ],
@@ -345,7 +355,7 @@ class AuditManager
                 'new_values' => ['role' => 'wholesaler', 'tier' => 'gold', 'gst_verified' => true],
                 'status' => 'success',
                 'details' => 'Customer trade account upgraded to verified Wholesaler tier',
-                'ip_address' => '147.93.99.134',
+                'ip_address' => '192.0.2.1',
                 'user_agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
                 'created_at' => date('Y-m-d H:i:s', $now - 21600),
             ],
@@ -362,7 +372,7 @@ class AuditManager
                 'new_values' => ['granted_count' => 36, 'added_permissions' => ['inventory:adjust_stock', 'orders:refund', 'reports:view', 'reports:export']],
                 'status' => 'success',
                 'details' => 'Granted report export and stock adjustment privileges to Operations Manager role',
-                'ip_address' => '147.93.99.134',
+                'ip_address' => '192.0.2.1',
                 'user_agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
                 'created_at' => date('Y-m-d H:i:s', $now - 18000),
             ],
@@ -379,7 +389,7 @@ class AuditManager
                 'new_values' => ['store_name' => "DT Brand's & Jai Hanuman Tex", 'support_email' => 'orders@jaihanumantex.in'],
                 'status' => 'success',
                 'details' => 'Updated store primary branding title and official customer contact mailbox',
-                'ip_address' => '147.93.99.134',
+                'ip_address' => '192.0.2.1',
                 'user_agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
                 'created_at' => date('Y-m-d H:i:s', $now - 14400),
             ],
@@ -396,7 +406,7 @@ class AuditManager
                 'new_values' => ['enabled' => true, 'key_id' => '[REDACTED]', 'auto_capture' => true],
                 'status' => 'success',
                 'details' => 'Configured automated instant capture for Razorpay card transactions',
-                'ip_address' => '147.93.99.134',
+                'ip_address' => '192.0.2.1',
                 'user_agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
                 'created_at' => date('Y-m-d H:i:s', $now - 10800),
             ],
@@ -430,7 +440,7 @@ class AuditManager
                 'new_values' => ['format' => 'csv', 'report_type' => 'manufacturing_pl', 'row_count' => 142, 'file_name' => 'DT_Brand_Manufacturing_PL_Q3_2026.csv'],
                 'status' => 'success',
                 'details' => 'Exported manufacturing P&L financial spreadsheet with formula injection protection',
-                'ip_address' => '147.93.99.134',
+                'ip_address' => '192.0.2.1',
                 'user_agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
                 'created_at' => date('Y-m-d H:i:s', $now - 3600),
             ],
@@ -447,7 +457,7 @@ class AuditManager
                 'new_values' => ['action' => 'session_revocation', 'reason' => 'Staff mobile lost / untrusted network'],
                 'status' => 'warning',
                 'details' => 'Security intervention: Immediate session termination enforced for staff device',
-                'ip_address' => '147.93.99.134',
+                'ip_address' => '192.0.2.1',
                 'user_agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
                 'created_at' => date('Y-m-d H:i:s', $now - 1800),
             ],
@@ -902,6 +912,19 @@ class AuditManager
                     $where[] = "`entity_type` = ?";
                     $params[] = (string)$filters['entity_type'];
                 }
+                if (array_key_exists('entity_id', $filters)) {
+                    $where[] = "`entity_id` = ?";
+                    $params[] = (string)$filters['entity_id'];
+                }
+                if (!empty($filters['entity_types']) && is_array($filters['entity_types'])) {
+                    $entityTypes = array_values(array_unique(array_filter(array_map('strval', $filters['entity_types']), static fn(string $type): bool => $type !== '')));
+                    if ($entityTypes === []) {
+                        $where[] = '1 = 0';
+                    } else {
+                        $where[] = '`entity_type` IN (' . implode(',', array_fill(0, count($entityTypes), '?')) . ')';
+                        array_push($params, ...$entityTypes);
+                    }
+                }
 
                 if (!empty($filters['action'])) {
                     $where[] = "`action` = ?";
@@ -960,9 +983,11 @@ class AuditManager
                     'page'  => $page,
                     'limit' => $limit,
                     'pages' => $limit > 0 ? (int)ceil($total / $limit) : 1,
+                    'available' => true,
                 ];
             } catch (\Throwable $e) {
-                // Fall back to mock
+                // A query failure is unavailable data, not an empty or seeded history.
+                return ['items' => [], 'total' => 0, 'page' => $page, 'limit' => $limit, 'pages' => 1, 'available' => false];
             }
         }
 
@@ -983,6 +1008,14 @@ class AuditManager
         if (!empty($filters['entity_type'])) {
             $eType = (string)$filters['entity_type'];
             $filtered = array_filter($filtered, fn($i) => ($i['entity_type'] ?? '') === $eType);
+        }
+        if (array_key_exists('entity_id', $filters)) {
+            $eId = (string)$filters['entity_id'];
+            $filtered = array_filter($filtered, fn($i) => (string)($i['entity_id'] ?? '') === $eId);
+        }
+        if (!empty($filters['entity_types']) && is_array($filters['entity_types'])) {
+            $entityTypes = array_values(array_unique(array_map('strval', $filters['entity_types'])));
+            $filtered = array_filter($filtered, fn($i) => in_array((string)($i['entity_type'] ?? ''), $entityTypes, true));
         }
 
         if (!empty($filters['action'])) {
@@ -1027,6 +1060,7 @@ class AuditManager
             'page'  => $page,
             'limit' => $limit,
             'pages' => $limit > 0 ? (int)ceil($total / $limit) : 1,
+            'available' => $this->isAvailable(),
         ];
     }
 
@@ -1130,13 +1164,10 @@ class AuditManager
      *
      * @return array<int, array<string, mixed>>
      */
-    public function getEntityHistory(string $entityType, string $entityId, int $limit = 50): array
+    public function getEntityHistory(string $entityType, string $entityId, int $limit = 50, ?string &$readStatus = null): array
     {
-        $res = $this->getLogs([
-            'entity_type' => $entityType,
-            'search'      => $entityId,
-            'limit'       => $limit,
-        ]);
+        $res = $this->getLogs(['entity_type' => $entityType, 'entity_id' => $entityId, 'limit' => $limit]);
+        $readStatus = !empty($res['available']) ? 'database' : 'unavailable';
         return $res['items'];
     }
 
@@ -1188,6 +1219,7 @@ class AuditManager
                     'unique_actors_24h'      => $actors24h,
                     'active_traces_24h'      => $corr24h,
                     'category_counts'        => $catCounts,
+                    'available'              => true,
                 ];
             } catch (\Throwable $e) {
                 // Fallback
@@ -1221,9 +1253,10 @@ class AuditManager
             'events_24h'        => $events24h,
             'warnings_24h'      => $warnings24h,
             'failures_24h'      => $failures24h,
-            'unique_actors_24h' => max(1, count($actors)),
-            'active_traces_24h' => max(1, count($traces)),
+            'unique_actors_24h' => count($actors),
+            'active_traces_24h' => count($traces),
             'category_counts'   => $catCounts,
+            'available'         => $this->isAvailable(),
         ];
     }
 
@@ -1234,15 +1267,19 @@ class AuditManager
      */
     public function exportCsv(array $filters = []): string
     {
-        $filters['limit'] = 5000;
-        $filters['offset'] = 0;
-        $res = $this->getLogs($filters);
-        $rows = $res['items'];
-
         $fp = fopen('php://temp', 'r+');
         if ($fp === false) {
             return '';
         }
+
+        $filters['limit'] = 500;
+        $filters['offset'] = 0;
+        $firstPage = $this->getLogs($filters);
+        if (empty($firstPage['available'])) {
+            fclose($fp);
+            return '';
+        }
+        $expectedCount = (int)($firstPage['total'] ?? 0);
 
         // CSV Header
         fputcsv($fp, [
@@ -1260,28 +1297,34 @@ class AuditManager
             'User Agent',
             'Old State (JSON)',
             'New State (JSON)',
-        ]);
+        ], ',', '"', '');
 
-        foreach ($rows as $r) {
-            $oldState = !empty($r['old_values']) ? (is_array($r['old_values']) ? json_encode($r['old_values']) : (string)$r['old_values']) : '';
-            $newState = !empty($r['new_values']) ? (is_array($r['new_values']) ? json_encode($r['new_values']) : (string)$r['new_values']) : '';
+        $exportedCount = 0;
+        for ($offset = 0; $offset < $expectedCount; $offset += 500) {
+            $pageFilters = $filters;
+            $pageFilters['offset'] = $offset;
+            $page = $offset === 0 ? $firstPage : $this->getLogs($pageFilters);
+            if (empty($page['available'])) break;
+            foreach ($page['items'] as $r) {
+                $oldState = !empty($r['old_values']) ? (is_array($r['old_values']) ? json_encode($r['old_values']) : (string)$r['old_values']) : '';
+                $newState = !empty($r['new_values']) ? (is_array($r['new_values']) ? json_encode($r['new_values']) : (string)$r['new_values']) : '';
 
-            fputcsv($fp, [
-                $r['id'] ?? '',
-                self::sanitizeCsvValue((string)($r['correlation_id'] ?? '')),
-                $r['created_at'] ?? '',
-                self::sanitizeCsvValue((string)($r['user_name'] ?? '')),
-                self::sanitizeCsvValue((string)($r['actor_role'] ?? '')),
-                self::sanitizeCsvValue((string)($r['action'] ?? '')),
-                self::sanitizeCsvValue((string)($r['entity_type'] ?? '')),
-                self::sanitizeCsvValue((string)($r['entity_id'] ?? '')),
-                self::sanitizeCsvValue((string)($r['status'] ?? 'success')),
-                self::sanitizeCsvValue((string)($r['details'] ?? '')),
-                self::sanitizeCsvValue((string)($r['ip_address'] ?? '')),
-                self::sanitizeCsvValue((string)($r['user_agent'] ?? '')),
-                self::sanitizeCsvValue($oldState),
-                self::sanitizeCsvValue($newState),
-            ]);
+                fputcsv($fp, [
+                    $r['id'] ?? '', self::sanitizeCsvValue((string)($r['correlation_id'] ?? '')),
+                    $r['created_at'] ?? '', self::sanitizeCsvValue((string)($r['user_name'] ?? '')),
+                    self::sanitizeCsvValue((string)($r['actor_role'] ?? '')), self::sanitizeCsvValue((string)($r['action'] ?? '')),
+                    self::sanitizeCsvValue((string)($r['entity_type'] ?? '')), self::sanitizeCsvValue((string)($r['entity_id'] ?? '')),
+                    self::sanitizeCsvValue((string)($r['status'] ?? 'success')), self::sanitizeCsvValue((string)($r['details'] ?? '')),
+                    self::sanitizeCsvValue((string)($r['ip_address'] ?? '')), self::sanitizeCsvValue((string)($r['user_agent'] ?? '')),
+                    self::sanitizeCsvValue($oldState), self::sanitizeCsvValue($newState),
+                ], ',', '"', '');
+            }
+            $count = count($page['items'] ?? []);
+            $exportedCount += $count;
+            if ($count < min(500, $expectedCount - $offset)) break;
+        }
+        if ($exportedCount !== $expectedCount) {
+            fputcsv($fp, ['EXPORT INCOMPLETE', 'Expected ' . $expectedCount . ' audit records; exported ' . $exportedCount . '. Retry after checking audit storage.'], ',', '"', '');
         }
 
         rewind($fp);
@@ -1299,8 +1342,7 @@ class AuditManager
         if ($val === '') {
             return $val;
         }
-        $firstChar = $val[0];
-        if (in_array($firstChar, ['=', '+', '-', '@', "\t", "\r"], true)) {
+        if (preg_match('/^(?:[\t\r]|[\s\x00-\x1F]*[=+@-])/', $val)) {
             return "'" . $val;
         }
         return $val;

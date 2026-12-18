@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
-/* DT admin access guard */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling system requests. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * admin/system/logs.php — System Log Viewer (Live Tail)
@@ -9,15 +15,36 @@ declare(strict_types=1);
 require_once __DIR__ . '/../../src/SystemManager.php';
 use DTBrand\SystemManager;
 
+$rejectInvalidLogFilter = static function (): void {
+    http_response_code(400);
+    header('Content-Type: text/plain; charset=utf-8');
+    header('Cache-Control: no-store');
+    exit('Invalid system log filter.');
+};
+
+$rawLevel = $_GET['level'] ?? '';
+if (!is_string($rawLevel)) $rejectInvalidLogFilter();
+$level = strtolower(trim($rawLevel));
+if ($level !== '' && !in_array($level, ['debug', 'info', 'notice', 'warning', 'error', 'critical'], true)) {
+    $rejectInvalidLogFilter();
+}
+
+$rawLimit = $_GET['limit'] ?? '100';
+if (!is_string($rawLimit) || !preg_match('/^\d+$/D', $rawLimit)) $rejectInvalidLogFilter();
+$limit = min(200, max(10, (int)$rawLimit));
+
+$rawSearch = $_GET['q'] ?? '';
+if (!is_string($rawSearch)) $rejectInvalidLogFilter();
+$search = substr(trim($rawSearch), 0, 200);
+
 $sm   = SystemManager::getInstance();
 $csrf = $_SESSION['csrf_token'] ?? bin2hex(random_bytes(16));
 $_SESSION['csrf_token'] = $csrf;
 
-$level  = trim((string)($_GET['level'] ?? ''));
-$limit  = min(200, max(10, (int)($_GET['limit'] ?? 100)));
-$search = trim((string)($_GET['q'] ?? ''));
-
-$logs = $sm->getSystemLogs($level ?: null, $limit, $search ?: null);
+$logResult = $sm->getSystemLogs($level ?: null, $limit, $search ?: null);
+$logs = $logResult['logs'] ?? [];
+$logsAvailable = !empty($logResult['available']);
+$retentionDays = $sm->getSetting('log_retention_days');
 
 $active_nav    = 'system';
 $active_subnav = 'logs';
@@ -26,7 +53,7 @@ $page_title    = 'System Logs — DT Brand\'s';
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta charset="UTF-8"><meta name="csrf-token" content="<?= htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8') ?>"><meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><?= htmlspecialchars($page_title) ?></title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -39,6 +66,8 @@ $page_title    = 'System Logs — DT Brand\'s';
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php include __DIR__ . '/_availability_notice.php'; ?>
+            <?php if (!$logsAvailable): ?><div role="status" style="margin:0 0 16px;padding:13px 16px;border:1px solid #FCD34D;border-radius:10px;background:#FFFBEB;color:#92400E;font-size:13px;">Log storage is unavailable. An empty list does not confirm that no events occurred.</div><?php endif; ?>
 
             <div class="adm-page-head" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:18px;">
                 <div>
@@ -66,7 +95,7 @@ $page_title    = 'System Logs — DT Brand\'s';
                     <input type="text" name="q" class="sys-input" placeholder="Search message…" value="<?= htmlspecialchars($search) ?>">
                     <select name="level" class="sys-select">
                         <option value="">All Levels</option>
-                        <?php foreach (['debug','info','warning','error','critical','success'] as $lv): ?>
+                        <?php foreach (['debug','info','notice','warning','error','critical'] as $lv): ?>
                         <option value="<?= $lv ?>" <?= $level === $lv ? 'selected' : '' ?>><?= ucfirst($lv) ?></option>
                         <?php endforeach; ?>
                     </select>
@@ -94,7 +123,7 @@ $page_title    = 'System Logs — DT Brand\'s';
                         <span class="sys-live-dot" id="tailDot" style="display:none;"></span>
                         Log Entries (<?= count($logs) ?> shown)
                     </h3>
-                    <span style="font-size:11px;color:#94A3B8;font-weight:600;">Retention: <?= htmlspecialchars($sm->getSetting('security', 'log_retention_days', '90')) ?> days</span>
+                    <span style="font-size:11px;color:#94A3B8;font-weight:600;">Retention: <?= $retentionDays !== null && $retentionDays !== '' ? htmlspecialchars($retentionDays) . ' days' : 'Not configured' ?></span>
                 </div>
                 <div class="sys-table-wrap">
                     <table class="sys-table" id="sysLogTable">
@@ -109,7 +138,7 @@ $page_title    = 'System Logs — DT Brand\'s';
                         </thead>
                         <tbody id="sysLogTbody">
                         <?php if (empty($logs)): ?>
-                            <tr><td colspan="5" style="padding:24px;text-align:center;color:#94A3B8;font-size:13px;">No log entries match the current filter.</td></tr>
+                            <tr><td colspan="5" style="padding:24px;text-align:center;color:#64748B;font-size:13px;"><?= $logsAvailable ? 'No log entries match the current filter.' : 'Log data unavailable.' ?></td></tr>
                         <?php else: ?>
                         <?php foreach ($logs as $log):
                             $lvl = $log['level'] ?? 'info';
@@ -197,7 +226,7 @@ function toggleTail() {
         btn.textContent = 'Stop Live Tail';
         dot.style.display = 'inline-block';
         card.style.display = 'block';
-        sysStartLogTail('<?= htmlspecialchars($level) ?>');
+        sysStartLogTail(<?= json_encode($level, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>, <?= json_encode($search, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>);
     } else {
         btn.innerHTML = '<span class="sys-live-dot"></span> Start Live Tail';
         dot.style.display = 'none';

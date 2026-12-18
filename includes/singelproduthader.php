@@ -461,19 +461,19 @@
         <div class="pdp-ticker-track" id="pdpTickerTrack">
             <div class="pdp-ticker-slide active">
                 <span class="pdp-ticker-icon"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></span>
-                <span class="pdp-ticker-text"><strong>100% Original Product</strong> • Certified Handloom Silk</span>
+                <span class="pdp-ticker-text"><strong>Product Information</strong> • Review this listing for item details.</span>
             </div>
             <div class="pdp-ticker-slide">
                 <span class="pdp-ticker-icon"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg></span>
-                <span class="pdp-ticker-text"><strong>Fast Express Delivery</strong> • Dispatched in 24–48 Hours</span>
+                <span class="pdp-ticker-text"><strong>Delivery Information</strong> • Availability, timing, and charges depend on destination.</span>
             </div>
             <div class="pdp-ticker-slide">
                 <span class="pdp-ticker-icon"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12l4 6-10 12L2 9z"></path><path d="M2 9h20"></path></svg></span>
-                <span class="pdp-ticker-text"><strong>7-Day Fast Exchange</strong> • Zero-Hassle Doorstep Pickup</span>
+                <span class="pdp-ticker-text"><strong>Product Questions</strong> • Contact us if you need help with item details.</span>
             </div>
             <div class="pdp-ticker-slide">
                 <span class="pdp-ticker-icon"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 12 20 22 4 22 4 12"></polyline><rect x="2" y="7" width="20" height="5"></rect><line x1="12" y1="22" x2="12" y2="7"></line><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"></path><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"></path></svg></span>
-                <span class="pdp-ticker-text"><strong>Luxury Gift Box</strong> • Complimentary Royal Packaging</span>
+                <span class="pdp-ticker-text"><strong>Account Pricing</strong> • Sign in to view prices available for your account.</span>
             </div>
         </div>
         <button type="button" class="pdp-ticker-arrow next dt-btn dt-btn-pale" onclick="slidePdpTicker(1)" aria-label="Next announcement" style="display:inline-flex; align-items:center; justify-content:center;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg></button>
@@ -489,7 +489,7 @@
             </a>
 
             <a href="/" class="pdp-brand-seal" title="Return to DT Brand's Home" style="display:inline-flex; align-items:center; text-decoration:none;">
-                <img src="/assets/images/logo.png" onerror="this.onerror=null; this.src='/Shared/Asset/images/logo.png';" alt="DT Brand's" class="header-brand-real-logo" style="height:34px; width:auto; max-width:150px; object-fit:contain;">
+                <img src="/assets/images/logo.png" onerror="this.onerror=null; this.src='/assets/images/no-image.svg';" alt="DT Brand's" class="header-brand-real-logo" style="height:34px; width:auto; max-width:150px; object-fit:contain;">
             </a>
         </div>
 
@@ -560,6 +560,7 @@ $shSizes  = array_values(array_filter(array_map('strval', (array)($product['size
 $shImages = array_values(array_filter(array_map('strval', (array)($product['images'] ?? $product['gallery'] ?? $pdpImages ?? [])), static fn($v) => trim($v) !== ''));
 $shVideos = array_values(array_filter(array_map('strval', (array)($product['videos'] ?? [])), static fn($v) => trim($v) !== ''));
 $shVideo  = (string)($product['video'] ?? ($shVideos[0] ?? ''));
+$shJsonFlags = JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE;
 ?>
 <script>
 /* ── Single Product Header Sync Engine ── */
@@ -569,21 +570,21 @@ $shVideo  = (string)($product['video'] ?? ($shVideos[0] ?? ''));
     /* Product Smart Share Handler (Meesho Flow) */
     window.shareCurrentProduct = function() {
         var prodData = {
-            id: <?= json_encode($shId) ?>,
-            name: <?= json_encode((string)($product['name'] ?? '')) ?>,
-            sku: <?= json_encode((string)($product['sku'] ?? '')) ?>,
-            category: <?= json_encode((string)($product['category'] ?? '')) ?>,
-            price: <?= json_encode((float)($product['price'] ?? 0)) ?>,
-            old_price: <?= json_encode((float)($product['old_price'] ?? 0)) ?>,
-            discount: <?= json_encode((int)($product['discount'] ?? 0)) ?>,
-            image: <?= json_encode((string)($product['image'] ?? '')) ?>,
-            gallery: <?= json_encode($shImages) ?>,
-            images: <?= json_encode($shImages) ?>,
-            video: <?= json_encode($shVideo) ?>,
-            videos: <?= json_encode($shVideos) ?>,
-            fabric: <?= json_encode((string)($product['fabric'] ?? '')) ?>,
-            colors: <?= json_encode(implode(', ', $shColors)) ?>,
-            sizes: <?= json_encode(implode(', ', $shSizes)) ?>,
+            id: <?= json_encode($shId, $shJsonFlags) ?>,
+            name: <?= json_encode((string)($product['name'] ?? ''), $shJsonFlags) ?>,
+            sku: <?= json_encode((string)($product['sku'] ?? ''), $shJsonFlags) ?>,
+            category: <?= json_encode((string)($product['category'] ?? ''), $shJsonFlags) ?>,
+            price: <?= json_encode((float)($product['price'] ?? 0), $shJsonFlags) ?>,
+            old_price: <?= json_encode((float)($product['old_price'] ?? 0), $shJsonFlags) ?>,
+            discount: <?= json_encode((int)($product['discount'] ?? 0), $shJsonFlags) ?>,
+            image: <?= json_encode((string)($product['image'] ?? ''), $shJsonFlags) ?>,
+            gallery: <?= json_encode($shImages, $shJsonFlags) ?>,
+            images: <?= json_encode($shImages, $shJsonFlags) ?>,
+            video: <?= json_encode($shVideo, $shJsonFlags) ?>,
+            videos: <?= json_encode($shVideos, $shJsonFlags) ?>,
+            fabric: <?= json_encode((string)($product['fabric'] ?? ''), $shJsonFlags) ?>,
+            colors: <?= json_encode(implode(', ', $shColors), $shJsonFlags) ?>,
+            sizes: <?= json_encode(implode(', ', $shSizes), $shJsonFlags) ?>,
             url: window.location.href
         };
 
@@ -704,16 +705,22 @@ $shVideo  = (string)($product['video'] ?? ($shVideos[0] ?? ''));
             }
         } catch(e) {}
 
-        // 3. Sync User Profile State
+        // 3. Sync User Profile State (localStorage + PHP session fallback)
         try {
             var userRaw = localStorage.getItem('dtbrands_user');
             var userLabel = document.getElementById('pdpUserLabel');
             var userAvatar = document.getElementById('pdpUserAvatar');
             var acBtn = document.getElementById('pdpAccountBtn');
-            if (userRaw && userLabel && userAvatar) {
-                var user = JSON.parse(userRaw);
+            var user = null;
+            if (userRaw) {
+                try { user = JSON.parse(userRaw); } catch(err) { user = null; }
+            }
+            if ((!user || !user.name) && window.DT_CURRENT_USER && window.DT_CURRENT_USER.name) {
+                user = { name: window.DT_CURRENT_USER.name, role: window.DT_CURRENT_USER.type || '' };
+            }
+            if (user && user.name && userLabel && userAvatar) {
                 var firstName = (user.name || 'Member').split(' ')[0];
-                var role = (user.role || '').toLowerCase();
+                var role = String(user.role || user.type || '').toLowerCase();
                 userLabel.textContent = firstName;
                 userAvatar.textContent = firstName.charAt(0).toUpperCase();
                 if (acBtn) {

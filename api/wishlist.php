@@ -11,6 +11,7 @@ cors_json();
 require_once __DIR__ . '/../src/ProductCatalog.php';
 require_once __DIR__ . '/../src/WishlistManager.php';
 require_once __DIR__ . '/../src/Auth.php';
+require_once __DIR__ . '/_guard.php';
 
 use DTBrand\ProductCatalog;
 use DTBrand\WishlistManager;
@@ -30,17 +31,40 @@ try {
         $data = $_GET;
     }
 
-    $action = trim((string)($data['action'] ?? ($_GET['action'] ?? 'view')));
-    $productId = (int)($data['product_id'] ?? ($_GET['product_id'] ?? 0));
-    $variantId = !empty($data['variant_id']) ? (int)$data['variant_id'] : (!empty($_GET['variant_id']) ? (int)$_GET['variant_id'] : null);
+    $rawAction = $data['action'] ?? ($_GET['action'] ?? 'view');
+    if (!is_string($rawAction) || strlen($rawAction) > 20) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => 'invalid_action', 'message' => 'Action must be bounded plain text.']);
+        exit;
+    }
+    $action = trim($rawAction);
+    if (!in_array($action, ['view', 'add', 'remove', 'toggle', 'clear'], true)) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => 'invalid_action', 'message' => 'Wishlist action is not supported.']);
+        exit;
+    }
+    $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+    $readId = static function (string $key, int $default = 0) use ($data): ?int {
+        $value = $data[$key] ?? ($_GET[$key] ?? null);
+        if ($value === null || $value === '') return $default;
+        if (!(is_int($value) && $value >= 0) && !(is_string($value) && preg_match('/^[0-9]{1,10}$/D', $value))) return null;
+        return (int)$value;
+    };
+    $productId = $readId('product_id');
+    $variantId = $readId('variant_id', 0);
+    $requestedCustomerId = $readId('customer_id', (int)(Auth::getCurrentUser()['id'] ?? 0));
+    if ($productId === null || $variantId === null || $requestedCustomerId === null) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => 'invalid_id', 'message' => 'Product, variant, and customer IDs must be non-negative integers.']);
+        exit;
+    }
+    $variantId = $variantId > 0 ? $variantId : null;
 
     $currentUser = Auth::getCurrentUser();
-    $isAdmin = Auth::isAdminLoggedIn();
+    $isAdmin = dt_api_is_admin();
     $authUserId = (int)($currentUser['id'] ?? 0);
 
     // ── IDOR GUARD (Section 45: A user must never access another user's wishlist by changing an ID) ──
-    $requestedCustomerId = isset($data['customer_id']) ? (int)$data['customer_id'] : (isset($_GET['customer_id']) ? (int)$_GET['customer_id'] : $authUserId);
-
     if (!WishlistManager::validateAccess($requestedCustomerId, $currentUser, $isAdmin)) {
         http_response_code(403);
         echo json_encode([
@@ -53,19 +77,21 @@ try {
 
     $effectiveCustomerId = $isAdmin ? $requestedCustomerId : $authUserId;
 
-    // ── CSRF GUARD FOR MUTATING ACTIONS ──
+    // ── METHOD AND CSRF GUARDS FOR MUTATING ACTIONS ──
     $writeActions = ['add', 'remove', 'toggle', 'clear'];
     if (in_array($action, $writeActions, true)) {
-        $submittedCsrf = $data['csrf_token'] ?? ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null);
-        if (!empty($_SESSION['csrf_token']) && !WishlistManager::validateCsrf($submittedCsrf)) {
-            http_response_code(403);
-            echo json_encode([
-                'success' => false,
-                'error'   => 'CSRF Verification Failed',
-                'message' => 'Security Token Expired or Invalid. Please refresh the page and try again.'
-            ], JSON_PRETTY_PRINT);
+        if ($method !== 'POST') {
+            http_response_code(405);
+            header('Allow: POST');
+            echo json_encode(['success' => false, 'error' => 'method_not_allowed', 'message' => 'Wishlist changes require POST.']);
             exit;
         }
+        dt_api_require_csrf($data['csrf_token'] ?? null, $data);
+    } elseif ($method !== 'GET') {
+        http_response_code(405);
+        header('Allow: GET');
+        echo json_encode(['success' => false, 'error' => 'method_not_allowed', 'message' => 'Use GET to read wishlist data.']);
+        exit;
     }
 
     $status = 'view';
@@ -104,7 +130,7 @@ try {
     if ($isAdmin) {
         $userRole = 'admin';
     } elseif ($currentUser) {
-        $userRole = strtolower(trim((string)($currentUser['type'] ?? ($currentUser['role'] ?? 'customer'))));
+        $userRole = dt_api_resolve_customer_role($currentUser);
     }
     if ($userRole === 'wholesaler') { $userRole = 'wholesale'; }
     if ($userRole === '' || $userRole === 'retail') { $userRole = 'customer'; }
@@ -122,9 +148,10 @@ try {
     ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
 
 } catch (\Throwable $e) {
+    error_log('Wishlist API failure: ' . $e->getMessage());
     http_response_code(500);
     echo json_encode([
         'success' => false,
-        'error'   => $e->getMessage()
+        'error'   => 'Wishlist could not be processed. Please try again shortly.'
     ]);
 }

@@ -1,10 +1,16 @@
 <?php
 declare(strict_types=1);
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before exposing developer diagnostics. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
- * admin/developer/routes.php — System Route Map & Completeness Inspector
- * DT Brand's & Jai Hanuman Tex — Section 37 (with Sections 38 & 122 compliance)
+ * admin/developer/routes.php — Curated Route File Inventory
+ * DT Brand's & Jai Hanuman Tex — Section 37
  */
 
 require_once __DIR__ . '/../../src/Database.php';
@@ -22,7 +28,7 @@ $missingCount = $totalRoutes - $verifiedCount;
 
 $active_nav = 'developer';
 $active_subnav = 'routes';
-$page_title = 'System Route Map & Completeness — DT Brand\'s Developer Studio';
+$page_title = 'Curated Route File Inventory — DT Brand\'s Developer Studio';
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -31,7 +37,7 @@ $page_title = 'System Route Map & Completeness — DT Brand\'s Developer Studio'
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '') ?>">
     <title><?= htmlspecialchars($page_title) ?></title>
-    <meta name="description" content="DT Brand's Route Map — complete system route directory, view templates, middleware guards, and orphan audit.">
+    <meta name="description" content="Curated route file list with filesystem existence checks. HTTP resolution, authorization, and orphan discovery are not probed.">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -54,10 +60,10 @@ $page_title = 'System Route Map & Completeness — DT Brand\'s Developer Studio'
                                 <circle cx="12" cy="12" r="10"></circle>
                                 <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"></polygon>
                             </svg>
-                            <span>System Route Map &amp; Completeness Audit</span>
-                            <span class="dev-badge-gold">Sections 38 &amp; 122 Compliant</span>
+                            <span>Curated Route File Inventory</span>
+                            <span class="dev-badge-gold">Filesystem check only</span>
                         </h1>
-                        <p>Forensic inspection of every admin navigation route, public view, and API handler to guarantee zero broken or orphaned links.</p>
+                        <p>This curated list checks whether the listed target files exist. It does not test HTTP routing, authentication, links, or discover unlisted/orphaned routes.</p>
                     </div>
                 </div>
 
@@ -77,7 +83,7 @@ $page_title = 'System Route Map & Completeness — DT Brand\'s Developer Studio'
                 <div class="dev-kpi-grid">
                     <div class="dev-kpi-card">
                         <div class="dev-kpi-label">
-                            <span>Total Platform Routes</span>
+                            <span>Catalogued Route Entries</span>
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
                         </div>
                         <div class="dev-kpi-value"><?= $totalRoutes ?></div>
@@ -85,7 +91,7 @@ $page_title = 'System Route Map & Completeness — DT Brand\'s Developer Studio'
                     </div>
                     <div class="dev-kpi-card">
                         <div class="dev-kpi-label">
-                            <span>Verified Active Views</span>
+                            <span>Target Files Found</span>
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="2.2"><polyline points="20 6 9 17 4 12"></polyline></svg>
                         </div>
                         <div class="dev-kpi-value" style="color:#15803D;"><?= $verifiedCount ?></div>
@@ -93,19 +99,19 @@ $page_title = 'System Route Map & Completeness — DT Brand\'s Developer Studio'
                     </div>
                     <div class="dev-kpi-card">
                         <div class="dev-kpi-label">
-                            <span>Missing / Orphaned</span>
+                            <span>Target Files Missing</span>
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#DC2626" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg>
                         </div>
                         <div class="dev-kpi-value" style="color:<?= $missingCount > 0 ? '#DC2626' : '#15803D' ?>;"><?= $missingCount ?></div>
-                        <div class="dev-kpi-sub">Section 122 Zero-Orphan Mandate</div>
+                        <div class="dev-kpi-sub">Listed files only; orphan discovery is not performed</div>
                     </div>
                     <div class="dev-kpi-card">
                         <div class="dev-kpi-label">
-                            <span>Security Enforced</span>
+                            <span>Authorization Audit</span>
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
                         </div>
-                        <div class="dev-kpi-value" style="color:#15803D; font-size:1.4rem;">100%</div>
-                        <div class="dev-kpi-sub">adminguard.php protected</div>
+                        <div class="dev-kpi-value" style="color:#D97706; font-size:1.4rem;">Not checked</div>
+                        <div class="dev-kpi-sub">File presence does not verify access control</div>
                     </div>
                 </div>
 
@@ -143,6 +149,13 @@ $page_title = 'System Route Map & Completeness — DT Brand\'s Developer Studio'
                             <tbody>
                                 <?php foreach ($routes as $r):
                                     $exists = $r['file_exists'] ?? false;
+                                    $routeToOpen = is_string($r['route'] ?? null) ? trim($r['route']) : '';
+                                    $routeParts = $routeToOpen !== '' ? parse_url($routeToOpen) : false;
+                                    $routeCanOpen = str_starts_with($routeToOpen, '/') && !str_starts_with($routeToOpen, '//')
+                                        && !preg_match('/[\x00-\x20\x7F\\\\]/', $routeToOpen)
+                                        && is_array($routeParts) && !isset($routeParts['scheme']) && !isset($routeParts['host'])
+                                        && !isset($routeParts['user']) && !isset($routeParts['pass'])
+                                        && !preg_match('#(?:^|/)\.\.(?:/|$)#', (string)($routeParts['path'] ?? ''));
                                 ?>
                                 <tr>
                                     <td>
@@ -169,7 +182,7 @@ $page_title = 'System Route Map & Completeness — DT Brand\'s Developer Studio'
                                         <?php if ($exists): ?>
                                             <span class="dev-status dev-status-success">
                                                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                                                Verified
+                                                File exists
                                             </span>
                                         <?php else: ?>
                                             <span class="dev-status dev-status-danger">
@@ -179,9 +192,9 @@ $page_title = 'System Route Map & Completeness — DT Brand\'s Developer Studio'
                                         <?php endif; ?>
                                     </td>
                                     <td style="text-align:right;">
-                                        <a href="<?= htmlspecialchars($r['route']) ?>" target="_blank" class="dt-btn-pale" style="font-size:0.75rem;">
+                                        <?php if ($routeCanOpen): ?><a href="<?= htmlspecialchars($routeToOpen, ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener noreferrer" class="dt-btn-pale" style="font-size:0.75rem;">
                                             Visit Route
-                                        </a>
+                                        </a><?php else: ?><span class="adm-badge warning">Unsafe route target</span><?php endif; ?>
                                     </td>
                                 </tr>
                                 <?php endforeach; ?>

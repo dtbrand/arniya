@@ -5,11 +5,13 @@
  * DT Brand's & Jai Hanuman Tex
  */
 
+/* Require the admin guard before handling notification settings or records. */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) require_once $__dtg;
+require_once $__dtg;
 
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/NotificationManager.php';
@@ -20,6 +22,7 @@ use DTBrand\NotificationManager;
 $page_title = "Instant Push Notification Dispatcher";
 $active_nav = "notifications";
 $active_subnav = "push";
+$pushDemoMode = Database::isMockMode();
 
 $pushLogs = NotificationManager::getLogs(['channel' => 'push', 'limit' => 15]);
 ?>
@@ -54,16 +57,21 @@ $pushLogs = NotificationManager::getLogs(['channel' => 'push', 'limit' => 15]);
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php if ($pushDemoMode): ?>
+            <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">Demo mode: sample notification records are shown. Provider checks and delivery actions do not contact providers, and template changes are unavailable until the database is connected.</div>
+            <?php else: ?>
+            <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #FDE68A;border-radius:10px;background:#FFFBEB;color:#713F12;font-weight:600;">FCM delivery and provider health checks are not implemented. Live broadcasts are disabled; saved notification records remain available for review.</div>
+            <?php endif; ?>
 
             <!-- Page Header -->
             <div class="adm-page-head" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:18px;">
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title" style="display:flex; align-items:center; gap:10px; margin:0;">
-                        <span>Instant Push Notification Dispatcher</span>
+                        <span>Push Notification Setup &amp; Preview</span>
                         <span class="adm-badge gold" style="font-size:0.7rem; font-weight:800;">FIREBASE FCM</span>
                     </h1>
                     <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">
-                        Dispatch high-priority promotional push notifications and instant flash alerts directly to buyer device lockscreens.
+                        Compose and preview push notifications. Live provider delivery is not available in this installation.
                     </p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:8px;">
@@ -81,13 +89,12 @@ $pushLogs = NotificationManager::getLogs(['channel' => 'push', 'limit' => 15]);
                         </div>
                         <div>
                             <strong style="font-size:0.95rem; color:#111827; display:block;">Firebase Cloud Messaging (FCM HTTP v1)</strong>
-                            <span style="font-size:0.78rem; color:#64748B;">Project: <code>dt-brands-arniya</code> &bull; Server Key: <span class="dt-secret-pill">••••••••••••••••</span></span>
+                            <span style="font-size:0.78rem; color:#64748B;">Provider project and credentials are not verified in this admin tool.</span>
                         </div>
                     </div>
                     <div style="display:flex; align-items:center; gap:12px;">
-                        <span class="dt-status-badge delivered"><span class="dt-radar-dot-green"></span> Operational</span>
-                        <span style="font-size:0.78rem; color:#64748B;">Latency: <strong id="latency-fcm_push" style="color:#9333EA;">28ms</strong></span>
-                        <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" onclick="window.DTNotifications.testProvider('fcm_push', this)">Ping FCM</button>
+                        <span class="dt-status-badge <?= $pushDemoMode ? 'demo' : 'pending' ?>"><?= $pushDemoMode ? 'Demo only' : 'Unavailable' ?></span>
+                        <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" disabled title="Provider health checks are not implemented">Health check unavailable</button>
                     </div>
                 </div>
             </div>
@@ -103,7 +110,7 @@ $pushLogs = NotificationManager::getLogs(['channel' => 'push', 'limit' => 15]);
                         </h3>
                         <span class="adm-badge" style="background:#DCFCE7; color:#15803D; font-weight:700; font-size:11.5px; display:inline-flex; align-items:center; gap:5px;">
                             <span style="width:7px; height:7px; border-radius:50%; background:#16A34A; display:inline-block;"></span>
-                            <span>48,500 Devices Ready</span>
+                            <span>Audience count unavailable</span>
                         </span>
                     </div>
                     <form onsubmit="handleSendPush(event)" style="padding:16px;">
@@ -111,10 +118,10 @@ $pushLogs = NotificationManager::getLogs(['channel' => 'push', 'limit' => 15]);
                             <div>
                                 <label style="font-size:0.75rem; font-weight:700; color:#111827; display:block; margin-bottom:4px;">Target Audience Segment *</label>
                                 <select id="pushAudience" style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:6px; padding:0 10px; font-weight:700;">
-                                    <option value="all">All Opted-In Shoppers (48,500 devices)</option>
-                                    <option value="wholesale">B2B Wholesale Boutique Buyers (412 devices)</option>
-                                    <option value="resellers">Active Reseller Community (392 devices)</option>
-                                    <option value="cart_abandoned">Cart Abandoners in Last 24 Hours (184 devices)</option>
+                                    <option value="all">All opted-in shoppers (count unavailable)</option>
+                                    <option value="wholesale">B2B wholesale buyers (count unavailable)</option>
+                                    <option value="resellers">Active resellers (count unavailable)</option>
+                                    <option value="cart_abandoned">Recent cart abandoners (count unavailable)</option>
                                 </select>
                             </div>
                             <div>
@@ -132,9 +139,9 @@ $pushLogs = NotificationManager::getLogs(['channel' => 'push', 'limit' => 15]);
                         </div>
 
                         <div style="margin-top:18px; display:flex; justify-content:flex-end; gap:8px;">
-                            <button type="submit" id="btnBroadcastPush" class="dt-btn dt-btn-gold" style="height:36px; font-weight:800; display:inline-flex; align-items:center; gap:6px;">
+                            <button type="submit" id="btnBroadcastPush" class="dt-btn dt-btn-gold" style="height:36px; font-weight:800; display:inline-flex; align-items:center; gap:6px;" <?= $pushDemoMode ? '' : 'disabled title="Live FCM delivery is not implemented"' ?>>
                                 <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="#111827" stroke-width="2.8"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
-                                <span>Broadcast Push Notification</span>
+                                <span><?= $pushDemoMode ? 'Preview Demo Dispatch' : 'Live Dispatch Unavailable' ?></span>
                             </button>
                         </div>
                     </form>
@@ -183,12 +190,11 @@ $pushLogs = NotificationManager::getLogs(['channel' => 'push', 'limit' => 15]);
                                 <th>FCM Message ID</th>
                                 <th>Status</th>
                                 <th>Dispatched At</th>
-                                <th style="text-align:right;">Action</th>
                             </tr>
                         </thead>
                         <tbody>
                             <?php if (empty($pushLogs)): ?>
-                                <tr><td colspan="6" style="text-align:center; padding:20px; color:#64748B;">No push logs recorded yet.</td></tr>
+                                <tr><td colspan="5" style="text-align:center; padding:20px; color:#64748B;">No push logs recorded yet.</td></tr>
                             <?php else: ?>
                                 <?php foreach ($pushLogs as $l): ?>
                                     <tr>
@@ -206,17 +212,15 @@ $pushLogs = NotificationManager::getLogs(['channel' => 'push', 'limit' => 15]);
                                         </td>
                                         <td>
                                             <code style="font-size:0.72rem; background:#F1F5F9; padding:2px 6px; border-radius:4px; color:#475569;">
-                                                <?= htmlspecialchars($l['provider_msg_id'] ?: 'fcm-ref') ?>
+                                                <?= htmlspecialchars($l['provider_msg_id'] ?: 'Not recorded') ?>
                                             </code>
                                         </td>
                                         <td>
                                             <span class="dt-status-badge <?= htmlspecialchars($l['status']) ?>"><?= htmlspecialchars($l['status']) ?></span>
                                         </td>
                                         <td style="font-size:0.78rem; color:#64748B;">
-                                            <?= htmlspecialchars(date('d M H:i', strtotime($l['sent_at']))) ?>
-                                        </td>
-                                        <td style="text-align:right;">
-                                            <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" onclick="window.DTNotifications.showToast('Broadcast confirmed on FCM topic')">Inspect</button>
+                                            <?php $pushTimestamp = !empty($l['sent_at']) ? strtotime((string)$l['sent_at']) : false; ?>
+                                            <?= $pushTimestamp === false ? 'Not recorded' : htmlspecialchars(date('d M H:i', $pushTimestamp)) ?>
                                         </td>
                                     </tr>
                                 <?php endforeach; ?>

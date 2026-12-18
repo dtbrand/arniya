@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = __DIR__ . '/../../includes/adminguard.php'; if (!is_file($__dtg)) $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling customer data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * customer-segments.php - Cohort criteria panel, presets and live results
@@ -22,21 +28,23 @@ if (!isset($statesSeen)) { $statesSeen = []; }
 if (!isset($tiersSeen))  { $tiersSeen  = []; }
 
 $segTotal = count($segRows);
-$cut60 = strtotime('-60 days');
+$cohortAsOf = isset($cohortAsOf) ? (int)$cohortAsOf : time();
+$cut60 = $cohortAsOf - (60 * 86400);
 $presetCounts = ['vip' => 0, 'repeat' => 0, 'never' => 0, 'dormant' => 0, 'gujarat' => 0, 'trade' => 0];
 foreach ($segRows as $r) {
-    if ($r['spend'] >= 25000) $presetCounts['vip']++;
+    if (stripos($r['tier'], 'vip') !== false || $r['spend'] >= 25000) $presetCounts['vip']++;
     if ($r['orders'] >= 3)    $presetCounts['repeat']++;
     if ($r['orders'] === 0)   $presetCounts['never']++;
     $st = strtoupper($r['state']);
     if ($st === 'GJ' || $st === 'GUJARAT') $presetCounts['gujarat']++;
     if ($r['type'] === 'wholesale' || $r['type'] === 'reseller' || $r['type'] === 'retailer') $presetCounts['trade']++;
-    $lo = $r['last'] !== '' ? strtotime($r['last']) : false;
-    if ($lo === false || $lo < $cut60) $presetCounts['dormant']++;
+    $lo = $r['last'] !== null && $r['last'] !== '' ? strtotime($r['last']) : false;
+    if (!empty($orderHistoryAvailable) && ($lo === false || $lo < $cut60)) $presetCounts['dormant']++;
 }
+if (empty($orderHistoryAvailable)) $presetCounts['dormant'] = null;
 
 $presets = [
-    ['key' => 'vip',     'name' => 'High-Value Buyers',   'sub' => 'Lifetime spend &ge; &#8377;25,000',        'count' => $presetCounts['vip'],     'icon' => 'star'],
+    ['key' => 'vip',     'name' => 'VIP / High-Value',    'sub' => 'Tier contains VIP, or lifetime spend &ge; &#8377;25,000', 'count' => $presetCounts['vip'], 'icon' => 'star'],
     ['key' => 'repeat',  'name' => 'Repeat Buyers',       'sub' => 'Three or more orders placed',              'count' => $presetCounts['repeat'],  'icon' => 'repeat'],
     ['key' => 'never',   'name' => 'Registered, No Order','sub' => 'Signed up but never bought',               'count' => $presetCounts['never'],   'icon' => 'cart'],
     ['key' => 'dormant', 'name' => 'Dormant 60+ Days',    'sub' => 'No order in the last 60 days',             'count' => $presetCounts['dormant'], 'icon' => 'clock'],
@@ -80,7 +88,7 @@ $labelStyle = 'display:block; font-size:0.73rem; font-weight:800; color:#181512;
         </div>
         <div class="dt-segment-grid" id="dtSegmentsGridContainer">
             <?php foreach ($presets as $p): ?>
-                <div class="dt-segment-card" data-segment-title="<?php echo htmlspecialchars($p['name']); ?>" style="cursor:pointer;" onclick="applySegmentPreset('<?php echo $p['key']; ?>')" title="Load these criteria into the builder">
+                <div class="dt-segment-card" data-segment-title="<?php echo htmlspecialchars($p['name']); ?>" style="cursor:pointer;" onclick="applySegmentPreset(<?php echo htmlspecialchars(json_encode((string)($p['key'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)" title="Load these criteria into the builder">
                     <div class="dt-segment-head">
                         <div class="dt-segment-title-wrap">
                             <div class="dt-segment-icon-box" style="background:#FAF5E8; border-color:#D4AF37; color:#8A681F;">
@@ -94,10 +102,10 @@ $labelStyle = 'display:block; font-size:0.73rem; font-weight:800; color:#181512;
                     </div>
                     <div class="dt-segment-stats">
                         <div>
-                            <div class="dt-segment-count" style="color:<?php echo $p['count'] > 0 ? '#181512' : '#A8A29E'; ?>;"><?php echo number_format($p['count']); ?></div>
+                        <div class="dt-segment-count" style="color:<?php echo $p['count'] === null ? '#7F1D1D' : ($p['count'] > 0 ? '#181512' : '#A8A29E'); ?>;"><?php echo $p['count'] === null ? 'Unavailable' : number_format($p['count']); ?></div>
                             <small style="color:#78716C; font-size:0.68rem; font-weight:700;">
-                                Match<?php echo $p['count'] === 1 ? '' : 'es'; ?> now
-                                <?php if ($segTotal > 0): ?>&middot; <?php echo number_format(($p['count'] / $segTotal) * 100, 1); ?>%<?php endif; ?>
+                                <?php if ($p['count'] === null): ?>Order data unavailable<?php else: ?>Match<?php echo $p['count'] === 1 ? '' : 'es'; ?> now
+                                <?php if ($segTotal > 0): ?>&middot; <?php echo number_format(($p['count'] / $segTotal) * 100, 1); ?>%<?php endif; ?><?php endif; ?>
                             </small>
                         </div>
                         <span class="dt-btn dt-btn-pale dt-btn-sm" style="padding:3px 10px; font-size:0.72rem;">Load</span>
@@ -185,7 +193,7 @@ $labelStyle = 'display:block; font-size:0.73rem; font-weight:800; color:#181512;
 
             <div>
                 <label style="<?php echo $labelStyle; ?>" for="dtSegDormantDays">No Order in Last N Days</label>
-                <input type="number" id="dtSegDormantDays" min="1" step="1" placeholder="e.g. 60" style="<?php echo $inputStyle; ?>" oninput="runSegmentMatch()">
+                <input type="number" id="dtSegDormantDays" min="1" step="1" placeholder="e.g. 60" style="<?php echo $inputStyle; ?>" oninput="runSegmentMatch()" <?php echo empty($orderHistoryAvailable) ? 'disabled aria-disabled="true"' : ''; ?>>
                 <div style="font-size:0.68rem; color:#A8A29E; margin-top:4px;">Includes customers who never ordered.</div>
             </div>
 
@@ -196,6 +204,7 @@ $labelStyle = 'display:block; font-size:0.73rem; font-weight:800; color:#181512;
                     <option value="gstin">GSTIN on file</option>
                     <option value="balance">Outstanding balance above zero</option>
                     <option value="email">Email address on file</option>
+                    <option value="vip">VIP tier or spend of &#8377;25,000+</option>
                 </select>
             </div>
         </div>

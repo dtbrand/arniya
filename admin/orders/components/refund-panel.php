@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) { require_once $__dtg; } elseif (is_file(__DIR__ . '/../../includes/adminguard.php')) { require_once __DIR__ . '/../../includes/adminguard.php'; }
+/* Require the admin guard before handling order data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * refund-panel.php — Refund Management & Processing Modal Component
@@ -16,8 +22,8 @@
                     <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="#8A681F" stroke-width="2.3"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
                 </div>
                 <div>
-                    <h3 style="margin:0; font-size:14px; font-weight:800; color:#181512;">Refund Voucher &amp; Credit Settlement</h3>
-                    <p style="margin:2px 0 0 0; font-size:11px; color:#64748B;">Surat Central Depot • Voucher <strong id="viewRefundIdText" style="color:#8A681F;">—</strong></p>
+                    <h3 style="margin:0; font-size:14px; font-weight:800; color:#181512;">Recorded Refund Status</h3>
+                    <p style="margin:2px 0 0 0; font-size:11px; color:#64748B;">Order reference <strong id="viewRefundIdText" style="color:#8A681F;">—</strong></p>
                 </div>
             </div>
         </div>
@@ -29,7 +35,7 @@
 
         <!-- Modal Footer -->
         <div style="padding:12px 20px; background:#FAF8F4; border-top:1.5px solid #E2DFD7; display:flex; justify-content:space-between; align-items:center; flex-shrink:0; flex-wrap:wrap; gap:8px;">
-            <div style="font-size:11px; color:#64748B;">GSTIN: 24AAECJ1928K1Z5 • 100% Verified Ledger</div>
+            <div style="font-size:11px; color:#64748B;">Order status only; verify gateway ledger for refund settlement proof.</div>
             <div style="display:flex; gap:8px;">
                 <button type="button" class="dt-btn dt-btn-pale" onclick="window.DT_REFUNDS.closeViewRefundModal()" style="height:32px; padding:0 12px; font-size:11.5px; display:inline-flex; align-items:center; gap:5px;"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg><span>Close</span></button>
                 <button type="button" id="viewRefundWhatsAppBtn" class="dt-btn" style="background:#15803D; border:1px solid #166534; color:#FFFFFF; height:32px; padding:0 14px; font-size:11.5px; font-weight:700; display:inline-flex; align-items:center; gap:5px; box-shadow:0 1px 6px rgba(21,128,61,0.25);">
@@ -38,7 +44,7 @@
                 </button>
                 <button type="button" id="viewRefundDownloadBtn" class="dt-btn dt-btn-gold" style="height:32px; padding:0 14px; font-size:11.5px; font-weight:800;">
                     <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="#181512" stroke-width="2.3"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-                    <span>Download Voucher</span>
+                    <span>Print Status Statement</span>
                 </button>
             </div>
         </div>
@@ -64,15 +70,15 @@
             <div style="background:#FAF8F4; border:1px solid #E2DFD7; border-radius:8px; padding:12px; font-size:11.5px; display:flex; flex-direction:column; gap:5px;">
                 <div style="display:flex; justify-content:space-between;">
                     <span style="color:#64748B;">Original Paid Amount:</span>
-                    <strong id="refundMaxAmountDisplay" style="color:#181512;">₹0.00</strong>
+                    <strong id="refundMaxAmountDisplay" style="color:#181512;">Not available</strong>
                 </div>
                 <div style="display:flex; justify-content:space-between;">
                     <span style="color:#64748B;">Previous Refunds:</span>
-                    <span style="color:#64748B;">₹0</span>
+                    <span style="color:#64748B;">Not available</span>
                 </div>
                 <div style="display:flex; justify-content:space-between; border-top:1px dashed #E2DFD7; padding-top:5px; margin-top:2px; font-weight:750; color:#15803D;">
-                    <span>Eligibility:</span>
-                    <span>100% Eligible (Verified QC Return)</span>
+                    <span>Refund processing:</span>
+                    <span>Not connected</span>
                 </div>
             </div>
 
@@ -80,13 +86,13 @@
                 <label style="font-size:11.5px; font-weight:750; color:#181512; display:block; margin-bottom:4px;">Refund Valuation (₹ INR)</label>
                 <div style="position:relative; display:flex; align-items:center;">
                     <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="#8A681F" stroke-width="2.4" style="position:absolute; left:10px;"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
-                    <input type="number" id="refundAmountInput" class="dt-order-search-input" value="14940" style="height:36px; font-weight:800; font-size:13px; color:#181512; padding-left:28px; width:100%; border-radius:6px;">
+                <input type="number" id="refundAmountInput" class="dt-order-search-input" min="0" step="0.01" value="" placeholder="No saved refund amount" disabled style="height:36px; font-weight:800; font-size:13px; color:#181512; padding-left:28px; width:100%; border-radius:6px;">
                 </div>
             </div>
 
             <div>
                 <label style="font-size:11.5px; font-weight:750; color:#181512; display:block; margin-bottom:4px;">Payout Channel</label>
-                <select id="refundMethodSelect" class="dt-order-search-input" style="height:36px; font-weight:700; border-radius:6px;">
+                <select id="refundMethodSelect" class="dt-order-search-input" disabled style="height:36px; font-weight:700; border-radius:6px;">
                     <option value="Direct RTGS Bank Transfer">Direct RTGS Bank Transfer (Corporate ICICI)</option>
                     <option value="UPI Reversal (PhonePe/GPay)">UPI Reversal (PhonePe/GPay Instant)</option>
                     <option value="B2B Wholesale Credit Ledger">B2B Wholesale Credit Ledger Voucher</option>
@@ -96,15 +102,15 @@
 
             <div>
                 <label style="font-size:11.5px; font-weight:750; color:#181512; display:block; margin-bottom:4px;">Internal Remarks / QC Reference</label>
-                <input type="text" id="refundReasonInput" placeholder="e.g. Consignment returned to Surat depot intact" value="Consignment returned to Surat depot intact and passed QC" class="dt-order-search-input" style="height:36px; border-radius:6px;">
+                <input type="text" id="refundReasonInput" placeholder="No saved refund reason" value="" disabled class="dt-order-search-input" style="height:36px; border-radius:6px;">
             </div>
         </div>
 
         <div style="padding:12px 20px; background:#FAF8F4; border-top:1.5px solid #E2DFD7; display:flex; justify-content:flex-end; gap:8px;">
             <button type="button" class="dt-btn dt-btn-pale" onclick="window.DT_REFUNDS.closeRefundDrawer()" style="height:34px; padding:0 14px; font-size:11.5px; display:inline-flex; align-items:center; gap:5px;"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg><span>Cancel</span></button>
-            <button type="button" class="dt-btn dt-btn-gold" onclick="window.DT_REFUNDS.confirmRefund()" style="height:34px; padding:0 16px; font-size:11.5px; font-weight:800; display:inline-flex; align-items:center; gap:5px;">
+            <button type="button" class="dt-btn dt-btn-pale" disabled title="A verified server-side refund workflow is not configured" style="height:34px; padding:0 16px; font-size:11.5px; font-weight:800; display:inline-flex; align-items:center; gap:5px; opacity:0.65; cursor:not-allowed;">
                 <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="#181512" stroke-width="2.4"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                <span>Authorize &amp; Issue</span>
+                <span>Refund payout unavailable</span>
             </button>
         </div>
     </div>

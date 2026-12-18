@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
-/* DT admin access guard */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling system requests. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * admin/system/environment.php — PHP, Server & Extension Environment Inspector
@@ -19,29 +25,40 @@ $page_title    = 'Server Environment — DT Brand\'s';
 /* ── Helper: requirement check ── */
 function envCheck(string $label, mixed $val, mixed $required, string $mode = 'ge'): array {
     $pass = match($mode) {
-        'ge'  => (float)$val >= (float)$required,
-        'eq'  => $val === $required,
+        'ge'  => is_numeric($val) && (float)$val >= (float)$required,
+        'seconds_ge' => is_numeric($val) && ((float)$val === 0.0 || (float)$val >= (float)$required),
+        'version' => version_compare((string)$val, (string)$required, '>='),
+        'bytes_ge' => iniBytes((string)$val) >= iniBytes((string)$required),
+        'eq'  => (string)$val === (string)$required,
         'set' => !empty($val) && $val !== '0' && $val !== 'Off',
         'ext' => extension_loaded((string)$required),
+        'ext_any' => count(array_filter(explode('|', (string)$required), 'extension_loaded')) > 0,
         default => true,
     };
     return ['label' => $label, 'val' => $val, 'required' => $required, 'pass' => $pass];
 }
+function iniBytes(string $value): float {
+    $value = trim($value);
+    if ($value === '-1') return INF;
+    if (!preg_match('/^([0-9]+(?:\.[0-9]+)?)\s*([KMG]?)B?$/i', $value, $m)) return 0;
+    $factor = match (strtoupper($m[2])) { 'G' => 1073741824, 'M' => 1048576, 'K' => 1024, default => 1 };
+    return (float)$m[1] * $factor;
+}
 
 $reqs = [
-    envCheck('PHP Version',                 PHP_VERSION,                       '8.1',    'ge'),
-    envCheck('OPcache Extension',           function_exists('opcache_reset') ? 'Enabled' : 'Disabled', 'opcache', 'ext'),
-    envCheck('PDO MySQL Extension',         class_exists('PDO') && in_array('mysql', \PDO::getAvailableDrivers()) ? 'Enabled' : 'Missing', 'pdo_mysql', 'ext'),
+    envCheck('PHP Version',                 PHP_VERSION,                       '8.1.0',    'version'),
+    envCheck('OPcache Extension',           extension_loaded('Zend OPcache'), 'Zend OPcache', 'ext'),
+    envCheck('PDO MySQL Extension',         extension_loaded('pdo_mysql'), 'pdo_mysql', 'ext'),
     envCheck('cURL Extension',              extension_loaded('curl')   ? 'Enabled' : 'Missing', 'curl',   'ext'),
-    envCheck('GD / Imagick',               (extension_loaded('gd') || extension_loaded('imagick')) ? 'Enabled' : 'Missing', 'gd', 'ext'),
+    envCheck('GD / Imagick',               (extension_loaded('gd') || extension_loaded('imagick')) ? 'Enabled' : 'Missing', 'gd|imagick', 'ext_any'),
     envCheck('JSON Extension',              extension_loaded('json')  ? 'Enabled' : 'Missing', 'json',   'ext'),
     envCheck('mbstring Extension',          extension_loaded('mbstring') ? 'Enabled' : 'Missing', 'mbstring', 'ext'),
     envCheck('openssl Extension',           extension_loaded('openssl') ? 'Enabled' : 'Missing', 'openssl', 'ext'),
     envCheck('zip Extension',               extension_loaded('zip')   ? 'Enabled' : 'Missing', 'zip',    'ext'),
-    envCheck('Memory Limit',               ini_get('memory_limit'),            '128M',   'ge'),
-    envCheck('Upload Max Filesize',        ini_get('upload_max_filesize'),     '32M',    'ge'),
-    envCheck('Post Max Size',              ini_get('post_max_size'),           '32M',    'ge'),
-    envCheck('Max Execution Time',         (string)((int)ini_get('max_execution_time') >= 60 ? ini_get('max_execution_time') : ini_get('max_execution_time')), '60', 'ge'),
+    envCheck('Memory Limit',               ini_get('memory_limit') ?: '0', '128M', 'bytes_ge'),
+    envCheck('Upload Max Filesize',        ini_get('upload_max_filesize') ?: '0', '32M', 'bytes_ge'),
+    envCheck('Post Max Size',              ini_get('post_max_size') ?: '0', '32M', 'bytes_ge'),
+    envCheck('Max Execution Time',         ini_get('max_execution_time') ?: '0', '60 seconds (or Unlimited)', 'seconds_ge'),
     envCheck('Display Errors',             ini_get('display_errors') ? 'On' : 'Off',    'Off',    'eq'),
 ];
 ?>
@@ -61,6 +78,7 @@ $reqs = [
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php include __DIR__ . '/_availability_notice.php'; ?>
 
             <div class="adm-page-head" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:18px;">
                 <div>
@@ -135,11 +153,11 @@ $reqs = [
                         <?php
                         $server = [
                             'OS'                   => $env['os']            ?? PHP_OS_FAMILY,
-                            'Server Software'      => $env['web_server']    ?? ($_SERVER['SERVER_SOFTWARE'] ?? 'Apache'),
+                            'Server Software'      => $env['web_server']    ?? ($_SERVER['SERVER_SOFTWARE'] ?? 'Unknown'),
                             'PHP Version'          => PHP_VERSION,
                             'PHP SAPI'             => PHP_SAPI,
-                            'Server Name'          => $_SERVER['SERVER_NAME'] ?? 'localhost',
-                            'Document Root'        => $_SERVER['DOCUMENT_ROOT'] ?? '/',
+                            'Server Name'          => $_SERVER['SERVER_NAME'] ?? 'Unknown',
+                            'Document Root'        => $_SERVER['DOCUMENT_ROOT'] ?? 'Unknown',
                             'Default Timezone'     => date_default_timezone_get(),
                             'Current Server Time'  => date('Y-m-d H:i:s T'),
                         ];

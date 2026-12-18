@@ -3,6 +3,14 @@
  * Section 34: Admin Users / Roles / Permissions
  */
 
+function dtSecurityFetch(url, options) {
+    options = options || {};
+    options.headers = Object.assign({}, options.headers || {});
+    var csrfMeta = document.querySelector('meta[name="csrf-token"]');
+    if (csrfMeta && csrfMeta.content) options.headers['X-CSRF-Token'] = csrfMeta.content;
+    return fetch(url, options);
+}
+
 function dtOpenModal(id) {
     var modal = document.getElementById(id);
     if (modal) {
@@ -55,7 +63,7 @@ function dtSubmitCreateUser(event) {
     btn.disabled = true;
     btn.textContent = 'Creating...';
 
-    fetch('/api/admin_security.php', {
+    dtSecurityFetch('/api/admin_security.php', {
         method: 'POST',
         body: data
     })
@@ -83,7 +91,14 @@ function dtOpenEditUser(id, name, email, phone, role) {
     document.getElementById('edit_name').value = name;
     document.getElementById('edit_email').value = email;
     document.getElementById('edit_phone').value = phone || '';
-    document.getElementById('edit_role').value = role;
+    var roleSelect = document.getElementById('edit_role');
+    var isSignedInAccount = Number(id) === Number(document.body?.dataset.currentAdminId || 0);
+    if (roleSelect) {
+        roleSelect.value = role;
+        roleSelect.disabled = isSignedInAccount;
+    }
+    var roleNote = document.getElementById('editRoleSelfNote');
+    if (roleNote) roleNote.hidden = !isSignedInAccount;
     dtOpenModal('modalEditUser');
 }
 
@@ -98,7 +113,7 @@ function dtSubmitEditUser(event) {
     btn.disabled = true;
     btn.textContent = 'Saving...';
 
-    fetch('/api/admin_security.php', {
+    dtSecurityFetch('/api/admin_security.php', {
         method: 'POST',
         body: data
     })
@@ -127,7 +142,7 @@ function dtToggleUserStatus(id) {
     data.append('action', 'toggle_user_status');
     data.append('id', id);
 
-    fetch('/api/admin_security.php', {
+    dtSecurityFetch('/api/admin_security.php', {
         method: 'POST',
         body: data
     })
@@ -163,7 +178,7 @@ function dtSubmitResetPassword(event) {
     btn.disabled = true;
     btn.textContent = 'Resetting...';
 
-    fetch('/api/admin_security.php', {
+    dtSecurityFetch('/api/admin_security.php', {
         method: 'POST',
         body: data
     })
@@ -191,7 +206,7 @@ function dtDeleteUser(id, name) {
     data.append('action', 'delete_user');
     data.append('id', id);
 
-    fetch('/api/admin_security.php', {
+    dtSecurityFetch('/api/admin_security.php', {
         method: 'POST',
         body: data
     })
@@ -210,13 +225,13 @@ function dtDeleteUser(id, name) {
 }
 
 // ── ACTIVE SESSIONS ──
-function dtRevokeSession(sessionId) {
+function dtRevokeSession(sessionRecordId) {
     if (!confirm('Are you sure you want to terminate this administrative session? The user will be immediately logged out.')) return;
     var data = new FormData();
     data.append('action', 'revoke_session');
-    data.append('session_id', sessionId);
+    data.append('session_record_id', sessionRecordId);
 
-    fetch('/api/admin_security.php', {
+    dtSecurityFetch('/api/admin_security.php', {
         method: 'POST',
         body: data
     })
@@ -239,7 +254,7 @@ function dtRevokeAllOtherSessions() {
     var data = new FormData();
     data.append('action', 'revoke_all_other_sessions');
 
-    fetch('/api/admin_security.php', {
+    dtSecurityFetch('/api/admin_security.php', {
         method: 'POST',
         body: data
     })
@@ -279,7 +294,7 @@ function dtSavePermissionsMatrix(roleSlug) {
         btn.textContent = 'Saving Matrix...';
     }
 
-    fetch('/api/admin_security.php', {
+    dtSecurityFetch('/api/admin_security.php', {
         method: 'POST',
         body: data
     })

@@ -5,16 +5,17 @@
  * DT Brand's & Jai Hanuman Tex
  */
 
-/* DT admin access guard (hardened fallback) */
-$__dtg1 = __DIR__ . '/../includes/adminguard.php';
-$__dtg2 = __DIR__ . '/../../admin/includes/adminguard.php';
-$__dtg3 = (isset($_SERVER['DOCUMENT_ROOT']) && $_SERVER['DOCUMENT_ROOT']) ? $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php' : '';
-if (is_file($__dtg1)) { require_once $__dtg1; }
-elseif (is_file($__dtg2)) { require_once $__dtg2; }
-elseif ($__dtg3 && is_file($__dtg3)) { require_once $__dtg3; }
+/* Require the admin guard before handling any marketing request. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/ContentManager.php';
+require_once __DIR__ . '/_require_live_content_storage.php';
 
 use DTBrand\Database;
 use DTBrand\ContentManager;
@@ -27,21 +28,33 @@ $message = '';
 $error = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $action = trim((string)($_POST['action'] ?? ''));
+    $rawAction = $_POST['action'] ?? '';
+    $action = is_string($rawAction) ? trim($rawAction) : '';
+    $readPostText = static function (string $key): ?string {
+        if (!array_key_exists($key, $_POST)) return '';
+        return is_string($_POST[$key]) ? trim($_POST[$key]) : null;
+    };
+    $readPostId = static function (): int {
+        $rawId = $_POST['id'] ?? '';
+        if (is_int($rawId) && $rawId > 0) return $rawId;
+        if (is_string($rawId) && preg_match('/^[1-9][0-9]{0,9}$/D', $rawId)) return (int)$rawId;
+        return 0;
+    };
 
     if ($action === 'create_channel') {
         $data = [
-            'channel_key' => trim((string)($_POST['channel_key'] ?? '')),
-            'title' => trim((string)($_POST['title'] ?? '')),
-            'handle' => trim((string)($_POST['handle'] ?? '')),
-            'url' => trim((string)($_POST['url'] ?? '')),
-            'icon_svg' => trim((string)($_POST['icon_svg'] ?? '')),
-            'display_order' => (int)($_POST['display_order'] ?? 0),
-            'status' => 'active',
+            'channel_key' => $readPostText('channel_key'),
+            'title' => $readPostText('title'),
+            'handle' => $readPostText('handle'),
+            'url' => $readPostText('url'),
+            'display_order' => $readPostText('display_order'),
+            'status' => $readPostText('status'),
         ];
 
-        if ($data['channel_key'] === '' || $data['url'] === '') {
-            $error = "Channel key and URL are required.";
+        if (in_array(null, $data, true)) {
+            $error = 'Channel fields must be plain text values.';
+        } elseif ($data['channel_key'] === '' || $data['title'] === '' || $data['url'] === '') {
+            $error = "Channel key, title, and URL are required.";
         } else {
             $newId = ContentManager::createSocialChannel($data);
             if ($newId > 0) {
@@ -51,24 +64,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
     } elseif ($action === 'update_channel') {
-        $id = (int)($_POST['id'] ?? 0);
+        $id = $readPostId();
         $data = [
-            'title' => trim((string)($_POST['title'] ?? '')),
-            'handle' => trim((string)($_POST['handle'] ?? '')),
-            'url' => trim((string)($_POST['url'] ?? '')),
-            'display_order' => (int)($_POST['display_order'] ?? 0),
-            'status' => trim((string)($_POST['status'] ?? 'active')),
+            'title' => $readPostText('title'),
+            'handle' => $readPostText('handle'),
+            'url' => $readPostText('url'),
+            'display_order' => $readPostText('display_order'),
+            'status' => $readPostText('status'),
         ];
 
-        if ($id > 0 && $data['url'] !== '') {
-            ContentManager::updateSocialChannel($id, $data);
-            $message = "Channel #{$id} updated successfully!";
+        if (in_array(null, $data, true)) {
+            $error = 'Channel fields must be plain text values.';
+        } elseif ($id > 0 && $data['url'] !== '') {
+            if (ContentManager::updateSocialChannel($id, $data)) $message = "Channel #{$id} updated successfully!";
+            else $error = "Channel #{$id} could not be updated.";
         }
     } elseif ($action === 'delete_channel') {
-        $id = (int)($_POST['id'] ?? 0);
+        $id = $readPostId();
         if ($id > 0) {
-            ContentManager::deleteSocialChannel($id);
-            $message = "Channel #{$id} removed.";
+            if (ContentManager::deleteSocialChannel($id)) $message = "Channel #{$id} removed.";
+            else $error = "Channel #{$id} could not be removed.";
         }
     }
 }
@@ -188,7 +203,7 @@ $channels = ContentManager::getSocialChannels(false);
             <?php if (!empty($message)): ?>
                 <div style="background:#DCFCE7; border:1px solid #86EFAC; color:#15803D; padding:10px 14px; border-radius:8px; margin-bottom:14px; font-weight:700; font-size:13px; display:flex; align-items:center; gap:8px;">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
-                    <span><?php echo htmlspecialchars($message); ?></span>
+                    <span><?php echo htmlspecialchars($message, ENT_QUOTES, 'UTF-8'); ?></span>
                 </div>
             <?php endif; ?>
 
@@ -213,10 +228,12 @@ $channels = ContentManager::getSocialChannels(false);
                 <?php foreach ($channels as $c): ?>
                     <?php
                         $cId = (int)($c['id'] ?? 0);
-                        $cKey = htmlspecialchars($c['channel_key'] ?? '');
-                        $cTitle = htmlspecialchars($c['title'] ?? '');
-                        $cHandle = htmlspecialchars($c['handle'] ?? '');
-                        $cUrl = htmlspecialchars($c['url'] ?? '');
+                        $cKey = htmlspecialchars((string)($c['channel_key'] ?? ''), ENT_QUOTES, 'UTF-8');
+                        $cTitle = htmlspecialchars((string)($c['title'] ?? ''), ENT_QUOTES, 'UTF-8');
+                        $cHandle = htmlspecialchars((string)($c['handle'] ?? ''), ENT_QUOTES, 'UTF-8');
+                        $rawChannelUrl = is_string($c['url'] ?? null) ? $c['url'] : '';
+                        $cUrlSafe = ContentManager::isValidSocialChannelUrl($rawChannelUrl);
+                        $cUrl = htmlspecialchars($rawChannelUrl, ENT_QUOTES, 'UTF-8');
                         $cStatus = $c['status'] ?? 'active';
                         $cOrder = (int)($c['display_order'] ?? 0);
                     ?>
@@ -241,16 +258,17 @@ $channels = ContentManager::getSocialChannels(false);
                             </div>
                             <div style="font-size:12px; color:#475569; margin-top:2px;">
                                 <strong>Handle:</strong> <?php echo $cHandle ?: 'Direct Link'; ?> &bull; 
-                                <code style="font-size:11px;"><?php echo $cUrl; ?></code>
+                                <code style="font-size:11px;"><?php echo $cUrl !== '' ? $cUrl : 'No valid URL saved'; ?></code>
                             </div>
                         </div>
                         <div style="display:flex; align-items:center; gap:8px;">
-                            <a href="<?php echo $cUrl; ?>" target="_blank" class="dt-btn-pale" style="font-size:11.5px;">
+                            <?php if ($cUrlSafe): ?><a href="<?php echo $cUrl; ?>" target="_blank" rel="noopener noreferrer" class="dt-btn-pale" style="font-size:11.5px;">
                                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
                                 <span>Verify Link</span>
-                            </a>
-                            <button type="button" class="dt-btn-pale" style="font-size:11.5px;" onclick='openEditChannelModal(<?php echo json_encode($c); ?>)'>Edit</button>
-                            <form method="POST" style="margin:0;" onsubmit="return confirm('Remove this social channel?');">
+                            </a><?php else: ?><span class="adm-badge warning" title="Only valid HTTP or HTTPS URLs can be opened">Preview unavailable</span><?php endif; ?>
+                            <button type="button" class="dt-btn-pale" style="font-size:11.5px;" onclick='openEditChannelModal(<?php echo htmlspecialchars(json_encode($c, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, "UTF-8"); ?>)'>Edit</button>
+                            <form method="POST" style="margin:0;" data-channel-name="<?= $cTitle ?>" onsubmit="return window.requestSocialChannelDelete(event, this)">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                                 <input type="hidden" name="action" value="delete_channel">
                                 <input type="hidden" name="id" value="<?php echo $cId; ?>">
                                 <button type="submit" class="dt-btn-danger" style="font-size:11.5px;">Delete</button>
@@ -269,6 +287,7 @@ $channels = ContentManager::getSocialChannels(false);
     <div style="background:#FFFFFF; border-radius:12px; width:95%; max-width:480px; padding:22px; border:1.5px solid var(--dt-gold);">
         <h3 id="chanModalHeading" style="margin:0 0 14px 0; font-size:1.15rem; font-weight:800; color:#181512;">Add Social Channel</h3>
         <form method="POST" id="chanForm">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
             <input type="hidden" name="action" id="chanFormAction" value="create_channel">
             <input type="hidden" name="id" id="chanId" value="">
             <div style="display:flex; flex-direction:column; gap:12px;">
@@ -316,7 +335,43 @@ $channels = ContentManager::getSocialChannels(false);
     </div>
 </div>
 
+<div id="socialDeleteModal" role="dialog" aria-modal="true" aria-labelledby="socialDeleteTitle" style="display:none; position:fixed; inset:0; background:rgba(17,24,39,0.6); z-index:100000; align-items:center; justify-content:center; padding:16px;" onclick="if(event.target===this)window.cancelSocialChannelDelete()">
+    <div style="width:min(100%,440px); background:#fff; border:1.5px solid #D4AF37; border-radius:12px; padding:22px; box-shadow:0 20px 48px rgba(0,0,0,0.28);">
+        <h3 id="socialDeleteTitle" style="margin:0 0 8px;color:#111827;font-size:1.05rem;">Remove social channel?</h3>
+        <p style="margin:0;color:#475569;line-height:1.55;">This removes <strong id="socialDeleteName"></strong> from the saved channels. Continue?</p>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:20px;">
+            <button type="button" id="socialDeleteCancel" class="dt-btn-pale" onclick="window.cancelSocialChannelDelete()">Cancel</button>
+            <button type="button" id="socialDeleteConfirm" class="dt-btn-danger" onclick="window.confirmSocialChannelDelete()">Remove channel</button>
+        </div>
+    </div>
+</div>
+
 <script>
+var pendingSocialDeleteForm = null;
+window.requestSocialChannelDelete = function(event, form) {
+    if (event) event.preventDefault();
+    if (!form || pendingSocialDeleteForm) return false;
+    pendingSocialDeleteForm = form;
+    document.getElementById('socialDeleteName').textContent = form.dataset.channelName || 'this channel';
+    document.getElementById('socialDeleteModal').style.display = 'flex';
+    document.getElementById('socialDeleteCancel').focus();
+    return false;
+};
+window.cancelSocialChannelDelete = function() {
+    document.getElementById('socialDeleteModal').style.display = 'none';
+    pendingSocialDeleteForm = null;
+};
+window.confirmSocialChannelDelete = function() {
+    if (!pendingSocialDeleteForm) return;
+    var form = pendingSocialDeleteForm;
+    var button = document.getElementById('socialDeleteConfirm');
+    if (button) button.disabled = true;
+    form.submit();
+};
+document.addEventListener('keydown', function(event) {
+    if (event.key === 'Escape' && pendingSocialDeleteForm) window.cancelSocialChannelDelete();
+});
+
 function openAddChannelModal() {
     document.getElementById('chanModalHeading').textContent = 'Add Social Channel';
     document.getElementById('chanFormAction').value = 'create_channel';

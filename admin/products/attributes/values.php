@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling product data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * values.php — DT Brand's Attribute Terms & Swatches Studio
@@ -30,7 +36,20 @@ if ($pdoTerms !== null && !Database::isMockMode() && $attr_id > 0) {
         if ($attr) {
             $decoded = json_decode((string)($attr['values_json'] ?? '[]'), true);
             if (is_array($decoded)) {
-                $terms = $decoded;
+                foreach ($decoded as $term) {
+                    if (is_string($term)) {
+                        $termName = trim($term);
+                        $termHex = null;
+                    } elseif (is_array($term)) {
+                        $termName = isset($term['name']) && is_string($term['name']) ? trim($term['name']) : '';
+                        $termHex = isset($term['hex']) && is_string($term['hex']) ? trim($term['hex']) : null;
+                    } else {
+                        continue;
+                    }
+                    if ($termName === '') continue;
+                    if ($termHex !== null && !preg_match('/^#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?$/D', $termHex)) $termHex = null;
+                    $terms[] = ['name' => $termName, 'hex' => $termHex];
+                }
             }
         }
     } catch (\Throwable $e) {
@@ -143,7 +162,7 @@ $attr_name = (string)$attr['name'];
                             </div>
                         </div>
                         <div style="display:flex; align-items:center; gap:6px;">
-                            <button type="button" class="dt-btn dt-btn-pale dt-modal-close-btn" style="width:24px; height:24px; border-radius:4px; padding:0; color:#DC2626; border-color:#FECACA; display:inline-flex; align-items:center; justify-content:center; cursor:pointer;" onclick="removeTerm('<?= htmlspecialchars(addslashes((string)($t['name'] ?? ''))) ?>', '<?= htmlspecialchars($hex) ?>')" title="Remove Term">
+                            <button type="button" class="dt-btn dt-btn-pale dt-modal-close-btn" style="width:24px; height:24px; border-radius:4px; padding:0; color:#DC2626; border-color:#FECACA; display:inline-flex; align-items:center; justify-content:center; cursor:pointer;" onclick="removeTerm(<?= htmlspecialchars(json_encode((string)(string)($t['name'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode((string)$hex, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>)" title="Remove Term">
                                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
                             </button>
                         </div>
@@ -208,10 +227,10 @@ function postTermAction(action, termName, hex) {
     params.append('id', <?= (int)$attr_id ?>);
     params.append('term_name', termName);
     params.append('hex', hex);
-    return fetch('/api/attributes.php', { method: 'POST', body: params, credentials: 'same-origin' })
-        .then(r => r.json())
-        .then(data => {
-            if (data && data.success === false) {
+    return window.dtAdminFetch('/api/attributes.php', { method: 'POST', body: params, credentials: 'same-origin' })
+        .then(r => r.json().then(data => ({ ok: r.ok, data })))
+        .then(({ ok, data }) => {
+            if (!ok || !data || data.success !== true) {
                 if (typeof window.showToast === 'function') window.showToast(data.message || 'Action failed');
                 return false;
             }

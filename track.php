@@ -12,36 +12,49 @@ require_once __DIR__ . '/includes/bootstrap.php';
 require_once __DIR__ . '/src/Database.php';
 require_once __DIR__ . '/src/OrderManager.php';
 require_once __DIR__ . '/src/Auth.php';
+require_once __DIR__ . '/src/RateLimiter.php';
+require_once __DIR__ . '/src/PhoneNumber.php';
 
 use DTBrand\Database;
 use DTBrand\OrderManager;
 use DTBrand\Auth;
+use DTBrand\PhoneNumber;
 
-$currentUser = Auth::getCurrentUser();
+$currentUser = Auth::getVerifiedCurrentUser();
+$trackingCsrfToken = Auth::generateCsrfToken();
+header('Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0');
+header('Pragma: no-cache');
+header('Referrer-Policy: no-referrer');
 
-$orderNoInput = trim($_GET['order_number'] ?? ($_POST['order_number'] ?? ''));
-$phoneInput   = trim($_GET['phone'] ?? ($_POST['phone'] ?? ''));
+$trackingMethod = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+$orderNoInput = is_string($_POST['order_number'] ?? null) ? trim($_POST['order_number']) : '';
+$phoneInput = is_string($_POST['phone'] ?? null) ? trim($_POST['phone']) : '';
 
-$searched = (!empty($orderNoInput) || !empty($phoneInput));
+$searched = $trackingMethod === 'POST';
 $order = null;
 $error = null;
 
-$digits = static function ($v) {
-    $d = preg_replace('/\D+/', '', (string)$v);
-    return strlen($d) > 10 ? substr($d, -10) : $d;
-};
-
 if ($searched) {
-    if (empty($orderNoInput)) {
+    $csrfPost = $_POST['_csrf'] ?? '';
+    if (!is_string($csrfPost) || !Auth::validateCsrfToken($csrfPost)) {
+        http_response_code(403);
+        $error = 'Your session token expired. Reload the page and try again.';
+    } elseif (!RateLimiter::check('guest_order_tracking', (string)($_SERVER['REMOTE_ADDR'] ?? '127.0.0.1'), 8, 15)['allowed']) {
+        http_response_code(429);
+        $error = 'Too many tracking attempts. Please wait 15 minutes and try again.';
+    } elseif (empty($orderNoInput)) {
         $error = "Please enter your Order Number (e.g. DT-ORD-XXXXXX).";
+    } elseif (strlen($orderNoInput) > 100 || !preg_match('/^[A-Za-z0-9_-]+$/', $orderNoInput)) {
+        $error = 'Enter a valid order number.';
     } elseif (empty($phoneInput)) {
         $error = "Please enter the 10-digit mobile number associated with this order.";
+    } elseif (($inputPhone = PhoneNumber::normalizeIndianMobile($phoneInput)) === null) {
+        $error = "Enter a valid Indian mobile number in 10-digit, +91, or 0-prefixed format.";
     } else {
         $foundOrder = OrderManager::getByOrderNumber($orderNoInput);
         if ($foundOrder) {
-            $orderPhone = $digits($foundOrder['customer_phone'] ?? '');
-            $inputPhone = $digits($phoneInput);
-            if ($orderPhone !== '' && $orderPhone === $inputPhone) {
+            $orderPhone = PhoneNumber::normalizeIndianMobile((string)($foundOrder['customer_phone'] ?? ''));
+            if ($orderPhone !== null && hash_equals($orderPhone, $inputPhone)) {
                 $order = $foundOrder;
             } else {
                 $error = "No matching order found for this Order Number and Mobile Number. Please double check and try again.";
@@ -73,14 +86,15 @@ $curStage = $statusPipeline[$curStatus] ?? 2;
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
     <title>Track Order &amp; Shipment — DT Brand's &amp; Jai Hanuman Tex</title>
     <meta name="description" content="Live real-time order and shipment tracking for DT Brand's & Jai Hanuman Tex. Enter your order ID and mobile number to track dispatch and delivery." />
-    <link rel="canonical" href="https://<?= htmlspecialchars($_SERVER['HTTP_HOST'] ?? 'jaihanumantex.in') ?>/track" />
+    <link rel="canonical" href="https://jaihanumantex.in/track" />
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700;800&family=Cinzel:wght@600;700;800&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700;800&family=Cinzel:wght@600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
     <link rel="manifest" href="/manifest.json">
     <meta name="theme-color" content="#8A681F">
 
@@ -451,7 +465,8 @@ $curStage = $statusPipeline[$curStatus] ?? 2;
         </div>
         <?php endif; ?>
 
-        <form method="GET" action="/track" class="track-form-grid">
+        <form method="POST" action="/track" class="track-form-grid">
+            <input type="hidden" name="_csrf" value="<?= htmlspecialchars($trackingCsrfToken, ENT_QUOTES, 'UTF-8') ?>">
             <div class="track-form-group">
                 <label class="track-form-label" for="orderNoInput">Order Number</label>
                 <input type="text" id="orderNoInput" name="order_number" class="track-input" placeholder="e.g. DT-ORD-XXXXXX" value="<?= htmlspecialchars($orderNoInput) ?>" required autocomplete="off">
@@ -459,7 +474,7 @@ $curStage = $statusPipeline[$curStatus] ?? 2;
 
             <div class="track-form-group">
                 <label class="track-form-label" for="phoneInput">Mobile Number</label>
-                <input type="tel" id="phoneInput" name="phone" class="track-input" placeholder="10-digit mobile number" value="<?= htmlspecialchars($phoneInput) ?>" maxlength="15" required autocomplete="tel">
+                <input type="tel" id="phoneInput" name="phone" class="track-input" placeholder="10-digit mobile number" value="" maxlength="15" required autocomplete="off">
             </div>
 
             <button type="submit" class="track-submit-btn">
@@ -591,7 +606,7 @@ $curStage = $statusPipeline[$curStatus] ?? 2;
                     $orderItems = $order['items'] ?? [];
                     if (!empty($orderItems)):
                         foreach ($orderItems as $item):
-                            $iImg = !empty($item['img']) ? $item['img'] : (!empty($item['primary_image']) ? $item['primary_image'] : '/assets/images/placeholder-product.svg');
+                            $iImg = !empty($item['img']) ? $item['img'] : (!empty($item['primary_image']) ? $item['primary_image'] : '/assets/images/no-image.svg');
                             $iTitle = $item['product_title'] ?? ($item['title'] ?? 'Ethnic Silk Saree');
                             $iSku = $item['sku'] ?? '';
                             $iColor = $item['variant_color'] ?? ($item['color'] ?? 'Standard');
@@ -601,7 +616,7 @@ $curStage = $statusPipeline[$curStatus] ?? 2;
                     ?>
                     <tr>
                         <td>
-                            <img src="<?= htmlspecialchars($iImg) ?>" alt="<?= htmlspecialchars($iTitle) ?>" class="track-item-img" onerror="this.src='/assets/images/placeholder-product.svg';">
+                            <img src="<?= htmlspecialchars($iImg) ?>" alt="<?= htmlspecialchars($iTitle) ?>" class="track-item-img" onerror="this.onerror=null;this.src='/assets/images/no-image.svg';">
                         </td>
                         <td>
                             <div style="font-weight:700; color:#181512;"><?= htmlspecialchars($iTitle) ?></div>

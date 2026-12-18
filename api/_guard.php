@@ -36,22 +36,12 @@ if (!function_exists('dt_api_is_admin')) {
             @session_start();
         }
 
-        // 2. Check standard admin session indicators
-        if (!empty($_SESSION['admin_logged_in']) && $_SESSION['admin_logged_in'] === true) {
-            return true;
-        }
-        if (!empty($_SESSION['admin_user']['id'])) {
-            return true;
-        }
-        if (!empty($_SESSION['user']['role']) && in_array(strtolower((string)$_SESSION['user']['role']), ['admin', 'super_admin'], true)) {
-            return true;
-        }
-        if (!empty($_SESSION['admin']) && is_array($_SESSION['admin'])) {
-            return true;
-        }
-        if (!empty($_SESSION['admin_user_id']) || !empty($_SESSION['admin_id'])) {
-            return true;
-        }
+        // 2. Check standard admin session indicators.
+        $isAdmin = (!empty($_SESSION['admin_logged_in']) && $_SESSION['admin_logged_in'] === true)
+            || !empty($_SESSION['admin_user']['id'])
+            || (!empty($_SESSION['admin']) && is_array($_SESSION['admin']))
+            || !empty($_SESSION['admin_user_id'])
+            || !empty($_SESSION['admin_id']);
 
         // 3. Check if standard PHPSESSID has the session if different session_name was active
         if (!empty($_COOKIE['PHPSESSID']) && session_name() !== 'PHPSESSID') {
@@ -59,39 +49,144 @@ if (!function_exists('dt_api_is_admin')) {
             @session_write_close();
             session_name('PHPSESSID');
             @session_start();
-            $phOk = (!empty($_SESSION['admin_logged_in']) && $_SESSION['admin_logged_in'] === true)
+            $isAdmin = (!empty($_SESSION['admin_logged_in']) && $_SESSION['admin_logged_in'] === true)
                  || (!empty($_SESSION['admin_user']['id']))
-                 || (!empty($_SESSION['user']['role']) && in_array(strtolower((string)$_SESSION['user']['role']), ['admin', 'super_admin'], true));
-            if ($phOk) {
-                return true;
+                 || (!empty($_SESSION['admin']) && is_array($_SESSION['admin']))
+                 || !empty($_SESSION['admin_user_id'])
+                 || !empty($_SESSION['admin_id']);
+            if (!$isAdmin) {
+                @session_write_close();
+                session_name($currName);
+                @session_start();
             }
-            @session_write_close();
-            session_name($currName);
-            @session_start();
         }
 
-        return false;
+        if (!$isAdmin) return false;
+        require_once __DIR__ . '/../src/AdminSecurityManager.php';
+        $valid = \DTBrand\AdminSecurityManager::validateCurrentAdminSession();
+        if (!$valid) {
+            unset($_SESSION['admin_logged_in'], $_SESSION['admin_user'], $_SESSION['admin_role'], $_SESSION['admin_user_id'], $_SESSION['admin_id']);
+            @session_regenerate_id(true);
+        }
+        return $valid;
     }
 }
 
 if (!function_exists('dt_api_require_admin')) {
-    /**
-     * Stop the request with a JSON 401 unless an admin is signed in.
-     */
-    function dt_api_require_admin(string $what = ''): void
+    /** Resolve an admin API path to the permission module it controls. */
+    function dt_api_permission_module(): ?string
     {
-        if (dt_api_is_admin()) {
-            return;
+        $path = str_replace('\\', '/', (string)($_SERVER['SCRIPT_NAME'] ?? ''));
+        $path = preg_replace('~^.*?/api/~', '', $path) ?? '';
+        $path = strtolower(trim($path, '/'));
+        $routes = [
+            'admin_security.php' => 'users', 'users.php' => 'users',
+            'products.php' => 'products', 'products/index.php' => 'products', 'products/import.php' => 'products', 'products/export.php' => 'products', 'pricing.php' => 'products',
+            'attributes.php' => 'products', 'brands.php' => 'products', 'categories.php' => 'products', 'categories/index.php' => 'products',
+            'variants.php' => 'products', 'upload.php' => 'products', 'media/index.php' => 'products', 'media/delete.php' => 'products',
+            'orders.php' => 'orders', 'orders/index.php' => 'orders', 'returns.php' => 'orders', 'customers.php' => 'customers', 'customers/index.php' => 'customers', 'customer_notes.php' => 'customers',
+            'customer_addresses.php' => 'customers', 'coupons.php' => 'coupons',
+            'shipping.php' => 'shipping', 'shipping/index.php' => 'shipping', 'shipping/test.php' => 'shipping',
+            'payments/upi_verify.php' => 'payments', 'reviews.php' => 'reviews',
+            'payment/admin_save.php' => 'integrations', 'payment/test_webhook.php' => 'payments',
+            'content.php' => 'marketing', 'notifications.php' => 'notifications', 'notifications/index.php' => 'notifications', 'whatsapp.php' => 'notifications', 'whatsapp/index.php' => 'notifications',
+            'whatsapp/audience.php' => 'customers', 'integrations.php' => 'integrations',
+            'reports.php' => 'reports', 'settings.php' => 'system', 'system.php' => 'system',
+            'audit.php' => 'system',
+            'system/backup.php' => 'system', 'backup_download.php' => 'system',
+            'db_audit.php' => 'system', 'db_health.php' => 'system', 'db_optimize.php' => 'system',
+            'developer.php' => 'system', 'seed_demo_catalog.php' => 'products'
+        ];
+        return $routes[$path] ?? null;
+    }
+
+    /** Infer the least-privilege action represented by this request. */
+    function dt_api_request_hint($value): string
+    {
+        return is_string($value) ? $value : '';
+    }
+
+    function dt_api_permission_action(string $what): string
+    {
+        $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+        $intent = strtolower(implode(' ', array_filter([
+            $what,
+            dt_api_request_hint($_GET['action'] ?? ''),
+            dt_api_request_hint($_POST['action'] ?? ''),
+            dt_api_request_hint($_POST['operation'] ?? ''),
+            dt_api_request_hint($_POST['op'] ?? '')
+        ])));
+        if (in_array($method, ['GET', 'HEAD'], true)) {
+            $readIntent = strtolower(dt_api_request_hint($_GET['action'] ?? '')) . ' ' . strtolower($what);
+            if (preg_match('~export|download~i', $readIntent)) return 'export';
+            if (preg_match('~import~i', $readIntent)) return 'import';
+            if (preg_match('~audit~i', $readIntent)) return 'view_logs';
+            return 'view';
         }
+        $rules = [
+            'export|download' => 'export', 'import' => 'import',
+            'purge|retention' => 'delete',
+            'refund' => 'refund', 'adjust[_ -]?stock|stock[_ -]?adjust' => 'adjust_stock',
+            'publish' => 'publish',
+            'approve|reject|deny|moderate|verify|resolve|mark[_ -]?paid|schedule return|record return|complete return inspection' => 'approve',
+            'manage[_ -]?users|admin users|staff accounts' => 'manage_users',
+            'manage[_ -]?settings|settings|configuration|developer console|database|security tools|system governance' => 'manage_settings',
+            'manage[_ -]?integrations|integrations|webhook' => 'manage_integrations',
+            'view[_ -]?audit|audit ledger|audit logs|audit log' => 'view_logs',
+            'delete|remove|bulk delete' => 'delete',
+            'create|add|new|insert' => 'create',
+            'update|edit|save|change|reply|note|address|status|rate|zone|label|test' => 'edit'
+        ];
+        foreach ($rules as $pattern => $action) {
+            if (preg_match('~' . $pattern . '~i', $intent)) return $action;
+        }
+        return $method === 'GET' || $method === 'HEAD' ? 'view' : ($method === 'DELETE' ? 'delete' : 'edit');
+    }
+
+    /** Resolve audit reads only to modules whose RBAC matrix defines view_logs. */
+    function dt_api_permission_action_for_module(string $module, string $what): string
+    {
+        $action = dt_api_permission_action($what);
+        $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+        if ($module === 'system' && in_array($method, ['GET', 'HEAD'], true) && $action !== 'export') {
+            // System pages are guarded by view_logs; keep their read APIs aligned
+            // while retaining stricter permissions for exports and all writes.
+            return 'view_logs';
+        }
+        if ($action === 'view_logs' && !in_array($module, ['system', 'reviews'], true)) {
+            // Module audit pages are already guarded by that module's view access.
+            return 'view';
+        }
+        return $action;
+    }
+
+    /** Stop with JSON 401/403 unless the admin has the required permission. */
+    function dt_api_require_admin(string $what = '', ?string $moduleOverride = null): void
+    {
+        $authorized = dt_api_is_admin();
+        $status = 401;
+        $error = 'unauthorized';
+        $message = 'Admin sign-in required' . ($what !== '' ? ' to ' . $what : '') . '. Please sign in at /admin/login.php and try again.';
+        if ($authorized) {
+            $module = $moduleOverride ?? dt_api_permission_module();
+            $action = $module !== null ? dt_api_permission_action_for_module($module, $what) : dt_api_permission_action($what);
+            $authorized = $module !== null && \DTBrand\AdminSecurityManager::checkCurrentPermission($module, $action);
+            if (!$authorized) {
+                $status = 403;
+                $error = 'forbidden';
+                $message = 'Your admin role does not have permission to ' . ($what !== '' ? $what : 'perform this action') . '.';
+            }
+        }
+        if ($authorized) return;
 
         if (!headers_sent()) {
-            http_response_code(401);
+            http_response_code($status);
             header('Content-Type: application/json; charset=utf-8');
         }
         echo json_encode([
             'success' => false,
-            'error'   => 'unauthorized',
-            'message' => 'Admin sign-in required' . ($what !== '' ? ' to ' . $what : '') . '. Please sign in at /admin/login.php and try again.'
+            'error'   => $error,
+            'message' => $message
         ]);
         exit;
     }
@@ -102,26 +197,27 @@ if (!function_exists('dt_api_require_csrf')) {
      * Enforce CSRF token verification on mutating requests.
      * Checks input payload ('csrf_token', '_csrf'), POST params, or HTTP headers.
      */
-    function dt_api_require_csrf(?string $token = null, ?array $payload = null): void
+    function dt_api_require_csrf($token = null, ?array $payload = null): void
     {
         $sessConfig = __DIR__ . '/../config/session.php';
         if (file_exists($sessConfig)) {
             require_once $sessConfig;
         }
 
-        if ($token === null) {
-            if (!empty($payload['csrf_token'])) {
-                $token = (string)$payload['csrf_token'];
-            } elseif (!empty($payload['_csrf'])) {
-                $token = (string)$payload['_csrf'];
-            } elseif (!empty($_POST['csrf_token'])) {
-                $token = (string)$_POST['csrf_token'];
-            } elseif (!empty($_POST['_csrf'])) {
-                $token = (string)$_POST['_csrf'];
-            } elseif (!empty($_SERVER['HTTP_X_CSRF_TOKEN'])) {
-                $token = (string)$_SERVER['HTTP_X_CSRF_TOKEN'];
-            } elseif (!empty($_SERVER['HTTP_X_XSRF_TOKEN'])) {
-                $token = (string)$_SERVER['HTTP_X_XSRF_TOKEN'];
+        $tokenCandidates = [
+            $token,
+            $payload['csrf_token'] ?? null,
+            $payload['_csrf'] ?? null,
+            $_POST['csrf_token'] ?? null,
+            $_POST['_csrf'] ?? null,
+            $_SERVER['HTTP_X_CSRF_TOKEN'] ?? null,
+            $_SERVER['HTTP_X_XSRF_TOKEN'] ?? null,
+        ];
+        $token = null;
+        foreach ($tokenCandidates as $candidate) {
+            if (is_string($candidate) && $candidate !== '') {
+                $token = $candidate;
+                break;
             }
         }
 
@@ -168,19 +264,248 @@ if (!function_exists('dt_api_error_response')) {
             header('Content-Type: application/json; charset=utf-8');
         }
 
-        $isDev = in_array(strtolower((string)(getenv('APP_ENV') ?: (getenv('ENVIRONMENT') ?: ''))), ['local', 'development', 'dev', 'testing'], true);
-
         echo json_encode([
             'success'    => false,
             'error'      => 'server_error',
             'message'    => 'An unexpected system error occurred. Please try again shortly, or message our official WhatsApp concierge at +91 70463 63528.',
-            'request_id' => $requestId,
-            'detail'     => $isDev ? $e->getMessage() : null
+            'request_id' => $requestId
         ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
 
         if ($exit) {
             exit;
         }
+    }
+}
+
+if (!function_exists('dt_api_normalize_role')) {
+    /**
+     * Canonicalize customer account roles across aliases.
+     */
+    function dt_api_normalize_role(?string $role): string
+    {
+        $r = strtolower(trim((string)$role));
+        if ($r === 'wholesaler') {
+            return 'wholesale';
+        }
+        if ($r === 'customer') {
+            return 'retail';
+        }
+        return $r;
+    }
+}
+
+if (!function_exists('dt_api_resolve_customer_role')) {
+    /**
+     * Resolve pricing role from the active customer row, never from stale session claims.
+     * A missing row, inactive account, or database error receives customer pricing.
+     */
+    function dt_api_resolve_customer_role(?array $user): string
+    {
+        $customer = dt_api_get_active_customer($user);
+        if ($customer === null) return is_array($user) && (int)($user['id'] ?? 0) > 0 ? 'customer' : 'guest';
+        try {
+            $role = dt_api_normalize_role((string)($customer['type'] ?? ''));
+            return in_array($role, ['retail', 'retailer', 'wholesale', 'reseller'], true) ? $role : 'customer';
+        } catch (\Throwable $e) { return 'customer'; }
+    }
+}
+
+if (!function_exists('dt_api_get_active_customer')) {
+    /** Return refreshed identity only for a live active customer; null fails closed. */
+    function dt_api_get_active_customer(?array $user): ?array
+    {
+        $userId = is_array($user) ? (int)($user['id'] ?? 0) : 0;
+        if ($userId <= 0) return null;
+        require_once __DIR__ . '/../src/Database.php';
+        $pdo = \DTBrand\Database::getConnection();
+        if ($pdo === null || \DTBrand\Database::isMockMode()) return null;
+        try {
+            $stmt = $pdo->prepare("SELECT id, type, status, kyc_status, phone FROM customers WHERE id = ? LIMIT 1");
+            $stmt->execute([$userId]);
+            $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+            if (!$row || strtolower(trim((string)($row['status'] ?? ''))) !== 'active') return null;
+            if (in_array(strtolower(trim((string)($row['type'] ?? ''))), ['wholesale', 'retailer', 'reseller'], true)
+                && strtolower(trim((string)($row['kyc_status'] ?? 'unverified'))) !== 'verified') return null;
+            return array_merge($user, $row);
+        } catch (\Throwable $e) {
+            error_log('Active customer session check failed: ' . $e->getMessage());
+            return null;
+        }
+    }
+}
+
+if (!function_exists('dt_api_require_customer')) {
+    /**
+     * Require an authenticated, active customer session backed by live DB row.
+     * Halts with 401/403 JSON when unauthenticated or inactive.
+     */
+    function dt_api_require_customer(bool $requireActive = true): array
+    {
+        $sessConfig = __DIR__ . '/../config/session.php';
+        if (file_exists($sessConfig)) {
+            require_once $sessConfig;
+        }
+        if (function_exists('dt_session_start')) {
+            dt_session_start();
+        } elseif (session_status() === PHP_SESSION_NONE) {
+            @session_start();
+        }
+
+        $user = $_SESSION['user'] ?? null;
+        $userId = is_array($user) ? (int)($user['id'] ?? 0) : 0;
+        if ($userId <= 0) {
+            if (!headers_sent()) {
+                http_response_code(401);
+                header('Content-Type: application/json; charset=utf-8');
+            }
+            echo json_encode([
+                'success' => false,
+                'error'   => 'unauthorized',
+                'message' => 'Authentication required. Please sign in to continue.'
+            ]);
+            exit;
+        }
+
+        $respond = static function (int $status, string $error, string $message, bool $clearSession = false): void {
+            if ($clearSession) unset($_SESSION['user'], $_SESSION['user_type']);
+            if (!headers_sent()) {
+                http_response_code($status);
+                header('Content-Type: application/json; charset=utf-8');
+            }
+            echo json_encode(['success' => false, 'error' => $error, 'message' => $message]);
+            exit;
+        };
+
+        require_once __DIR__ . '/../src/Database.php';
+        $pdo = \DTBrand\Database::getConnection();
+        if ($pdo === null || \DTBrand\Database::isMockMode()) {
+            $respond(503, 'customer_store_unavailable', 'Customer account status could not be verified. Please try again shortly.');
+        }
+
+        try {
+            $stmt = $pdo->prepare("SELECT id, name, business_name, phone, email, type, city, state, tier, gstin, gst_verified, pan, kyc_status, credit_limit, outstanding_balance, commission_rate, status FROM customers WHERE id = ? LIMIT 1");
+            $stmt->execute([$userId]);
+            $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+            if (!$row) {
+                $respond(401, 'account_not_found', 'Account session is no longer valid. Please sign in again.', true);
+            }
+            if ($requireActive && strtolower((string)($row['status'] ?? '')) !== 'active') {
+                $respond(403, 'account_inactive', 'Your account is currently ' . ($row['status'] ?? 'inactive') . '. Contact support to reactivate.', true);
+            }
+            if ($requireActive && in_array(strtolower((string)($row['type'] ?? '')), ['wholesale', 'retailer', 'reseller'], true)
+                && strtolower((string)($row['kyc_status'] ?? 'unverified')) !== 'verified') {
+                $respond(403, 'trade_kyc_required', 'Trade access is unavailable until your business KYC is verified.', true);
+            }
+            $_SESSION['user'] = array_merge($user, [
+                'id'                  => (int)$row['id'],
+                'name'                => (string)$row['name'],
+                'business_name'       => (string)($row['business_name'] ?? ''),
+                'phone'               => (string)$row['phone'],
+                'email'               => (string)($row['email'] ?? ''),
+                'type'                => (string)($row['type'] ?? 'retail'),
+                'city'                => (string)($row['city'] ?? ''),
+                'state'               => (string)($row['state'] ?? ''),
+                'tier'                => (string)($row['tier'] ?? 'Standard'),
+                'gstin'               => (string)($row['gstin'] ?? ''),
+                'gst_verified'        => (bool)($row['gst_verified'] ?? false),
+                'pan'                 => (string)($row['pan'] ?? ''),
+                'kyc_status'          => (string)($row['kyc_status'] ?? 'unverified'),
+                'credit_limit'        => (float)($row['credit_limit'] ?? 0),
+                'outstanding_balance' => (float)($row['outstanding_balance'] ?? 0),
+                'commission_rate'     => (float)($row['commission_rate'] ?? 0),
+                'status'              => (string)($row['status'] ?? 'active'),
+            ]);
+            $_SESSION['user_type'] = $_SESSION['user']['type'];
+            return $_SESSION['user'];
+        } catch (\Throwable $e) {
+            error_log('dt_api_require_customer DB error: ' . $e->getMessage());
+            $respond(503, 'customer_store_unavailable', 'Customer account status could not be verified. Please try again shortly.');
+        }
+    }
+}
+
+if (!function_exists('dt_api_require_role')) {
+    /** Require one explicit RBAC module permission for an authenticated admin. */
+    function dt_api_require_module_permission(string $module, string $action, string $what = ''): void
+    {
+        if (!dt_api_is_admin()) {
+            return;
+        }
+        if (\DTBrand\AdminSecurityManager::checkCurrentPermission($module, $action)) {
+            return;
+        }
+        if (!headers_sent()) {
+            http_response_code(403);
+            header('Content-Type: application/json; charset=utf-8');
+        }
+        echo json_encode([
+            'success' => false,
+            'error' => 'forbidden',
+            'message' => 'Your admin role does not have permission to ' . ($what !== '' ? $what : 'access this resource') . '.'
+        ]);
+        exit;
+    }
+
+    /**
+     * Enforce that the caller holds one of the allowed B2B/customer roles (or admin if $allowAdmin).
+     * Returns authenticated user/admin context array; halts with 401/403 JSON otherwise.
+     */
+    function dt_api_require_role(array $allowedRoles, string $what = '', bool $allowAdmin = true): array
+    {
+        if ($allowAdmin && dt_api_is_admin()) {
+            $script = strtolower(str_replace('\\', '/', (string)($_SERVER['SCRIPT_NAME'] ?? '')));
+            if (preg_match('~/(?:wholesale|retailer|reseller)\.php$~', $script)) {
+                $intent = strtolower($what . ' ' . dt_api_request_hint($_GET['action'] ?? '') . ' ' . dt_api_request_hint($_POST['action'] ?? ''));
+                if (preg_match('~order~', $intent)) {
+                    $module = 'orders';
+                } elseif (preg_match('~wallet~', $intent)) {
+                    $module = 'payments';
+                } elseif (preg_match('~catalog|rate sheet|export~', $intent)) {
+                    $module = 'products';
+                } else {
+                    $module = 'customers';
+                }
+                $permissionAction = dt_api_permission_action($what);
+                dt_api_require_module_permission($module, $permissionAction, $what);
+            }
+            return [
+                'id'       => (int)($_SESSION['admin_user']['id'] ?? ($_SESSION['admin_user_id'] ?? 0)),
+                'type'     => 'admin',
+                'is_admin' => true,
+            ];
+        }
+
+        $user = dt_api_require_customer(true);
+        $rawType = strtolower(trim((string)($user['type'] ?? '')));
+        $normType = dt_api_normalize_role($rawType);
+
+        $permitted = false;
+        foreach ($allowedRoles as $r) {
+            $rLow = strtolower(trim((string)$r));
+            $rNorm = dt_api_normalize_role($rLow);
+            if ($rawType === $rLow || $normType === $rNorm) {
+                $permitted = true;
+                break;
+            }
+        }
+
+        if (!$permitted) {
+            if (!headers_sent()) {
+                http_response_code(403);
+                header('Content-Type: application/json; charset=utf-8');
+            }
+            echo json_encode([
+                'success'       => false,
+                'error'         => 'forbidden_role',
+                'required_role' => array_values($allowedRoles),
+                'current_role'  => $rawType,
+                'message'       => 'Access restricted' . ($what !== '' ? ' to ' . $what : '') . '. Your account tier (' . $rawType . ') is not authorized for this portal.'
+            ]);
+            exit;
+        }
+
+        $user['is_admin'] = false;
+        return $user;
     }
 }
 

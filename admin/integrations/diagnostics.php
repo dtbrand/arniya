@@ -5,35 +5,16 @@
  * DT Brand's & Jai Hanuman Tex
  */
 
+/* Require the admin guard before handling integration requests. */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) require_once $__dtg;
+require_once $__dtg;
 
-// Database Connection
-$pdo = null;
-$dbFile = __DIR__ . '/../../config/database.php';
-if (!is_file($dbFile)) {
-    $dbFile = __DIR__ . '/../../includes/db.php';
-}
-if (is_file($dbFile)) {
-    try {
-        require_once $dbFile;
-        if (isset($pdo) && $pdo instanceof PDO) {
-            // using existing $pdo
-        } elseif (isset($conn) && $conn instanceof PDO) {
-            $pdo = $conn;
-        } elseif (defined('DB_HOST') && defined('DB_NAME') && defined('DB_USER') && defined('DB_PASS')) {
-            $pdo = new PDO("mysql:host=" . DB_HOST . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [
-                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-                PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC
-            ]);
-        }
-    } catch (Exception $e) {
-        $pdo = null;
-    }
-}
+require_once __DIR__ . '/../../src/Database.php';
+$pdo = \DTBrand\Database::getConnection();
 
 require_once __DIR__ . '/../../src/IntegrationManager.php';
 use DT\Services\IntegrationManager;
@@ -45,6 +26,7 @@ $active_nav = "integrations";
 $active_subnav = "diagnostics";
 
 $allIntegrations = $manager->getAll();
+$integrationStorageStatus = $manager->getIntegrationsReadStatus();
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -64,15 +46,22 @@ $allIntegrations = $manager->getAll();
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
-            
+            <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">Real connector diagnostics are not implemented. No DNS, TLS, credential, webhook, quota, or latency checks are being reported as successful.</div>
+            <?php if (\DTBrand\Database::isMockMode()): ?>
+            <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">Demo integration records are sample data. No saved gateway configuration is being checked.</div>
+            <?php elseif ($integrationStorageStatus === 'query_error'): ?>
+            <div role="alert" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #B91C1C;border-radius:10px;background:#FEF2F2;color:#991B1B;font-weight:600;">Integration records could not be read. Check that the integration migration is applied and the database user can read the table.</div>
+            <?php elseif ($integrationStorageStatus === 'database' && $allIntegrations === []): ?>
+            <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">The integrations table is reachable but contains no provider records.</div>
+            <?php endif; ?>
             <div class="adm-page-head" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:24px;">
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title" style="display:flex; align-items:center; gap:10px; margin:0;">
                         <span>Safe Diagnostics &amp; Health Lab</span>
-                        <span class="adm-badge gold" style="font-size:0.72rem; font-weight:800;">5-POINT AUDIT</span>
+                        <span class="adm-badge gold" style="font-size:0.72rem; font-weight:800;">PROBES UNAVAILABLE</span>
                     </h1>
                     <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">
-                        Automated non-destructive testing for DNS, TLS cipher suites, credentials, webhook HMAC, and quota SLA.
+                        Connector-backed DNS, TLS, credential, webhook, quota, and latency checks are not implemented. The controls below report that limitation without running external requests.
                     </p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:8px;">
@@ -89,7 +78,7 @@ $allIntegrations = $manager->getAll();
                         $slug = htmlspecialchars($itg['slug']);
                         $name = htmlspecialchars($itg['name']);
                         $cat = htmlspecialchars($itg['category']);
-                        $latency = (int)($itg['last_ping_latency_ms'] ?? 45);
+                        $latency = null;
                     ?>
                     <div style="background:#FFFFFF; border:1px solid #E2E8F0; border-radius:12px; padding:20px; box-shadow:0 1px 3px rgba(0,0,0,0.04);">
                         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:14px;">
@@ -103,40 +92,19 @@ $allIntegrations = $manager->getAll();
                                 </div>
                             </div>
                             <div style="display:flex; align-items:center; gap:10px;">
-                                <span style="font-size:0.78rem; font-weight:700; color:#15803D;">Latency: <?php echo $latency; ?> ms</span>
-                                <button type="button" class="dt-btn dt-btn-gold" style="height:32px; font-size:11px; padding:0 12px;" onclick="openDiagnosticsModal('<?php echo $slug; ?>', '<?php echo addslashes($name); ?>')">
+                                <span style="font-size:0.78rem; font-weight:700; color:#64748B;">Live latency: unavailable</span>
+                                <button type="button" class="dt-btn dt-btn-gold" style="height:32px; font-size:11px; padding:0 12px;" onclick="openDiagnosticsModal(<?php echo htmlspecialchars(json_encode((string)$slug, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)$name, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">
                                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
-                                    <span>Run 5-Point Test</span>
+                                    <span>View probe availability</span>
                                 </button>
-                                <button type="button" class="dt-btn dt-btn-pale" style="height:32px; font-size:11px; padding:0 12px;" onclick="testIntegrationConnection('<?php echo $slug; ?>', this)">
-                                    Ping
+                                <button type="button" class="dt-btn dt-btn-pale" style="height:32px; font-size:11px; padding:0 12px;" disabled title="No provider connector is implemented; no network probe can run.">
+                                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"></circle><path d="M12 8v4M12 16h.01"></path></svg>
+                                    <span>Probe unavailable</span>
                                 </button>
                             </div>
                         </div>
 
-                        <!-- 5 Diagnostic Pillar Badges -->
-                        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:10px; background:#F8FAFC; padding:12px; border-radius:8px; border:1px solid #EDF2F7;">
-                            <div style="display:flex; align-items:center; gap:8px; font-size:0.76rem; color:#166534;">
-                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                                <span>DNS Host Resolution</span>
-                            </div>
-                            <div style="display:flex; align-items:center; gap:8px; font-size:0.76rem; color:#166534;">
-                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                                <span>TLS 1.3 Cryptography</span>
-                            </div>
-                            <div style="display:flex; align-items:center; gap:8px; font-size:0.76rem; color:#166534;">
-                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                                <span>Masked Auth Validity</span>
-                            </div>
-                            <div style="display:flex; align-items:center; gap:8px; font-size:0.76rem; color:#166534;">
-                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                                <span>Webhook Signature</span>
-                            </div>
-                            <div style="display:flex; align-items:center; gap:8px; font-size:0.76rem; color:#166534;">
-                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                                <span>Rate Limits &gt; 95% Free</span>
-                            </div>
-                        </div>
+                        <div role="status" style="display:flex;align-items:center;gap:8px;background:#F8FAFC;padding:12px;border-radius:8px;border:1px solid #E2E8F0;color:#64748B;font-size:0.82rem;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"></circle><path d="M12 8v4M12 16h.01"></path></svg><span>Probe status: unavailable. Connector-backed checks have not run.</span></div>
                     </div>
                 <?php endforeach; ?>
             </div>
@@ -146,7 +114,7 @@ $allIntegrations = $manager->getAll();
                 <div class="itg-modal-box">
                     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; border-bottom:1px solid #E2E8F0; padding-bottom:12px;">
                         <h3 id="itgDiagTitle" style="margin:0; font-size:1.1rem; font-weight:800; color:#111827;">Safe Diagnostics</h3>
-                        <button type="button" onclick="closeDiagnosticsModal()" style="background:none; border:none; cursor:pointer; color:#64748B; font-size:1.3rem;">&times;</button>
+                        <button type="button" aria-label="Close diagnostics" onclick="closeDiagnosticsModal()" style="background:none; border:none; cursor:pointer; color:#64748B; font-size:1.3rem;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m18 6-12 12M6 6l12 12"></path></svg></button>
                     </div>
                     <div id="itgDiagResults"></div>
                     <div style="margin-top:20px; text-align:right;">

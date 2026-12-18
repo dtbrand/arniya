@@ -5,16 +5,17 @@
  * DT Brand's & Jai Hanuman Tex
  */
 
-/* DT admin access guard (hardened fallback) */
-$__dtg1 = __DIR__ . '/../includes/adminguard.php';
-$__dtg2 = __DIR__ . '/../../admin/includes/adminguard.php';
-$__dtg3 = (isset($_SERVER['DOCUMENT_ROOT']) && $_SERVER['DOCUMENT_ROOT']) ? $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php' : '';
-if (is_file($__dtg1)) { require_once $__dtg1; }
-elseif (is_file($__dtg2)) { require_once $__dtg2; }
-elseif ($__dtg3 && is_file($__dtg3)) { require_once $__dtg3; }
+/* Require the admin guard before handling any marketing request. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/ContentManager.php';
+require_once __DIR__ . '/_require_live_content_storage.php';
 
 use DTBrand\Database;
 use DTBrand\ContentManager;
@@ -59,16 +60,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         ];
 
         if ($id > 0) {
-            ContentManager::updateHomepageSection($id, $data);
-            $message = "Section #{$id} updated successfully.";
+            if (ContentManager::updateHomepageSection($id, $data)) $message = "Section #{$id} updated successfully.";
+            else $error = "Section #{$id} could not be updated.";
         }
     } elseif ($action === 'toggle_active') {
         $id = (int)($_POST['id'] ?? 0);
         $current = (int)($_POST['current_active'] ?? 1);
         $newActive = ($current === 1) ? 0 : 1;
         if ($id > 0) {
-            ContentManager::updateHomepageSection($id, ['is_active' => $newActive]);
-            $message = "Section status toggled.";
+            if (ContentManager::updateHomepageSection($id, ['is_active' => $newActive])) $message = "Section status toggled.";
+            else $error = "Section status could not be changed.";
         }
     } elseif ($action === 'save_orders') {
         $orders = $_POST['order'] ?? [];
@@ -77,8 +78,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             foreach ($orders as $secId => $ordVal) {
                 $orderMap[(int)$secId] = (int)$ordVal;
             }
-            ContentManager::reorderHomepageSections($orderMap);
-            $message = "Homepage section layout order saved!";
+            if (ContentManager::reorderHomepageSections($orderMap)) $message = "Homepage section layout order saved!";
+            else $error = "Homepage section layout order could not be saved.";
         }
     }
 }
@@ -226,6 +227,7 @@ $sections = ContentManager::getHomepageSections(false);
             </div>
 
             <form method="POST">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                 <input type="hidden" name="action" value="save_orders">
 
                 <div style="margin-bottom: 16px; display:flex; justify-content:space-between; align-items:center;">
@@ -262,7 +264,7 @@ $sections = ContentManager::getHomepageSections(false);
                             <p class="dt-section-sub"><?php echo $sSub ?: 'No subtitle specified'; ?></p>
                         </div>
                         <div style="display:flex; align-items:center; gap:8px;">
-                            <button type="button" class="dt-btn-pale" style="font-size:11.5px;" onclick='openEditSectionModal(<?php echo json_encode($sec); ?>)'>
+                            <button type="button" class="dt-btn-pale" style="font-size:11.5px;" onclick='openEditSectionModal(<?php echo htmlspecialchars(json_encode($sec, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, "UTF-8"); ?>)'>
                                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
                                 <span>Edit</span>
                             </button>
@@ -294,6 +296,7 @@ $sections = ContentManager::getHomepageSections(false);
             <span>Add Homepage Section</span>
         </h3>
         <form method="POST" id="secForm">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
             <input type="hidden" name="action" id="secFormAction" value="create_section">
             <input type="hidden" name="id" id="secId" value="">
             <div style="display:flex; flex-direction:column; gap:12px;">
@@ -343,7 +346,7 @@ $sections = ContentManager::getHomepageSections(false);
 
 <script>
 function openAddSectionModal() {
-    document.getElementById('secModalHeading').innerHTML = '<span>Add Homepage Section</span>';
+    document.getElementById('secModalHeading').textContent = 'Add Homepage Section';
     document.getElementById('secFormAction').value = 'create_section';
     document.getElementById('secId').value = '';
     document.getElementById('divSecKey').style.display = 'block';
@@ -358,7 +361,7 @@ function openAddSectionModal() {
 }
 
 function openEditSectionModal(sec) {
-    document.getElementById('secModalHeading').innerHTML = '<span>Edit Section: ' + (sec.title || '') + '</span>';
+    document.getElementById('secModalHeading').textContent = 'Edit Section: ' + (sec.title || '');
     document.getElementById('secFormAction').value = 'update_section';
     document.getElementById('secId').value = sec.id || '';
     document.getElementById('divSecKey').style.display = 'none';

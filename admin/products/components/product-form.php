@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling product data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * product-form.php — Title, SKU, category and cloth details
@@ -44,6 +50,18 @@ $pfDesc = (string)($prod['description'] ?? '');
 $pfCat = trim((string)($prod['category'] ?? ($prod['category_name'] ?? '')));
 $pfSubCat = trim((string)($prod['subcategory'] ?? ($prod['subcategory_name'] ?? '')));
 $pfSubCatId = (int)($prod['subcategory_id'] ?? 0);
+$pfBrandId = (int)($prod['brand_id'] ?? 0);
+$pfBrands = [];
+$pfBrandDb = class_exists('\DTBrand\Database') ? \DTBrand\Database::getConnection() : null;
+if ($pfBrandDb !== null && !\DTBrand\Database::isMockMode()) {
+    try {
+        $pfBrands = $pfBrandId > 0
+            ? \DTBrand\Database::query("SELECT id, name, status FROM product_brands WHERE status = 'active' OR id = ? ORDER BY status DESC, name ASC", [$pfBrandId])
+            : \DTBrand\Database::query("SELECT id, name, status FROM product_brands WHERE status = 'active' ORDER BY name ASC");
+    } catch (\Throwable $e) {
+        $pfBrands = [];
+    }
+}
 $pfCats = class_exists('\DTBrand\ProductCatalog') ? \DTBrand\ProductCatalog::getCategories(false) : [];
 if (empty($pfCats) && class_exists('\DTBrand\Database')) {
     try {
@@ -158,6 +176,18 @@ $pfSellingType = trim((string)($prod['selling_type'] ?? 'single_piece')) ?: 'sin
                 </datalist>
             </div>
             <div class="adm-form-group">
+                <label class="adm-form-label" for="pFormBrand">Brand</label>
+                <select class="adm-form-select" id="pFormBrand">
+                    <option value="0">&mdash; No brand assigned &mdash;</option>
+                    <?php foreach ($pfBrands as $brandOption): ?>
+                        <option value="<?php echo (int)($brandOption['id'] ?? 0); ?>" <?php echo $pfBrandId === (int)($brandOption['id'] ?? 0) ? 'selected' : ''; ?>>
+                            <?php echo htmlspecialchars((string)($brandOption['name'] ?? '')); ?><?php echo ($brandOption['status'] ?? 'active') !== 'active' ? ' (Inactive — current product)' : ''; ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+                <small style="font-size:10.5px; color:#64748B;">Choose an active house label or leave this product unassigned. <a href="/admin/products/brands/" style="color:#8A681F; font-weight:700;">Manage brands</a></small>
+            </div>
+            <div class="adm-form-group">
                 <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:4px; flex-wrap:wrap; gap:6px;">
                     <label class="adm-form-label" for="pFormCat" style="margin:0;">Category <span style="color:#b32d2e;">*</span></label>
                     <div style="display:inline-flex; align-items:center; gap:6px;">
@@ -182,7 +212,7 @@ $pfSellingType = trim((string)($prod['selling_type'] ?? 'single_piece')) ?: 'sin
                 </select>
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-top:3px; font-size:10.5px; color:#646970;">
                     <span>Live categories (<b id="dtCatCountBadge"><?php echo count($pfCats); ?></b> available). <a href="javascript:void(0)" onclick="dtOpenQuickAddCategoryModal()" style="color:#8A681F; font-weight:700;">+ Quick Add</a></span>
-                    <a href="/admin/products/categories/" target="_blank" style="color:#8A681F; font-weight:700; text-decoration:none;">Manage Categories &nearr;</a>
+                    <a href="/admin/products/categories/" target="_blank" rel="noopener noreferrer" style="color:#8A681F; font-weight:700; text-decoration:none;">Manage Categories &nearr;</a>
                 </div>
             </div>
             <div class="adm-form-group">
@@ -218,7 +248,7 @@ $pfSellingType = trim((string)($prod['selling_type'] ?? 'single_piece')) ?: 'sin
                 </select>
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-top:3px; font-size:10.5px; color:#646970;">
                     <span>Live subcategories (<b id="dtSubCatCountBadge"><?php echo count($pfAllSubCats); ?></b> available). <a href="javascript:void(0)" onclick="dtOpenQuickAddSubcategoryModal()" style="color:#8A681F; font-weight:700;">+ Quick Add</a></span>
-                    <a href="/admin/products/subcategories/" target="_blank" style="color:#8A681F; font-weight:700; text-decoration:none;">Manage Subcategories &nearr;</a>
+                    <a href="/admin/products/subcategories/" target="_blank" rel="noopener noreferrer" style="color:#8A681F; font-weight:700; text-decoration:none;">Manage Subcategories &nearr;</a>
                 </div>
             </div>
             <div class="adm-form-group">
@@ -627,7 +657,7 @@ Description: ..."></textarea>
         var btn = document.getElementById('btnSaveQuickCategory');
         if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
 
-        fetch('/api/categories.php', {
+        window.dtAdminFetch('/api/categories.php', {
             method: 'POST',
             credentials: 'same-origin',
             headers: {
@@ -754,8 +784,8 @@ Description: ..."></textarea>
         });
     };
 
-    window.DT_ALL_SUBCATEGORIES = <?php echo json_encode($pfAllSubCats, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?> || [];
-    window.DT_CURRENT_SUBCAT = <?php echo json_encode($pfSubCat); ?>;
+    window.DT_ALL_SUBCATEGORIES = <?php echo json_encode($pfAllSubCats, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE); ?> || [];
+    window.DT_CURRENT_SUBCAT = <?php echo json_encode($pfSubCat, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE); ?>;
 
     window.dtFilterSubcategoriesByCategory = function (catName, retainVal) {
         var subSelect = document.getElementById('pFormSubCat');
@@ -927,7 +957,7 @@ Description: ..."></textarea>
         var btn = document.getElementById('btnSaveQuickSubCategory');
         if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
 
-        fetch('/api/categories.php', {
+        window.dtAdminFetch('/api/categories.php', {
             method: 'POST',
             credentials: 'same-origin',
             headers: {

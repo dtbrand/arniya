@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling WhatsApp requests. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * broadcast.php — DT Brand's & Jai Hanuman Tex WhatsApp Broadcast Studio
@@ -8,6 +14,7 @@
 require_once __DIR__ . '/../../src/Database.php';
 
 use DTBrand\Database;
+$isDemoData = Database::isMockMode();
 
 $page_title = "WhatsApp Broadcast Studio";
 $active_nav = "whatsapp";
@@ -38,7 +45,7 @@ if ($pdoWa !== null && !Database::isMockMode()) {
     }
 }
 
-if (empty($audiences)) {
+if (empty($audiences) && Database::isMockMode()) {
     $audiences = [
         ['type' => 'wholesale', 'label' => 'Wholesale VIP Partners', 'count' => 18],
         ['type' => 'reseller', 'label' => 'Reseller Network', 'count' => 34],
@@ -47,8 +54,6 @@ if (empty($audiences)) {
     ];
 }
 
-$hasToken = trim((string)getenv('WHATSAPP_ACCESS_TOKEN')) !== ''
-    && strpos((string)getenv('WHATSAPP_ACCESS_TOKEN'), 'replace') === false;
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -79,7 +84,7 @@ $hasToken = trim((string)getenv('WHATSAPP_ACCESS_TOKEN')) !== ''
                         <span>WhatsApp Broadcast Studio</span>
                         <span class="adm-badge" style="background:#FAF5E8; color:#8A681F; border:1px solid #D4AF37; font-weight:800; font-size:0.7rem;">CAMPAIGN ENGINE</span>
                     </h1>
-                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Dispatch automated broadcasts to trade partners or build individual 1-click wa.me action streams.</p>
+                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Preview campaign content and create individual wa.me links. Automated broadcast dispatch is unavailable.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:8px;">
                     <a href="/admin/whatsapp/" class="wa-btn-pale" style="text-decoration:none;">
@@ -88,6 +93,10 @@ $hasToken = trim((string)getenv('WHATSAPP_ACCESS_TOKEN')) !== ''
                     </a>
                 </div>
             </div>
+
+            <?php if ($isDemoData): ?>
+                <div role="status" style="background:#FFFBEB;border:1px solid #FDE68A;color:#78350F;border-radius:8px;padding:10px 12px;margin-bottom:14px;">Demo audience counts are shown because the live database is unavailable. Campaign dispatch and wa.me links are disabled for demo contacts.</div>
+            <?php endif; ?>
 
             <!-- Unified WhatsApp Tabs -->
             <div style="display:flex; gap:6px; overflow-x:auto; margin-bottom:16px; padding-bottom:4px; border-bottom:1px solid #E2E8F0;">
@@ -122,8 +131,8 @@ $hasToken = trim((string)getenv('WHATSAPP_ACCESS_TOKEN')) !== ''
                         <h3 class="adm-card-title" style="font-size:14px; font-weight:800; color:#111827; margin:0;">
                             <span>Campaign Audience &amp; Message Builder</span>
                         </h3>
-                        <span class="adm-badge <?= $hasToken ? 'green' : 'gold' ?>">
-                            <?= $hasToken ? 'Meta Cloud API V19.0 Active' : 'Dual Mode: Cloud API + Direct wa.me' ?>
+                        <span class="adm-badge gold">
+                            Dispatch unavailable until the Meta Cloud API sender is implemented.
                         </span>
                     </div>
 
@@ -131,7 +140,7 @@ $hasToken = trim((string)getenv('WHATSAPP_ACCESS_TOKEN')) !== ''
                         <label class="adm-form-label" style="display:block; font-size:12px; font-weight:700; color:#334155; margin-bottom:4px;">Target Audience</label>
                         <select class="adm-form-select wa-select" id="dtWaAudience" style="width:100%; height:38px; border:1px solid #CBD5E1; border-radius:6px; font-size:13px; padding:0 10px; box-sizing:border-box;">
                             <?php foreach ($audiences as $a): ?>
-                                <option value="<?= htmlspecialchars($a['type']) ?>"><?= htmlspecialchars($a['label']) ?> (<?= (int)$a['count'] ?> Verified Contacts)</option>
+                                <option value="<?= htmlspecialchars($a['type']) ?>"><?= htmlspecialchars($a['label']) ?> (<?= (int)$a['count'] ?> contacts)</option>
                             <?php endforeach; ?>
                             <option value="all">Entire Combined Network (All Trade Tiers)</option>
                         </select>
@@ -157,13 +166,13 @@ $hasToken = trim((string)getenv('WHATSAPP_ACCESS_TOKEN')) !== ''
                     </div>
 
                     <div style="display:flex; gap:10px; flex-wrap:wrap;">
-                        <button type="button" class="wa-btn-gold" style="flex:1; height:38px;" onclick="DTWhatsApp.launchBroadcast('dtWaAudience', 'dtWaMsg', 'dtBcastProgress')">
+                        <button type="button" class="wa-btn-gold" style="flex:1; height:38px;" disabled title="WhatsApp dispatch is not configured">
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#111827" stroke-width="2.5"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>
-                            <span>Launch Cloud Broadcast</span>
+                            <span>Cloud broadcast unavailable</span>
                         </button>
-                        <button type="button" class="wa-btn-pale" style="height:38px;" onclick="buildBroadcastLinks()">
+                        <button type="button" class="wa-btn-pale" style="height:38px;" <?= $isDemoData ? 'disabled title="Demo contacts cannot be messaged"' : 'onclick="buildBroadcastLinks()"' ?>>
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
-                            <span>Generate wa.me Links</span>
+                            <span><?= $isDemoData ? 'Links unavailable for demo data' : 'Generate wa.me Links' ?></span>
                         </button>
                     </div>
 
@@ -179,7 +188,7 @@ $hasToken = trim((string)getenv('WHATSAPP_ACCESS_TOKEN')) !== ''
                             <div class="wa-phone-avatar">DT</div>
                             <div class="wa-phone-meta">
                                 <h4>DT Brand's &amp; Jai Hanuman Tex</h4>
-                                <span><span class="wa-radar-dot"></span> Official Business Account &bull; Online</span>
+                                <span>Illustrative preview &bull; Not a live conversation</span>
                             </div>
                         </div>
                         <div class="wa-phone-body">
@@ -228,19 +237,20 @@ function applyPresetTemplate() {
 }
 
 function buildBroadcastLinks() {
+    const esc = value => String(value == null ? '' : value).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[ch]));
     const type = document.getElementById('dtWaAudience').value;
     const msg = document.getElementById('dtWaMsg').value.trim();
     const out = document.getElementById('dtWaOut');
     if (!type) return;
 
     out.style.display = 'block';
-    out.innerHTML = '<div style="color:#64748B;">Fetching verified audience contacts…</div>';
+    out.innerHTML = '<div style="color:#64748B;">Loading active customer contacts…</div>';
 
     fetch('/api/whatsapp/audience.php?type=' + encodeURIComponent(type), { credentials: 'same-origin' })
         .then(r => r.json())
         .then(d => {
             if (d && d.success === false) {
-                out.innerHTML = '<div style="color:#DC2626;">' + (d.message || 'Failed to fetch contacts') + '</div>';
+                out.textContent = d.message || 'Failed to fetch contacts';
                 return;
             }
             const customers = d.customers || [];
@@ -255,7 +265,7 @@ function buildBroadcastLinks() {
                 const link = 'https://wa.me/' + phone + '?text=' + encodeURIComponent(msg);
                 html += `
                     <div style="display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid #F1F5F9;">
-                        <span><strong>${c.name}</strong> <small style="color:#64748B;">(+${phone})</small></span>
+                        <span><strong>${esc(c.name)}</strong> <small style="color:#64748B;">(+${phone})</small></span>
                         <a href="${link}" target="_blank" rel="noopener" class="wa-btn-emerald" style="padding:3px 8px; font-size:11px;">Open Chat &rarr;</a>
                     </div>
                 `;

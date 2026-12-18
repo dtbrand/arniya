@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling product data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * reviews/pending.php — Reviews Awaiting Moderation
@@ -66,14 +72,14 @@ if ($pdoPend !== null && !Database::isMockMode()) {
                             <tr><td colspan="5" style="padding:20px; text-align:center; color:#64748B;">The moderation queue is empty. Every submitted review has been processed.</td></tr>
                         <?php else: ?>
                             <?php foreach ($pending as $pr): $pid = (int)$pr['id']; ?>
-                            <tr id="pending-row-<?= $pid ?>">
+                            <tr id="pending-row-<?= (int)$pid ?>">
                                 <td><strong><?= htmlspecialchars((string)($pr['customer_name'] ?? 'Customer')) ?></strong></td>
                                 <td><?= htmlspecialchars((string)($pr['product_title'] ?? ('Product #' . ($pr['product_id'] ?? '—')))) ?><code style="display:block; font-size:10px; color:#8A681F;"><?= htmlspecialchars((string)($pr['product_sku'] ?? '')) ?></code></td>
                                 <td><span style="display:inline-flex; align-items:center; gap:3px; color:#D4AF37; font-weight:800;"><?= (int)($pr['rating'] ?? 5) ?> <svg width="12" height="12" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></span></td>
                                 <td>"<?= htmlspecialchars(mb_substr((string)($pr['review_text'] ?? ''), 0, 120)) ?>"</td>
                                 <td style="display:flex; gap:6px;">
-                                    <button class="dt-btn dt-btn-gold adm-btn-sm" onclick="moderatePending(<?= $pid ?>, 'approve')" style="display:inline-flex; align-items:center; gap:4px;"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg><span>Approve</span></button>
-                                    <button class="dt-btn dt-btn-pale adm-btn-sm" onclick="moderatePending(<?= $pid ?>, 'reject')" style="display:inline-flex; align-items:center; gap:4px; color:#DC2626;"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg><span>Reject</span></button>
+                                    <button class="dt-btn dt-btn-gold adm-btn-sm" onclick="moderatePending(<?= (int)$pid ?>, 'approve')" style="display:inline-flex; align-items:center; gap:4px;"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg><span>Approve</span></button>
+                                    <button class="dt-btn dt-btn-pale adm-btn-sm" onclick="moderatePending(<?= (int)$pid ?>, 'reject')" style="display:inline-flex; align-items:center; gap:4px; color:#DC2626;"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg><span>Reject</span></button>
                                 </td>
                             </tr>
                             <?php endforeach; ?>

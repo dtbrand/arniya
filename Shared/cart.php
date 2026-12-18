@@ -12,7 +12,7 @@ use DTBrand\ProductCatalog;
 use DTBrand\Auth;
 
 Auth::initSession();
-$cartCurrentUser = Auth::getCurrentUser();
+$cartCurrentUser = Auth::getVerifiedCurrentUser();
 $cartRole = 'guest';
 if (Auth::isAdminLoggedIn()) {
     $cartRole = 'admin';
@@ -22,13 +22,16 @@ if (Auth::isAdminLoggedIn()) {
 if ($cartRole === 'wholesaler') { $cartRole = 'wholesale'; }
 if ($cartRole === '' || $cartRole === 'retail') { $cartRole = 'customer'; }
 
-$dbProductsForCart = ProductCatalog::getForRole($cartRole);
-?>
+if (empty($GLOBALS['dt_all_products_bootstrapped'])) {
+    $dbProductsForCart = ProductCatalog::getForRole($cartRole);
+    $GLOBALS['dt_all_products_bootstrapped'] = true;
+    ?>
 <script>
 if (!window.allProducts || !window.allProducts.length) {
-    window.allProducts = <?php echo json_encode($dbProductsForCart); ?>;
+    window.allProducts = <?php echo json_encode($dbProductsForCart, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE); ?>;
 }
 </script>
+<?php } ?>
 <style>
 /* ── Cart Drawer Base Styles ── */
 .cart-drawer-backdrop {
@@ -53,13 +56,19 @@ if (!window.allProducts || !window.allProducts.length) {
     transform: translateX(0);
 }
 
-.cd-header { display: flex; align-items: center; justify-content: space-between; padding: 10px 18px; height: 50px; border-bottom: 1.5px solid var(--dark-gold, #8A681F); background: #FFFFFF; flex-shrink: 0; }
+.cd-header { display: flex; align-items: center; justify-content: space-between; padding: 12px 18px; height: 56px; border-bottom: 1.5px solid rgba(138,104,31,0.35); background: linear-gradient(180deg, #FFFFFF 0%, #FAF6EE 100%); flex-shrink: 0; }
 .cd-title { font-family: var(--font-serif, 'Cinzel', serif); font-size: 1.02rem; color: var(--dark-gold, #8A681F); font-weight: 700; margin: 0; line-height: 1.1; }
-.cd-subtitle { font-size: 0.58rem; color: var(--mid-text, #5A5348); font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; display: block; margin-top: 1px; }
-.cd-close-btn { width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--soft-platinum, #E5E3DE); background: #FAF8F4; font-size: 1.2rem; color: var(--dark-gold, #8A681F); cursor: pointer; transition: all 0.2s; display: flex; align-items: center; justify-content: center; line-height: 1; flex-shrink: 0; }
+.cd-subtitle { font-size: 0.6rem; color: var(--mid-text, #5A5348); font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; display: block; margin-top: 2px; }
+.cd-close-btn { width: 32px; height: 32px; border-radius: 50%; border: 1px solid rgba(138,104,31,0.25); background: #FFFFFF; font-size: 1.2rem; color: var(--dark-gold, #8A681F); cursor: pointer; transition: all 0.2s; display: flex; align-items: center; justify-content: center; line-height: 1; flex-shrink: 0; box-shadow: 0 2px 6px rgba(0,0,0,0.06); }
 .cd-close-btn:hover { color: #FFFFFF; background: var(--dark-gold, #8A681F); border-color: var(--dark-gold, #8A681F); transform: rotate(90deg); }
 
-.cd-body { padding: 18px 22px; flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+.cd-body { padding: 14px 16px 20px; flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+.cd-quick-cats { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 14px; }
+.cd-quick-chip { padding: 5px 11px; border-radius: 999px; background: #FFFFFF; border: 1px solid rgba(138,104,31,0.26); color: #6F5218; font-size: 0.66rem; font-weight: 700; text-decoration: none; transition: all 0.2s ease; }
+.cd-quick-chip:hover { background: #FAF3E0; border-color: #8A681F; color: #1C1917; }
+.cd-atelier-foot { margin-top: auto; padding: 12px; background: rgba(255,255,255,0.85); border: 1px solid rgba(138,104,31,0.18); border-radius: 12px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; width: 100%; box-sizing: border-box; }
+.cd-atelier-pill { font-size: 0.6rem; font-weight: 700; color: #5A5348; display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.cd-atelier-pill strong { color: #8A681F; font-size: 0.64rem; }
 
 /* ── Cart Item Card ── */
 .cd-item { display: flex; gap: 14px; background: #FFFFFF; padding: 12px; border-radius: 12px; border: 1.5px solid rgba(138,104,31,0.2); align-items: center; transition: all 0.25s ease; }
@@ -119,8 +128,8 @@ if (!window.allProducts || !window.allProducts.length) {
 
 /* ── Animated Empty Cart Styles ── */
 .cd-empty-container {
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
-    padding: 24px 12px 10px; text-align: center; width: 100%;
+    display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
+    padding: 18px 4px 4px; text-align: center; width: 100%; flex: 1;
 }
 .cd-empty-icon-wrap {
     position: relative; width: 96px; height: 96px;
@@ -187,8 +196,9 @@ if (!window.allProducts || !window.allProducts.length) {
     margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between;
 }
 .cd-rec-track {
-    display: flex; gap: 14px; overflow-x: auto;
-    padding: 4px 2px 10px; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+    display: flex; gap: 12px; overflow-x: auto;
+    padding: 6px 4px 12px; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+    scroll-padding-left: 4px;
     cursor: grab; user-select: none; scroll-behavior: auto;
 }
 .cd-rec-track.active-drag {
@@ -353,10 +363,10 @@ if (!window.allProducts || !window.allProducts.length) {
     <div class="cart-drawer-content">
         <div class="cd-header">
             <div style="display:flex; align-items:center; gap:10px;">
-                <img src="/assets/images/logo.png" onerror="this.onerror=null; this.src='/Shared/Asset/images/logo.png';" alt="DT Brand's" style="height:28px; width:auto; max-width:120px; object-fit:contain;">
+                <img src="/assets/images/logo.png" onerror="this.onerror=null; this.src='/assets/images/no-image.svg';" alt="DT Brand's" style="height:28px; width:auto; max-width:120px; object-fit:contain;">
                 <div>
                     <h3 class="cd-title" style="margin:0; font-size:0.95rem;">Shopping Bag</h3>
-                    <span class="cd-subtitle" style="font-size:0.56rem;">Ethnic Luxury</span>
+                    <span class="cd-subtitle" id="cartBadgeSub" style="font-size:0.56rem;">0 Luxury Items</span>
                 </div>
             </div>
             <button class="cd-close-btn" id="closeCartDrawerBtn" onclick="if(typeof window.closeCartDrawer==='function') window.closeCartDrawer();" aria-label="Close Cart" style="display:inline-flex; align-items:center; justify-content:center;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
@@ -386,6 +396,26 @@ if (!window.allProducts || !window.allProducts.length) {
 <script>
 /* ── Cart Drawer Controller with Smooth Auto-Slide & Touch/Mouse Drag ── */
 (function() {
+    function escapeCartHtml(value) {
+        return String(value == null ? '' : value)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#039;');
+    }
+
+    function safeCartImage(value) {
+        var fallback = '/assets/images/no-image.svg';
+        try {
+            var url = new URL(String(value || fallback), window.location.origin);
+            if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username || url.password) return fallback;
+            return url.href;
+        } catch (e) {
+            return fallback;
+        }
+    }
+
     function loadCart() {
         try {
             var raw = localStorage.getItem('dtbrands_cart');
@@ -397,18 +427,32 @@ if (!window.allProducts || !window.allProducts.length) {
         return []; // Always start with empty cart for new visitors
     }
 
+    function parseCartPrice(val) {
+        if (typeof val === 'number') return isFinite(val) ? val : 0;
+        var num = parseFloat(String(val || '0').replace(/[^0-9.]/g, ''));
+        return isFinite(num) ? num : 0;
+    }
+
     function saveCart(cart) {
         try {
             localStorage.setItem('dtbrands_cart', JSON.stringify(cart));
         } catch(e) {}
+        window.cartState = cart;
         if (typeof window.updateGlobalBadges === 'function') {
             window.updateGlobalBadges();
+        }
+        if (typeof window.dtSyncBadges === 'function') {
+            window.dtSyncBadges('cart_render');
+        }
+        if (typeof window.dtSyncCartServer === 'function') {
+            window.dtSyncCartServer();
         }
     }
 
     window.cartState = loadCart();
 
-    /* Auto-Slider Engine for Continuous Slow Motion + Desktop Mouse Drag + Mobile Touch Swipe */
+    /* Auto-Slider Engine for Continuous Slow Motion (runs ONLY while cart drawer is active) */
+    var _cartRecRaf = 0;
     window.attachAutoSlider = function(track) {
         if (!track || track._autoSliderAttached) return;
         track._autoSliderAttached = true;
@@ -417,18 +461,30 @@ if (!window.allProducts || !window.allProducts.length) {
         var isDown = false;
         var startX = 0;
         var startScrollLeft = 0;
-        var scrollSpeed = 0.6; // gentle, slow auto slide
+        var scrollSpeed = 0.6;
 
         function autoStep() {
-            if (!isPaused && !isDown && track.isConnected) {
+            var modal = document.getElementById('cartDrawerModal');
+            if (!modal || !modal.classList.contains('active') || !track.isConnected) {
+                _cartRecRaf = 0;
+                return;
+            }
+            if (!isPaused && !isDown) {
                 track.scrollLeft += scrollSpeed;
                 if (track.scrollLeft >= track.scrollWidth - track.clientWidth - 1) {
                     track.scrollLeft = 0;
                 }
             }
-            requestAnimationFrame(autoStep);
+            _cartRecRaf = requestAnimationFrame(autoStep);
         }
-        requestAnimationFrame(autoStep);
+        track._startAuto = function() {
+            if (_cartRecRaf) cancelAnimationFrame(_cartRecRaf);
+            var modal = document.getElementById('cartDrawerModal');
+            if (modal && modal.classList.contains('active')) {
+                _cartRecRaf = requestAnimationFrame(autoStep);
+            }
+        };
+        track._startAuto();
 
         /* Desktop Mouse Interaction */
         track.addEventListener('mouseenter', function() { isPaused = true; });
@@ -478,37 +534,54 @@ if (!window.allProducts || !window.allProducts.length) {
 
         if (!wrap) return;
 
+        window.cartState = loadCart();
         var items = window.cartState || [];
         var footer = document.querySelector('.cd-footer');
+        var totalPrice = 0;
 
         if (items.length === 0) {
             if (footer) footer.style.display = 'none';
+            if (wrap.dataset.emptyRendered === '1' && document.getElementById('cdRecTrack')) {
+                if (totalValEl) totalValEl.textContent = '₹0';
+                if (typeof window.updateGlobalBadges === 'function') window.updateGlobalBadges();
+                return;
+            }
+            wrap.dataset.emptyRendered = '1';
 
-            /* Render Animated SVG Empty Cart + Auto Product Recommendation Slider */
-            var products = window.allProducts || window.catalogProducts || window.products || [
-                { id: 1, name: 'Nilambari Silk Saree', price: 4899, image: '/assets/images/product1.png' },
-                { id: 3, name: 'Kanjivaram Temple Silk', price: 12999, image: '/assets/images/product3.png' },
-                { id: 5, name: 'Royal Anarkali Kurti', price: 2799, image: '/assets/images/product5.png' },
-                { id: 8, name: 'Ivory Designer Gown', price: 7499, image: '/assets/images/product8.png' },
-                { id: 4, name: 'Georgette Bloom Saree', price: 3299, image: '/assets/images/product4.png' }
-            ];
+            /* Render Animated SVG Empty Cart + Live Catalog Recommendation Slider */
+            var products = window.allProducts || window.catalogProducts || window.products || [];
 
-            // Render loop duplicates for seamless long scrolling
-            var fullList = products.concat(products);
+            var fullList = products.slice(0, 6);
 
             var sliderCardsHtml = fullList.map(function(p) {
-                var imgSrc = p.image || p.img || '/assets/images/product1.png';
+                if (!p || typeof p !== 'object') return '';
+                var recId = Number(p.id);
+                if (!Number.isSafeInteger(recId) || recId <= 0) return '';
+                var imgSrc = escapeCartHtml(safeCartImage(p.image || p.img));
+                var recName = escapeCartHtml(p.name || p.title || 'Ethnic Attire');
                 return '<div class="cd-rec-card">' +
                     '<div class="cd-rec-img-wrap">' +
-                        '<img src="' + imgSrc + '" alt="' + (p.name || 'Ethnic Attire') + '" class="cd-rec-img" onerror="this.onerror=null; this.src=\'/assets/images/product1.png\';" />' +
+                        '<img src="' + imgSrc + '" alt="' + recName + '" class="cd-rec-img" loading="lazy" decoding="async" onerror="this.onerror=null; this.src=\'/assets/images/no-image.svg\';" />' +
                     '</div>' +
-                    '<h5 class="cd-rec-title">' + (p.name || 'Ethnic Attire') + '</h5>' +
+                    '<h5 class="cd-rec-title">' + recName + '</h5>' +
                     '<div class="cd-price-row">' +
-                        '<span class="cd-rec-price">₹' + Number(p.price || 2999).toLocaleString('en-IN') + '</span>' +
-                        '<button class="cd-rec-add-btn" onclick="window.addRecToCart(' + p.id + ')"><svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg> <span>ADD</span></button>' +
+                        '<span class="cd-rec-price">₹' + Number(parseCartPrice(p.price || p.retail_price)).toLocaleString('en-IN') + '</span>' +
+                        '<button class="cd-rec-add-btn" onclick="window.addRecToCart(' + recId + ')"><svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg> <span>ADD</span></button>' +
                     '</div>' +
                 '</div>';
             }).join('');
+
+            var recSectionHtml = fullList.length > 0 ? (
+                    '<div class="cd-recommend-section">' +
+                        '<div class="cd-rec-head">' +
+                            '<span style="display:inline-flex; align-items:center; gap:5px;"><svg width="12" height="12" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><span>TRENDING LUXURY PICKS</span></span>' +
+                            '<span style="font-size:0.65rem; opacity:0.8;">SWIPE &rsaquo;</span>' +
+                        '</div>' +
+                        '<div class="cd-rec-track" id="cdRecTrack">' +
+                            sliderCardsHtml +
+                        '</div>' +
+                    '</div>'
+            ) : '';
 
             wrap.innerHTML =
                 '<div class="cd-empty-container">' +
@@ -522,45 +595,57 @@ if (!window.allProducts || !window.allProducts.length) {
                     '</div>' +
                     '<h4 class="cd-empty-title">YOUR BAG IS EMPTY</h4>' +
                     '<p class="cd-empty-desc">Discover our handcrafted ethnic luxury collection & elevate your wardrobe.</p>' +
-                    '<button class="cd-explore-btn" onclick="window.closeCartDrawer(); window.location.href=\'/shop\';">' +
+                    '<button class="cd-explore-btn" onclick="window.closeCartDrawer(); window.location.href=\'/shop.php\';">' +
                         '<span>EXPLORE COLLECTION</span> <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>' +
                     '</button>' +
+                    '<div class="cd-quick-cats">' +
+                        '<a href="/shop.php?category=Saree" class="cd-quick-chip">Banarasi Sarees</a>' +
+                        '<a href="/shop.php?category=Lehenga" class="cd-quick-chip">Bridal Lehengas</a>' +
+                        '<a href="/shop.php?category=Kurti" class="cd-quick-chip">Kurti Sets</a>' +
+                        '<a href="/shop.php?category=Gown" class="cd-quick-chip">Ethnic Gowns</a>' +
+                    '</div>' +
+                    recSectionHtml +
 
-                    '<div class="cd-recommend-section">' +
-                        '<div class="cd-rec-head">' +
-                            '<span style="display:inline-flex; align-items:center; gap:5px;"><svg width="12" height="12" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><span>TRENDING LUXURY PICKS</span></span>' +
-                            '<span style="font-size:0.65rem; opacity:0.8;">SWIPE &rsaquo;</span>' +
-                        '</div>' +
-                        '<div class="cd-rec-track" id="cdRecTrack">' +
-                            sliderCardsHtml +
-                        '</div>' +
+                    '<div class="cd-atelier-foot">' +
+                        '<div class="cd-atelier-pill"><strong>Silk Mark</strong><span>100% Certified</span></div>' +
+                        '<div class="cd-atelier-pill"><strong>Surat Mill</strong><span>Direct Pricing</span></div>' +
+                        '<div class="cd-atelier-pill"><strong>Pan-India</strong><span>Fast Dispatch</span></div>' +
                     '</div>' +
                 '</div>';
 
             /* Initialize Auto Slider with Mouse and Touch Support */
             setTimeout(function() {
                 var track = document.getElementById('cdRecTrack');
-                if (track) window.attachAutoSlider(track);
+                if (track) {
+                    track.scrollLeft = 0;
+                    window.attachAutoSlider(track);
+                }
             }, 60);
 
         } else {
+            wrap.dataset.emptyRendered = '0';
             if (footer) footer.style.display = 'flex';
             var html = '';
             var totalPrice = 0;
             items.forEach(function(item, idx) {
-                var qty = item.qty || 1;
-                var priceNum = parseInt(String(item.price).replace(/[^0-9]/g, ''), 10) || 0;
+                if (!item || typeof item !== 'object') return;
+                var qty = Math.max(1, Math.min(1000000, parseInt(item.qty || item.quantity || 1, 10) || 1));
+                var priceNum = parseCartPrice(item.price);
                 totalPrice += priceNum * qty;
-                var imgUrl = item.image || item.img || '/assets/images/product1.png';
+                var imgUrl = escapeCartHtml(safeCartImage(item.image || item.img));
+                var itemName = escapeCartHtml(item.name || 'Ethnic Wear');
+                var itemSize = escapeCartHtml(item.size || 'Free Size');
+                var itemColor = escapeCartHtml(item.color || 'Standard');
+                var oldPriceNum = Number(item.old_price);
 
                 html += '<div class="cd-item" data-index="' + idx + '">' +
-                    '<img src="' + imgUrl + '" alt="' + (item.name || 'Product') + '" class="cd-item-img" onerror="this.onerror=null; this.src=\'/assets/images/product1.png\';" />' +
+                    '<img src="' + imgUrl + '" alt="' + itemName + '" class="cd-item-img" onerror="this.onerror=null; this.src=\'/assets/images/product1.png\';" />' +
                     '<div class="cd-item-info">' +
-                        '<h4 class="cd-item-title">' + (item.name || 'Ethnic Wear') + '</h4>' +
-                        '<span class="cd-item-meta">Size: ' + (item.size || 'Free Size') + ' &bull; Color: ' + (item.color || 'Standard') + '</span>' +
+                        '<h4 class="cd-item-title">' + itemName + '</h4>' +
+                        '<span class="cd-item-meta">Size: ' + itemSize + ' &bull; Color: ' + itemColor + '</span>' +
                         '<div class="cd-price-row">' +
                             '<span class="cd-item-price">₹' + Number(priceNum * qty).toLocaleString('en-IN') + '</span>' +
-                            (item.old_price ? '<span class="cd-item-old">₹' + Number(item.old_price * qty).toLocaleString('en-IN') + '</span>' : '') +
+                            (Number.isFinite(oldPriceNum) && oldPriceNum > 0 ? '<span class="cd-item-old">₹' + Number(oldPriceNum * qty).toLocaleString('en-IN') + '</span>' : '') +
                         '</div>' +
                         '<div class="cd-qty-wrap">' +
                             '<button class="cd-qty-btn cd-minus-btn" onclick="window.updateCartQty(' + idx + ', -1)" title="Decrease Quantity"><svg viewBox="0 0 24 24" width="10" height="10" stroke="currentColor" stroke-width="3" fill="none"><line x1="5" y1="12" x2="19" y2="12"></line></svg></button>' +
@@ -714,15 +799,23 @@ if (!window.allProducts || !window.allProducts.length) {
             modal.style.setProperty('opacity', '1', 'important');
             modal.style.setProperty('visibility', 'visible', 'important');
             modal.style.setProperty('pointer-events', 'auto', 'important');
-            document.body.style.overflow = 'hidden';
+            if (typeof window.dtSyncBodyScrollLock === 'function') {
+                window.dtSyncBodyScrollLock();
+            } else {
+                document.body.style.overflow = 'hidden';
+            }
             if (typeof window.renderCart === 'function') {
                 window.renderCart();
             }
+            setTimeout(function() {
+                var t = document.getElementById('cdRecTrack');
+                if (t) {
+                    t.scrollLeft = 0;
+                    if (typeof t._startAuto === 'function') t._startAuto();
+                }
+            }, 20);
         }
     };
-
-    window.openCart = window.openCartDrawer;
-    window.closeCart = window.closeCartDrawer;
 
     window.closeCartDrawer = function() {
         var modal = document.getElementById('cartDrawerModal');
@@ -737,56 +830,45 @@ if (!window.allProducts || !window.allProducts.length) {
             modal.style.removeProperty('opacity');
             modal.style.removeProperty('visibility');
             modal.style.removeProperty('pointer-events');
-            document.body.style.overflow = '';
+            if (typeof window.dtSyncBodyScrollLock === 'function') {
+                window.dtSyncBodyScrollLock();
+            } else {
+                document.body.style.overflow = '';
+            }
         }
     };
 
+    window.openCart = window.openCartDrawer;
+    window.closeCart = window.closeCartDrawer;
+
     /* Comprehensive Multi-Page Global Badge Sync Helper */
     window.updateGlobalBadges = function() {
-        var cartList = window.cartState || [];
-        var wishList = window.wishlistState || [];
+        var cartList = loadCart();
+        var wishList = [];
+        try { wishList = JSON.parse(localStorage.getItem('dtbrands_wishlist') || '[]') || []; } catch(e) { wishList = []; }
+        window.cartState = cartList;
+        window.wishlistState = wishList;
 
-        var cartQty = cartList.reduce(function(sum, item) { return sum + (item.qty || 1); }, 0);
+        var cartQty = cartList.reduce(function(sum, item) { return sum + (parseInt(item.qty || item.quantity, 10) || 1); }, 0);
         var wishQty = wishList.length;
 
         /* 1. Header Cart Badges */
-        var cartBadge = document.getElementById('cartBadge');
-        if (cartBadge) {
-            cartBadge.textContent = cartQty;
-            cartBadge.style.display = cartQty > 0 ? 'flex' : 'none';
-        }
-        var pdpCartBadge = document.getElementById('pdpCartCount');
-        if (pdpCartBadge) {
-            pdpCartBadge.textContent = cartQty;
-            pdpCartBadge.style.display = cartQty > 0 ? 'flex' : 'none';
-        }
-        var headerCartBadge = document.getElementById('headerCartBadge');
-        if (headerCartBadge) {
-            headerCartBadge.textContent = cartQty;
-            headerCartBadge.style.display = cartQty > 0 ? 'flex' : 'none';
-        }
+        ['cartBadge', 'pdpCartCount', 'headerCartBadge', 'mobileCartBadge', 'wsCartBadge'].forEach(function(id) {
+            var el = document.getElementById(id);
+            if (el) {
+                el.textContent = cartQty;
+                el.style.display = cartQty > 0 ? 'flex' : 'none';
+            }
+        });
 
         /* 2. Header & Mobile Bottom Wishlist Badges */
-        var wishBadge = document.getElementById('wishlistBadge');
-        if (wishBadge) {
-            wishBadge.textContent = wishQty;
-            wishBadge.style.display = wishQty > 0 ? 'flex' : 'none';
-        }
-        var pdpWishBadge = document.getElementById('pdpWishlistCount');
-        if (pdpWishBadge) {
-            pdpWishBadge.textContent = wishQty;
-            pdpWishBadge.style.display = wishQty > 0 ? 'flex' : 'none';
-        }
-        var smartWishBadge = document.getElementById('smartWishlistBadge');
-        if (smartWishBadge) {
-            smartWishBadge.textContent = wishQty;
-            smartWishBadge.style.display = wishQty > 0 ? 'flex' : 'none';
-        }
-        var shopSmartWishBadge = document.getElementById('shopSmartWishlistBadge');
-        if (shopSmartWishBadge) {
-            shopSmartWishBadge.textContent = wishQty;
-            shopSmartWishBadge.style.display = wishQty > 0 ? 'flex' : 'none';
-        }
+        ['wishlistBadge', 'pdpWishlistCount', 'smartWishlistBadge', 'shopSmartWishlistBadge', 'mobileWishBadge', 'wsWishlistBadge'].forEach(function(id) {
+            var el = document.getElementById(id);
+            if (el) {
+                el.textContent = wishQty;
+                el.style.display = wishQty > 0 ? 'flex' : 'none';
+            }
+        });
 
         /* 3. Mobile Options Labels */
         var moreCartLabel = document.getElementById('moreCartLabel');
@@ -817,11 +899,16 @@ if (!window.allProducts || !window.allProducts.length) {
         }
 
         /* 6. Product Cards Wishlist Sync */
-        document.querySelectorAll('.card-wishlist-btn, .rec-wishlist-btn').forEach(function(btn) {
+        document.querySelectorAll('.card-wishlist-btn, .rec-wishlist-btn, .deal-card-wish-btn').forEach(function(btn) {
             var id = btn.dataset.id;
             var isWish = wishList.some(function(w) { return w.id == id || String(w.id) === String(id); });
             btn.classList.toggle('active', isWish);
             btn.setAttribute('aria-pressed', isWish ? 'true' : 'false');
+            var path = btn.querySelector('svg path');
+            if (path) {
+                path.setAttribute('fill', isWish ? '#DC2626' : 'none');
+                path.setAttribute('stroke', isWish ? '#DC2626' : 'currentColor');
+            }
         });
     };
 
@@ -846,6 +933,7 @@ if (!window.allProducts || !window.allProducts.length) {
                     if (typeof window.showToast === 'function') window.showToast('Your bag is currently empty!');
                     return;
                 }
+                if (typeof window.closeCartDrawer === 'function') window.closeCartDrawer();
                 if (typeof window.openCheckout === 'function') {
                     window.openCheckout();
                 } else if (typeof window.openCheckoutModal === 'function') {

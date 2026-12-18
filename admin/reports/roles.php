@@ -7,11 +7,10 @@
 /* DT admin access guard */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) {
-    require_once $__dtg;
-}
+require_once $__dtg;
 
 require_once __DIR__ . '/../../src/ReportManager.php';
 use DTBrand\ReportManager;
@@ -23,6 +22,8 @@ $roleDetail = null;
 if (in_array($activeRole, ['retailer', 'reseller', 'wholesaler'], true)) {
     $roleDetail = ReportManager::getRoleSpecificReport($activeRole);
 }
+$reportUnavailable = in_array($roleDist['data_status'] ?? 'unavailable', ['unavailable', 'query_error'], true);
+$detailUnavailable = $roleDetail && in_array($roleDetail['data_status'] ?? 'unavailable', ['unavailable', 'query_error'], true);
 
 $page_title = "Role Distribution & B2B Analytics";
 $active_nav = "reports";
@@ -50,14 +51,20 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+
+            <?php if ($reportUnavailable || $detailUnavailable): ?>
+            <div role="alert" style="margin:0 0 16px;padding:14px 16px;border:1px solid #DC2626;border-radius:10px;background:#FEF2F2;color:#991B1B;">Role report data could not be loaded. Values are unavailable, not zero.</div>
+            <?php elseif (($roleDist['data_status'] ?? '') === 'demo' || ($roleDetail['data_status'] ?? '') === 'demo'): ?>
+            <div role="status" style="margin:0 0 16px;padding:14px 16px;border:1px solid #D97706;border-radius:10px;background:#FFFBEB;color:#92400E;">Demo figures are enabled for this test environment and are not customer or order records.</div>
+            <?php endif; ?>
             
             <div class="adm-page-head">
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title">
                         <span>Role Distribution &amp; B2B Analytics</span>
-                        <span class="dt-badge gold">5 Official Roles</span>
+                        <span class="dt-badge gold">5 Roles + Other</span>
                     </h1>
-                    <p class="adm-page-subtitle">Commercial performance across the 5 official platform roles: Guest, Customer, Retailer, Reseller, and Wholesaler.</p>
+                    <p class="adm-page-subtitle">Account counts and non-cancelled order totals grouped into the five supported roles, guest orders, and an other bucket for unrecognized role values.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:10px; align-items:center;">
                     <a href="/admin/reports/" class="dt-btn dt-btn-pale">
@@ -76,7 +83,7 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                 <div class="dt-report-toolbar-left">
                     <span style="font-size:0.8rem; font-weight:700; color:#64748B;">Analytics Focus:</span>
                     <div class="dt-report-pill-group">
-                        <a href="?view=all" class="dt-report-pill <?= $activeRole === 'all' ? 'active' : '' ?>">All 5 Roles Overview</a>
+                        <a href="?view=all" class="dt-report-pill <?= $activeRole === 'all' ? 'active' : '' ?>">All Roles + Other</a>
                         <a href="?view=wholesaler" class="dt-report-pill <?= $activeRole === 'wholesaler' ? 'active' : '' ?>">Wholesale Deep-Dive</a>
                         <a href="?view=retailer" class="dt-report-pill <?= $activeRole === 'retailer' ? 'active' : '' ?>">Retailer Deep-Dive</a>
                         <a href="?view=reseller" class="dt-report-pill <?= $activeRole === 'reseller' ? 'active' : '' ?>">Reseller Deep-Dive</a>
@@ -103,40 +110,44 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                         <thead>
                             <tr>
                                 <th>Role Entity</th>
-                                <th style="text-align:center;">Registered Accounts</th>
+                                <th style="text-align:center;">Customer Accounts</th>
                                 <th style="text-align:center;">Orders Placed</th>
-                                <th style="text-align:right;">Gross Revenue</th>
+                                <th style="text-align:right;">Recorded Order Value</th>
                                 <th style="text-align:right;">Average Order Value (AOV)</th>
                                 <th style="text-align:center;">Action</th>
                             </tr>
                         </thead>
                         <tbody>
-                            <?php foreach ($roleDist['roles'] as $rKey => $r): ?>
+                            <?php if ($reportUnavailable): ?>
+                            <tr><td colspan="6" style="padding:18px;text-align:center;color:#991B1B;">Role report data unavailable.</td></tr>
+                            <?php else: foreach ($roleDist['roles'] as $rKey => $r): ?>
                             <tr>
                                 <td>
                                     <div style="font-weight:700; color:#111827;"><?= htmlspecialchars($r['name']) ?></div>
                                     <div style="font-size:0.75rem; color:#64748B;">Role Code: <?= htmlspecialchars($rKey) ?></div>
                                 </td>
-                                <td style="text-align:center; font-weight:700;"><?= number_format($r['users_count']) ?></td>
-                                <td style="text-align:center; font-weight:800;"><?= number_format($r['orders_count']) ?></td>
-                                <td style="text-align:right; font-weight:800; color:#111827;"><?= $rupeeSvg ?> <?= number_format($r['revenue']) ?></td>
-                                <td style="text-align:right; color:#475569; font-weight:600;"><?= $rupeeSvg ?> <?= number_format($r['aov']) ?></td>
+                                <td style="text-align:center; font-weight:700;"><?= $reportUnavailable ? 'N/A' : number_format($r['users_count']) ?></td>
+                                <td style="text-align:center; font-weight:800;"><?= $reportUnavailable ? 'N/A' : number_format($r['orders_count']) ?></td>
+                                <td style="text-align:right; font-weight:800; color:#111827;"><?= $reportUnavailable ? 'N/A' : $rupeeSvg . ' ' . number_format($r['revenue']) ?></td>
+                                <td style="text-align:right; color:#475569; font-weight:600;"><?= $reportUnavailable || $r['aov'] === null ? 'N/A' : $rupeeSvg . ' ' . number_format($r['aov']) ?></td>
                                 <td style="text-align:center;">
                                     <?php if (in_array($rKey, ['wholesaler', 'retailer', 'reseller'], true)): ?>
                                         <a href="?view=<?= $rKey ?>" class="dt-btn dt-btn-pale" style="padding:4px 8px; font-size:0.72rem;">Inspect</a>
                                     <?php else: ?>
-                                        <span style="color:#94A3B8; font-size:0.72rem;">Direct D2C</span>
+                                        <span style="color:#94A3B8; font-size:0.72rem;">No deep-dive</span>
                                     <?php endif; ?>
                                 </td>
                             </tr>
-                            <?php endforeach; ?>
+                            <?php endforeach; endif; ?>
                         </tbody>
                     </table>
                 </div>
             </div>
 
             <!-- Deep-Dive Table (When Selected) -->
-            <?php if ($roleDetail): ?>
+            <?php if ($roleDetail && $detailUnavailable): ?>
+            <div class="dt-report-table-card" role="alert" style="padding:18px;color:#991B1B;">Selected role detail could not be loaded.</div>
+            <?php elseif ($roleDetail): ?>
             <div class="dt-report-table-card" style="border:1.5px solid #D4AF37;">
                 <div class="dt-report-table-header" style="background:#FAF8F4;">
                     <div class="dt-report-table-title">
@@ -144,7 +155,7 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                         <span><?= ucfirst(htmlspecialchars($roleDetail['role'])) ?> Deep Dive: Top Buyers Ledger</span>
                     </div>
                     <div style="font-size:0.82rem; font-weight:700; color:#8A681F;">
-                        Total Volume: <?= $rupeeSvg ?> <?= number_format($roleDetail['total_revenue']) ?> (<?= $roleDetail['total_orders'] ?> Orders)
+                        Total Volume: <?= $detailUnavailable ? 'N/A' : $rupeeSvg . ' ' . number_format($roleDetail['total_revenue']) . ' (' . $roleDetail['total_orders'] . ' Orders)' ?>
                     </div>
                 </div>
                 <div class="adm-table-responsive" style="overflow-x:auto;">
@@ -153,30 +164,32 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                             <tr>
                                 <th>Buyer / Company Name</th>
                                 <th>Contact Details</th>
-                                <th>Depot Hub / City</th>
+                                <th>Recorded City / State</th>
                                 <th style="text-align:center;">Orders Placed</th>
-                                <th style="text-align:right;">Gross Volume</th>
+                                <th style="text-align:right;">Recorded Order Value</th>
                                 <th style="text-align:right;">Last Order Date</th>
                             </tr>
                         </thead>
                         <tbody>
-                            <?php foreach ($roleDetail['buyers'] as $b): ?>
+                            <?php if (empty($roleDetail['buyers'])): ?>
+                            <tr><td colspan="6" style="padding:18px;text-align:center;color:#64748B;">No buyer records were found for this role.</td></tr>
+                            <?php else: foreach ($roleDetail['buyers'] as $b): ?>
                             <tr>
                                 <td>
                                     <div style="font-weight:700; color:#111827;"><?= htmlspecialchars($b['name']) ?></div>
-                                    <div style="font-size:0.75rem; color:#64748B;"><?= htmlspecialchars($b['company_name'] ?: 'Wholesale Account') ?></div>
+                                    <div style="font-size:0.75rem; color:#64748B;"><?= htmlspecialchars($b['company_name'] ?: 'Not recorded') ?></div>
                                 </td>
                                 <td>
                                     <div style="font-weight:600; color:#334155;"><?= htmlspecialchars($b['phone'] ?: '—') ?></div>
                                 </td>
                                 <td>
-                                    <div style="color:#475569;"><?= htmlspecialchars($b['city'] ?: 'Surat') ?>, <?= htmlspecialchars($b['state'] ?: 'Gujarat') ?></div>
+                                    <div style="color:#475569;"><?= htmlspecialchars($b['city'] ?: 'Not recorded') ?> / <?= htmlspecialchars($b['state'] ?: 'Not recorded') ?></div>
                                 </td>
                                 <td style="text-align:center; font-weight:800;"><?= number_format($b['order_count']) ?></td>
                                 <td style="text-align:right; font-weight:800; color:#15803D;"><?= $rupeeSvg ?> <?= number_format($b['total_revenue']) ?></td>
-                                <td style="text-align:right; color:#64748B; font-size:0.78rem;"><?= htmlspecialchars($b['last_order_date']) ?></td>
+                                <td style="text-align:right; color:#64748B; font-size:0.78rem;"><?= htmlspecialchars($b['last_order_date'] ?: 'Not recorded') ?></td>
                             </tr>
-                            <?php endforeach; ?>
+                            <?php endforeach; endif; ?>
                         </tbody>
                     </table>
                 </div>

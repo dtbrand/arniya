@@ -6,7 +6,67 @@
 (function() {
     'use strict';
 
+    function escapeHtml(value) {
+        return String(value == null ? '' : value)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/\"/g, '&quot;').replace(/'/g, '&#039;');
+    }
+
+    function escapeExcelHtml(value) {
+        const text = String(value == null ? '' : value);
+        const safeText = /^(?:[\t\r]|[\s\x00-\x1F]*[=+@-])/.test(text) ? "'" + text : text;
+        return escapeHtml(safeText);
+    }
+
+    function isPaymentSettled(order) {
+        return String(order && order.payment_status != null ? order.payment_status : '').trim().toLowerCase() === 'paid';
+    }
+
+    function findSavedOrder(orderId) {
+        const targetId = String(orderId ?? '').trim();
+        const currentOrder = window.currentOrder;
+        if (currentOrder && typeof currentOrder === 'object'
+            && String(currentOrder.id ?? currentOrder.order_number ?? '') === targetId) {
+            return currentOrder;
+        }
+        const orders = (window.DT_ORDERS && Array.isArray(window.DT_ORDERS.orders)) ? window.DT_ORDERS.orders : [];
+        const listedOrder = orders.find(order => String(order.id ?? order.order_number ?? '') === targetId);
+        if (listedOrder) return listedOrder;
+        return null;
+    }
+
+    function notifyMissingSavedOrder(action) {
+        const message = 'Saved order details are unavailable. ' + action + ' was not created.';
+        if (window.DT_ORDERS && typeof window.DT_ORDERS.showToast === 'function') {
+            window.DT_ORDERS.showToast(message);
+        }
+    }
+
+    function makeAdminNoteId() {
+        const randomPart = Math.random().toString(36).slice(2, 10);
+        return `note_${Date.now()}_${randomPart}`;
+    }
+
+    function getSavedInvoiceAmounts(order) {
+        const total = Number(order.total_amount ?? order.amount ?? 0);
+        const gst = order.gst_amount === undefined || order.gst_amount === null || order.gst_amount === ''
+            ? null : Number(order.gst_amount);
+        const shipping = Number(order.shipping_fee ?? 0);
+        const taxable = order.subtotal !== undefined && order.subtotal !== null
+            ? Math.max(0, Number(order.subtotal) - Number(order.discount ?? 0))
+            : (gst === null ? null : Math.max(0, total - gst - shipping));
+        return { total, taxable, gst };
+    }
+
+    function formatDocumentAmount(value) {
+        return value === null || !Number.isFinite(Number(value))
+            ? 'Not recorded'
+            : Number(value).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
     window.DT_ORDER_VIEW = {
+        notesMutationInFlight: false,
+        notesSaveQueue: Promise.resolve(),
         openDrawer: function(orderId) {
             const drawer = document.getElementById('orderQuickViewDrawer');
             if (!drawer) {
@@ -14,28 +74,8 @@
                 return;
             }
 
-            const orders = (window.DT_ORDERS && window.DT_ORDERS.orders) ? window.DT_ORDERS.orders : [];
-            const order = orders.find(o => o.id === orderId) || {
-                id: orderId,
-                customer: 'Valued Client',
-                customer_type: 'Wholesale B2B',
-                phone: '+91 70463 63528',
-                email: 'client@dtbrands.in',
-                date: '21 Aug 2026 • 11:20 AM',
-                items: [{ name: 'Surat Handloom Silk Lot', sku: 'LOT-101', variant: 'Standard', qty: 10, price: 3490, img: '' }],
-                item_count: 10,
-                amount: 34900,
-                payment_method: 'Bank Wire / RTGS',
-                payment_status: 'paid',
-                payment_ref: 'UTR-' + Date.now().toString().slice(-8),
-                carrier: 'VRL Logistics',
-                tracking_id: 'VRL-' + orderId.replace('DTB-', ''),
-                status: 'shipped',
-                address: {
-                    billing: 'Textile Market, Ring Road, Surat, Gujarat - 395002',
-                    shipping: 'Godown 12, Transport Nagar, Surat, Gujarat - 395010'
-                }
-            };
+            const order = findSavedOrder(orderId);
+            if (!order) { notifyMissingSavedOrder('This action'); return; }
 
             // Populate Drawer fields
             const setTxt = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
@@ -45,14 +85,16 @@
             setTxt('drawerCustomerPhone', order.phone);
             setTxt('drawerCustomerEmail', order.email || '—');
             setTxt('drawerCustomerType', order.customer_type || 'Customer');
-            setTxt('drawerCarrier', order.carrier || 'Standard Courier');
-            setTxt('drawerTracking', order.tracking_id || '—');
-            setTxt('drawerShippingAddress', order.address ? order.address.shipping : 'Surat Central Depot, Ring Road, Surat');
-            setTxt('drawerItemsCount', order.item_count || 1);
-            setTxt('drawerItemsTotal', Number(order.amount).toLocaleString('en-IN'));
-            setTxt('drawerPayMethod', order.payment_method || 'Online');
-            setTxt('drawerPayRef', order.payment_ref || '—');
-            setTxt('drawerPayTotal', Number(order.amount).toLocaleString('en-IN'));
+            setTxt('drawerCarrier', order.shipping || order.carrier || 'Not assigned');
+            setTxt('drawerTracking', order.tracking || order.tracking_id || 'Not recorded');
+            setTxt('drawerShippingAddress', order.address?.shipping || 'Shipping address not recorded');
+            setTxt('drawerItemsCount', order.items_count ?? order.item_count ?? 'Not recorded');
+            const amountText = order.amount === null || order.amount === undefined || order.amount === '' || !Number.isFinite(Number(order.amount))
+                ? 'Not recorded' : Number(order.amount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            setTxt('drawerItemsTotal', amountText);
+            setTxt('drawerPayMethod', order.payment || order.payment_method || 'Not recorded');
+            setTxt('drawerPayRef', order.payment_ref || 'Not recorded');
+            setTxt('drawerPayTotal', amountText);
 
             // Status Badge
             const badge = document.getElementById('drawerStatusBadge');
@@ -67,8 +109,8 @@
             // Pay Badge
             const payBadge = document.getElementById('drawerPayStatus');
             if (payBadge) {
-                payBadge.className = 'dt-pay-badge ' + (order.payment_status || 'paid');
-                payBadge.textContent = (order.payment_status || 'paid').toUpperCase();
+                payBadge.className = 'dt-pay-badge ' + (order.payment_status || 'not recorded');
+                payBadge.textContent = (order.payment_status || 'not recorded').toUpperCase();
             }
 
             // Update Fulfillment Stepper
@@ -84,7 +126,20 @@
             const waLink = document.getElementById('drawerWhatsAppLink');
             if (waLink) {
                 const cleanPhone = (order.phone || '').replace(/\D/g, '');
-                waLink.href = 'https://wa.me/' + cleanPhone + '?text=' + encodeURIComponent('Namaste ' + order.customer + ', regarding your DT Brand\'s Order #' + order.id + ' (' + (order.items_summary || 'Consignment') + '):');
+                if (cleanPhone) {
+                    waLink.href = 'https://wa.me/' + cleanPhone + '?text=' + encodeURIComponent('Hello ' + (order.customer || 'customer') + ', regarding your DT Brand\'s order #' + order.id + ':');
+                    waLink.removeAttribute('aria-disabled');
+                    waLink.removeAttribute('tabindex');
+                    waLink.style.pointerEvents = '';
+                    waLink.style.opacity = '';
+                } else {
+                    waLink.href = '#';
+                    waLink.setAttribute('aria-disabled', 'true');
+                    waLink.setAttribute('tabindex', '-1');
+                    waLink.style.pointerEvents = 'none';
+                    waLink.style.opacity = '0.55';
+                    waLink.title = 'Customer phone number is not recorded';
+                }
             }
 
             const updateBtn = document.getElementById('drawerUpdateStatusBtn');
@@ -104,8 +159,8 @@
                                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#8A681F" stroke-width="2.2"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>
                             </div>
                             <div>
-                                <div style="font-weight:800; font-size:11.5px; color:#0F172A; line-height:1.3;">${item.name}</div>
-                                <div style="font-size:10px; color:#64748B; margin-top:2px;">SKU: <strong style="color:#181512;">${item.sku}</strong> • ${item.variant} • Qty: <strong>${item.qty}</strong></div>
+                                <div style="font-weight:800; font-size:11.5px; color:#0F172A; line-height:1.3;">${escapeHtml(item.name)}</div>
+                                <div style="font-size:10px; color:#64748B; margin-top:2px;">SKU: <strong style="color:#181512;">${escapeHtml(item.sku)}</strong> • ${escapeHtml(item.variant)} • Qty: <strong>${escapeHtml(item.qty)}</strong></div>
                             </div>
                         </div>
                         <div style="display:flex; align-items:center; gap:2px; font-weight:800; font-size:12px; color:#181512; white-space:nowrap;">
@@ -156,7 +211,7 @@
                 stepper.innerHTML = `
                     <div style="width:100%; text-align:center; padding:4px 0; color:#DC2626; font-weight:800; font-size:11px; display:flex; align-items:center; justify-content:center; gap:6px;">
                         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg>
-                        <span>Lifecycle Status: ${status.replace(/_/g, ' ').toUpperCase()}</span>
+                        <span>Lifecycle Status: ${escapeHtml(status.replace(/_/g, ' ').toUpperCase())}</span>
                     </div>
                 `;
                 return;
@@ -182,18 +237,70 @@
             stepper.innerHTML = html;
         },
 
+        _collectOrderNotes: function() {
+            const list = document.getElementById('adminNotesList');
+            if (!list) return [];
+            return Array.from(list.querySelectorAll('.dt-smart-note-card')).map(card => ({
+                id: card.dataset.noteId || card.id,
+                author: (card.dataset.author || 'Admin Staff'),
+                role: (card.dataset.role || 'Admin Staff'),
+                tag: (card.dataset.tag || 'Order Note'),
+                time: (card.dataset.time || ''),
+                text: (card.querySelector('.dt-note-body-text')?.innerText || '').trim()
+            })).filter(n => n.text !== '');
+        },
+
+        _persistNotes: function(orderId, notesArr, okMsg, deleteNoteIds = []) {
+            const targetId = orderId || (new URLSearchParams(window.location.search)).get('id') || '';
+            if (!targetId) return Promise.reject(new Error('The order could not be identified; notes were not saved.'));
+            const save = this.notesSaveQueue.catch(() => {}).then(async () => {
+                const response = await (window.dtAdminFetch || fetch)('/api/orders.php', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: 'save_notes', order_id: targetId, notes: notesArr, delete_note_ids: deleteNoteIds })
+                });
+                const result = await response.json();
+                if (!response.ok || !result || !result.success) {
+                    throw new Error(result?.message || 'Could not save notes.');
+                }
+                return result;
+            });
+            this.notesSaveQueue = save.catch(() => {});
+            return save.then(result => {
+                if (window.DT_ORDERS && okMsg) window.DT_ORDERS.showToast(okMsg);
+                return result;
+            }).catch(error => {
+                if (window.DT_ORDERS) window.DT_ORDERS.showToast(error?.message || 'Network error saving order notes.');
+                throw error;
+            });
+        },
+
         addDrawerNote: function() {
+            if (this.notesMutationInFlight) return;
             const input = document.getElementById('drawerQuickNoteInput');
             if (!input || !input.value.trim()) {
                 if (window.DT_ORDERS) window.DT_ORDERS.showToast('Please enter dispatch note text');
                 return;
             }
-
             const noteVal = input.value.trim();
-            input.value = '';
-            if (window.DT_ORDERS) {
-                window.DT_ORDERS.showToast('Note saved: "' + noteVal + '"');
+            if (Array.from(noteVal).length > 2000) {
+                if (window.DT_ORDERS) window.DT_ORDERS.showToast('Notes must be 2,000 characters or fewer.');
+                return;
             }
+            if (this._collectOrderNotes().length >= 100) {
+                if (window.DT_ORDERS) window.DT_ORDERS.showToast('This order has reached the 100-note limit.');
+                return;
+            }
+            const activeId = (document.getElementById('drawerOrderId')?.textContent || '').replace(/[^A-Za-z0-9_-]/g, '')
+                || (new URLSearchParams(window.location.search)).get('id') || '';
+            const existing = this._collectOrderNotes();
+            existing.unshift({ id: makeAdminNoteId(), author: 'Admin', role: 'Administrator', tag: 'Drawer Note', time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), text: noteVal });
+            this.notesMutationInFlight = true;
+            this._persistNotes(activeId, existing, 'Internal order note saved.')
+                .then(() => { input.value = ''; })
+                .catch(() => {})
+                .finally(() => { this.notesMutationInFlight = false; });
         },
 
         toggleRowDetails: function(orderId, btn) {
@@ -251,11 +358,16 @@
         },
 
         deleteNote: function(noteId) {
+            if (this.notesMutationInFlight) return;
             const card = document.getElementById(noteId);
             if (card) {
-                card.style.opacity = '0';
-                card.style.transform = 'translateY(-6px)';
-                setTimeout(() => {
+                const nextNotes = this._collectOrderNotes().filter(note => note.id !== (card.dataset.noteId || card.id));
+                this.notesMutationInFlight = true;
+                this._persistNotes('', nextNotes, 'Note deleted.', [card.dataset.noteId || card.id])
+                    .then(() => {
+                    card.style.opacity = '0';
+                    card.style.transform = 'translateY(-6px)';
+                    setTimeout(() => {
                     card.remove();
                     // Update notes count badge
                     const noteList = document.getElementById('adminNotesList');
@@ -264,44 +376,62 @@
                         const count = noteList.querySelectorAll('.dt-smart-note-card').length;
                         countBadge.textContent = `${count} Note${count === 1 ? '' : 's'}`;
                     }
-                    if (window.DT_ORDERS) window.DT_ORDERS.showToast('Note deleted successfully');
-                }, 200);
+                    }, 200);
+                }).catch(() => {}).finally(() => { this.notesMutationInFlight = false; });
             }
         },
 
         addNote: function() {
+            if (this.notesMutationInFlight) return;
             const input = document.getElementById('newAdminNoteInput');
             if (!input || !input.value.trim()) {
                 if (window.DT_ORDERS) window.DT_ORDERS.showToast('Please enter note text first');
                 return;
             }
 
-            const tag = document.getElementById('adminNoteSelectedTag')?.value || 'Dispatch Verification';
+            const noteText = input.value.trim();
             const noteList = document.getElementById('adminNotesList');
+            if (Array.from(noteText).length > 2000) {
+                if (window.DT_ORDERS) window.DT_ORDERS.showToast('Notes must be 2,000 characters or fewer.');
+                return;
+            }
+            if (noteList?.querySelectorAll('.dt-smart-note-card').length >= 100) {
+                if (window.DT_ORDERS) window.DT_ORDERS.showToast('This order has reached the 100-note limit.');
+                return;
+            }
+            const tag = document.getElementById('adminNoteSelectedTag')?.value || 'Dispatch Verification';
             if (noteList) {
+                const actorName = document.getElementById('adminNoteActorName')?.value || 'Administrator';
+                const actorRole = document.getElementById('adminNoteActorRole')?.value || 'Administrator';
+                const initials = actorName.trim().split(/\s+/).map(part => part.charAt(0)).join('').slice(0, 2).toUpperCase() || 'AD';
                 const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-                const noteId = 'note_' + Date.now();
+                const noteId = makeAdminNoteId();
                 const noteEl = document.createElement('div');
                 noteEl.className = 'dt-smart-note-card';
                 noteEl.id = noteId;
+                noteEl.dataset.noteId = noteId;
+                noteEl.dataset.author = actorName;
+                noteEl.dataset.role = actorRole;
+                noteEl.dataset.tag = tag;
+                noteEl.dataset.time = now;
                 noteEl.style.cssText = 'background:#FAF8F4; border:1px solid #E2DFD7; border-left:3.5px solid #8A681F; border-radius:8px; padding:10px 12px; transition:all 0.15s ease; animation: noteFadeIn 0.25s cubic-bezier(0.16, 1, 0.3, 1);';
 
                 noteEl.innerHTML = `
                     <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:6px; flex-wrap:wrap; gap:6px;">
                         <div style="display:flex; align-items:center; gap:8px;">
                             <div style="width:26px; height:26px; border-radius:50%; background:#FAF5E8; border:1px solid #D4AF37; color:#8A681F; font-weight:800; font-size:10px; display:flex; align-items:center; justify-content:center;">
-                                GS
+                                ${escapeHtml(initials)}
                             </div>
                             <div>
                                 <div style="display:flex; align-items:center; gap:6px;">
-                                    <span style="font-weight:800; font-size:12px; color:#181512;">Gautam Sethi</span>
-                                    <span style="font-size:9.5px; font-weight:700; color:#64748B; background:#FFFFFF; border:1px solid #E2DFD7; padding:1px 5px; border-radius:3px;">Super Admin</span>
+                                    <span style="font-weight:800; font-size:12px; color:#181512;">${escapeHtml(actorName)}</span>
+                                    <span style="font-size:9.5px; font-weight:700; color:#64748B; background:#FFFFFF; border:1px solid #E2DFD7; padding:1px 5px; border-radius:3px;">${escapeHtml(actorRole)}</span>
                                 </div>
                             </div>
                         </div>
                         <div style="display:flex; align-items:center; gap:6px;">
                             <span style="font-size:9.5px; font-weight:800; text-transform:uppercase; padding:2px 7px; border-radius:4px; letter-spacing:0.3px; background:#FAF5E8; color:#8A681F; border:1px solid #D4AF37;">
-                                ${tag}
+                                ${escapeHtml(tag)}
                             </span>
                             <span style="color:#64748B; font-size:10.5px; font-weight:600; display:inline-flex; align-items:center; gap:3px;">
                                 <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
@@ -310,7 +440,7 @@
                         </div>
                     </div>
                     <div class="dt-note-body-text" style="color:#334155; font-size:12px; line-height:1.45; margin-left:34px; font-weight:500;">
-                        ${input.value.trim().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>")}
+                        ${escapeHtml(noteText).replace(/\n/g, '<br>')}
                     </div>
                     <div style="display:flex; justify-content:flex-end; gap:6px; margin-top:6px;">
                         <button type="button" onclick="window.DT_ORDER_VIEW.copyNoteText(this)" class="dt-note-util-btn" style="background:#FFFFFF; border:1px solid #E2DFD7; border-radius:4px; padding:2px 6px; font-size:10px; font-weight:700; color:#64748B; cursor:pointer; display:inline-flex; align-items:center; gap:3px; transition:all 0.15s ease;" title="Copy Note Text">
@@ -325,8 +455,6 @@
                 `;
 
                 noteList.prepend(noteEl);
-                input.value = '';
-
                 // Update count badge
                 const countBadge = document.getElementById('adminNotesCountBadge');
                 if (countBadge) {
@@ -334,7 +462,19 @@
                     countBadge.textContent = `${count} Note${count === 1 ? '' : 's'}`;
                 }
 
-                if (window.DT_ORDERS) window.DT_ORDERS.showToast('Internal admin note posted successfully!');
+                this.notesMutationInFlight = true;
+                this._persistNotes('', this._collectOrderNotes(), 'Internal admin note saved.')
+                    .then(() => { input.value = ''; })
+                    .catch(() => {
+                        noteEl.remove();
+                        input.value = noteText;
+                    })
+                    .finally(() => {
+                        this.notesMutationInFlight = false;
+                        const count = noteList.querySelectorAll('.dt-smart-note-card').length;
+                        const badge = document.getElementById('adminNotesCountBadge');
+                        if (badge) badge.textContent = `${count} Note${count === 1 ? '' : 's'}`;
+                    });
             }
         },
 
@@ -346,18 +486,10 @@
         },
 
         openAddressEditModal: function(orderId) {
-            orderId = orderId || (document.getElementById('editAddressOrderId')?.value) || 'DTB-001620';
-            const orders = (window.DT_ORDERS && window.DT_ORDERS.orders) ? window.DT_ORDERS.orders : [];
-            const order = orders.find(o => o.id === orderId) || {
-                id: orderId,
-                customer: document.getElementById('shippingRecipientText')?.textContent.trim() || 'Wholesale Consignee (Surat Depot)',
-                phone: document.getElementById('shippingPhoneText')?.textContent.replace('TEL:', '').trim() || '+91 70463 63528',
-                gstin: document.getElementById('billingGstinText')?.textContent.replace('GSTIN:', '').trim() || '24AAECJ1928K1Z5',
-                address: {
-                    shipping: document.getElementById('shippingAddressDisplay')?.textContent.trim() || 'Godown 12, Transport Nagar, Surat, Gujarat - 395010',
-                    billing: document.getElementById('billingAddressDisplay')?.textContent.trim() || 'Shop 42, Textile Market, Ring Road, Surat, Gujarat - 395002'
-                }
-            };
+            orderId = orderId || (document.getElementById('editAddressOrderId')?.value) || '';
+            if (!orderId) { notifyMissingSavedOrder('Address editing'); return; }
+            const order = findSavedOrder(orderId);
+            if (!order) { notifyMissingSavedOrder('This action'); return; }
 
             const orderIdInput = document.getElementById('editAddressOrderId');
             if (orderIdInput) orderIdInput.value = order.id;
@@ -374,23 +506,23 @@
 
             const shipAddr = (order.address && order.address.shipping) ? order.address.shipping : '';
             const shipLine1 = document.getElementById('editShippingLine1');
-            if (shipLine1) shipLine1.value = shipAddr.split(',')[0] || 'Godown 12, Sector C, Transport Nagar';
+            if (shipLine1) shipLine1.value = shipAddr.split(',')[0] || '';
 
             const shipCity = document.getElementById('editShippingCity');
-            if (shipCity) shipCity.value = 'Surat';
+            if (shipCity) shipCity.value = order.shipping_city || order.city || '';
 
             const shipState = document.getElementById('editShippingState');
-            if (shipState) shipState.value = 'Gujarat';
+            if (shipState) shipState.value = order.shipping_state || order.state || '';
 
             const shipPin = document.getElementById('editShippingPincode');
             if (shipPin) {
                 const pinMatch = shipAddr.match(/\b\d{6}\b/);
-                shipPin.value = pinMatch ? pinMatch[0] : '395010';
+                shipPin.value = order.shipping_pincode || (pinMatch ? pinMatch[0] : (order.pincode || ''));
             }
 
             // Fill Billing inputs
             const billFirm = document.getElementById('editBillingFirm');
-            if (billFirm) billFirm.value = document.getElementById('billingFirmText')?.textContent.trim() || order.customer || '';
+            if (billFirm) billFirm.value = order.billing_name || document.getElementById('billingFirmText')?.textContent.trim() || order.customer || '';
 
             const billGstin = document.getElementById('editBillingGstin');
             if (billGstin) billGstin.value = order.gstin || '';
@@ -400,15 +532,15 @@
             if (billLine1) billLine1.value = billAddr.split(',')[0] || '';
 
             const billCity = document.getElementById('editBillingCity');
-            if (billCity) billCity.value = 'Surat';
+            if (billCity) billCity.value = order.billing_city || '';
 
             const billState = document.getElementById('editBillingState');
-            if (billState) billState.value = 'Gujarat';
+            if (billState) billState.value = order.billing_state || '';
 
             const billPin = document.getElementById('editBillingPincode');
             if (billPin) {
                 const pinMatch = billAddr.match(/\b\d{6}\b/);
-                billPin.value = pinMatch ? pinMatch[0] : '395002';
+                billPin.value = order.billing_pincode || (pinMatch ? pinMatch[0] : '');
             }
 
             const sameCheckbox = document.getElementById('sameAsShippingCheckbox');
@@ -453,68 +585,107 @@
             if (billPin && shipPin) billPin.value = shipPin;
         },
 
-        saveAddressChanges: function(e) {
+        saveAddressChanges: async function(e) {
             if (e && e.preventDefault) e.preventDefault();
 
-            const orderId = document.getElementById('editAddressOrderId')?.value || 'DTB-001620';
-            const recipient = document.getElementById('editShippingRecipient')?.value.trim() || 'Wholesale Consignee';
-            const phone = document.getElementById('editShippingPhone')?.value.trim() || '+91 70463 63528';
-            const shipLine1 = document.getElementById('editShippingLine1')?.value.trim() || '';
-            const shipCity = document.getElementById('editShippingCity')?.value.trim() || 'Surat';
-            const shipState = document.getElementById('editShippingState')?.value.trim() || 'Gujarat';
-            const shipPin = document.getElementById('editShippingPincode')?.value.trim() || '395010';
+            const orderId = document.getElementById('editAddressOrderId')?.value || '';
+            if (!orderId) { notifyMissingSavedOrder('Address update'); return; }
+            const value = id => document.getElementById(id)?.value.trim() || '';
+            const recipient = value('editShippingRecipient');
+            const phone = value('editShippingPhone');
+            const shipLine1 = value('editShippingLine1');
+            const shipCity = value('editShippingCity');
+            const shipState = value('editShippingState');
+            const shipPin = value('editShippingPincode');
+            const billFirm = value('editBillingFirm');
+            const billGstin = value('editBillingGstin').toUpperCase();
+            const billLine1 = value('editBillingLine1');
+            const billCity = value('editBillingCity');
+            const billState = value('editBillingState');
+            const billPin = value('editBillingPincode');
 
-            const billFirm = document.getElementById('editBillingFirm')?.value.trim() || recipient;
-            const billGstin = document.getElementById('editBillingGstin')?.value.trim() || '24AAECJ1928K1Z5';
-            const billLine1 = document.getElementById('editBillingLine1')?.value.trim() || '';
-            const billCity = document.getElementById('editBillingCity')?.value.trim() || 'Surat';
-            const billState = document.getElementById('editBillingState')?.value.trim() || 'Gujarat';
-            const billPin = document.getElementById('editBillingPincode')?.value.trim() || '395002';
+            const required = [recipient, phone, shipLine1, shipCity, shipState, shipPin, billFirm, billLine1, billCity, billState, billPin];
+            if (required.some(field => !field)) {
+                if (window.DT_ORDERS) window.DT_ORDERS.showToast('Complete all required shipping and billing fields.');
+                return;
+            }
+            if (!/^\d{6}$/.test(shipPin) || !/^\d{6}$/.test(billPin)) {
+                if (window.DT_ORDERS) window.DT_ORDERS.showToast('Enter valid six-digit shipping and billing pincodes.');
+                return;
+            }
+            if (billGstin && !/^[0-9A-Z]{15}$/.test(billGstin)) {
+                if (window.DT_ORDERS) window.DT_ORDERS.showToast('GSTIN must contain 15 letters or digits.');
+                return;
+            }
 
-            const fullShipping = (shipLine1 ? `${shipLine1}, ` : '') + `${shipCity}, ${shipState} - ${shipPin}`;
-            const fullBilling = (billLine1 ? `${billLine1}, ` : '') + `${billCity}, ${billState} - ${billPin}`;
+            const fullShipping = [shipLine1, `${shipCity}, ${shipState} ${shipPin}`].join(', ');
+            const fullBilling = [billLine1, `${billCity}, ${billState} ${billPin}`].join(', ');
+            try {
+                const response = await window.dtAdminFetch('/api/orders.php', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        action: 'update_address',
+                        order_id: orderId,
+                        customer_name: recipient,
+                        customer_phone: phone,
+                        shipping_address: shipLine1,
+                        shipping_city: shipCity,
+                        shipping_state: shipState,
+                        shipping_pincode: shipPin,
+                        billing_name: billFirm,
+                        billing_gstin: billGstin,
+                        billing_address: billLine1,
+                        billing_city: billCity,
+                        billing_state: billState,
+                        billing_pincode: billPin
+                    })
+                });
+                const res = await response.json();
+                if (!res || !res.success) {
+                    if (window.DT_ORDERS) window.DT_ORDERS.showToast((res && res.message) || 'Address changes could not be saved.');
+                    return;
+                }
+            } catch (error) {
+                if (window.DT_ORDERS) window.DT_ORDERS.showToast('Network error saving address changes. No page values were changed.');
+                return;
+            }
 
-            // Update DOM on view.php
+            // Reflect edited values only after the server confirms persistence.
             const shipRecEl = document.getElementById('shippingRecipientText');
             if (shipRecEl) shipRecEl.textContent = recipient;
-
             const shipPhoneEl = document.getElementById('shippingPhoneText');
             if (shipPhoneEl) shipPhoneEl.textContent = `TEL: ${phone}`;
-
             const shipDispEl = document.getElementById('shippingAddressDisplay');
             if (shipDispEl) shipDispEl.textContent = fullShipping;
-
             const billFirmEl = document.getElementById('billingFirmText');
             if (billFirmEl) billFirmEl.textContent = billFirm;
-
             const billGstinEl = document.getElementById('billingGstinText');
-            if (billGstinEl) billGstinEl.innerHTML = `GSTIN: <span style="color:#8A681F; font-weight:800; font-family:monospace;">${billGstin}</span>`;
-
+            if (billGstinEl) billGstinEl.innerHTML = `GSTIN: <span style="color:#8A681F; font-weight:800; font-family:monospace;">${escapeHtml(billGstin || 'Not recorded')}</span>`;
             const billDispEl = document.getElementById('billingAddressDisplay');
             if (billDispEl) billDispEl.textContent = fullBilling;
-
-            // Update drawer if open
             const drawerShipEl = document.getElementById('drawerShippingAddress');
             if (drawerShipEl) drawerShipEl.textContent = fullShipping;
 
-            // Update global order cache in JS
-            if (window.DT_ORDERS && window.DT_ORDERS.orders) {
-                const targetOrder = window.DT_ORDERS.orders.find(o => o.id === orderId);
-                if (targetOrder) {
-                    targetOrder.customer = recipient;
-                    targetOrder.phone = phone;
-                    targetOrder.gstin = billGstin;
-                    if (!targetOrder.address) targetOrder.address = {};
-                    targetOrder.address.shipping = fullShipping;
-                    targetOrder.address.billing = fullBilling;
-                }
+            const targetOrder = findSavedOrder(orderId);
+            if (targetOrder) {
+                targetOrder.customer = recipient;
+                targetOrder.phone = phone;
+                targetOrder.gstin = billGstin;
+                targetOrder.billing_name = billFirm;
+                targetOrder.shipping_city = shipCity;
+                targetOrder.shipping_state = shipState;
+                targetOrder.shipping_pincode = shipPin;
+                targetOrder.billing_city = billCity;
+                targetOrder.billing_state = billState;
+                targetOrder.billing_pincode = billPin;
+                if (!targetOrder.address) targetOrder.address = {};
+                targetOrder.address.shipping = fullShipping;
+                targetOrder.address.billing = fullBilling;
             }
-
             this.closeAddressEditModal();
-
-            if (window.DT_ORDERS) {
-                window.DT_ORDERS.showToast('Shipping & Billing addresses updated successfully!');
-            }
+            if (window.DT_ORDERS) window.DT_ORDERS.showToast('Shipping and billing details saved to this order.');
         },
 
         openLedgerModal: function(name, phone, email) {
@@ -573,9 +744,7 @@
             customerOrders.forEach(o => {
                 const amt = Number(o.total || o.amount || o.total_amount || 0);
                 totalBusiness += amt;
-                const isPaid = (o.payment_status && String(o.payment_status).toUpperCase() === 'PAID') ||
-                               (o.status && ['delivered', 'shipped', 'confirmed', 'completed'].includes(String(o.status).toLowerCase()));
-                if (isPaid) {
+                if (isPaymentSettled(o)) {
                     totalSettled += amt;
                 }
             });
@@ -619,8 +788,7 @@
                     let runningBalance = 0;
                     tbody.innerHTML = customerOrders.map(o => {
                         const amt = Number(o.total || o.amount || o.total_amount || 0);
-                        const isPaid = (o.payment_status && String(o.payment_status).toUpperCase() === 'PAID') ||
-                                       (o.status && ['delivered', 'shipped', 'confirmed', 'completed'].includes(String(o.status).toLowerCase()));
+                        const isPaid = isPaymentSettled(o);
                         runningBalance += (isPaid ? 0 : amt);
                         const orderDate = o.date || (o.created_at ? new Date(o.created_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
                         const statusBadge = isPaid
@@ -629,9 +797,9 @@
 
                         return `
                             <tr style="border-bottom:1px solid #F1EFE9; transition:background 0.15s ease;">
-                                <td style="padding:9px 12px; color:#64748B; font-size:11px;">${orderDate}</td>
-                                <td style="padding:9px 12px;"><a href="/admin/orders/view.php?id=${encodeURIComponent(o.id)}" style="font-weight:800; color:#8A681F; text-decoration:none;">${o.id}</a></td>
-                                <td style="padding:9px 12px; color:#181512; font-weight:600;">Consignment ${o.id} • ${o.items_summary || (o.items_count ? (o.items_count + ' items') : 'Wholesale Lot')}</td>
+                                <td style="padding:9px 12px; color:#64748B; font-size:11px;">${escapeHtml(orderDate)}</td>
+                                <td style="padding:9px 12px;"><a href="/admin/orders/view.php?id=${encodeURIComponent(o.id)}" style="font-weight:800; color:#8A681F; text-decoration:none;">${escapeHtml(o.id)}</a></td>
+                                <td style="padding:9px 12px; color:#181512; font-weight:600;">Consignment ${escapeHtml(o.id)} • ${escapeHtml(o.items_summary || (o.items_count ? (o.items_count + ' items') : 'Wholesale Lot'))}</td>
                                 <td style="padding:9px 12px; text-align:right; font-weight:800; color:#181512;">${formatInr(amt)}</td>
                                 <td style="padding:9px 12px; text-align:right; font-weight:800; color:${isPaid ? '#15803D' : '#94A3B8'};">${isPaid ? formatInr(amt) : '—'}</td>
                                 <td style="padding:9px 12px; text-align:right; font-weight:800; color:${runningBalance > 0 ? '#B45309' : '#15803D'};">${formatInr(runningBalance)}</td>
@@ -675,13 +843,13 @@
                         if (tds.length >= 7) {
                             tableRowsHtml += `
   <tr height="22">
-    <td class="td-date">${tds[0].textContent.trim()}</td>
-    <td class="td-ref">${tds[1].textContent.trim()}</td>
-    <td class="td-desc">${tds[2].textContent.trim()}</td>
-    <td class="td-num">${tds[3].textContent.trim()}</td>
-    <td class="td-num">${tds[4].textContent.trim()}</td>
-    <td class="td-num">${tds[5].textContent.trim()}</td>
-    <td class="td-status">${tds[6].textContent.trim()}</td>
+    <td class="td-date">${escapeExcelHtml(tds[0].textContent.trim())}</td>
+    <td class="td-ref">${escapeExcelHtml(tds[1].textContent.trim())}</td>
+    <td class="td-desc">${escapeExcelHtml(tds[2].textContent.trim())}</td>
+    <td class="td-num">${escapeExcelHtml(tds[3].textContent.trim())}</td>
+    <td class="td-num">${escapeExcelHtml(tds[4].textContent.trim())}</td>
+    <td class="td-num">${escapeExcelHtml(tds[5].textContent.trim())}</td>
+    <td class="td-status">${escapeExcelHtml(tds[6].textContent.trim())}</td>
   </tr>`;
                         }
                     });
@@ -732,15 +900,15 @@
 <body>
 <table>
   <tr height="40"><th colspan="7" class="title-header">DT BRAND'S &amp; JAI HANUMAN TEX — B2B FINANCIAL LEDGER STATEMENT</th></tr>
-  <tr height="24"><td colspan="7" class="sub-header">Surat Central Textile Depot, Ring Road, Surat (GJ) - 395002 | GSTIN: 24AAECJ1928K1Z5 | Care: +91 70463 63528</td></tr>
+  <tr height="24"><td colspan="7" class="sub-header">GSTIN: Not recorded | Contact details: Not recorded</td></tr>
   <tr><td colspan="7"></td></tr>
   
   <tr height="26"><th colspan="7" class="section-title">CUSTOMER ACCOUNT OVERVIEW</th></tr>
   <tr height="22">
     <td class="label-cell" width="110">Customer Name:</td>
-    <td class="value-cell" colspan="2"><b>${name}</b></td>
+    <td class="value-cell" colspan="2"><b>${escapeExcelHtml(name)}</b></td>
     <td class="label-cell" width="120">Account Tier:</td>
-    <td class="value-cell" colspan="3">Verified Wholesale VIP</td>
+    <td class="value-cell" colspan="3">${escapeExcelHtml(order.customer_type || order.channel || 'Not recorded')}</td>
   </tr>
   <tr height="22">
     <td class="label-cell">GSTIN:</td>
@@ -750,15 +918,15 @@
   </tr>
   <tr height="22">
     <td class="label-cell">Phone / WhatsApp:</td>
-    <td class="value-cell" colspan="2">${phone}</td>
+    <td class="value-cell" colspan="2">${escapeExcelHtml(phone)}</td>
     <td class="label-cell">Lifetime Business:</td>
-    <td class="value-cell" colspan="3"><b>₹ ${lifeBusiness}</b></td>
+    <td class="value-cell" colspan="3"><b>₹ ${escapeExcelHtml(lifeBusiness)}</b></td>
   </tr>
   <tr height="22">
     <td class="label-cell">Email:</td>
-    <td class="value-cell" colspan="2">${email}</td>
+    <td class="value-cell" colspan="2">${escapeExcelHtml(email)}</td>
     <td class="label-cell">Current Balance:</td>
-    <td class="value-cell" colspan="3" style="color:#15803D;"><b>₹ ${outstanding}</b></td>
+    <td class="value-cell" colspan="3" style="color:#15803D;"><b>₹ ${escapeExcelHtml(outstanding)}</b></td>
   </tr>
   <tr><td colspan="7"></td></tr>
 
@@ -774,9 +942,9 @@
   ${tableRowsHtml}
   <tr height="28" class="total-row">
     <td colspan="3" style="text-align:right; font-weight:bold; padding-right:10px; background-color:#FAF5E8; border-top:1.5pt solid #8A681F; border-bottom:2pt double #8A681F;">RECONCILED TOTALS:</td>
-    <td class="td-num" style="color:#181512; background-color:#FAF5E8; border-top:1.5pt solid #8A681F; border-bottom:2pt double #8A681F;">₹ ${lifeBusiness}</td>
-    <td class="td-num" style="color:#15803D; background-color:#FAF5E8; border-top:1.5pt solid #8A681F; border-bottom:2pt double #8A681F;">₹ ${totalSettled}</td>
-    <td class="td-num" style="color:#15803D; background-color:#FAF5E8; border-top:1.5pt solid #8A681F; border-bottom:2pt double #8A681F;">₹ ${outstanding}</td>
+    <td class="td-num" style="color:#181512; background-color:#FAF5E8; border-top:1.5pt solid #8A681F; border-bottom:2pt double #8A681F;">₹ ${escapeHtml(lifeBusiness)}</td>
+    <td class="td-num" style="color:#15803D; background-color:#FAF5E8; border-top:1.5pt solid #8A681F; border-bottom:2pt double #8A681F;">₹ ${escapeHtml(totalSettled)}</td>
+    <td class="td-num" style="color:#15803D; background-color:#FAF5E8; border-top:1.5pt solid #8A681F; border-bottom:2pt double #8A681F;">₹ ${escapeHtml(outstanding)}</td>
     <td class="td-status" style="color:#15803D; background-color:#FAF5E8; border-top:1.5pt solid #8A681F; border-bottom:2pt double #8A681F;">${Number(outstanding) === 0 ? 'ALL CLEAR' : 'PENDING'}</td>
   </tr>
 </table>
@@ -806,20 +974,8 @@
                 return;
             }
 
-            const orders = (window.DT_ORDERS && window.DT_ORDERS.orders) ? window.DT_ORDERS.orders : [];
-            const currentOrder = window.currentOrder || {};
-            const order = orders.find(o => o.id === orderId) || {
-                id: orderId || currentOrder.id || 'ORD-001',
-                customer: currentOrder.customer || 'Direct Customer',
-                firm: currentOrder.firm || '',
-                phone: currentOrder.phone || '—',
-                amount: currentOrder.total || currentOrder.amount || 0,
-                status: currentOrder.status || 'confirmed',
-                date: currentOrder.date || '—',
-                payment: currentOrder.payment_method || 'Online Payment',
-                payment_status: currentOrder.payment_status || 'PENDING',
-                items: currentOrder.items || []
-            };
+            const order = findSavedOrder(orderId);
+            if (!order) { notifyMissingSavedOrder('This action'); return; }
 
             const fullPageLink = document.getElementById('invoiceModalFullPageLink');
             if (fullPageLink) fullPageLink.href = '/admin/orders/invoice.php?id=' + encodeURIComponent(order.id);
@@ -827,10 +983,10 @@
             const orderIdTitle = document.getElementById('invoiceModalOrderId');
             if (orderIdTitle) orderIdTitle.textContent = order.id;
 
-            const taxable = (Number(order.amount || 0) / 1.05);
-            const cgst = taxable * 0.025;
-            const sgst = taxable * 0.025;
-            const grandTotal = Number(order.amount || 0);
+            const invoiceAmounts = getSavedInvoiceAmounts(order);
+            const taxable = invoiceAmounts.taxable;
+            const gstAmount = invoiceAmounts.gst;
+            const grandTotal = invoiceAmounts.total;
 
             const body = document.getElementById('invoiceModalBody');
             if (body) {
@@ -840,28 +996,27 @@
                             <img src="/assets/images/logo.png" onerror="this.onerror=null; this.src='/assets/images/logo.png';" style="height:48px; width:auto; display:block; object-fit:contain;">
                             <div>
                                 <h2 style="margin:0; font-size:16px; font-weight:800; color:#181512; line-height:1.2;">DT BRAND'S &amp; JAI HANUMAN TEX</h2>
-                                <p style="margin:3px 0 0 0; font-size:10.5px; color:#64748B; line-height:1.3;">Surat Central Depot • Ring Road, Surat • GSTIN: 24AAECJ1928K1Z5</p>
+                                <p style="margin:3px 0 0 0; font-size:10.5px; color:#64748B; line-height:1.3;">GSTIN: Not recorded</p>
                             </div>
                         </div>
                         <div style="text-align:right; flex-shrink:0;">
-                            <span style="font-size:10px; font-weight:800; background:#FAF5E8; color:#8A681F; border:1px solid #D4AF37; padding:2px 6px; border-radius:4px; display:inline-block;">TAX INVOICE</span>
-                            <div style="font-size:12px; font-weight:800; color:#181512; margin-top:3px;">INV-${order.id.replace('DTB-', '2026-')}</div>
-                            <div style="font-size:10.5px; color:#64748B;">Date: ${order.date || '—'}</div>
+                            <span style="font-size:10px; font-weight:800; background:#FEF3C7; color:#705114; border:1px solid #D4AF37; padding:2px 6px; border-radius:4px; display:inline-block;">ORDER SUMMARY • NOT A TAX INVOICE</span>
+                            <div style="font-size:12px; font-weight:800; color:#181512; margin-top:3px;">Invoice reference: Not assigned</div>
+                            <div style="font-size:10.5px; color:#64748B;">Date: ${escapeHtml(order.date || '—')}</div>
                         </div>
                     </div>
 
                     <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:14px;">
                         <div style="background:#FAF8F4; border:1px solid #E2DFD7; border-radius:6px; padding:10px;">
                             <div style="font-size:10px; font-weight:800; color:#8A681F; text-transform:uppercase; margin-bottom:4px;">Billed Customer (Consignee)</div>
-                            <div style="font-weight:800; font-size:12.5px; color:#181512;">${order.customer}</div>
-                            <div style="font-size:11px; color:#475569;">${order.firm ? order.firm : ''}</div>
-                            <div style="font-size:11px; color:#475569;">Phone: ${order.phone}</div>
+                            <div style="font-weight:800; font-size:12.5px; color:#181512;">${escapeHtml(order.customer)}</div>
+                            <div style="font-size:11px; color:#475569;">${escapeHtml(order.firm || '')}</div>
+                            <div style="font-size:11px; color:#475569;">Phone: ${escapeHtml(order.phone)}</div>
                         </div>
                         <div style="background:#FAF8F4; border:1px solid #E2DFD7; border-radius:6px; padding:10px;">
                             <div style="font-size:10px; font-weight:800; color:#8A681F; text-transform:uppercase; margin-bottom:4px;">Payment &amp; Clearance Details</div>
-                            <div style="font-weight:800; font-size:12px; color:#15803D; display:inline-flex; align-items:center; gap:5px;"><span class="dt-pulse-dot" style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#15803D;"></span>Settlement: ${order.payment_status || 'PAID & CLEARED'}</div>
-                            <div style="font-size:11px; color:#475569;">Mode: ${order.payment || 'Online Payment'}</div>
-                            <div style="font-size:11px; color:#475569;">Depot: Surat Central Dock 1</div>
+                            <div style="font-weight:800; font-size:12px; color:#15803D; display:inline-flex; align-items:center; gap:5px;"><span class="dt-pulse-dot" style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#15803D;"></span>Settlement: ${escapeHtml(order.payment_status || 'Unknown (not recorded)')}</div>
+                            <div style="font-size:11px; color:#475569;">Mode: ${escapeHtml(order.payment_method || 'Not recorded')}</div>
                         </div>
                     </div>
 
@@ -877,15 +1032,15 @@
                         <tbody>
                             <tr style="border-bottom:1px solid #E2E8F0;">
                                 <td style="padding:8px; display:flex; align-items:center; gap:8px;">
-                                    <img src="/assets/images/product1.png" onerror="this.onerror=null; this.src='/assets/images/product1.png';" style="width:36px; height:36px; border-radius:4px; object-fit:cover; border:1px solid #E2DFD7;">
+                                    <img src="/assets/images/no-image.svg" alt="" style="width:36px; height:36px; border-radius:4px; object-fit:cover; border:1px solid #E2DFD7;">
                                     <div>
-                                        <strong>Kanjivaram Silk Saree Pure Zari Weave</strong><br>
-                                        <small style="color:#64748B;">SKU: KNJ-001 • <span style="display:inline-flex; align-items:center; gap:3px;"><span style="width:6px; height:6px; border-radius:50%; background:#9B111E; display:inline-block;"></span> Royal Ruby / 5.5m</span></small>
+                                        <strong>${escapeHtml(order.items_summary || 'Line item details not recorded')}</strong><br>
+                                        <small style="color:#64748B;">SKU: ${escapeHtml(order.sku || 'Not recorded')}</small>
                                     </div>
                                 </td>
-                                <td style="padding:8px; text-align:center; font-weight:800;">${order.items_count || '25 pcs'}</td>
-                                <td style="padding:8px; text-align:right;"><span style="display:inline-flex; align-items:center; justify-content:flex-end;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px; margin-right:1px;" aria-hidden="true"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>4,490</span></td>
-                                <td style="padding:8px; text-align:right; font-weight:700;"><span style="display:inline-flex; align-items:center; justify-content:flex-end;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px; margin-right:1px;" aria-hidden="true"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>${taxable.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</span></td>
+                                <td style="padding:8px; text-align:center; font-weight:800;">Not recorded</td>
+                                <td style="padding:8px; text-align:right;"><span style="display:inline-flex; align-items:center; justify-content:flex-end;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px; margin-right:1px;" aria-hidden="true"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>—</span></td>
+                                <td style="padding:8px; text-align:right; font-weight:700;"><span style="display:inline-flex; align-items:center; justify-content:flex-end;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px; margin-right:1px;" aria-hidden="true"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>${formatDocumentAmount(taxable)}</span></td>
                             </tr>
                         </tbody>
                     </table>
@@ -894,19 +1049,17 @@
                         <div style="width:240px; background:#FAF5E8; border:1px solid #D4AF37; border-radius:6px; padding:10px; font-size:11.5px;">
                             <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
                                 <span>Taxable Amount:</span>
-                                <strong style="display:inline-flex; align-items:center;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px; margin-right:1px;" aria-hidden="true"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>${taxable.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</strong>
-                            </div>
-                            <div style="display:flex; justify-content:space-between; margin-bottom:4px; color:#475569;">
-                                <span>CGST (2.5%):</span>
-                                <span style="display:inline-flex; align-items:center;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px; margin-right:1px;" aria-hidden="true"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>${cgst.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</span>
+                                <strong style="display:inline-flex; align-items:center;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px; margin-right:1px;" aria-hidden="true"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>${formatDocumentAmount(taxable)}</strong>
                             </div>
                             <div style="display:flex; justify-content:space-between; margin-bottom:6px; color:#475569;">
-                                <span>SGST (2.5%):</span>
-                                <span style="display:inline-flex; align-items:center;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px; margin-right:1px;" aria-hidden="true"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>${sgst.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</span>
+                                <span>GST (saved order amount):</span><span>${formatDocumentAmount(gstAmount)}</span>
+                            </div>
+                            <div style="display:flex; justify-content:space-between; margin-bottom:6px; color:#475569;">
+                                <span>GST rate:</span><span>${order.gst_rate === undefined || order.gst_rate === null ? 'Not recorded' : Number(order.gst_rate) + '%'}</span>
                             </div>
                             <div style="display:flex; justify-content:space-between; border-top:1.5px solid #8A681F; padding-top:6px; font-size:13px; font-weight:800; color:#181512;">
                                 <span>Grand Total:</span>
-                                <span style="color:#8A681F; display:inline-flex; align-items:center;"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px; margin-right:1px;" aria-hidden="true"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>${grandTotal.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</span>
+                                <span style="color:#8A681F; display:inline-flex; align-items:center;"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px; margin-right:1px;" aria-hidden="true"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>${formatDocumentAmount(grandTotal)}</span>
                             </div>
                         </div>
                     </div>
@@ -928,19 +1081,8 @@
                 return;
             }
 
-            const orders = (window.DT_ORDERS && window.DT_ORDERS.orders) ? window.DT_ORDERS.orders : [];
-            const currentOrder = window.currentOrder || {};
-            const order = orders.find(o => o.id === orderId) || {
-                id: orderId || currentOrder.id || 'ORD-001',
-                customer: currentOrder.customer || 'Direct Customer',
-                firm: currentOrder.firm || '',
-                phone: currentOrder.phone || '—',
-                amount: currentOrder.total || currentOrder.amount || 0,
-                status: currentOrder.status || 'confirmed',
-                date: currentOrder.date || '—',
-                shipping: currentOrder.shipping || 'Standard Surface Logistics',
-                tracking: currentOrder.tracking || '-'
-            };
+            const order = findSavedOrder(orderId);
+            if (!order) { notifyMissingSavedOrder('This action'); return; }
 
             const fullPageLink = document.getElementById('packingModalFullPageLink');
             if (fullPageLink) fullPageLink.href = '/admin/orders/packing-slip.php?id=' + encodeURIComponent(order.id);
@@ -955,29 +1097,29 @@
                         <div>
                             <div style="display:flex; align-items:center; gap:8px;">
                                 <h2 style="margin:0; font-size:18px; font-weight:800; color:#181512; letter-spacing:0.02em;">PACKING SLIP</h2>
-                                <span style="font-size:9.5px; font-weight:800; background:#FAF5E8; color:#8A681F; border:1px solid #D4AF37; padding:1px 6px; border-radius:3px;">DEPOT DISPATCH MANIFEST</span>
+                                <span style="font-size:9.5px; font-weight:800; background:#FAF5E8; color:#8A681F; border:1px solid #D4AF37; padding:1px 6px; border-radius:3px;">ORDER PACKING LIST</span>
                             </div>
-                            <p style="margin:3px 0 0 0; font-size:11px; color:#64748B;">Surat Central Depot Internal Wholesale Logistics Manifest</p>
+                            <p style="margin:3px 0 0 0; font-size:11px; color:#64748B;">Order details from the saved record</p>
                         </div>
                         <div style="text-align:right; flex-shrink:0;">
-                            <div style="font-size:13px; font-weight:800; color:#8A681F;">ORDER #${order.id}</div>
-                            <div style="font-size:10.5px; color:#64748B;">Manifest Box: <strong>1 of 1</strong></div>
-                            <div style="font-size:10.5px; color:#64748B;">Date: ${order.date || '—'}</div>
+                            <div style="font-size:13px; font-weight:800; color:#8A681F;">ORDER #${escapeHtml(order.id)}</div>
+                            <div style="font-size:10.5px; color:#64748B;">Manifest box: Not recorded</div>
+                            <div style="font-size:10.5px; color:#64748B;">Date: ${escapeHtml(order.date || '—')}</div>
                         </div>
                     </div>
 
                     <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:14px;">
                         <div style="background:#FAF8F4; border:1px solid #E2DFD7; border-radius:6px; padding:10px;">
                             <div style="font-size:10px; font-weight:800; color:#8A681F; text-transform:uppercase; margin-bottom:4px;">1. Billed Customer &amp; Firm</div>
-                            <div style="font-weight:800; font-size:13px; color:#181512;">${order.customer}</div>
-                            <div style="font-size:11.5px; color:#475569; margin-top:2px;">${order.firm ? order.firm : ''}</div>
-                            <div style="margin-top:6px;"><span style="font-size:9.5px; background:#DCFCE7; color:#15803D; border:1px solid #86EFAC; padding:1px 5px; border-radius:3px; font-weight:700;">Verified B2B Account</span></div>
+                            <div style="font-weight:800; font-size:13px; color:#181512;">${escapeHtml(order.customer)}</div>
+                            <div style="font-size:11.5px; color:#475569; margin-top:2px;">${escapeHtml(order.firm || '')}</div>
+                            <div style="margin-top:6px;"><span style="font-size:9.5px; color:#64748B; font-weight:700;">Order channel: ${escapeHtml(order.channel || order.customer_type || 'Not recorded')}</span></div>
                         </div>
                         <div style="background:#FAF8F4; border:1px solid #E2DFD7; border-radius:6px; padding:10px;">
-                            <div style="font-size:10px; font-weight:800; color:#8A681F; text-transform:uppercase; margin-bottom:4px;">2. Shipping Destination (Godown)</div>
-                            <div style="font-weight:800; font-size:12px; color:#181512;">Consignee: ${order.customer}</div>
-                            <div style="font-size:11px; color:#475569;">${(order.address && order.address.shipping) ? order.address.shipping : 'Standard Delivery Destination'}</div>
-                            <div style="font-size:11px; font-weight:700; color:#8A681F; margin-top:3px;">Contact No: ${order.phone}</div>
+                            <div style="font-size:10px; font-weight:800; color:#8A681F; text-transform:uppercase; margin-bottom:4px;">2. Shipping Destination</div>
+                            <div style="font-weight:800; font-size:12px; color:#181512;">Consignee: ${escapeHtml(order.customer)}</div>
+                            <div style="font-size:11px; color:#475569;">${escapeHtml((order.address && order.address.shipping) ? order.address.shipping : 'Shipping address not recorded')}</div>
+                            <div style="font-size:11px; font-weight:700; color:#8A681F; margin-top:3px;">Contact No: ${escapeHtml(order.phone)}</div>
                         </div>
                     </div>
 
@@ -994,21 +1136,21 @@
                             <tr style="border-bottom:1px solid #E2E8F0;">
                                 <td style="padding:8px; text-align:center; font-weight:700;">1</td>
                                 <td style="padding:8px; display:flex; align-items:center; gap:8px;">
-                                    <img src="/assets/images/product1.png" onerror="this.onerror=null; this.src='/assets/images/product1.png';" style="width:36px; height:36px; border-radius:4px; object-fit:cover; border:1px solid #E2DFD7;">
+                                    <img src="/assets/images/no-image.svg" alt="" style="width:36px; height:36px; border-radius:4px; object-fit:cover; border:1px solid #E2DFD7;">
                                     <div>
-                                        <strong>${order.items_summary || 'Wholesale Consignment Lot'}</strong><br>
-                                        <small style="color:#64748B;">SKU: ${order.sku || 'SKU-DTB-001'}</small>
+                                        <strong>${escapeHtml(order.items_summary || 'Line item details not recorded')}</strong><br>
+                                        <small style="color:#64748B;">SKU: ${escapeHtml(order.sku || 'Not recorded')}</small>
                                     </div>
                                 </td>
-                                <td style="padding:8px; text-align:center; font-weight:800; font-size:13px; color:#181512;">${order.items_count || '1 lot'}</td>
-                                <td style="padding:8px; text-align:center;"><span style="font-size:10px; font-weight:800; background:#DCFCE7; color:#15803D; border:1px solid #86EFAC; padding:2px 6px; border-radius:4px;">PASS (Silk Mark)</span></td>
+                                <td style="padding:8px; text-align:center; font-weight:800; font-size:13px; color:#181512;">Not recorded</td>
+                                <td style="padding:8px; text-align:center;"><span style="font-size:10px; font-weight:700; color:#64748B;">Not recorded</span></td>
                             </tr>
                         </tbody>
                     </table>
 
                     <div style="background:#F8FAFC; border:1px solid #E2E8F0; border-radius:6px; padding:8px 12px; font-size:11px; color:#64748B; display:flex; justify-content:space-between; align-items:center;">
-                        <div>Carrier: <strong>${order.shipping || 'Standard Surface Logistics'}</strong> (${order.tracking || '-'})</div>
-                        <div style="font-weight:700; color:#15803D;">QC Verification: PASS • Sealed Manifest</div>
+                        <div>Carrier: <strong>${escapeHtml(order.shipping || 'Not recorded')}</strong> (Tracking: ${escapeHtml(order.tracking || 'Not recorded')})</div>
+                        <div style="font-weight:700; color:#64748B;">QC status: ${escapeHtml(order.qc_status || 'Not recorded')}</div>
                     </div>
                 `;
             }
@@ -1023,40 +1165,30 @@
 
         downloadInvoiceExcel: function(orderId) {
             orderId = orderId || document.getElementById('invoiceModalOrderId')?.textContent || '';
-            const orders = (window.DT_ORDERS && window.DT_ORDERS.orders) ? window.DT_ORDERS.orders : [];
-            const currentOrder = window.currentOrder || {};
-            const order = orders.find(o => o.id === orderId) || {
-                id: orderId || currentOrder.id || 'INV-001',
-                customer: currentOrder.customer || 'Direct Customer',
-                firm: currentOrder.firm || '',
-                phone: currentOrder.phone || '—',
-                amount: currentOrder.total || currentOrder.amount || 0,
-                date: currentOrder.date || '—',
-                payment: currentOrder.payment_method || 'Online Payment',
-                payment_status: currentOrder.payment_status || 'PAID'
-            };
+            const order = findSavedOrder(orderId);
+            if (!order) { notifyMissingSavedOrder('This action'); return; }
 
-            const taxable = (Number(order.amount || 0) / 1.05);
-            const cgst = taxable * 0.025;
-            const sgst = taxable * 0.025;
-            const total = Number(order.amount || 0);
+            const invoiceAmounts = getSavedInvoiceAmounts(order);
+            const taxable = invoiceAmounts.taxable;
+            const gstAmount = invoiceAmounts.gst;
+            const total = invoiceAmounts.total;
 
             const excelContent = `
 <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
-<head><meta charset="utf-8"><!--[if gte mso 9]><xml><x:ExcelWorkbook><x:ExcelWorksheets><x:ExcelWorksheet><x:Name>Tax Invoice</x:Name><x:WorksheetOptions><x:DisplayGridlines/></x:WorksheetOptions></x:ExcelWorksheet></x:ExcelWorksheets></x:ExcelWorkbook></xml><![endif]--></head>
+<head><meta charset="utf-8"><!--[if gte mso 9]><xml><x:ExcelWorkbook><x:ExcelWorksheets><x:ExcelWorksheet><x:Name>Order Summary</x:Name><x:WorksheetOptions><x:DisplayGridlines/></x:WorksheetOptions></x:ExcelWorksheet></x:ExcelWorksheets></x:ExcelWorkbook></xml><![endif]--></head>
 <body>
 <table border="1">
-    <tr><th colspan="5" style="background:#8A681F; color:#FFFFFF; font-size:16px; height:36px; text-align:center;">DT BRAND'S &amp; JAI HANUMAN TEX — TAX INVOICE</th></tr>
-    <tr><td colspan="5" style="text-align:center; font-size:11px; color:#64748B;">Surat Central Depot • Ring Road, Surat • GSTIN: 24AAECJ1928K1Z5</td></tr>
-    <tr><td><strong>Invoice No:</strong></td><td colspan="2">INV-${order.id.replace('DTB-', '2026-')}</td><td><strong>Date:</strong></td><td>${order.date}</td></tr>
-    <tr><td><strong>Customer Name:</strong></td><td colspan="2">${order.customer}${order.firm ? ' (' + order.firm + ')' : ''}</td><td><strong>Phone:</strong></td><td>${order.phone}</td></tr>
+    <tr><th colspan="5" style="background:#8A681F; color:#FFFFFF; font-size:16px; height:36px; text-align:center;">DT BRAND'S &amp; JAI HANUMAN TEX — ORDER SUMMARY (NOT A TAX INVOICE)</th></tr>
+    <tr><td colspan="5" style="text-align:center; font-size:11px; color:#64748B;">GSTIN: Not recorded</td></tr>
+    <tr><td><strong>Invoice reference:</strong></td><td colspan="2">Not assigned</td><td><strong>Date:</strong></td><td>${escapeExcelHtml(order.date || 'Not recorded')}</td></tr>
+    <tr><td><strong>Customer Name:</strong></td><td colspan="2">${escapeExcelHtml(order.customer)}${order.firm ? ' (' + escapeExcelHtml(order.firm) + ')' : ''}</td><td><strong>Phone:</strong></td><td>${escapeExcelHtml(order.phone)}</td></tr>
     <tr style="background:#181512; color:#FAF5E8;"><th>#</th><th>Item Description &amp; SKU</th><th>Qty</th><th>Unit Rate (INR)</th><th>Taxable Amount (INR)</th></tr>
-    <tr><td style="text-align:center;">1</td><td>${order.items_summary || 'Wholesale Textile Consignment'}</td><td style="text-align:center;">${order.items_count || '1 lot'}</td><td style="text-align:right;">${total.toFixed(2)}</td><td style="text-align:right;">${taxable.toFixed(2)}</td></tr>
-    <tr><td colspan="4" style="text-align:right; font-weight:bold;">Taxable Subtotal:</td><td style="text-align:right; font-weight:bold;">₹ ${taxable.toFixed(2)}</td></tr>
-    <tr><td colspan="4" style="text-align:right;">Output CGST @ 2.5%:</td><td style="text-align:right;">₹ ${cgst.toFixed(2)}</td></tr>
-    <tr><td colspan="4" style="text-align:right;">Output SGST @ 2.5%:</td><td style="text-align:right;">₹ ${sgst.toFixed(2)}</td></tr>
-    <tr style="background:#FAF5E8;"><td colspan="4" style="text-align:right; font-weight:bold; font-size:14px; color:#8A681F;">GRAND TOTAL (INR):</td><td style="text-align:right; font-weight:bold; font-size:14px; color:#8A681F;">₹ ${total.toFixed(2)}</td></tr>
-    <tr><td colspan="5" style="font-size:10px; color:#64748B;">Payment Status: ${order.payment_status} via ${order.payment} • Verified B2B Account</td></tr>
+    <tr><td style="text-align:center;">1</td><td>${escapeExcelHtml(order.items_summary || 'Line item details not recorded')}</td><td style="text-align:center;">${escapeExcelHtml(order.items_count || 'Not recorded')}</td><td style="text-align:right;">${formatDocumentAmount(total)}</td><td style="text-align:right;">${formatDocumentAmount(taxable)}</td></tr>
+    <tr><td colspan="4" style="text-align:right; font-weight:bold;">Taxable Subtotal:</td><td style="text-align:right; font-weight:bold;">₹ ${formatDocumentAmount(taxable)}</td></tr>
+    <tr><td colspan="4" style="text-align:right;">GST (saved order amount):</td><td style="text-align:right;">${formatDocumentAmount(gstAmount)}</td></tr>
+    <tr><td colspan="4" style="text-align:right;">GST rate:</td><td style="text-align:right;">${order.gst_rate === undefined || order.gst_rate === null ? 'Not recorded' : Number(order.gst_rate) + '%'}</td></tr>
+    <tr style="background:#FAF5E8;"><td colspan="4" style="text-align:right; font-weight:bold; font-size:14px; color:#8A681F;">GRAND TOTAL (INR):</td><td style="text-align:right; font-weight:bold; font-size:14px; color:#8A681F;">₹ ${formatDocumentAmount(total)}</td></tr>
+    <tr><td colspan="5" style="font-size:10px; color:#64748B;">Payment Status: ${escapeExcelHtml(order.payment_status)} via ${escapeExcelHtml(order.payment)} • Order channel: ${escapeExcelHtml(order.channel || order.customer_type || 'Not recorded')}</td></tr>
 </table>
 </body>
 </html>`;
@@ -1065,34 +1197,24 @@
             const url = URL.createObjectURL(blob);
             const link = document.createElement('a');
             link.href = url;
-            link.download = `DT_Brands_Tax_Invoice_${order.id}_${new Date().toISOString().slice(0,10)}.xls`;
+            link.download = `DT_Brands_Tax_Invoice_${escapeHtml(order.id)}_${new Date().toISOString().slice(0,10)}.xls`;
             document.body.appendChild(link);
             link.click();
             document.body.removeChild(link);
             URL.revokeObjectURL(url);
 
-            if (window.DT_ORDERS) window.DT_ORDERS.showToast('Tax Invoice Excel downloaded successfully!');
+            if (window.DT_ORDERS) window.DT_ORDERS.showToast('Order Summary spreadsheet downloaded.');
         },
 
         downloadInvoicePDF: function(orderId) {
             orderId = orderId || document.getElementById('invoiceModalOrderId')?.textContent || '';
-            const orders = (window.DT_ORDERS && window.DT_ORDERS.orders) ? window.DT_ORDERS.orders : [];
-            const currentOrder = window.currentOrder || {};
-            const order = orders.find(o => o.id === orderId) || {
-                id: orderId || currentOrder.id || 'INV-001',
-                customer: currentOrder.customer || 'Direct Customer',
-                firm: currentOrder.firm || '',
-                phone: currentOrder.phone || '—',
-                amount: currentOrder.total || currentOrder.amount || 0,
-                date: currentOrder.date || '—',
-                payment: currentOrder.payment_method || 'Online Payment',
-                payment_status: currentOrder.payment_status || 'PAID'
-            };
+            const order = findSavedOrder(orderId);
+            if (!order) { notifyMissingSavedOrder('This action'); return; }
 
-            const taxable = (Number(order.amount || 0) / 1.05);
-            const cgst = taxable * 0.025;
-            const sgst = taxable * 0.025;
-            const total = Number(order.amount || 0);
+            const invoiceAmounts = getSavedInvoiceAmounts(order);
+            const taxable = invoiceAmounts.taxable;
+            const gstAmount = invoiceAmounts.gst;
+            const total = invoiceAmounts.total;
 
             // Hidden iframe for direct download without opening new tabs/windows
             let iframe = document.getElementById('dt-direct-pdf-iframe');
@@ -1115,7 +1237,7 @@
                 <!DOCTYPE html>
                 <html>
                 <head>
-                    <title>Tax Invoice #${order.id} — DT Brand's</title>
+                    <title>Order Summary #${escapeHtml(order.id)} — DT Brand's</title>
                     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
                     <style>
                         @page { size: A4; margin: 15mm; }
@@ -1131,28 +1253,28 @@
                             <img src="/assets/images/logo.png" onerror="this.onerror=null; this.src='/assets/images/logo.png';" style="height:48px; width:auto;">
                             <div>
                                 <h2 style="margin:0; font-size:18px; font-weight:800;">DT BRAND'S &amp; JAI HANUMAN TEX</h2>
-                                <p style="margin:2px 0 0 0; font-size:11px; color:#64748B;">Surat Central Depot • GSTIN: 24AAECJ1928K1Z5</p>
+                                <p style="margin:2px 0 0 0; font-size:11px; color:#64748B;">GSTIN: Not recorded</p>
                             </div>
                         </div>
                         <div style="text-align:right;">
-                            <span style="font-size:11px; font-weight:800; background:#FAF5E8; color:#8A681F; border:1px solid #D4AF37; padding:2px 6px; border-radius:4px;">TAX INVOICE</span>
-                            <div style="font-size:13px; font-weight:800; color:#181512; margin-top:4px;">INV-${order.id.replace('DTB-', '2026-')}</div>
-                            <div style="font-size:11px; color:#64748B;">Date: ${order.date}</div>
+                            <span style="font-size:11px; font-weight:800; background:#FEF3C7; color:#705114; border:1px solid #D4AF37; padding:2px 6px; border-radius:4px;">ORDER SUMMARY • NOT A TAX INVOICE</span>
+                            <div style="font-size:13px; font-weight:800; color:#181512; margin-top:4px;">Invoice reference: Not assigned</div>
+                            <div style="font-size:11px; color:#64748B;">Date: ${escapeHtml(order.date)}</div>
                         </div>
                     </div>
 
                     <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:16px;">
                         <div style="background:#FAF8F4; border:1px solid #E2DFD7; border-radius:6px; padding:12px;">
                             <div style="font-size:10px; font-weight:800; color:#8A681F; text-transform:uppercase;">Billed Consignee</div>
-                            <div style="font-weight:800; font-size:14px; margin-top:2px;">${order.customer}</div>
-                            <div style="font-size:12px; color:#475569;">${order.firm ? order.firm : ''}</div>
-                            <div style="font-size:11.5px; color:#475569;">Contact: ${order.phone}</div>
+                            <div style="font-weight:800; font-size:14px; margin-top:2px;">${escapeHtml(order.customer)}</div>
+                            <div style="font-size:12px; color:#475569;">${escapeHtml(order.firm || '')}</div>
+                            <div style="font-size:11.5px; color:#475569;">Contact: ${escapeHtml(order.phone)}</div>
                         </div>
                         <div style="background:#FAF8F4; border:1px solid #E2DFD7; border-radius:6px; padding:12px;">
                             <div style="font-size:10px; font-weight:800; color:#8A681F; text-transform:uppercase; margin-bottom:4px;">Payment &amp; Clearance</div>
-                            <div style="font-weight:800; font-size:13px; color:#15803D; margin-top:2px; display:inline-flex; align-items:center; gap:5px;"><span class="dt-pulse-dot" style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#15803D;"></span>Status: ${order.payment_status}</div>
-                            <div style="font-size:12px; color:#475569;">Mode: ${order.payment}</div>
-                            <div style="font-size:11.5px; color:#475569;">Bank: ICICI Corporate Direct Wire</div>
+                            <div style="font-weight:800; font-size:13px; color:#15803D; margin-top:2px; display:inline-flex; align-items:center; gap:5px;"><span class="dt-pulse-dot" style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#15803D;"></span>Status: ${escapeHtml(order.payment_status)}</div>
+                            <div style="font-size:12px; color:#475569;">Mode: ${escapeHtml(order.payment)}</div>
+                            <div style="font-size:11.5px; color:#475569;">Payment reference: ${escapeHtml(order.payment_ref || 'Not recorded')}</div>
                         </div>
                     </div>
 
@@ -1169,10 +1291,10 @@
                         <tbody>
                             <tr>
                                 <td>1</td>
-                                <td><strong>Kanjivaram Silk Saree Pure Zari Weave</strong><br><small style="color:#64748B;">SKU: KNJ-001 • Royal Ruby / 5.5m • Silk Mark Certified</small></td>
-                                <td style="text-align:center; font-weight:800;">25 pcs</td>
-                                <td style="text-align:right;"><span style="display:inline-flex; align-items:center; justify-content:flex-end;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px; margin-right:1px;" aria-hidden="true"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>4,490.00</span></td>
-                                <td style="text-align:right; font-weight:700;"><span style="display:inline-flex; align-items:center; justify-content:flex-end;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px; margin-right:1px;" aria-hidden="true"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>${taxable.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</span></td>
+                                <td><strong>${escapeHtml(order.items_summary || 'Line item details not recorded')}</strong><br><small style="color:#64748B;">SKU: ${escapeHtml(order.sku || 'SKU not recorded')} • ${escapeHtml(order.variant || 'Variant not recorded')}</small></td>
+                                <td style="text-align:center; font-weight:800;">${escapeHtml(order.items_count || 'Not recorded')}</td>
+                                <td style="text-align:right;"><span style="display:inline-flex; align-items:center; justify-content:flex-end;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px; margin-right:1px;" aria-hidden="true"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>—</span></td>
+                                <td style="text-align:right; font-weight:700;"><span style="display:inline-flex; align-items:center; justify-content:flex-end;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px; margin-right:1px;" aria-hidden="true"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>${formatDocumentAmount(taxable)}</span></td>
                             </tr>
                         </tbody>
                     </table>
@@ -1181,15 +1303,13 @@
                         <div style="width:260px; background:#FAF5E8; border:1px solid #D4AF37; border-radius:6px; padding:12px; font-size:12px;">
                             <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
                                 <span>Taxable Amount:</span>
-                                <strong style="display:inline-flex; align-items:center;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px; margin-right:1px;" aria-hidden="true"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>${taxable.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</strong>
-                            </div>
-                            <div style="display:flex; justify-content:space-between; margin-bottom:4px; color:#475569;">
-                                <span>Output CGST (2.5%):</span>
-                                <span style="display:inline-flex; align-items:center;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px; margin-right:1px;" aria-hidden="true"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>${cgst.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</span>
+                                <strong style="display:inline-flex; align-items:center;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px; margin-right:1px;" aria-hidden="true"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>${formatDocumentAmount(taxable)}</strong>
                             </div>
                             <div style="display:flex; justify-content:space-between; margin-bottom:6px; color:#475569;">
-                                <span>Output SGST (2.5%):</span>
-                                <span style="display:inline-flex; align-items:center;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px; margin-right:1px;" aria-hidden="true"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>${sgst.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</span>
+                                <span>GST (saved order amount):</span><span>${formatDocumentAmount(gstAmount)}</span>
+                            </div>
+                            <div style="display:flex; justify-content:space-between; margin-bottom:6px; color:#475569;">
+                                <span>GST rate:</span><span>${order.gst_rate === undefined || order.gst_rate === null ? 'Not recorded' : Number(order.gst_rate) + '%'}</span>
                             </div>
                             <div style="display:flex; justify-content:space-between; border-top:1.5px solid #8A681F; padding-top:6px; font-size:14px; font-weight:800; color:#181512;">
                                 <span>Grand Total:</span>
@@ -1199,8 +1319,7 @@
                     </div>
 
                     <div style="margin-top:24px; border-top:1px solid #E2DFD7; padding-top:12px; font-size:10.5px; color:#64748B; display:flex; justify-content:space-between;">
-                        <div>Computer Generated Tax Invoice • Surat Central Wholesale Depot</div>
-                        <div style="font-weight:700; color:#181512;">Authorised Signatory</div>
+                        <div>Order summary • Seller tax details and invoice reference are not configured here</div>
                     </div>
                 </body>
                 </html>
@@ -1216,37 +1335,28 @@
                 }
             }, 250);
 
-            if (window.DT_ORDERS) window.DT_ORDERS.showToast('Tax Invoice PDF initiated directly!');
+            if (window.DT_ORDERS) window.DT_ORDERS.showToast('Order Summary print dialog opened.');
         },
 
         downloadPackingSlipExcel: function(orderId) {
             orderId = orderId || document.getElementById('packingModalOrderId')?.textContent || '';
-            const orders = (window.DT_ORDERS && window.DT_ORDERS.orders) ? window.DT_ORDERS.orders : [];
-            const currentOrder = window.currentOrder || {};
-            const order = orders.find(o => o.id === orderId) || {
-                id: orderId || currentOrder.id || 'ORD-001',
-                customer: currentOrder.customer || 'Direct Customer',
-                firm: currentOrder.firm || '',
-                phone: currentOrder.phone || '—',
-                shipping: currentOrder.shipping || 'Standard Surface Logistics',
-                tracking: currentOrder.tracking || '-',
-                date: currentOrder.date || '—'
-            };
+            const order = findSavedOrder(orderId);
+            if (!order) { notifyMissingSavedOrder('This action'); return; }
 
             const excelContent = `
 <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
 <head><meta charset="utf-8"><!--[if gte mso 9]><xml><x:ExcelWorkbook><x:ExcelWorksheets><x:ExcelWorksheet><x:Name>Packing Slip</x:Name><x:WorksheetOptions><x:DisplayGridlines/></x:WorksheetOptions></x:ExcelWorksheet></x:ExcelWorksheets></x:ExcelWorkbook></xml><![endif]--></head>
 <body>
 <table border="1">
-    <tr><th colspan="5" style="background:#8A681F; color:#FFFFFF; font-size:16px; height:36px; text-align:center;">PACKING SLIP — DEPOT DISPATCH MANIFEST</th></tr>
-    <tr><td colspan="5" style="text-align:center; font-size:11px; color:#64748B;">Surat Central Depot Internal Wholesale Logistics Manifest</td></tr>
-    <tr><td><strong>Order ID:</strong></td><td>${order.id}</td><td><strong>Manifest Box:</strong></td><td colspan="2">1 of 1 (Date: ${order.date})</td></tr>
-    <tr><td><strong>1. Billed Customer &amp; Firm:</strong></td><td colspan="2">${order.customer}${order.firm ? ' (' + order.firm + ')' : ''}</td><td><strong>Account Type:</strong></td><td>Verified B2B Account</td></tr>
-    <tr><td><strong>2. Shipping Destination (Godown):</strong></td><td colspan="2">${(order.address && order.address.shipping) ? order.address.shipping : 'Standard Delivery Destination'}</td><td><strong>Contact Phone:</strong></td><td>${order.phone}</td></tr>
+    <tr><th colspan="5" style="background:#8A681F; color:#FFFFFF; font-size:16px; height:36px; text-align:center;">ORDER PACKING SUMMARY</th></tr>
+    <tr><td colspan="5" style="text-align:center; font-size:11px; color:#64748B;">Order packing summary • dispatch and QC details are not recorded here</td></tr>
+    <tr><td><strong>Order ID:</strong></td><td>${escapeExcelHtml(order.id)}</td><td><strong>Manifest Box:</strong></td><td colspan="2">Not recorded (Date: ${escapeExcelHtml(order.date || 'Not recorded')})</td></tr>
+    <tr><td><strong>1. Billed Customer &amp; Firm:</strong></td><td colspan="2">${escapeExcelHtml(order.customer)}${order.firm ? ' (' + escapeExcelHtml(order.firm) + ')' : ''}</td><td><strong>Account Type:</strong></td><td>Order channel: ${escapeExcelHtml(order.channel || order.customer_type || 'Not recorded')}</td></tr>
+    <tr><td><strong>2. Shipping Destination (Godown):</strong></td><td colspan="2">${escapeExcelHtml((order.address && order.address.shipping) ? order.address.shipping : 'Shipping address not recorded')}</td><td><strong>Contact Phone:</strong></td><td>${escapeExcelHtml(order.phone)}</td></tr>
     <tr style="background:#181512; color:#FAF5E8;"><th>#</th><th>Item Details &amp; SKU</th><th>Color / Specs</th><th>Packed Qty</th><th>QC Verification</th></tr>
-    <tr><td style="text-align:center;">1</td><td>${order.items_summary || 'Wholesale Consignment Lot'}</td><td>Standard Packaging</td><td style="text-align:center; font-weight:bold;">${order.items_count || '1 lot'}</td><td style="text-align:center; color:#15803D; font-weight:bold;">PASS</td></tr>
-    <tr><td colspan="3" style="text-align:right; font-weight:bold;">TOTAL CONSIGNMENT QUANTITY:</td><td colspan="2" style="font-weight:bold; font-size:13px; color:#8A681F;">${order.items_count || '1 lot'}</td></tr>
-    <tr><td colspan="5" style="font-size:10px; color:#64748B;">Carrier: ${order.shipping || 'Standard Surface Logistics'} (${order.tracking || '-'}) • QC Inspection Officer Verified</td></tr>
+    <tr><td style="text-align:center;">1</td><td>${escapeExcelHtml(order.items_summary || 'Line item details not recorded')}</td><td>Not recorded</td><td style="text-align:center; font-weight:bold;">Not recorded</td><td style="text-align:center;">Not recorded</td></tr>
+    <tr><td colspan="3" style="text-align:right; font-weight:bold;">TOTAL PACKED QUANTITY:</td><td colspan="2" style="font-weight:bold; font-size:13px; color:#64748B;">Not recorded</td></tr>
+    <tr><td colspan="5" style="font-size:10px; color:#64748B;">Carrier: ${escapeExcelHtml(order.shipping || 'Not assigned')} (Tracking: ${escapeExcelHtml(order.tracking || 'Not recorded')}) • QC status: Not recorded</td></tr>
 </table>
 </body>
 </html>`;
@@ -1255,7 +1365,7 @@
             const url = URL.createObjectURL(blob);
             const link = document.createElement('a');
             link.href = url;
-            link.download = `DT_Brands_Packing_Slip_${order.id}_${new Date().toISOString().slice(0,10)}.xls`;
+            link.download = `DT_Brands_Packing_Slip_${escapeHtml(order.id)}_${new Date().toISOString().slice(0,10)}.xls`;
             document.body.appendChild(link);
             link.click();
             document.body.removeChild(link);
@@ -1266,17 +1376,8 @@
 
         downloadPackingSlipPDF: function(orderId) {
             orderId = orderId || document.getElementById('packingModalOrderId')?.textContent || '';
-            const orders = (window.DT_ORDERS && window.DT_ORDERS.orders) ? window.DT_ORDERS.orders : [];
-            const currentOrder = window.currentOrder || {};
-            const order = orders.find(o => o.id === orderId) || {
-                id: orderId || currentOrder.id || 'ORD-001',
-                customer: currentOrder.customer || 'Direct Customer',
-                firm: currentOrder.firm || '',
-                phone: currentOrder.phone || '—',
-                shipping: currentOrder.shipping || 'Standard Surface Logistics',
-                tracking: currentOrder.tracking || '-',
-                date: currentOrder.date || '—'
-            };
+            const order = findSavedOrder(orderId);
+            if (!order) { notifyMissingSavedOrder('This action'); return; }
 
             // Hidden iframe for direct download without opening new tabs/windows
             let iframe = document.getElementById('dt-direct-pdf-iframe');
@@ -1299,7 +1400,7 @@
                 <!DOCTYPE html>
                 <html>
                 <head>
-                    <title>Packing Slip #${order.id} — DT Brand's</title>
+                    <title>Packing Slip #${escapeHtml(order.id)} — DT Brand's</title>
                     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
                     <style>
                         @page { size: A4; margin: 15mm; }
@@ -1314,29 +1415,29 @@
                         <div>
                             <div style="display:flex; align-items:center; gap:8px;">
                                 <h2 style="margin:0; font-size:18px; font-weight:800;">PACKING SLIP</h2>
-                                <span style="font-size:10px; font-weight:800; background:#FAF5E8; color:#8A681F; border:1px solid #D4AF37; padding:2px 6px; border-radius:4px;">DEPOT DISPATCH MANIFEST</span>
+                                <span style="font-size:10px; font-weight:800; background:#FAF5E8; color:#8A681F; border:1px solid #D4AF37; padding:2px 6px; border-radius:4px;">ORDER PACKING SUMMARY</span>
                             </div>
-                            <p style="margin:3px 0 0 0; font-size:11px; color:#64748B;">Surat Central Depot Internal Wholesale Logistics Manifest</p>
+                            <p style="margin:3px 0 0 0; font-size:11px; color:#64748B;">Dispatch and QC details are not recorded in this summary</p>
                         </div>
                         <div style="text-align:right;">
-                            <div style="font-size:14px; font-weight:800; color:#8A681F;">ORDER #${order.id}</div>
-                            <div style="font-size:11px; color:#64748B;">Manifest Box: <strong>1 of 1</strong></div>
-                            <div style="font-size:11px; color:#64748B;">Date: ${order.date}</div>
+                            <div style="font-size:14px; font-weight:800; color:#8A681F;">ORDER #${escapeHtml(order.id)}</div>
+                            <div style="font-size:11px; color:#64748B;">Manifest Box: <strong>Not recorded</strong></div>
+                            <div style="font-size:11px; color:#64748B;">Date: ${escapeHtml(order.date)}</div>
                         </div>
                     </div>
 
                     <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:16px;">
                         <div style="background:#FAF8F4; border:1px solid #E2DFD7; border-radius:6px; padding:12px;">
                             <div style="font-size:10px; font-weight:800; color:#8A681F; text-transform:uppercase;">1. Billed Customer &amp; Firm</div>
-                            <div style="font-weight:800; font-size:14px; margin-top:2px;">${order.customer}</div>
-                            <div style="font-size:12px; color:#475569;">${order.firm ? order.firm : ''}</div>
-                            <div style="margin-top:6px;"><span style="font-size:9.5px; background:#DCFCE7; color:#15803D; border:1px solid #86EFAC; padding:1px 5px; border-radius:3px; font-weight:700;">Verified B2B Account</span></div>
+                            <div style="font-weight:800; font-size:14px; margin-top:2px;">${escapeHtml(order.customer)}</div>
+                            <div style="font-size:12px; color:#475569;">${escapeHtml(order.firm || '')}</div>
+                            <div style="margin-top:6px;"><span style="font-size:9.5px; background:#DCFCE7; color:#15803D; border:1px solid #86EFAC; padding:1px 5px; border-radius:3px; font-weight:700;">Order channel: ${escapeHtml(order.channel || order.customer_type || 'Not recorded')}</span></div>
                         </div>
                         <div style="background:#FAF8F4; border:1px solid #E2DFD7; border-radius:6px; padding:12px;">
                             <div style="font-size:10px; font-weight:800; color:#8A681F; text-transform:uppercase;">2. Shipping Destination (Godown)</div>
-                            <div style="font-weight:800; font-size:13px; margin-top:2px;">Consignee: ${order.customer}</div>
-                            <div style="font-size:12px; color:#475569;">Godown 12, Transport Nagar, Surat, Gujarat - 395010</div>
-                            <div style="font-size:11.5px; font-weight:700; color:#8A681F; margin-top:3px;">Contact No: ${order.phone}</div>
+                            <div style="font-weight:800; font-size:13px; margin-top:2px;">Consignee: ${escapeHtml(order.customer)}</div>
+                            <div style="font-size:12px; color:#475569;">Shipping address not recorded</div>
+                            <div style="font-size:11.5px; font-weight:700; color:#8A681F; margin-top:3px;">Contact No: ${escapeHtml(order.phone)}</div>
                         </div>
                     </div>
 
@@ -1352,21 +1453,20 @@
                         <tbody>
                             <tr>
                                 <td style="text-align:center;">1</td>
-                                <td><strong>Kanjivaram Silk Saree Pure Zari Weave</strong><br><small style="color:#64748B;">SKU: KNJ-001 • Royal Ruby / 5.5m</small></td>
-                                <td style="text-align:center; font-weight:800; font-size:13px;">25 pcs</td>
-                                <td style="text-align:center;"><span style="font-size:10px; font-weight:800; background:#DCFCE7; color:#15803D; border:1px solid #86EFAC; padding:2px 6px; border-radius:4px;">PASS (Silk Mark)</span></td>
+                                <td><strong>${escapeHtml(order.items_summary || 'Line item details not recorded')}</strong><br><small style="color:#64748B;">SKU: ${escapeHtml(order.sku || 'SKU not recorded')} • ${escapeHtml(order.variant || 'Variant not recorded')}</small></td>
+                                <td style="text-align:center; font-weight:800; font-size:13px;">Not recorded</td>
+                                <td style="text-align:center;"><span style="font-size:10px; font-weight:700; color:#64748B;">Not recorded</span></td>
                             </tr>
                         </tbody>
                     </table>
 
                     <div style="background:#F8FAFC; border:1px solid #E2E8F0; border-radius:6px; padding:10px 14px; font-size:11.5px; color:#64748B; display:flex; justify-content:space-between; align-items:center;">
-                        <div>Carrier: <strong>${order.shipping || 'VRL Logistics Depot'}</strong> (${order.tracking || 'VRL-99821'})</div>
-                        <div style="font-weight:700; color:#15803D;">QC Verification: PASS (Silk Mark Certified) • Sealed Manifest</div>
+                        <div>Carrier: <strong>${escapeHtml(order.shipping || 'Not assigned')}</strong> (Tracking: ${escapeHtml(order.tracking || 'Not recorded')})</div>
+                        <div style="font-weight:700; color:#64748B;">QC verification: Not recorded</div>
                     </div>
 
                     <div style="margin-top:24px; border-top:1px solid #E2DFD7; padding-top:12px; font-size:10.5px; color:#64748B; display:flex; justify-content:space-between;">
-                        <div>Confidential Warehouse Dispatch Record • Surat Central Depot</div>
-                        <div style="font-weight:700; color:#181512;">Warehouse Dispatch Officer</div>
+                        <div>Order packing summary • Warehouse and dispatch details not recorded</div>
                     </div>
                 </body>
                 </html>
@@ -1392,23 +1492,8 @@
                 return;
             }
 
-            const orders = (window.DT_ORDERS && window.DT_ORDERS.orders) ? window.DT_ORDERS.orders : [];
-            const currentOrder = window.currentOrder || {};
-            const order = orders.find(o => o.id === orderId) || {
-                id: orderId || currentOrder.id || 'ORD-001',
-                customer: currentOrder.customer || 'Direct Customer',
-                firm: currentOrder.firm || '',
-                phone: currentOrder.phone || '—',
-                shipping: currentOrder.shipping || 'Standard Surface Logistics',
-                tracking: currentOrder.tracking || '-',
-                items_count: currentOrder.items_count || (currentOrder.items ? currentOrder.items.length : 1),
-                items_summary: currentOrder.items_summary || (currentOrder.items && currentOrder.items[0] ? currentOrder.items[0].name : 'Wholesale Textile Consignment'),
-                amount: currentOrder.total || currentOrder.amount || 0,
-                date: currentOrder.date || '—',
-                address: {
-                    shipping: (currentOrder.address && currentOrder.address.shipping) ? currentOrder.address.shipping : 'Standard Delivery Destination'
-                }
-            };
+            const order = findSavedOrder(orderId);
+            if (!order) { notifyMissingSavedOrder('This action'); return; }
 
             const fullPageLink = document.getElementById('shippingLabelModalFullPageLink');
             if (fullPageLink) fullPageLink.href = '/admin/orders/shipping-label.php?id=' + encodeURIComponent(order.id);
@@ -1421,95 +1506,35 @@
 
             const body = document.getElementById('shippingLabelModalBody');
             if (body) {
-                const shippingAddr = (order.address && order.address.shipping) ? order.address.shipping : 'Shop 42, Textile Market, Ring Road, Surat, Gujarat - 395002';
-                const itemSummary = order.items_summary || 'Kanjivaram Pure Silk Zari Weave Saree';
-                const sizeVal = order.size || 'Free Size (6.3m with Blouse)';
-                const skuVal = order.sku || ('DTB-KANJI-' + String(order.id || '1624').slice(-4));
-                const qtyVal = order.items_count || 25;
+                const shippingAddr = (order.address && order.address.shipping) ? order.address.shipping : 'Shipping address not recorded';
+                const itemSummary = escapeHtml(order.items_summary || 'Line item details not recorded');
+                const sizeVal = escapeHtml(order.size || 'Not recorded');
+                const skuVal = escapeHtml(order.sku || 'Not recorded');
+                const qtyVal = escapeHtml(order.items_count || 'Not recorded');
 
                 body.innerHTML = `
                     <div class="dt-shipping-label-card" style="max-width:440px; margin:0 auto; background:#FFFFFF; border:2.5px solid #181512; border-radius:8px; padding:16px 20px; font-family:'Plus Jakarta Sans', sans-serif; box-sizing:border-box;">
                         <!-- Header Block -->
                         <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #181512; padding-bottom:8px; margin-bottom:10px;">
                             <div>
-                                <div style="font-size:16px; font-weight:900; letter-spacing:0.3px; color:#181512; line-height:1.2;">${(order.shipping || 'SURAT CENTRAL DEPOT EXPRESS').toUpperCase()}</div>
-                                <div style="font-size:9.5px; font-weight:700; color:#64748B; text-transform:uppercase; letter-spacing:0.5px; margin-top:2px;">SURAT HUB / DOCK 1 • B2B SURFACE LOGISTICS</div>
+                                <div style="font-size:16px; font-weight:900; letter-spacing:0.3px; color:#181512; line-height:1.2;">${escapeHtml(String(order.shipping || 'CARRIER NOT ASSIGNED').toUpperCase())}</div>
+                                <div style="font-size:9.5px; font-weight:700; color:#64748B; text-transform:uppercase; letter-spacing:0.5px; margin-top:2px;">Carrier and dispatch service details</div>
                             </div>
                             <div style="text-align:right;">
-                                <span style="font-size:10.5px; font-weight:800; border:2px solid #181512; padding:3px 10px; border-radius:4px; background:#181512; color:#FFFFFF; letter-spacing:0.5px; display:inline-block;">PREPAID</span>
+                                <span style="font-size:10.5px; font-weight:800; border:2px solid #181512; padding:3px 10px; border-radius:4px; background:#181512; color:#FFFFFF; letter-spacing:0.5px; display:inline-block;">${escapeHtml(String(order.payment_status || 'unknown').toUpperCase())}</span>
                             </div>
                         </div>
 
-                        <!-- Barcode Section -->
-                        <div style="text-align:center; padding:4px 0 6px 0; width:100%;">
-                            <svg viewBox="0 0 450 50" width="100%" height="50" style="display:block; margin:0 auto; width:100%;" preserveAspectRatio="none">
-                                <rect x="0" y="0" width="4" height="50" fill="#000000"/>
-                                <rect x="7" y="0" width="3" height="50" fill="#000000"/>
-                                <rect x="13" y="0" width="5" height="50" fill="#000000"/>
-                                <rect x="21" y="0" width="3" height="50" fill="#000000"/>
-                                <rect x="27" y="0" width="7" height="50" fill="#000000"/>
-                                <rect x="37" y="0" width="3" height="50" fill="#000000"/>
-                                <rect x="43" y="0" width="8" height="50" fill="#000000"/>
-                                <rect x="54" y="0" width="4" height="50" fill="#000000"/>
-                                <rect x="61" y="0" width="3" height="50" fill="#000000"/>
-                                <rect x="67" y="0" width="7" height="50" fill="#000000"/>
-                                <rect x="77" y="0" width="4" height="50" fill="#000000"/>
-                                <rect x="84" y="0" width="3" height="50" fill="#000000"/>
-                                <rect x="90" y="0" width="8" height="50" fill="#000000"/>
-                                <rect x="101" y="0" width="3" height="50" fill="#000000"/>
-                                <rect x="107" y="0" width="5" height="50" fill="#000000"/>
-                                <rect x="115" y="0" width="4" height="50" fill="#000000"/>
-                                <rect x="122" y="0" width="7" height="50" fill="#000000"/>
-                                <rect x="132" y="0" width="3" height="50" fill="#000000"/>
-                                <rect x="138" y="0" width="5" height="50" fill="#000000"/>
-                                <rect x="146" y="0" width="3" height="50" fill="#000000"/>
-                                <rect x="152" y="0" width="8" height="50" fill="#000000"/>
-                                <rect x="163" y="0" width="4" height="50" fill="#000000"/>
-                                <rect x="170" y="0" width="3" height="50" fill="#000000"/>
-                                <rect x="176" y="0" width="7" height="50" fill="#000000"/>
-                                <rect x="186" y="0" width="3" height="50" fill="#000000"/>
-                                <rect x="192" y="0" width="5" height="50" fill="#000000"/>
-                                <rect x="200" y="0" width="4" height="50" fill="#000000"/>
-                                <rect x="207" y="0" width="8" height="50" fill="#000000"/>
-                                <rect x="218" y="0" width="3" height="50" fill="#000000"/>
-                                <rect x="224" y="0" width="7" height="50" fill="#000000"/>
-                                <rect x="234" y="0" width="4" height="50" fill="#000000"/>
-                                <rect x="241" y="0" width="3" height="50" fill="#000000"/>
-                                <rect x="247" y="0" width="8" height="50" fill="#000000"/>
-                                <rect x="258" y="0" width="4" height="50" fill="#000000"/>
-                                <rect x="265" y="0" width="3" height="50" fill="#000000"/>
-                                <rect x="271" y="0" width="7" height="50" fill="#000000"/>
-                                <rect x="281" y="0" width="4" height="50" fill="#000000"/>
-                                <rect x="288" y="0" width="3" height="50" fill="#000000"/>
-                                <rect x="294" y="0" width="8" height="50" fill="#000000"/>
-                                <rect x="305" y="0" width="4" height="50" fill="#000000"/>
-                                <rect x="312" y="0" width="5" height="50" fill="#000000"/>
-                                <rect x="320" y="0" width="3" height="50" fill="#000000"/>
-                                <rect x="326" y="0" width="7" height="50" fill="#000000"/>
-                                <rect x="336" y="0" width="4" height="50" fill="#000000"/>
-                                <rect x="343" y="0" width="3" height="50" fill="#000000"/>
-                                <rect x="349" y="0" width="8" height="50" fill="#000000"/>
-                                <rect x="360" y="0" width="3" height="50" fill="#000000"/>
-                                <rect x="366" y="0" width="5" height="50" fill="#000000"/>
-                                <rect x="374" y="0" width="4" height="50" fill="#000000"/>
-                                <rect x="381" y="0" width="7" height="50" fill="#000000"/>
-                                <rect x="391" y="0" width="3" height="50" fill="#000000"/>
-                                <rect x="397" y="0" width="5" height="50" fill="#000000"/>
-                                <rect x="405" y="0" width="4" height="50" fill="#000000"/>
-                                <rect x="412" y="0" width="8" height="50" fill="#000000"/>
-                                <rect x="423" y="0" width="3" height="50" fill="#000000"/>
-                                <rect x="429" y="0" width="7" height="50" fill="#000000"/>
-                                <rect x="439" y="0" width="4" height="50" fill="#000000"/>
-                                <rect x="445" y="0" width="5" height="50" fill="#000000"/>
-                            </svg>
-                            <div style="font-family:monospace; font-weight:800; font-size:14.5px; letter-spacing:5px; color:#181512; margin-top:4px;">AWB: ${order.tracking || 'VRL-99821'}</div>
+                        <!-- No barcode is generated without a carrier-issued barcode value. -->
+                        <div style="text-align:center; padding:8px 0; color:#64748B; font-size:11px;">Carrier barcode: Not recorded</div>
+                            <div style="font-family:monospace; font-weight:800; font-size:14.5px; letter-spacing:5px; color:#181512; margin-top:4px;">AWB: ${escapeHtml(order.tracking || 'Not assigned')}</div>
                         </div>
 
                         <!-- Consignee Delivery Destination -->
                         <div style="border-top:2px solid #181512; border-bottom:2px solid #181512; padding:8px 0; margin-bottom:8px; font-size:12px; line-height:1.4;">
                             <div style="font-size:9px; font-weight:800; text-transform:uppercase; color:#64748B; letter-spacing:0.5px; margin-bottom:2px;">DELIVER TO (CONSIGNEE):</div>
-                            <div style="font-size:14px; font-weight:800; color:#181512; margin-bottom:2px;">${order.customer}</div>
-                            <div style="color:#334155; font-size:11.5px;">${shippingAddr}</div>
+                            <div style="font-size:14px; font-weight:800; color:#181512; margin-bottom:2px;">${escapeHtml(order.customer)}</div>
+                            <div style="color:#334155; font-size:11.5px;">${escapeHtml(shippingAddr)}</div>
                         </div>
 
                         <!-- Product SKU & Size Table (Meesho Marketplace Format) -->
@@ -1539,9 +1564,9 @@
 
                         <!-- Order Reference & QC Verification -->
                         <div style="display:flex; justify-content:space-between; align-items:center; font-size:11px; color:#475569; border-top:1px solid #E2DFD7; padding-top:6px; font-weight:700;">
-                            <div>Order Reference: <strong style="color:#181512;">${order.id}</strong></div>
+                            <div>Order Reference: <strong style="color:#181512;">${escapeHtml(order.id)}</strong></div>
                             <div style="border:1px solid #181512; padding:2px 8px; border-radius:3px; color:#181512; font-weight:800; font-size:9.5px; text-align:center;">
-                                QC PASS • SILK MARK
+                                QC: ${escapeHtml(order.qc_status || 'Not recorded')}
                             </div>
                         </div>
                     </div>
@@ -1558,23 +1583,8 @@
 
         printShippingLabelDirect: function(orderId) {
             orderId = orderId || document.getElementById('shippingLabelModalOrderId')?.textContent || '';
-            const orders = (window.DT_ORDERS && window.DT_ORDERS.orders) ? window.DT_ORDERS.orders : [];
-            const currentOrder = window.currentOrder || {};
-            const order = orders.find(o => o.id === orderId) || {
-                id: orderId || currentOrder.id || 'ORD-001',
-                customer: currentOrder.customer || 'Direct Customer',
-                firm: currentOrder.firm || '',
-                phone: currentOrder.phone || '—',
-                shipping: currentOrder.shipping || 'Standard Surface Logistics',
-                tracking: currentOrder.tracking || '-',
-                items_count: currentOrder.items_count || (currentOrder.items ? currentOrder.items.length : 1),
-                items_summary: currentOrder.items_summary || (currentOrder.items && currentOrder.items[0] ? currentOrder.items[0].name : 'Wholesale Textile Consignment'),
-                size: currentOrder.size || 'Standard Saree Bale',
-                sku: currentOrder.sku || ('DTB-TEX-' + String(orderId || currentOrder.id || '101').slice(-4)),
-                address: {
-                    shipping: (currentOrder.address && currentOrder.address.shipping) ? currentOrder.address.shipping : 'Standard Delivery Destination'
-                }
-            };
+            const order = findSavedOrder(orderId);
+            if (!order) { notifyMissingSavedOrder('This action'); return; }
 
             let iframe = document.getElementById('dtDirectPrintIframe');
             if (!iframe) {
@@ -1589,11 +1599,11 @@
                 document.body.appendChild(iframe);
             }
 
-            const shippingAddr = (order.address && order.address.shipping) ? order.address.shipping : 'Shop 42, Textile Market, Ring Road, Surat, Gujarat - 395002';
-            const itemSummary = order.items_summary || 'Kanjivaram Pure Silk Zari Weave Saree';
-            const sizeVal = order.size || 'Free Size (6.3m with Blouse)';
-            const skuVal = order.sku || ('DTB-KANJI-' + String(order.id || '1624').slice(-4));
-            const qtyVal = order.items_count || 25;
+            const shippingAddr = (order.address && order.address.shipping) ? order.address.shipping : 'Shipping address not recorded';
+                const itemSummary = escapeHtml(order.items_summary || 'Line item details not recorded');
+                const sizeVal = escapeHtml(order.size || 'Not recorded');
+                const skuVal = escapeHtml(order.sku || 'Not recorded');
+                const qtyVal = escapeHtml(order.items_count || 'Not recorded');
 
             const doc = iframe.contentWindow.document;
             doc.open();
@@ -1601,7 +1611,7 @@
                 <!DOCTYPE html>
                 <html>
                 <head>
-                    <title>Shipping Label ${order.id}</title>
+                    <title>Shipping Label ${escapeHtml(order.id)}</title>
                     <style>
                         @page { 
                             size: auto; 
@@ -1638,11 +1648,11 @@
                         <!-- Header Block -->
                         <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #181512; padding-bottom:8px; margin-bottom:10px;">
                             <div>
-                                <div style="font-size:16px; font-weight:900; letter-spacing:0.3px; color:#181512; line-height:1.2;">${(order.shipping || 'SURAT CENTRAL DEPOT EXPRESS').toUpperCase()}</div>
-                                <div style="font-size:9.5px; font-weight:700; color:#64748B; text-transform:uppercase; letter-spacing:0.5px; margin-top:2px;">SURAT HUB / DOCK 1 • B2B SURFACE LOGISTICS</div>
+                                <div style="font-size:16px; font-weight:900; letter-spacing:0.3px; color:#181512; line-height:1.2;">${escapeHtml(String(order.shipping || 'CARRIER NOT ASSIGNED').toUpperCase())}</div>
+                                <div style="font-size:9.5px; font-weight:700; color:#64748B; text-transform:uppercase; letter-spacing:0.5px; margin-top:2px;">Carrier and dispatch service details</div>
                             </div>
                             <div style="text-align:right;">
-                                <span style="font-size:10.5px; font-weight:800; border:2px solid #181512; padding:3px 10px; border-radius:4px; background:#181512; color:#FFFFFF; letter-spacing:0.5px; display:inline-block;">PREPAID</span>
+                                <span style="font-size:10.5px; font-weight:800; border:2px solid #181512; padding:3px 10px; border-radius:4px; background:#181512; color:#FFFFFF; letter-spacing:0.5px; display:inline-block;">${escapeHtml(String(order.payment_status || 'unknown').toUpperCase())}</span>
                             </div>
                         </div>
 
@@ -1708,14 +1718,14 @@
                                 <rect x="439" y="0" width="4" height="50" fill="#000000"/>
                                 <rect x="445" y="0" width="5" height="50" fill="#000000"/>
                             </svg>
-                            <div style="font-family:monospace; font-weight:800; font-size:14.5px; letter-spacing:5px; color:#181512; margin-top:4px;">AWB: ${order.tracking || 'VRL-99821'}</div>
+                            <div style="font-family:monospace; font-weight:800; font-size:14.5px; letter-spacing:5px; color:#181512; margin-top:4px;">AWB: ${escapeHtml(order.tracking || 'Not assigned')}</div>
                         </div>
 
                         <!-- Consignee Delivery Destination -->
                         <div style="border-top:2px solid #181512; border-bottom:2px solid #181512; padding:8px 0; margin-bottom:8px; font-size:12px; line-height:1.4;">
                             <div style="font-size:9px; font-weight:800; text-transform:uppercase; color:#64748B; letter-spacing:0.5px; margin-bottom:2px;">DELIVER TO (CONSIGNEE):</div>
-                            <div style="font-size:14px; font-weight:800; color:#181512; margin-bottom:2px;">${order.customer}</div>
-                            <div style="color:#334155; font-size:11.5px;">${shippingAddr}</div>
+                            <div style="font-size:14px; font-weight:800; color:#181512; margin-bottom:2px;">${escapeHtml(order.customer)}</div>
+                            <div style="color:#334155; font-size:11.5px;">${escapeHtml(shippingAddr)}</div>
                         </div>
 
                         <!-- Product SKU & Size Table (Meesho Marketplace Format) -->
@@ -1745,9 +1755,9 @@
 
                         <!-- Order Reference & QC Verification -->
                         <div style="display:flex; justify-content:space-between; align-items:center; font-size:11px; color:#475569; border-top:1px solid #E2DFD7; padding-top:6px; font-weight:700;">
-                            <div>Order Reference: <strong style="color:#181512;">${order.id}</strong></div>
+                            <div>Order Reference: <strong style="color:#181512;">${escapeHtml(order.id)}</strong></div>
                             <div style="border:1px solid #181512; padding:2px 8px; border-radius:3px; color:#181512; font-weight:800; font-size:9.5px; text-align:center;">
-                                QC PASS • SILK MARK
+                                QC: ${escapeHtml(order.qc_status || 'Not recorded')}
                             </div>
                         </div>
                     </div>
@@ -1765,25 +1775,13 @@
                 }
             }, 250);
 
-            if (window.DT_ORDERS) window.DT_ORDERS.showToast(`Printing shipping label for ${order.id}`);
+            if (window.DT_ORDERS) window.DT_ORDERS.showToast(`Printing shipping label for ${escapeHtml(order.id)}`);
         },
 
         switchDocTab: function(tabName) {
             const orderId = document.getElementById('shippingLabelModalOrderId')?.textContent || '';
-            const orders = (window.DT_ORDERS && window.DT_ORDERS.orders) ? window.DT_ORDERS.orders : [];
-            const currentOrder = window.currentOrder || {};
-            const order = orders.find(o => o.id === orderId) || {
-                id: orderId || currentOrder.id || 'ORD-001',
-                customer: currentOrder.customer || 'Direct Customer',
-                firm: currentOrder.firm || '',
-                phone: currentOrder.phone || '—',
-                shipping: currentOrder.shipping || 'Standard Surface Logistics',
-                tracking: currentOrder.tracking || '-',
-                items_count: currentOrder.items_count || (currentOrder.items ? currentOrder.items.length : 1),
-                items_summary: currentOrder.items_summary || (currentOrder.items && currentOrder.items[0] ? currentOrder.items[0].name : 'Wholesale Textile Consignment'),
-                amount: currentOrder.total || currentOrder.amount || 0,
-                date: currentOrder.date || '—'
-            };
+            const order = findSavedOrder(orderId);
+            if (!order) { notifyMissingSavedOrder('This action'); return; }
 
             const tabShipping = document.getElementById('tabBtnShippingLabel');
             const tabPacking = document.getElementById('tabBtnPackingSlip');
@@ -1805,7 +1803,7 @@
                     tabPacking.style.borderColor = '#FCD34D';
                     tabPacking.style.fontWeight = '800';
                 }
-                if (footerNote) footerNote.textContent = 'Internal Warehouse Dispatch Record • Quality Verification Passed';
+                if (footerNote) footerNote.textContent = 'Packing details are based on the saved order record.';
                 if (printBtnText) printBtnText.textContent = 'Print Packing Manifest';
                 if (printBtn) printBtn.onclick = () => window.DT_ORDER_VIEW.printPackingSlipDirect(order.id);
 
@@ -1815,26 +1813,26 @@
                             <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #8A681F; padding-bottom:10px; margin-bottom:12px;">
                                 <div>
                                     <h3 style="margin:0; font-size:15px; font-weight:800; color:#181512;">WAREHOUSE PACKING MANIFEST</h3>
-                                    <p style="margin:2px 0 0 0; font-size:10.5px; color:#64748B;">Surat Central Depot Dock 1 • QC Pass Verified</p>
+                                    <p style="margin:2px 0 0 0; font-size:10.5px; color:#64748B;">QC status: Not recorded</p>
                                 </div>
                                 <div style="text-align:right;">
                                     <span style="font-size:10px; font-weight:800; background:#FEF3C7; color:#B45309; border:1px solid #FCD34D; padding:2px 6px; border-radius:4px;">DISPATCH SLIP</span>
-                                    <div style="font-size:12px; font-weight:800; color:#181512; margin-top:2px;">${order.id}</div>
+                                    <div style="font-size:12px; font-weight:800; color:#181512; margin-top:2px;">${escapeHtml(order.id)}</div>
                                 </div>
                             </div>
 
                             <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px;">
                                 <div style="background:#FAF8F4; border:1px solid #E2DFD7; border-radius:6px; padding:10px;">
                                     <div style="font-size:9.5px; font-weight:800; color:#8A681F; text-transform:uppercase;">Consignee Destination</div>
-                                    <div style="font-weight:800; font-size:12.5px; color:#181512;">${order.customer}</div>
-                                    <div style="font-size:11px; color:#475569;">${order.firm ? order.firm : ''}</div>
-                                    <div style="font-size:11px; color:#475569;">TEL: ${order.phone}</div>
+                                    <div style="font-weight:800; font-size:12.5px; color:#181512;">${escapeHtml(order.customer)}</div>
+                                    <div style="font-size:11px; color:#475569;">${escapeHtml(order.firm || '')}</div>
+                                    <div style="font-size:11px; color:#475569;">TEL: ${escapeHtml(order.phone)}</div>
                                 </div>
                                 <div style="background:#FAF8F4; border:1px solid #E2DFD7; border-radius:6px; padding:10px;">
                                     <div style="font-size:9.5px; font-weight:800; color:#8A681F; text-transform:uppercase;">Carrier &amp; Tracking</div>
-                                    <div style="font-weight:800; font-size:12px; color:#181512;">${order.shipping || 'Standard Surface Logistics'}</div>
-                                    <div style="font-size:11px; color:#475569;">AWB: ${order.tracking || '-'}</div>
-                                    <div style="font-size:10.5px; color:#15803D; font-weight:700;">QC Verification: 100% PASS</div>
+                                    <div style="font-weight:800; font-size:12px; color:#181512;">${escapeHtml(order.shipping || 'Not assigned')}</div>
+                                    <div style="font-size:11px; color:#475569;">Tracking reference: ${escapeHtml(order.tracking || 'Not recorded')}</div>
+                                    <div style="font-size:10.5px; color:#15803D; font-weight:700;">QC status: ${escapeHtml(order.qc_status || 'Not recorded')}</div>
                                 </div>
                             </div>
 
@@ -1849,18 +1847,18 @@
                                 <tbody>
                                     <tr style="border-bottom:1px solid #E2E8F0;">
                                         <td style="padding:8px;">
-                                            <strong>${order.items_summary || 'Kanjivaram Silk Saree Pure Zari Weave'}</strong><br>
-                                            <small style="color:#64748B;">Surat Central Depot Sealed Batch</small>
+                                            <strong>${escapeHtml(order.items_summary || 'Line item details not recorded')}</strong><br>
+                                            <small style="color:#64748B;">Batch seal: Not recorded</small>
                                         </td>
-                                        <td style="padding:8px; text-align:center; font-weight:800;">${order.items_count || '25 pcs'}</td>
-                                        <td style="padding:8px; text-align:center; color:#15803D; font-weight:800;">PASS (Silk Mark)</td>
+                                        <td style="padding:8px; text-align:center; font-weight:800;">${escapeHtml(order.items_count || 'Not recorded')}</td>
+                                        <td style="padding:8px; text-align:center; color:#15803D; font-weight:800;">${escapeHtml(order.qc_status || 'Not recorded')}</td>
                                     </tr>
                                 </tbody>
                             </table>
 
                             <div style="background:#F8FAFC; border:1px solid #E2E8F0; border-radius:6px; padding:8px 12px; display:flex; justify-content:space-between; align-items:center; font-size:11px; color:#64748B;">
-                                <div>Total Master Cartons: <strong>2 Boxes</strong> (18.5 Kg)</div>
-                                <div style="font-weight:700; color:#181512;">Warehouse Dispatch Lead Verified</div>
+                                <div>Package count and weight: <strong>Not recorded</strong></div>
+                                <div style="font-weight:700; color:#181512;">Dispatch details are based on the saved order record.</div>
                             </div>
                         </div>
                     `;
@@ -1879,8 +1877,8 @@
                     tabPacking.style.borderColor = '#CBD5E1';
                     tabPacking.style.fontWeight = '700';
                 }
-                if (footerNote) footerNote.textContent = 'Official Courier AWB Barcode • 4×6 Standard Label';
-                if (printBtnText) printBtnText.textContent = 'Print 4×6 Label';
+                if (footerNote) footerNote.textContent = 'Carrier label and barcode are not generated by this page';
+                if (printBtnText) printBtnText.textContent = 'Print Address Sheet';
                 if (printBtn) printBtn.onclick = () => window.DT_ORDER_VIEW.printShippingLabelDirect(order.id);
 
                 this.openShippingLabelModal(order.id);

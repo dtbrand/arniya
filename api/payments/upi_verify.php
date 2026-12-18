@@ -4,8 +4,7 @@
  * DT Brand's & Jai Hanuman Tex
  * 
  * POST { order_number, utr_reference }
- * Verifies UTR against bank statement / payment gateway
- * Marks order paid, adjusts stock, sends confirmation
+ * Records an admin-verified UTR, marks the order paid, and reconciles inventory.
  */
 
 header('Content-Type: application/json; charset=utf-8');
@@ -26,15 +25,14 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/PaymentManager.php';
-require_once __DIR__ . '/../../src/OrderManager.php';
 require_once __DIR__ . '/../_guard.php';
 
 use DTBrand\PaymentManager;
-use DTBrand\OrderManager;
 use DTBrand\Database;
 
 // Admin-only for manual verification from admin panel
 dt_api_require_admin('verify UPI payment');
+dt_api_require_csrf(null, $_POST);
 
 $rawInput = file_get_contents('php://input');
 $jsonData = json_decode($rawInput, true);
@@ -65,7 +63,7 @@ if (!$db || Database::isMockMode()) {
 
 try {
     // Check order exists and is pending
-    $stmt = $db->prepare("SELECT id, order_number, total_amount, payment_status, fulfillment_status FROM orders WHERE order_number = ?");
+    $stmt = $db->prepare("SELECT id, order_number, total_amount, payment_status, payment_method, fulfillment_status FROM orders WHERE order_number = ?");
     $stmt->execute([$orderNumber]);
     $order = $stmt->fetch(\PDO::FETCH_ASSOC);
     
@@ -79,62 +77,90 @@ try {
         echo json_encode(['success' => true, 'message' => 'Order already marked as paid', 'already_paid' => true]);
         exit;
     }
-    
-    // Check if UTR already used (prevent duplicate)
-    $stmt = $db->prepare("SELECT id FROM payment_transactions WHERE utr_reference = ? AND status IN ('captured', 'paid')");
-    $stmt->execute([$utrReference]);
-    if ($stmt->fetch()) {
+    if (strtolower((string)$order['payment_status']) !== 'pending'
+        || !in_array(strtolower((string)($order['payment_method'] ?? '')), ['direct_upi', 'upi'], true)) {
         http_response_code(409);
-        echo json_encode(['success' => false, 'message' => 'This UTR reference has already been used for another payment']);
+        echo json_encode(['success' => false, 'message' => 'Only an unpaid Direct UPI order can be verified here.']);
         exit;
     }
     
-    // Record the UPI transaction
-    $txnId = PaymentManager::recordTransaction([
-        'order_number' => $orderNumber,
-        'gateway' => 'direct_upi',
-        'payment_method' => 'upi',
-        'amount' => (float)$order['total_amount'],
-        'currency' => 'INR',
-        'status' => 'paid',
-        'utr_reference' => $utrReference,
-        'notes' => 'Manually verified via admin UPI verification',
-    ]);
-    
-    // Mark order paid and adjust stock
-    $stockOk = PaymentManager::markOrderPaidAndAdjustStock($orderNumber, 'direct_upi', $utrReference);
-    
-    // Update order fulfillment status
-    $fulfillmentOk = OrderManager::updateStatus($orderNumber, 'processing', null, null, 'Admin UPI Verification');
-    
-    // Update payment status in orders table
-    $stmt = $db->prepare("UPDATE orders SET payment_status = 'paid', payment_gateway = 'direct_upi', gateway_payment_id = ?, updated_at = NOW() WHERE order_number = ?");
-    $stmt->execute([$utrReference, $orderNumber]);
-    
-    // Send WhatsApp notification if possible
-    $waSent = false;
-    try {
-        $customerPhone = $order['customer_phone'] ?? '';
-        if ($customerPhone) {
-            $msg = "Namaste! Your DT Brand's order *$orderNumber* has been confirmed. UTR: $utrReference. Amount: ₹" . number_format($order['total_amount'], 2) . ". Tracking will be shared once dispatched.";
-            $waUrl = "https://api.whatsapp.com/send?phone=917046363528&text=" . urlencode($msg);
-            $waSent = true;
+    // Reuse a previously verified row for this order so an inventory retry
+    // does not create a second captured transaction with the same UTR.
+    $stmt = $db->prepare('SELECT id, order_number, gateway, amount FROM payment_transactions WHERE utr_reference = ? ORDER BY id DESC LIMIT 1');
+    $stmt->execute([$utrReference]);
+    $existingUtr = $stmt->fetch(\PDO::FETCH_ASSOC);
+    if ($existingUtr && ((string)$existingUtr['order_number'] !== $orderNumber
+        || strtolower((string)$existingUtr['gateway']) !== 'direct_upi'
+        || (int)round((float)$existingUtr['amount'] * 100) !== (int)round((float)$order['total_amount'] * 100))) {
+        http_response_code(409);
+        echo json_encode(['success' => false, 'message' => 'This UTR is linked to another transaction or its amount does not match this order.']);
+        exit;
+    }
+
+    $txnId = (int)($existingUtr['id'] ?? 0);
+    if ($txnId > 0) {
+        $reuseStmt = $db->prepare("UPDATE payment_transactions SET status = 'captured', notes = 'Manually verified via admin UPI verification', updated_at = NOW() WHERE id = ? AND order_number = ? AND gateway = 'direct_upi'");
+        $reuseStmt->execute([$txnId, $orderNumber]);
+    } else {
+        $txnId = PaymentManager::recordTransaction([
+            'order_number' => $orderNumber,
+            'gateway' => 'direct_upi',
+            'payment_method' => 'upi',
+            'amount' => (float)$order['total_amount'],
+            'currency' => 'INR',
+            'status' => 'captured',
+            'utr_reference' => $utrReference,
+            'notes' => 'Manually verified via admin UPI verification',
+        ]);
+        if ($txnId <= 0) {
+            // A concurrent admin verification may have inserted this UTR
+            // after the initial lookup. Reuse the row only if ownership and
+            // amount still match this order.
+            $raceCheck = $db->prepare('SELECT id, order_number, gateway, amount FROM payment_transactions WHERE utr_reference = ? ORDER BY id DESC LIMIT 1');
+            $raceCheck->execute([$utrReference]);
+            $racedUtr = $raceCheck->fetch(\PDO::FETCH_ASSOC);
+            if ($racedUtr && ((string)$racedUtr['order_number'] !== $orderNumber
+                || strtolower((string)$racedUtr['gateway']) !== 'direct_upi'
+                || (int)round((float)$racedUtr['amount'] * 100) !== (int)round((float)$order['total_amount'] * 100))) {
+                http_response_code(409);
+                echo json_encode(['success' => false, 'message' => 'This UTR is linked to another transaction or its amount does not match this order.']);
+                exit;
+            }
+            $txnId = (int)($racedUtr['id'] ?? 0);
         }
-    } catch (Throwable $e) {}
+    }
+    if ($txnId <= 0) {
+        throw new RuntimeException('Verified UPI transaction could not be recorded.');
+    }
+
+    $stockOk = PaymentManager::markOrderPaidAndAdjustStock($orderNumber, 'direct_upi', $utrReference);
+    if (!$stockOk) {
+        http_response_code(503);
+        echo json_encode([
+            'success' => false,
+            'message' => 'UPI payment is verified and saved, but order and inventory reconciliation failed. Review the captured transaction before retrying.',
+            'transaction_id' => $txnId,
+            'reconciliation_required' => true,
+        ]);
+        exit;
+    }
+
+    $cancelledOrder = strtolower((string)($order['fulfillment_status'] ?? '')) === 'cancelled';
     
     echo json_encode([
         'success' => true,
-        'message' => 'UPI payment verified successfully. Order marked as paid and stock adjusted.',
+        'message' => $cancelledOrder
+            ? 'UPI payment verified and saved. The order remains cancelled and requires refund reconciliation.'
+            : 'UPI payment verified and saved. Order payment status was updated; fulfillment status was not changed.',
         'order_number' => $orderNumber,
         'utr_reference' => $utrReference,
         'transaction_id' => $txnId,
-        'stock_adjusted' => $stockOk,
-        'fulfillment_updated' => $fulfillmentOk,
-        'whatsapp_notification' => $waSent
+        'stock_adjusted' => $stockOk && !$cancelledOrder,
+        'whatsapp_notification' => 'not_sent_provider_unavailable'
     ]);
     
 } catch (Throwable $e) {
     error_log('UPI verify error: ' . $e->getMessage());
     http_response_code(500);
-    echo json_encode(['success' => false, 'message' => 'Verification failed: ' . $e->getMessage()]);
+    echo json_encode(['success' => false, 'message' => 'Payment verification failed. Check the transaction ledger before retrying.']);
 }

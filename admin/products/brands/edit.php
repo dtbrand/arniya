@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling product data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * brands/edit.php — DT Brand's Edit House Label Studio (Wholesale Dashboard & Luxury Shop Standard)
@@ -18,17 +24,20 @@ $pdoBrand = Database::getConnection();
 if ($pdoBrand !== null && !Database::isMockMode() && $brand_id > 0) {
     try {
         $rows = Database::query(
-            'SELECT id, name, slug, description, logo_url, tier, status FROM product_brands WHERE id = ? LIMIT 1',
+            'SELECT id, name, slug, description, logo_url, seo_title, seo_description, tier, status FROM product_brands WHERE id = ? LIMIT 1',
             [$brand_id]
         );
         if (!empty($rows)) {
             $r = $rows[0];
             $cur_brand = [
+                'id' => (int)$r['id'],
                 'name' => (string)$r['name'],
                 'slug' => (string)($r['slug'] ?? ''),
                 'tier' => (string)($r['tier'] ?? 'Primary Flagship'),
                 'tagline' => (string)($r['description'] ?? ''),
                 'logo_url' => (string)($r['logo_url'] ?? ''),
+                'seo_title' => (string)($r['seo_title'] ?? ''),
+                'seo_description' => (string)($r['seo_description'] ?? ''),
                 'status' => (string)($r['status'] ?? 'active'),
             ];
         }
@@ -37,7 +46,7 @@ if ($pdoBrand !== null && !Database::isMockMode() && $brand_id > 0) {
     }
 }
 if ($cur_brand === null) {
-    $cur_brand = ['name' => 'Unknown brand', 'slug' => '', 'tier' => 'Primary Flagship', 'tagline' => '', 'logo_url' => '', 'status' => 'inactive'];
+    $cur_brand = ['id' => $brand_id, 'name' => 'Unknown brand', 'slug' => '', 'tier' => 'Primary Flagship', 'tagline' => '', 'logo_url' => '', 'seo_title' => '', 'seo_description' => '', 'status' => 'inactive'];
 }
 ?>
 <!DOCTYPE html>
@@ -167,7 +176,7 @@ if ($cur_brand === null) {
                         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="#8A681F" stroke-width="2.2"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
                         <span>Back to Brands</span>
                     </a>
-                    <a href="/shop?brand=<?php echo urlencode($cur_brand['name']); ?>" target="_blank" class="wp-button" style="height:32px; padding:0 12px; display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:700; text-decoration:none; background:#EFF6FF; border:1px solid #93C5FD; color:#1D4ED8;">
+                    <a href="/shop.php?brand=<?php echo urlencode($cur_brand['slug']); ?>" target="_blank" rel="noopener noreferrer" class="wp-button" style="height:32px; padding:0 12px; display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:700; text-decoration:none; background:#EFF6FF; border:1px solid #93C5FD; color:#1D4ED8;">
                         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="#1D4ED8" stroke-width="2.2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
                         <span>View on Shop</span>
                     </a>
@@ -203,16 +212,18 @@ if ($cur_brand === null) {
                                 <div class="dt-form-group">
                                     <label>Brand Tier</label>
                                     <select id="editBrandTier" class="dt-form-select">
-                                        <option <?php if($cur_brand['tier']=='Primary Flagship') echo 'selected'; ?>>Primary Flagship</option>
-                                        <option <?php if($cur_brand['tier']=='Heritage Brocade') echo 'selected'; ?>>Heritage Brocade</option>
-                                        <option <?php if($cur_brand['tier']=='Bridal Luxury') echo 'selected'; ?>>Bridal Luxury</option>
-                                        <option <?php if($cur_brand['tier']=='Mill Volume B2B') echo 'selected'; ?>>Mill Volume B2B</option>
+                                        <?php
+                                        $knownBrandTiers = ['Primary Flagship', 'Heritage Brocade', 'Bridal Luxury', 'Mill Volume B2B'];
+                                        if ($cur_brand['tier'] !== '' && !in_array($cur_brand['tier'], $knownBrandTiers, true)):
+                                        ?>
+                                            <option value="<?php echo htmlspecialchars($cur_brand['tier']); ?>" selected><?php echo htmlspecialchars($cur_brand['tier']); ?> (Current)</option>
+                                        <?php endif; ?>
+                                        <option value="" <?php echo $cur_brand['tier'] === '' ? 'selected' : ''; ?>>No tier</option>
+                                        <option value="Primary Flagship" <?php echo $cur_brand['tier'] === 'Primary Flagship' ? 'selected' : ''; ?>>Primary Flagship</option>
+                                        <option value="Heritage Brocade" <?php echo $cur_brand['tier'] === 'Heritage Brocade' ? 'selected' : ''; ?>>Heritage Brocade</option>
+                                        <option value="Bridal Luxury" <?php echo $cur_brand['tier'] === 'Bridal Luxury' ? 'selected' : ''; ?>>Bridal Luxury</option>
+                                        <option value="Mill Volume B2B" <?php echo $cur_brand['tier'] === 'Mill Volume B2B' ? 'selected' : ''; ?>>Mill Volume B2B</option>
                                     </select>
-                                </div>
-
-                                <div class="dt-form-group">
-                                    <label>Tagline / Motto</label>
-                                    <input type="text" id="editBrandTagline" class="dt-form-input" value="<?php echo htmlspecialchars($cur_brand['tagline']); ?>">
                                 </div>
 
                                 <div class="dt-form-group">
@@ -239,11 +250,11 @@ if ($cur_brand === null) {
                             <div class="dt-card-body">
                                 <div class="dt-form-group">
                                     <label>SEO Meta Title</label>
-                                    <input type="text" id="brandSeoTitle" class="dt-form-input" value="<?php echo htmlspecialchars($cur_brand['name']); ?> Online Collection | DT Brand's Factory Surat">
+                                    <input type="text" id="brandSeoTitle" class="dt-form-input" maxlength="255" value="<?php echo htmlspecialchars($cur_brand['seo_title']); ?>" placeholder="Optional search title">
                                 </div>
                                 <div class="dt-form-group">
                                     <label>Meta Description</label>
-                                    <textarea id="brandSeoDesc" class="dt-form-textarea" rows="2">Explore official <?php echo htmlspecialchars($cur_brand['name']); ?> catalog at factory wholesale prices from DT Brand's &amp; Jai Hanuman Tex Surat. Express India dispatch.</textarea>
+                                    <textarea id="brandSeoDesc" class="dt-form-textarea" rows="2" maxlength="500" placeholder="Optional search description (up to 500 characters)"><?php echo htmlspecialchars($cur_brand['seo_description']); ?></textarea>
                                 </div>
                             </div>
                         </div>
@@ -266,12 +277,12 @@ if ($cur_brand === null) {
                                         <div class="dt-brand-avatar-lg" id="editPageAvatarPreview"><?php echo htmlspecialchars(strtoupper(substr(preg_replace('/\s+/', '', (string)$cur_brand['name']), 0, 2)) ?: 'DT'); ?></div>
                                     <?php endif; ?>
                                 </div>
-                                <input type="file" id="editPageEmblemInput" style="display:none;" accept="image/*" onchange="handleEditPageLogoUpload(this)">
+                                <input type="file" id="editPageEmblemInput" style="display:none;" accept="image/jpeg,image/png,image/webp" onchange="handleEditPageLogoUpload(this)">
                                 <button type="button" class="wp-button" onclick="document.getElementById('editPageEmblemInput').click()" style="height:32px; font-size:11.5px; font-weight:700; width:100%; justify-content:center; background:#FAF5E8; border:1px solid #D4AF37; color:#8A681F; display:flex; align-items:center; gap:6px; cursor:pointer;">
                                     <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
                                     <span>Upload New Emblem Logo</span>
                                 </button>
-                                <div style="font-size:11px; color:#64748B; margin-top:6px;">PNG, JPG, WebP, SVG accepted</div>
+                                <div style="font-size:11px; color:#64748B; margin-top:6px;">JPG, PNG, or WebP · max 5 MB</div>
                             </div>
                         </div>
 
@@ -286,9 +297,9 @@ if ($cur_brand === null) {
                                 $brandValuation = 0.0;
                                 if ($pdoBrand !== null && !Database::isMockMode()) {
                                     try {
-                                        $cnt = Database::fetchOne('SELECT COUNT(*) AS c FROM products WHERE brand = ?', [$cur_brand['name']]);
+                                        $cnt = Database::fetchOne('SELECT COUNT(*) AS c FROM products WHERE brand_id = ?', [$brand_id]);
                                         $brandSkuCount = (int)($cnt['c'] ?? 0);
-                                        $val = Database::fetchOne('SELECT COALESCE(SUM(stock_qty * wholesale_price),0) AS v FROM products WHERE brand = ?', [$cur_brand['name']]);
+                                        $val = Database::fetchOne('SELECT COALESCE(SUM(stock_qty * wholesale_price),0) AS v FROM products WHERE brand_id = ?', [$brand_id]);
                                         $brandValuation = (float)($val['v'] ?? 0);
                                     } catch (\Throwable $e) {
                                         // keep zeros
@@ -322,13 +333,20 @@ if ($cur_brand === null) {
                             <div class="dt-card-body">
                                 <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:12px;">
                                     <span style="font-size:12px; color:#646970;">Status:</span>
-                                    <span class="adm-badge" style="background:#DCFCE7; color:#15803D; font-weight:700; font-size:11px; display:inline-flex; align-items:center; gap:4px;"><span style="width:6px; height:6px; border-radius:50%; background:#16A34A; display:inline-block;"></span><span>Active &amp; Live</span></span>
+                                    <span class="adm-badge" style="background:<?php echo $cur_brand['status'] === 'active' ? '#DCFCE7' : '#F1F5F9'; ?>; color:<?php echo $cur_brand['status'] === 'active' ? '#15803D' : '#475569'; ?>; font-weight:700; font-size:11px; display:inline-flex; align-items:center; gap:4px;"><span style="width:6px; height:6px; border-radius:50%; background:<?php echo $cur_brand['status'] === 'active' ? '#16A34A' : '#64748B'; ?>; display:inline-block;"></span><span><?php echo $cur_brand['status'] === 'active' ? 'Active &amp; Live' : 'Inactive'; ?></span></span>
                                 </div>
                                 <button type="submit" class="wp-button primary" style="width:100%; height:36px; background:linear-gradient(135deg, #B8860B 0%, #D4AF37 50%, #E6CA65 100%); color:#111827; font-weight:800; border:1px solid #8A681F; margin-bottom:8px; display:flex; align-items:center; justify-content:center; gap:6px;">
                                     <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#181512" stroke-width="2.8"><polyline points="20 6 9 17 4 12"></polyline></svg>
                                     <span>Save Changes</span>
                                 </button>
-                                <a href="/admin/products/?brand=<?php echo urlencode($cur_brand['name']); ?>" class="wp-button" style="width:100%; height:32px; justify-content:center; text-decoration:none; margin-bottom:8px; font-size:12px; background:#FAF5E8; border:1px solid #D4AF37; color:#8A681F; font-weight:700; display:flex; align-items:center; gap:6px;">
+                                <div class="dt-form-group" style="margin-bottom:10px;">
+                                    <label for="editBrandStatus" style="display:block; margin-bottom:4px; font-size:11px; font-weight:700; color:#334155;">Visibility</label>
+                                    <select id="editBrandStatus" class="dt-form-select" style="width:100%;">
+                                        <option value="active" <?php echo $cur_brand['status'] === 'active' ? 'selected' : ''; ?>>Active — visible in product picker</option>
+                                        <option value="inactive" <?php echo $cur_brand['status'] === 'inactive' ? 'selected' : ''; ?>>Inactive — hidden from new assignments</option>
+                                    </select>
+                                </div>
+                                <a href="/admin/products/?brand_id=<?php echo (int)$brand_id; ?>" class="wp-button" style="width:100%; height:32px; justify-content:center; text-decoration:none; margin-bottom:8px; font-size:12px; background:#FAF5E8; border:1px solid #D4AF37; color:#8A681F; font-weight:700; display:flex; align-items:center; gap:6px;">
                                     <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="#8A681F" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
                                     <span>View Products in Label (<?= htmlspecialchars($skuCountTxt) ?>)</span>
                                 </a>
@@ -352,6 +370,12 @@ if ($cur_brand === null) {
 <script>
 function handleEditPageLogoUpload(input) {
     if (input.files && input.files[0]) {
+        const file = input.files[0];
+        if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size < 1 || file.size > 5 * 1024 * 1024) {
+            input.value = '';
+            if (typeof window.showToast === 'function') window.showToast('Choose a JPG, PNG, or WebP logo under 5 MB.', 'error');
+            return;
+        }
         const reader = new FileReader();
         reader.onload = function(e) {
             const preview = document.getElementById('editPageAvatarPreview');
@@ -374,9 +398,9 @@ function updateBrandSlugLive(name) {
 
 function autoGenerateBrandSeo() {
     const name = document.getElementById('editBrandName')?.value || 'Brand';
-    document.getElementById('brandSeoTitle').value = `${name} Online Collection | DT Brand's Factory Surat`;
-    document.getElementById('brandSeoDesc').value = `Explore official ${name} catalog at factory wholesale prices from DT Brand's & Jai Hanuman Tex Surat. High quality craftsmanship with fast dispatch.`;
-    if (typeof window.showToast === 'function') window.showToast('Auto SEO tags generated!');
+    document.getElementById('brandSeoTitle').value = `${name} Collection | DT Brand's`;
+    document.getElementById('brandSeoDesc').value = `Browse products assigned to ${name} at DT Brand's & Jai Hanuman Tex.`;
+    if (typeof window.showToast === 'function') window.showToast('Search title and description filled. Review them before saving.');
 }
 
 function handleSaveBrand() {
@@ -385,6 +409,9 @@ function handleSaveBrand() {
     const slug = document.getElementById('editBrandSlug')?.value?.trim();
     const tier = document.getElementById('editBrandTier')?.value || '';
     const desc = document.getElementById('editBrandDesc')?.value?.trim();
+    const status = document.getElementById('editBrandStatus')?.value || 'inactive';
+    const seoTitle = document.getElementById('brandSeoTitle')?.value?.trim() || '';
+    const seoDescription = document.getElementById('brandSeoDesc')?.value?.trim() || '';
 
     if (!name) {
         if (typeof window.showToast === 'function') window.showToast('Brand name is required');
@@ -397,34 +424,49 @@ function handleSaveBrand() {
     formData.append('name', name);
     formData.append('slug', slug);
     formData.append('description', desc);
-    if (tier) { formData.append('tier', tier); }
+    formData.append('tier', tier);
+    formData.append('status', status);
+    formData.append('seo_title', seoTitle);
+    formData.append('seo_description', seoDescription);
 
     const fileInput = document.getElementById('editPageEmblemInput');
     if (fileInput && fileInput.files && fileInput.files[0]) {
         formData.append('logo', fileInput.files[0]);
     }
 
-    fetch('/api/brands.php', { method: 'POST', body: formData, credentials: 'same-origin' })
-        .then(res => res.json())
-        .then(data => {
+    const saveButton = document.querySelector('[onclick="handleSaveBrand()"]');
+    if (saveButton) saveButton.disabled = true;
+    window.dtAdminFetch('/api/brands.php', { method: 'POST', body: formData, credentials: 'same-origin' })
+        .then(res => res.json().then(data => ({ ok: res.ok, data })))
+        .then(({ ok, data }) => {
+            if (!ok || !data || data.success !== true) throw new Error(data && data.message ? data.message : 'Brand could not be saved.');
             if (typeof window.showToast === 'function') window.showToast(`Brand "${name}" updated and saved to database!`);
             setTimeout(() => window.location.href = '/admin/products/brands/', 500);
         })
-        .catch(() => {
-            if (typeof window.showToast === 'function') window.showToast(`Could not save — check your connection and retry.`);
+        .catch(error => {
+            if (saveButton) saveButton.disabled = false;
+            if (typeof window.showToast === 'function') window.showToast(error.message || 'Could not save — check your connection and retry.', 'error');
         });
 }
 
 function deleteThisBrand(id) {
     const doDel = function() {
-        fetch('/api/brands.php', {
+        window.dtAdminFetch('/api/brands.php', {
             method: 'POST',
             body: 'action=delete&id=' + encodeURIComponent(id),
             headers: {'Content-Type': 'application/x-www-form-urlencoded'}
         })
-        .then(() => {
+        .then(response => response.json().then(data => ({ ok: response.ok && data?.success === true, data })))
+        .then(({ ok, data }) => {
+            if (!ok) {
+                if (typeof window.showToast === 'function') window.showToast(data?.message || 'Brand could not be deleted.', 'error');
+                return;
+            }
             if (typeof window.showToast === 'function') window.showToast('Brand deleted from database', 'success');
             setTimeout(() => window.location.href = '/admin/products/brands/', 400);
+        })
+        .catch(() => {
+            if (typeof window.showToast === 'function') window.showToast('Could not reach the server. The brand was not confirmed as deleted.', 'error');
         });
     };
 

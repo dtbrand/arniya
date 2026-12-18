@@ -53,6 +53,9 @@ Options -Indexes -MultiViews
     # Block access to internal protected directories
     RewriteRule ^(config|database|src|app|storage|tests|scripts|scratch|vendor|bootstrap|docs|backups|\.git|\.agents|\.uix|\.vscode)/ - [F,L,NC]
 
+    # Never expose reset, direct-install, or specification test scripts over HTTP
+    RewriteRule ^(db_reset_migrations|dt_install_direct|test_master_spec)\.php$ - [F,L,NC]
+
     # Block direct script execution in media upload directories
     RewriteRule ^assets/images/uploads/.*\.(php[0-9]?|phtml|phar|cgi|pl|sh)$ - [F,L,NC]
 
@@ -102,6 +105,8 @@ Options -Indexes -MultiViews
     RewriteRule ^product/([a-zA-Z0-9_-]+)/?$ product.php?slug=$1 [QSA,L]
 
     # Main Portals
+    RewriteRule ^collection/([a-z0-9-]+)/?$ collection.php?slug=$1 [QSA,L,NC]
+    RewriteRule ^shop/([a-z0-9_-]+)/?$ shop.php?category_slug=$1 [QSA,L,NC]
     RewriteRule ^shop/?$ shop.php [QSA,L]
     RewriteRule ^wholesale/?$ wholesale.php [QSA,L]
     RewriteRule ^reseller/?$ reseller.php [QSA,L]

@@ -15,6 +15,9 @@ class NotificationManager
     private static array $mockLogs = [];
     private static array $mockProviders = [];
     private static bool $initialized = false;
+    private static string $lastLogsDataStatus = 'unavailable';
+    private static string $lastTemplatesDataStatus = 'unavailable';
+    private static string $lastProvidersDataStatus = 'unavailable';
 
     /**
      * Seed realistic mock templates, logs, and providers if offline or in mock mode
@@ -611,8 +614,13 @@ class NotificationManager
     public static function getTemplates(array $filters = []): array
     {
         $db = Database::getConnection();
-        if ($db === null || Database::isMockMode()) {
+        if (Database::isMockMode()) {
+            self::$lastTemplatesDataStatus = 'demo';
             return self::getFilteredMockTemplates($filters);
+        }
+        if ($db === null) {
+            self::$lastTemplatesDataStatus = 'unavailable';
+            return [];
         }
 
         try {
@@ -643,14 +651,18 @@ class NotificationManager
             $stmt->execute($params);
             $results = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-            if (!empty($results)) {
-                return $results;
-            }
-            return self::getFilteredMockTemplates($filters);
+            self::$lastTemplatesDataStatus = 'database';
+            return $results;
         } catch (Exception $e) {
             error_log("NotificationManager::getTemplates error: " . $e->getMessage());
-            return self::getFilteredMockTemplates($filters);
+            self::$lastTemplatesDataStatus = 'query_error';
+            return [];
         }
+    }
+
+    public static function getLastTemplatesDataStatus(): string
+    {
+        return self::$lastTemplatesDataStatus;
     }
 
     private static function getFilteredMockTemplates(array $filters): array
@@ -695,7 +707,11 @@ class NotificationManager
                 $stmt->execute([$key]);
                 $res = $stmt->fetch(PDO::FETCH_ASSOC);
                 if ($res) return $res;
-            } catch (Exception $e) {}
+                return null;
+            } catch (Exception $e) {
+                error_log("NotificationManager::getTemplateByKey error: " . $e->getMessage());
+                return null;
+            }
         }
 
         self::initMockDataIfNeeded();
@@ -712,21 +728,48 @@ class NotificationManager
      */
     public static function saveTemplate(array $data): bool
     {
+        foreach (['template_key', 'title', 'channel', 'content'] as $field) {
+            if (!isset($data[$field]) || !is_string($data[$field])) return false;
+        }
+        foreach (['subject', 'category', 'meta_template_id', 'dlt_template_id'] as $field) {
+            if (isset($data[$field]) && !is_string($data[$field])) return false;
+        }
+        $rawIsActive = $data['is_active'] ?? 1;
+        if (!in_array($rawIsActive, [0, 1, '0', '1'], true)) return false;
+
         $key = trim((string)($data['template_key'] ?? ''));
         $title = trim((string)($data['title'] ?? ''));
         $channel = trim((string)($data['channel'] ?? 'whatsapp'));
         $content = trim((string)($data['content'] ?? ''));
 
-        if (empty($key) || empty($title) || empty($content)) {
+        $allowedChannels = ['whatsapp', 'email', 'sms', 'push', 'in_app'];
+        if ($key === '' || $title === '' || $content === ''
+            || strlen($key) > 80 || strlen($title) > 150 || strlen($content) > 65535
+            || !preg_match('/^[a-zA-Z0-9_-]+$/D', $key)
+            || !in_array($channel, $allowedChannels, true)) {
             return false;
         }
 
         $subject = !empty($data['subject']) ? trim($data['subject']) : null;
         $category = !empty($data['category']) ? trim($data['category']) : 'Transactional';
-        $vars = is_array($data['variables_json'] ?? null) ? json_encode($data['variables_json']) : ($data['variables_json'] ?? '[]');
-        $isActive = isset($data['is_active']) ? (int)$data['is_active'] : 1;
+        if (($subject !== null && strlen($subject) > 255) || strlen($category) > 50) return false;
+        $variables = $data['variables_json'] ?? [];
+        if (is_string($variables)) {
+            $variables = json_decode($variables, true);
+            if (!is_array($variables) || json_last_error() !== JSON_ERROR_NONE) return false;
+        }
+        if (!is_array($variables) || count($variables) > 50) return false;
+        foreach ($variables as $variable) {
+            if (!is_string($variable) || strlen($variable) > 100 || !preg_match('/^[a-zA-Z0-9_]+$/D', $variable)) return false;
+        }
+        $vars = json_encode(array_values(array_unique($variables)), JSON_UNESCAPED_SLASHES);
+        if ($vars === false) return false;
+        $isActive = (int)$rawIsActive;
         $metaId = !empty($data['meta_template_id']) ? trim($data['meta_template_id']) : null;
         $dltId = !empty($data['dlt_template_id']) ? trim($data['dlt_template_id']) : null;
+        if (!in_array($isActive, [0, 1], true)
+            || ($metaId !== null && strlen($metaId) > 100)
+            || ($dltId !== null && strlen($dltId) > 100)) return false;
         $now = date('Y-m-d H:i:s');
 
         $db = Database::getConnection();
@@ -751,8 +794,11 @@ class NotificationManager
                 return $stmt->execute([$key, $channel, $title, $subject, $category, $content, $vars, $isActive, $metaId, $dltId, $now, $now]);
             } catch (Exception $e) {
                 error_log("NotificationManager::saveTemplate error: " . $e->getMessage());
+                return false;
             }
         }
+
+        if (!Database::isMockMode()) return false;
 
         self::initMockDataIfNeeded();
         $targetId = null;
@@ -796,11 +842,14 @@ class NotificationManager
         if ($db !== null && !Database::isMockMode()) {
             try {
                 $stmt = $db->prepare("DELETE FROM notification_templates WHERE id = ?");
-                return $stmt->execute([$id]);
+                return $stmt->execute([$id]) && $stmt->rowCount() > 0;
             } catch (Exception $e) {
                 error_log("NotificationManager::deleteTemplate error: " . $e->getMessage());
+                return false;
             }
         }
+
+        if (!Database::isMockMode()) return false;
 
         self::initMockDataIfNeeded();
         if (isset(self::$mockTemplates[$id])) {
@@ -858,6 +907,18 @@ class NotificationManager
         $recipientName = $options['recipient_name'] ?? ($variables['customer_name'] ?? ($variables['merchant_name'] ?? 'Buyer'));
         $orderId = isset($options['order_id']) ? (int)$options['order_id'] : (isset($variables['order_no']) ? (int)preg_replace('/[^0-9]/', '', (string)$variables['order_no']) : null);
         $provider = $options['provider'] ?? self::getDefaultProviderForChannel($channel);
+
+        if (!Database::isMockMode()) {
+            return [
+                'success' => false,
+                'log_id' => null,
+                'message_id' => null,
+                'status' => 'unavailable',
+                'channel' => $channel,
+                'rendered_message' => $content,
+                'error' => 'Notification provider dispatch is not implemented. No message was sent.'
+            ];
+        }
 
         // Simulated provider handshake (In production, invokes Twilio, SendGrid, Meta Cloud API)
         $isSimulatedFail = (!empty($options['simulate_fail']) || str_contains($recipient, '0000000000'));
@@ -925,6 +986,7 @@ class NotificationManager
 
         return [
             'success' => !$isSimulatedFail,
+            'demo' => true,
             'log_id' => $record['id'],
             'message_id' => $msgId,
             'status' => $status,
@@ -940,8 +1002,13 @@ class NotificationManager
     public static function getLogs(array $filters = []): array
     {
         $db = Database::getConnection();
-        if ($db === null || Database::isMockMode()) {
+        if (Database::isMockMode()) {
+            self::$lastLogsDataStatus = 'demo';
             return self::getFilteredMockLogs($filters);
+        }
+        if ($db === null) {
+            self::$lastLogsDataStatus = 'unavailable';
+            return [];
         }
 
         try {
@@ -976,15 +1043,18 @@ class NotificationManager
             $stmt = $db->prepare("SELECT * FROM notification_logs $whereSql ORDER BY id DESC LIMIT $limit OFFSET $offset");
             $stmt->execute($params);
             $results = $stmt->fetchAll(PDO::FETCH_ASSOC);
-
-            if (!empty($results)) {
-                return $results;
-            }
-            return self::getFilteredMockLogs($filters);
+            self::$lastLogsDataStatus = 'database';
+            return $results;
         } catch (Exception $e) {
             error_log("NotificationManager::getLogs error: " . $e->getMessage());
-            return self::getFilteredMockLogs($filters);
+            self::$lastLogsDataStatus = 'query_error';
+            return [];
         }
+    }
+
+    public static function getLastLogsDataStatus(): string
+    {
+        return self::$lastLogsDataStatus;
     }
 
     private static function getFilteredMockLogs(array $filters): array
@@ -1045,6 +1115,14 @@ class NotificationManager
         $newMsgId = 'retry_dt_' . bin2hex(random_bytes(6));
 
         $db = Database::getConnection();
+        if (!Database::isMockMode()) {
+            return [
+                'success' => false,
+                'log_id' => $logId,
+                'status' => 'unavailable',
+                'message' => 'Notification provider dispatch is not implemented. The message was not retried.'
+            ];
+        }
         if ($db !== null && !Database::isMockMode()) {
             try {
                 $stmt = $db->prepare("
@@ -1081,9 +1159,10 @@ class NotificationManager
 
             return [
                 'success' => true,
+                'demo' => true,
                 'log_id' => $logId,
                 'status' => 'delivered',
-                'message' => 'Message successfully redelivered via cloud gateway'
+                'message' => 'Demo retry only. No message was sent to a provider.'
             ];
         }
 
@@ -1095,6 +1174,13 @@ class NotificationManager
      */
     public static function batchRetry(array $logIds): array
     {
+        if (!Database::isMockMode()) {
+            return [
+                'success' => false,
+                'recovered_count' => 0,
+                'message' => 'Notification provider dispatch is not implemented. No messages were retried.'
+            ];
+        }
         $recovered = 0;
         foreach ($logIds as $id) {
             $res = self::retryMessage((int)$id);
@@ -1104,8 +1190,9 @@ class NotificationManager
         }
         return [
             'success' => true,
+            'demo' => true,
             'recovered_count' => $recovered,
-            'message' => "$recovered message(s) successfully re-dispatched to recipients."
+            'message' => "$recovered demo record(s) updated in memory. No messages were re-dispatched."
         ];
     }
 
@@ -1126,10 +1213,18 @@ class NotificationManager
             try {
                 $stmt = $db->query("SELECT * FROM notification_providers ORDER BY id ASC");
                 $providers = $stmt->fetchAll(PDO::FETCH_ASSOC);
-            } catch (Exception $e) {}
+                self::$lastProvidersDataStatus = 'database';
+            } catch (Exception $e) {
+                error_log("NotificationManager::getProviders error: " . $e->getMessage());
+                self::$lastProvidersDataStatus = 'query_error';
+            }
+        } elseif (Database::isMockMode()) {
+            self::$lastProvidersDataStatus = 'demo';
+        } else {
+            self::$lastProvidersDataStatus = 'unavailable';
         }
 
-        if (empty($providers)) {
+        if (Database::isMockMode()) {
             self::initMockDataIfNeeded();
             $providers = array_values(self::$mockProviders);
         }
@@ -1143,6 +1238,11 @@ class NotificationManager
         return $providers;
     }
 
+    public static function getLastProvidersDataStatus(): string
+    {
+        return self::$lastProvidersDataStatus;
+    }
+
     /**
      * Mask sensitive keys in config JSON
      */
@@ -1153,13 +1253,23 @@ class NotificationManager
             return '{}';
         }
 
-        $secretKeys = ['password', 'access_token', 'auth_key', 'server_key', 'api_secret', 'secret', 'token', 'private_key'];
-        foreach ($arr as $k => $v) {
-            if (in_array(strtolower($k), $secretKeys, true)) {
-                $arr[$k] = '••••••••••••••••';
+        $redact = static function (array $values) use (&$redact): array {
+            foreach ($values as $key => $value) {
+                $normalizedKey = strtolower(preg_replace('/[^a-z0-9]/i', '', (string)$key) ?? '');
+                $sensitive = preg_match('/password|secret|token|credential|authorization|bearer/', $normalizedKey) === 1
+                    || preg_match('/(?:api|auth|private|access|server)key$/', $normalizedKey) === 1;
+
+                if ($sensitive) {
+                    $values[$key] = '••••••••••••••••';
+                } elseif (is_array($value)) {
+                    $values[$key] = $redact($value);
+                }
             }
-        }
-        return json_encode($arr);
+            return $values;
+        };
+
+        $masked = json_encode($redact($arr), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        return is_string($masked) ? $masked : '{}';
     }
 
     /**
@@ -1172,17 +1282,13 @@ class NotificationManager
 
         $db = Database::getConnection();
         if ($db !== null && !Database::isMockMode()) {
-            try {
-                $stmt = $db->prepare("
-                    UPDATE notification_providers 
-                    SET last_health_check = ?, 
-                        latency_ms = ?, 
-                        status = 'operational', 
-                        last_error = NULL 
-                    WHERE provider_key = ?
-                ");
-                $stmt->execute([$now, $latency, $providerKey]);
-            } catch (Exception $e) {}
+            return [
+                'success' => false,
+                'provider_key' => $providerKey,
+                'status' => 'unavailable',
+                'latency_ms' => null,
+                'message' => 'Provider health checks are not implemented. No connectivity was verified.'
+            ];
         }
 
         self::initMockDataIfNeeded();
@@ -1195,10 +1301,11 @@ class NotificationManager
 
         return [
             'success' => true,
+            'demo' => true,
             'provider_key' => $providerKey,
-            'status' => 'operational',
+            'status' => 'demo',
             'latency_ms' => $latency,
-            'message' => "Cloud API handshake verified successfully. Latency: {$latency}ms"
+            'message' => "Demo response only. No provider connectivity was checked."
         ];
     }
 
@@ -1227,18 +1334,19 @@ class NotificationManager
                 $tplCount = (int)$db->query("SELECT COUNT(*) FROM notification_templates WHERE is_active = 1")->fetchColumn();
                 $provCount = (int)$db->query("SELECT COUNT(*) FROM notification_providers WHERE is_enabled = 1")->fetchColumn();
 
-                if ($row && (int)$row['total'] > 0) {
+                if ($row) {
                     $total = (int)$row['total'];
                     $delivered = (int)($row['delivered'] ?? 0);
-                    $rate = $total > 0 ? round(($delivered / $total) * 100, 1) : 99.8;
+                    $rate = $total > 0 ? round(($delivered / $total) * 100, 1) : 0.0;
 
                     return [
+                        'data_status' => 'database',
                         'total_dispatched' => $total,
-                        'dispatched_today' => max(12, (int)($row['dispatched_today'] ?? 0)),
+                        'dispatched_today' => (int)($row['dispatched_today'] ?? 0),
                         'delivery_rate' => $rate,
                         'failed_count' => (int)($row['failed'] ?? 0),
-                        'active_templates' => $tplCount ?: 8,
-                        'active_providers' => $provCount ?: 4,
+                        'active_templates' => $tplCount,
+                        'active_providers' => $provCount,
                         'channels' => [
                             'whatsapp' => (int)($row['wa_count'] ?? 0),
                             'email' => (int)($row['email_count'] ?? 0),
@@ -1247,7 +1355,32 @@ class NotificationManager
                         ]
                     ];
                 }
-            } catch (Exception $e) {}
+            } catch (Exception $e) {
+                error_log("NotificationManager::getNotificationStats error: " . $e->getMessage());
+                return [
+                    'data_status' => 'query_error',
+                    'total_dispatched' => 0,
+                    'dispatched_today' => 0,
+                    'delivery_rate' => 0.0,
+                    'failed_count' => 0,
+                    'active_templates' => 0,
+                    'active_providers' => 0,
+                    'channels' => ['whatsapp' => 0, 'email' => 0, 'sms' => 0, 'push' => 0]
+                ];
+            }
+        }
+
+        if (!Database::isMockMode()) {
+            return [
+                'data_status' => 'unavailable',
+                'total_dispatched' => 0,
+                'dispatched_today' => 0,
+                'delivery_rate' => 0.0,
+                'failed_count' => 0,
+                'active_templates' => 0,
+                'active_providers' => 0,
+                'channels' => ['whatsapp' => 0, 'email' => 0, 'sms' => 0, 'push' => 0]
+            ];
         }
 
         // Calculate from mock logs
@@ -1275,6 +1408,7 @@ class NotificationManager
         $rate = $total > 0 ? round(($delivered / $total) * 100, 1) : 99.8;
 
         return [
+            'data_status' => 'demo',
             'total_dispatched' => $total,
             'dispatched_today' => 38,
             'delivery_rate' => $rate,

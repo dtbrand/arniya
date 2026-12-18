@@ -49,34 +49,44 @@ assertTest('API Registry contains payments endpoint', isset($registry['api/payme
 // 3. cURL Snippet Generator
 $curlHealth = $dev->generateCurlSnippet('api/health.php');
 assertTest('cURL generator produces valid GET curl command', str_starts_with($curlHealth, 'curl -X GET'));
-$curlPayments = $dev->generateCurlSnippet('api/payments.php');
-assertTest('cURL generator produces valid POST curl command with body', str_starts_with($curlPayments, 'curl -X POST') && str_contains($curlPayments, '-d'));
+$curlWhatsApp = $dev->generateCurlSnippet('api/whatsapp.php');
+assertTest('cURL generator produces valid POST curl command with body', str_starts_with($curlWhatsApp, 'curl -X POST') && str_contains($curlWhatsApp, '-d'));
 
 // 4. API Health & Latency Monitor
 $health = $dev->getApiHealth();
-assertTest('API Health returns overall health score', isset($health['health_score']) && $health['health_score'] >= 80);
-assertTest('API Health returns average latency', isset($health['avg_latency_ms']) && $health['avg_latency_ms'] > 0);
+assertTest('API Health does not invent an unperformed probe score', $health['health_score'] === null && $health['status'] === 'unavailable');
+assertTest('API Health does not invent latency', $health['avg_latency_ms'] === null);
 assertTest('API Health returns endpoints matrix', !empty($health['endpoints']) && count($health['endpoints']) >= 5);
 
 // 5. Endpoint Live Ping
 $pingResult = $dev->pingEndpoint('/api/health.php', 'GET');
-assertTest('Live ping returns valid status code', isset($pingResult['status_code']) && $pingResult['status_code'] === 200);
-assertTest('Live ping measures duration in ms', isset($pingResult['latency_ms']) && $pingResult['latency_ms'] > 0);
+assertTest('Ping does not claim an HTTP response without making a request', $pingResult['status'] === 'unavailable' && $pingResult['status_code'] === null);
+assertTest('Ping does not invent request latency', $pingResult['latency_ms'] === null);
 
 // 6. Webhook Events
 $webhooks = $dev->getWebhookEvents();
 assertTest('Webhook events ledger returns records', is_array($webhooks) && count($webhooks) >= 3);
+assertTest('Webhook ledger identifies demo records as non-persistent sample data', $dev->getWebhookReadStatus() === 'demo');
 $inbound = $dev->getWebhookEvents(['direction' => 'inbound']);
 assertTest('Webhook events filter by inbound works', count($inbound) >= 2);
 
 // 7. Webhook Redelivery
 $retryRes = $dev->retryWebhook('evt_fail_05');
-assertTest('Webhook redelivery initiates successfully', ($retryRes['success'] ?? false) === true && $retryRes['status'] === 'delivered');
+assertTest('Webhook retry reports unavailable instead of faking delivery', ($retryRes['success'] ?? true) === false && $retryRes['status'] === 'unavailable');
 
 // 8. HMAC-SHA256 Signature Sandbox
 $hmacTest = $dev->testHmacSignature('razorpay', '{"order_id":123}', 'secret_xyz');
 assertTest('HMAC calculator generates 64-char sha256 hex digest', strlen($hmacTest['calculated_signature']) === 64);
 assertTest('HMAC calculator outputs proper gateway header', str_contains($hmacTest['headers_format'], 'X-Razorpay-Signature:'));
+$cashfreeTimestamp = '1712345678';
+$cashfreePayload = '{"type":"PAYMENT_SUCCESS_WEBHOOK"}';
+$cashfreeSecret = 'cashfree_test_secret';
+$cashfreeHmac = $dev->testHmacSignature('cashfree', $cashfreePayload, $cashfreeSecret, $cashfreeTimestamp);
+$cashfreeExpected = base64_encode(hash_hmac('sha256', $cashfreeTimestamp . $cashfreePayload, $cashfreeSecret, true));
+assertTest('Cashfree HMAC sandbox matches timestamp plus raw-body signature format',
+    $cashfreeHmac['calculated_signature'] === $cashfreeExpected
+        && str_contains($cashfreeHmac['headers_format'], 'x-webhook-timestamp: ' . $cashfreeTimestamp)
+        && str_contains($cashfreeHmac['headers_format'], 'x-webhook-signature: ' . $cashfreeExpected));
 
 // 9. Queue Statistics & Jobs
 $qStats = $dev->getQueueStats();
@@ -86,9 +96,9 @@ assertTest('Queue jobs list returns records', is_array($qJobs) && count($qJobs) 
 
 // 10. Queue Job Execution & Retry
 $runRes = $dev->runQueueJob('job_rep_904');
-assertTest('Manual queue job execution succeeds', ($runRes['success'] ?? false) === true && $runRes['status'] === 'completed');
+assertTest('Queue run reports unavailable until a real handler exists', ($runRes['success'] ?? true) === false && $runRes['status'] === 'unavailable');
 $retryJobRes = $dev->retryQueueJob('job_sync_905');
-assertTest('Failed job retry resets status to pending', ($retryJobRes['success'] ?? false) === true && $retryJobRes['status'] === 'pending');
+assertTest('Queue retry reports unavailable until retry handling exists', ($retryJobRes['success'] ?? true) === false && $retryJobRes['status'] === 'unavailable');
 
 // 11. System Route Map & Completeness (Section 38 & 122)
 $routes = $dev->getRouteMap();
@@ -100,16 +110,31 @@ assertTest('Zero missing views in route map (Section 122 compliance)', count($mi
 $diag = $dev->getDiagnostics();
 assertTest('Diagnostics returns PHP version and server OS', !empty($diag['php_version']) && !empty($diag['server_os']));
 assertTest('Diagnostics returns memory metrics', !empty($diag['memory_current']) && !empty($diag['memory_peak']));
-assertTest('Zero password or credential leaks in diagnostics environment', str_contains($diag['sanitized_env']['DB_PASSWORD'], 'REDACTED'));
+assertTest('Diagnostics does not invent a database connection or latency', $diag['database_latency_ms'] === null && in_array($diag['database_status'], ['unavailable', 'unknown', 'degraded'], true));
+assertTest('Diagnostics environment reports presence without revealing credentials', isset($diag['sanitized_env']['DB_PASS']) && !preg_match('/^[A-Za-z0-9_-]{8,}$/', $diag['sanitized_env']['DB_PASS']));
 
 // 13. API Keys Management
 $keys = $dev->getApiKeys();
 assertTest('API keys list returns configured tokens', is_array($keys) && count($keys) >= 1);
 $newKey = $dev->createApiKey('Automated Unit Test Key', 'test_runner', ['test:run'], 100);
-assertTest('Generate API key returns plaintext token once', str_starts_with($newKey['plain_token'], 'dthub_live_'));
-assertTest('Generated key has non-empty hash stored', strlen($newKey['plain_token']) > 20);
-$revokeRes = $dev->revokeApiKey((int)$newKey['key_record']['id']);
-assertTest('Revoke API key marks is_active = 0', $revokeRes === true);
+assertTest('API key creation does not return a token that would not be persisted or authenticated', empty($newKey['success']) && $newKey['plain_token'] === null);
+$revokeRes = $dev->revokeApiKey(1);
+assertTest('API key revocation does not claim unsupported persistence', $revokeRes === false);
+
+$devApiHarness = __DIR__ . '/run_developer_api_action.php';
+$invokeDeveloperApi = static function (array $payload) use ($devApiHarness): array {
+    $encoded = base64_encode((string)json_encode($payload));
+    $cmd = 'php ' . escapeshellarg($devApiHarness) . ' ' . escapeshellarg($encoded);
+    return json_decode((string)shell_exec($cmd), true) ?: [];
+};
+$apiQueueRun = $invokeDeveloperApi(['action' => 'queue_run']);
+assertTest('Developer API queue_run returns error when no queue processor exists', ($apiQueueRun['status'] ?? '') === 'error' && ($apiQueueRun['result']['processed_count'] ?? -1) === 0);
+$apiWebhookRetry = $invokeDeveloperApi(['action' => 'webhook_retry', 'event_id' => 'evt_fail_05']);
+assertTest('Developer API webhook_retry refuses to claim redelivery', ($apiWebhookRetry['status'] ?? '') === 'error' && str_contains((string)($apiWebhookRetry['message'] ?? ''), 'not implemented'));
+$apiKeyCreate = $invokeDeveloperApi(['action' => 'api_key_create', 'name' => 'Test key']);
+assertTest('Developer API does not expose a non-persisted API key', ($apiKeyCreate['status'] ?? '') === 'error' && !isset($apiKeyCreate['data']['plain_token']));
+$apiPing = $invokeDeveloperApi(['action' => 'api_ping', 'endpoint' => '/api/health.php']);
+assertTest('Developer API ping does not return a simulated success response', ($apiPing['status'] ?? '') === 'error' && array_key_exists('latency_ms', $apiPing['ping'] ?? []) && $apiPing['ping']['latency_ms'] === null);
 
 // 14. File-level Syntax Linting
 $filesToLint = [

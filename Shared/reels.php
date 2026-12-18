@@ -498,6 +498,22 @@ body.reels-open #dtMobileBottomNav {
             .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
 
+    function reSafeMediaSource(value, kind) {
+        try {
+            var url = new URL(String(value || ''), window.location.origin);
+            if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username || url.password) return '';
+            if (kind === 'embed') {
+                var host = url.hostname.toLowerCase();
+                var embedHosts = ['youtube.com', 'youtu.be', 'instagram.com', 'vimeo.com'];
+                var allowed = embedHosts.some(function(root) { return host === root || host.endsWith('.' + root); });
+                if (!allowed) return '';
+            }
+            return url.href;
+        } catch (e) {
+            return '';
+        }
+    }
+
     function reFirst(list, single) {
         var arr = Array.isArray(list) ? list : (single ? [single] : []);
         for (var i = 0; i < arr.length; i++) {
@@ -513,8 +529,10 @@ body.reels-open #dtMobileBottomNav {
         var parseItem = function(item, defaultKind) {
             if (!item) return;
             if (typeof item === 'object' && item !== null) {
-                var src = String(item.src || item.url || item.video || item.embed || item.link || '').trim();
-                var kind = item.kind || (item.embed ? 'embed' : (defaultKind || 'video'));
+                var rawSrc = String(item.src || item.url || item.video || item.embed || item.link || '').trim();
+                var requestedKind = item.kind || (item.embed ? 'embed' : (defaultKind || 'video'));
+                var kind = requestedKind === 'embed' ? 'embed' : 'video';
+                var src = reSafeMediaSource(rawSrc, kind);
                 if (src !== '' && !list.some(function(x) { return x.src === src; })) {
                     list.push({ kind: kind, src: src });
                 }
@@ -522,7 +540,9 @@ body.reels-open #dtMobileBottomNav {
                 var s = item.trim();
                 if (s !== '' && !list.some(function(x) { return x.src === s; })) {
                     var isEmbed = s.indexOf('youtube') !== -1 || s.indexOf('youtu.be') !== -1 || s.indexOf('vimeo') !== -1 || s.indexOf('instagram.com/reel') !== -1;
-                    list.push({ kind: isEmbed ? 'embed' : (defaultKind || 'video'), src: s });
+                    var kind = isEmbed ? 'embed' : (defaultKind === 'embed' ? 'embed' : 'video');
+                    var safeSrc = reSafeMediaSource(s, kind);
+                    if (safeSrc) list.push({ kind: kind, src: safeSrc });
                 }
             }
         };
@@ -624,9 +644,11 @@ body.reels-open #dtMobileBottomNav {
         track.innerHTML = allReelEntries.map(function(entry, idx) {
             var p = entry.product;
             var media = entry.media;
-            var vidSrc = media.kind === 'video' ? media.src : '';
-            var embedSrc = media.kind === 'embed' ? media.src : '';
-            var poster = (p.image && p.image !== '/assets/images/no-image.svg' && p.has_photo !== false) ? p.image : '';
+            var mediaKind = media && media.kind === 'embed' ? 'embed' : 'video';
+            var vidSrc = mediaKind === 'video' ? media.src : '';
+            var embedSrc = mediaKind === 'embed' ? media.src : '';
+            var poster = (p.image && p.image !== '/assets/images/no-image.svg' && p.has_photo !== false)
+                ? reSafeMediaSource(p.image, 'video') : '';
             var isWish = Array.isArray(window.wishlistState) && window.wishlistState.some(function(item) { return item.id == p.id; });
             var pName = reEsc(p.name || p.title || 'Product');
             var priceNum = Number(p.effective_customer_price || p.price || p.customer_price) || 0;
@@ -648,7 +670,7 @@ body.reels-open #dtMobileBottomNav {
                 mediaHtml = '<img class="reel-video" src="' + reEsc(poster || '/assets/images/no-image.svg') + '" alt="' + pName + '" style="object-fit:cover; width:100%; height:100%;" />';
             }
 
-            return '<div class="reel-slide" data-index="' + idx + '" data-product-id="' + reEsc(p.id) + '" data-media="' + media.kind + '">' +
+            return '<div class="reel-slide" data-index="' + idx + '" data-product-id="' + reEsc(p.id) + '" data-media="' + mediaKind + '">' +
                 mediaHtml +
 
                 '<!-- Heart Pop Animation -->' +
@@ -722,8 +744,12 @@ body.reels-open #dtMobileBottomNav {
         overlay.removeAttribute('inert');
         overlay.classList.add('open');
         overlay.setAttribute('aria-hidden', 'false');
-        document.body.style.overflow = 'hidden';
         document.body.classList.add('reels-open', 'reels-modal-open');
+        if (typeof window.dtSyncBodyScrollLock === 'function') {
+            window.dtSyncBodyScrollLock();
+        } else {
+            document.body.style.overflow = 'hidden';
+        }
         updateMuteIcon();
 
         // Explicitly hide any mobile floating bottom navigation bar
@@ -759,8 +785,12 @@ body.reels-open #dtMobileBottomNav {
             overlay.classList.remove('open');
             overlay.setAttribute('aria-hidden', 'true');
             overlay.setAttribute('inert', '');
-            document.body.style.overflow = '';
             document.body.classList.remove('reels-open', 'reels-modal-open');
+            if (typeof window.dtSyncBodyScrollLock === 'function') {
+                window.dtSyncBodyScrollLock();
+            } else {
+                document.body.style.overflow = '';
+            }
 
             // Restore mobile floating bottom navigation bar
             var bottomNavs = document.querySelectorAll('.home-smart-bottom-footer, .shop-smart-bottom-footer, .dt-mobile-bottom-nav, #homeSmartBottomFooter, #shopSmartBottomFooter, #dtMobileBottomNav');

@@ -39,7 +39,7 @@
         if (!id) return;
         const prodName = name || 'this product';
         const doDelete = function() {
-            fetch('/api/products.php', {
+            window.dtAdminFetch('/api/products.php', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ action: 'delete', id: parseInt(id) })
@@ -81,7 +81,7 @@
 
     window.duplicateProduct = function(id) {
         if (!id) return;
-        fetch('/api/products.php', {
+        window.dtAdminFetch('/api/products.php', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ action: 'duplicate', id: parseInt(id) })

@@ -5,11 +5,13 @@
  * DT Brand's & Jai Hanuman Tex
  */
 
+/* Require the admin guard before handling notification settings or records. */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) require_once $__dtg;
+require_once $__dtg;
 
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/NotificationManager.php';
@@ -20,9 +22,12 @@ use DTBrand\NotificationManager;
 $page_title = "Transactional Email Console";
 $active_nav = "notifications";
 $active_subnav = "email";
+$notificationDemoMode = Database::isMockMode();
 
 $emailTemplates = NotificationManager::getTemplates(['channel' => 'email']);
+$emailTemplatesStatus = NotificationManager::getLastTemplatesDataStatus();
 $emailLogs = NotificationManager::getLogs(['channel' => 'email', 'limit' => 20]);
+$emailLogsStatus = NotificationManager::getLastLogsDataStatus();
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -42,16 +47,27 @@ $emailLogs = NotificationManager::getLogs(['channel' => 'email', 'limit' => 20])
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php if (\DTBrand\Database::isMockMode()): ?>
+            <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">Demo mode: sample notification records are shown. Provider checks and delivery actions do not contact providers, and template changes are unavailable until the database is connected.</div>
+            <?php else: ?>
+            <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #FDE68A;border-radius:10px;background:#FFFBEB;color:#713F12;font-weight:600;">SMTP delivery and provider health checks are not implemented. Live sends are disabled.</div>
+            <?php endif; ?>
+            <?php if (in_array($emailLogsStatus, ['unavailable', 'query_error'], true)): ?>
+            <div role="alert" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #FECACA;border-radius:10px;background:#FEF2F2;color:#991B1B;font-weight:600;">Email log data could not be read. The empty list does not mean there are zero records.</div>
+            <?php endif; ?>
+            <?php if (in_array($emailTemplatesStatus, ['unavailable', 'query_error'], true)): ?>
+            <div role="alert" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #FECACA;border-radius:10px;background:#FEF2F2;color:#991B1B;font-weight:600;">Email template data could not be read.</div>
+            <?php endif; ?>
 
             <!-- Page Header -->
             <div class="adm-page-head" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:18px;">
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title" style="display:flex; align-items:center; gap:10px; margin:0;">
                         <span>Transactional Email Console</span>
-                        <span class="adm-badge gold" style="font-size:0.7rem; font-weight:800;">SMTP SSL</span>
+                        <span class="adm-badge gold" style="font-size:0.7rem; font-weight:800;">Provider unverified</span>
                     </h1>
                     <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">
-                        Hostinger Enterprise SMTP delivery engine for verified GST order invoices, shipment dispatch notices, and wholesaler lot quotations.
+                        Manage saved email templates and inspect notification log records. SMTP delivery and provider configuration are not verified here.
                     </p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:8px;">
@@ -68,14 +84,13 @@ $emailLogs = NotificationManager::getLogs(['channel' => 'email', 'limit' => 20])
                             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>
                         </div>
                         <div>
-                            <strong style="font-size:0.95rem; color:#111827; display:block;">Hostinger Enterprise SMTP Relay</strong>
-                            <span style="font-size:0.78rem; color:#64748B;">Server: <code>smtp.hostinger.com:465 (SSL)</code> &bull; Sender: <code>concierge@jaihanumantex.in</code></span>
+                            <strong style="font-size:0.95rem; color:#111827; display:block;">Email provider configuration is unverified</strong>
+                            <span style="font-size:0.78rem; color:#64748B;">SMTP host and sender configuration are not verified in this tool.</span>
                         </div>
                     </div>
                     <div style="display:flex; align-items:center; gap:12px;">
-                        <span class="dt-status-badge delivered"><span class="dt-radar-dot-green"></span> Operational</span>
-                        <span style="font-size:0.78rem; color:#64748B;">Latency: <strong id="latency-smtp_mail" style="color:#1D4ED8;">58ms</strong></span>
-                        <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" onclick="window.DTNotifications.testProvider('smtp_mail', this)">Ping Relay</button>
+                        <span class="dt-status-badge <?= $notificationDemoMode ? 'demo' : 'pending' ?>"><?= $notificationDemoMode ? 'Demo only' : 'Unavailable' ?></span>
+                        <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" disabled title="Provider health checks are not implemented">Health check unavailable</button>
                     </div>
                 </div>
             </div>
@@ -103,6 +118,7 @@ $emailLogs = NotificationManager::getLogs(['channel' => 'email', 'limit' => 20])
                             <div>
                                 <label style="font-size:0.75rem; font-weight:700; color:#111827; display:block; margin-bottom:4px;">Select Pre-Approved Email Template</label>
                                 <select id="emailTplSelect" onchange="applyEmailTemplate()" style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:6px; padding:0 8px; font-weight:700;">
+                                    <?php if (empty($emailTemplates)): ?><option value=""><?= in_array($emailTemplatesStatus, ['unavailable', 'query_error'], true) ? 'Template data unavailable' : 'No email templates available' ?></option><?php endif; ?>
                                     <?php foreach ($emailTemplates as $t): ?>
                                         <option value="<?= htmlspecialchars($t['template_key']) ?>" data-subject="<?= htmlspecialchars($t['subject']) ?>" data-content="<?= htmlspecialchars($t['content']) ?>">
                                             <?= htmlspecialchars($t['title']) ?> (<?= htmlspecialchars($t['template_key']) ?>)
@@ -131,9 +147,9 @@ DT Brand's Master Concierge</textarea>
                             </div>
                         </div>
                         <div style="margin-top:16px; display:flex; justify-content:flex-end;">
-                            <button type="submit" id="btnSendEmail" class="dt-btn dt-btn-gold" style="height:36px; font-weight:800; display:inline-flex; align-items:center; gap:6px;">
+                            <button type="submit" id="btnSendEmail" class="dt-btn dt-btn-gold" style="height:36px; font-weight:800; display:inline-flex; align-items:center; gap:6px;" <?= $notificationDemoMode ? '' : 'disabled title="Live SMTP delivery is not implemented"' ?>>
                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#111827" stroke-width="2.8"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
-                                <span>Send Test Email</span>
+                                <span><?= $notificationDemoMode ? 'Preview Demo Email' : 'Live Send Unavailable' ?></span>
                             </button>
                         </div>
                     </form>
@@ -188,7 +204,7 @@ DT Brand's Master Concierge
             <!-- Email Delivery Logs -->
             <div class="adm-card">
                 <div class="adm-card-head" style="display:flex; justify-content:space-between; align-items:center;">
-                    <h3 class="adm-card-title"><span>Hostinger SMTP Delivery Logs</span></h3>
+                    <h3 class="adm-card-title"><span>Email notification log records</span></h3>
                     <span style="font-size:0.78rem; color:#64748B;">Showing latest 20 email dispatches</span>
                 </div>
                 <div class="adm-table-responsive">
@@ -205,7 +221,7 @@ DT Brand's Master Concierge
                         </thead>
                         <tbody>
                             <?php if (empty($emailLogs)): ?>
-                                <tr><td colspan="6" style="text-align:center; padding:20px; color:#64748B;">No email logs recorded yet.</td></tr>
+                                <tr><td colspan="6" style="text-align:center; padding:20px; color:#64748B;"><?= in_array($emailLogsStatus, ['unavailable', 'query_error'], true) ? 'Email log data is unavailable.' : 'No email log records were found.' ?></td></tr>
                             <?php else: ?>
                                 <?php foreach ($emailLogs as $l): ?>
                                     <tr>
@@ -218,7 +234,7 @@ DT Brand's Master Concierge
                                         </td>
                                         <td>
                                             <code style="font-size:0.75rem; background:#F1F5F9; padding:2px 6px; border-radius:4px; color:#475569;">
-                                                <?= htmlspecialchars($l['provider_msg_id'] ?: 'smtp-ref') ?>
+                                                <?= htmlspecialchars($l['provider_msg_id'] ?: 'No provider reference recorded') ?>
                                             </code>
                                         </td>
                                         <td>
@@ -228,7 +244,7 @@ DT Brand's Master Concierge
                                             <?= htmlspecialchars(date('d M H:i', strtotime($l['sent_at']))) ?>
                                         </td>
                                         <td style="text-align:right;">
-                                            <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" onclick="window.DTNotifications.showToast('Message verified via Hostinger SMTP relay')">Audit</button>
+                                            <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" disabled title="Provider receipt verification is not implemented">Audit unavailable</button>
                                         </td>
                                     </tr>
                                 <?php endforeach; ?>

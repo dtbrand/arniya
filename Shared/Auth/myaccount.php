@@ -9,7 +9,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>My Account — DT Brand's | Ethnic Luxury</title>
     
     <!-- Google Fonts -->
@@ -1007,7 +1007,7 @@
     <!-- ═══ Navigation Header ═══ -->
     <header class="account-nav-header">
         <a href="/" class="account-nav-brand" style="display:inline-flex; align-items:center; text-decoration:none;">
-            <img src="/assets/images/logo.png" onerror="this.onerror=null; this.src='/Shared/Asset/images/logo.png';" alt="DT Brand's" style="height:36px; width:auto; max-width:160px; object-fit:contain;">
+            <img src="/assets/images/logo.png" onerror="this.onerror=null; this.src='/assets/images/no-image.svg';" alt="DT Brand's" style="height:36px; width:auto; max-width:160px; object-fit:contain;">
         </a>
 
         <a href="/shop.php" class="return-shop-btn">
@@ -1024,7 +1024,7 @@
             <div class="auth-card-header">
                 <!-- Royal Brand Real Logo -->
                 <div class="auth-brand-seal-wrap" style="display:inline-flex; flex-direction:column; align-items:center; margin-bottom:12px;">
-                    <img src="/assets/images/logo.png" onerror="this.onerror=null; this.src='/Shared/Asset/images/logo.png';" alt="DT Brand's" style="height:44px; width:auto; max-width:180px; object-fit:contain; margin-bottom:6px;">
+                    <img src="/assets/images/logo.png" onerror="this.onerror=null; this.src='/assets/images/no-image.svg';" alt="DT Brand's" style="height:44px; width:auto; max-width:180px; object-fit:contain; margin-bottom:6px;">
                 </div>
 
                 <h2 id="authHeading">Sign In</h2>
@@ -1191,6 +1191,16 @@
                         </div>
                     </div>
 
+                    <div class="auth-form-group" id="regBusinessIdentity">
+                        <label class="auth-label" for="regBusinessName">Registered Business Name <span class="req">*</span></label>
+                        <input type="text" id="regBusinessName" class="auth-input" maxlength="150" autocomplete="organization" placeholder="Name shown on your GSTIN or PAN">
+                        <div class="auth-grid-2" style="margin-top:10px;">
+                            <div><label class="auth-label" for="regGstin">GSTIN</label><input type="text" id="regGstin" class="auth-input" maxlength="15" placeholder="15-character GSTIN" oninput="this.value=this.value.toUpperCase().replace(/\s/g,'')"></div>
+                            <div><label class="auth-label" for="regPan">PAN</label><input type="text" id="regPan" class="auth-input" maxlength="10" placeholder="10-character PAN" oninput="this.value=this.value.toUpperCase().replace(/\s/g,'')"></div>
+                        </div>
+                        <small style="display:block;color:#64748b;margin-top:5px;">Provide GSTIN or PAN. Business access is enabled after admin review.</small>
+                    </div>
+
                     <!-- Password -->
                     <div class="auth-form-group">
                         <label class="auth-label" for="regPass">Password <span class="req">*</span></label>
@@ -1295,7 +1305,7 @@
                                 <span class="order-status-badge status-processing">Processing & Stitching</span>
                             </div>
                             <div class="order-item-detail">
-                                <img src="/Shared/Asset/images/product3.png" alt="Lehenga" class="order-thumb" onerror="this.src='/Shared/Asset/images/product1.png';">
+                                <img src="/assets/images/product3.png" alt="Lehenga" class="order-thumb" onerror="this.onerror=null;this.src='/assets/images/product1.png';">
                                 <div>
                                     <div style="font-weight:800; color:var(--dark-text);">Bridal Zardozi Velvet Lehenga</div>
                                     <div style="font-size:0.75rem; color:var(--light-text); margin-top:2px;">Size: M • Colour: Maroon • Qty: 1</div>
@@ -1318,7 +1328,7 @@
                                 <span class="order-status-badge status-delivered">Delivered</span>
                             </div>
                             <div class="order-item-detail">
-                                <img src="/Shared/Asset/images/product1.png" alt="Saree" class="order-thumb">
+                                <img src="/assets/images/product1.png" alt="Saree" class="order-thumb">
                                 <div>
                                     <div style="font-weight:800; color:var(--dark-text);">Royal Banarasi Kanjeevaram Saree</div>
                                     <div style="font-size:0.75rem; color:var(--light-text); margin-top:2px;">Free Size • Colour: Royal Gold • Qty: 1</div>
@@ -1599,6 +1609,8 @@
             selectedRole = role;
             var roleInp = document.getElementById('regRole');
             if (roleInp) roleInp.value = role;
+            var businessIdentity = document.getElementById('regBusinessIdentity');
+            if (businessIdentity) businessIdentity.style.display = role === 'Customer' ? 'none' : 'block';
             document.querySelectorAll('.role-pill-btn').forEach(function(c) {
                 c.classList.toggle('selected', c.dataset.role === role);
             });
@@ -1633,7 +1645,39 @@
         var initialTab = urlParams.get('tab') || 'login';
 
         function checkUserAuth() {
-            var userRaw = localStorage.getItem('dtbrands_user');
+            fetch('/api/auth.php?action=session', { credentials: 'same-origin' })
+            .then(function(response) { return response.json(); })
+            .then(function(session) {
+                if (!session || !session.authenticated || !session.user) {
+                    localStorage.removeItem('dtbrands_user');
+                    renderAuthState(null);
+                    return;
+                }
+                var current = session.user;
+                var type = String(current.type || current.role || 'retail').toLowerCase();
+                var role = type === 'wholesale' || type === 'wholesaler' ? 'Wholesaler' : (type === 'reseller' ? 'Reseller' : 'Retailer');
+                var verifiedUser = {
+                    id: current.id,
+                    name: current.name || 'Member',
+                    phone: current.phone || '',
+                    email: current.email || '',
+                    role: role,
+                    tier: current.tier || 'Standard',
+                    credit_limit: current.credit_limit || 0,
+                    country: 'India',
+                    state: current.state || 'Gujarat',
+                    city: current.city || 'Surat'
+                };
+                localStorage.setItem('dtbrands_user', JSON.stringify(verifiedUser));
+                renderAuthState(JSON.stringify(verifiedUser));
+            })
+            .catch(function() {
+                localStorage.removeItem('dtbrands_user');
+                renderAuthState(null);
+            });
+        }
+
+        function renderAuthState(userRaw) {
             var authCard = document.getElementById('authCardWrap');
             var dashWrap = document.getElementById('dashboardWrap');
 
@@ -1651,7 +1695,25 @@
                 if (nameEl) nameEl.textContent = user.name || 'Luxury Member';
                 if (phoneEl) phoneEl.textContent = user.phone || '+91 98765 43210';
                 if (locEl && user.city && user.state) {
-                    locEl.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:-2px; margin-right:4px;"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>' + user.city + ', ' + user.state + ', ' + (user.country || 'India');
+                    var locationSvgNs = 'http://www.w3.org/2000/svg';
+                    var locationIcon = document.createElementNS(locationSvgNs, 'svg');
+                    locationIcon.setAttribute('width', '13');
+                    locationIcon.setAttribute('height', '13');
+                    locationIcon.setAttribute('viewBox', '0 0 24 24');
+                    locationIcon.setAttribute('fill', 'none');
+                    locationIcon.setAttribute('stroke', 'currentColor');
+                    locationIcon.setAttribute('stroke-width', '2.2');
+                    locationIcon.setAttribute('stroke-linecap', 'round');
+                    locationIcon.setAttribute('stroke-linejoin', 'round');
+                    locationIcon.setAttribute('style', 'display:inline-block; vertical-align:-2px; margin-right:4px;');
+                    var locationPath = document.createElementNS(locationSvgNs, 'path');
+                    locationPath.setAttribute('d', 'M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z');
+                    var locationCenter = document.createElementNS(locationSvgNs, 'circle');
+                    locationCenter.setAttribute('cx', '12');
+                    locationCenter.setAttribute('cy', '10');
+                    locationCenter.setAttribute('r', '3');
+                    locationIcon.append(locationPath, locationCenter);
+                    locEl.replaceChildren(locationIcon, document.createTextNode(`${user.city}, ${user.state}, ${user.country || 'India'}`));
                 }
                 if (roleEl) {
                     var r = user.role || 'Retailer';
@@ -1781,6 +1843,15 @@
             }, 3200);
         }
 
+        function getLegacyAuthCsrfToken() {
+            var meta = document.querySelector('meta[name="csrf-token"]');
+            var token = (window.DT_CSRF_TOKEN || (meta && meta.content) || '').trim();
+            if (token) return Promise.resolve(token);
+            return fetch('/api/auth.php?action=session', { credentials: 'same-origin' })
+                .then(function(response) { return response.json(); })
+                .then(function(data) { return data && data.csrf_token ? data.csrf_token : ''; });
+        }
+
         window.handleLoginSubmit = function() {
             var input = document.getElementById('loginPhone').value.trim();
             var passEl = document.getElementById('loginPass');
@@ -1795,9 +1866,10 @@
             params.append('identity', input);
             params.append('password', pass);
 
-            fetch('/api/auth/index.php', {
-                method: 'POST',
-                body: params
+            getLegacyAuthCsrfToken().then(function(token) {
+                if (!token) throw new Error('Security token unavailable. Refresh and try again.');
+                params.append('csrf_token', token);
+                return fetch('/api/auth/index.php', { method: 'POST', credentials: 'same-origin', body: params });
             })
             .then(function(res) { return res.json(); })
             .then(function(data) {
@@ -1822,20 +1894,8 @@
                     showAuthNotice(data.message || 'Login failed.', false);
                 }
             })
-            .catch(function(_err) {
-                var name = input.includes('@') ? input.split('@')[0] : 'Luxury Member';
-                name = name.charAt(0).toUpperCase() + name.slice(1);
-                var userData = {
-                    name: name,
-                    phone: input.includes('@') ? '+91 98765 43210' : '+91 ' + input,
-                    email: input.includes('@') ? input : 'member@dtbrands.com',
-                    role: 'Retailer',
-                    country: 'India',
-                    state: 'Gujarat',
-                    city: 'Surat'
-                };
-                localStorage.setItem('dtbrands_user', JSON.stringify(userData));
-                checkUserAuth();
+            .catch(function() {
+                showAuthNotice('Could not reach the sign-in service. Please try again.', false);
             });
         };
 
@@ -1858,7 +1918,7 @@
                 return;
             }
 
-            var typeCode = selectedRole === 'Wholesaler' ? 'wholesale' : (selectedRole === 'Reseller' ? 'reseller' : 'retail');
+            var typeCode = selectedRole === 'Wholesaler' ? 'wholesale' : (selectedRole === 'Reseller' ? 'reseller' : (selectedRole === 'Retailer' ? 'retailer' : 'retail'));
             var fullPhone = selectedCountry.dial + ' ' + phone;
 
             var params = new URLSearchParams();
@@ -1870,13 +1930,23 @@
             params.append('type', typeCode);
             params.append('city', city || 'Surat');
             params.append('state', selectedState);
+            if (typeCode !== 'retail' && typeCode !== 'customer') {
+                params.append('business_name', (document.getElementById('regBusinessName').value || '').trim());
+                params.append('gstin', (document.getElementById('regGstin').value || '').trim().toUpperCase());
+                params.append('pan', (document.getElementById('regPan').value || '').trim().toUpperCase());
+            }
 
-            fetch('/api/auth/index.php', {
-                method: 'POST',
-                body: params
+            getLegacyAuthCsrfToken().then(function(token) {
+                if (!token) throw new Error('Security token unavailable. Refresh and try again.');
+                params.append('csrf_token', token);
+                return fetch('/api/auth/index.php', { method: 'POST', credentials: 'same-origin', body: params });
             })
             .then(function(res) { return res.json(); })
             .then(function(data) {
+                if (data.success && data.pending_approval) {
+                    showAuthNotice(data.message || 'Your trade account application is awaiting admin approval.', true);
+                    return;
+                }
                 if (data.success && data.user) {
                     var u = data.user;
                     var userData = {
@@ -1897,20 +1967,8 @@
                     showAuthNotice(data.message || 'Registration failed.', false);
                 }
             })
-            .catch(function(_err) {
-                var userData = {
-                    name: name,
-                    phone: selectedCountry.dial + ' ' + phone,
-                    rawPhone: phone,
-                    role: selectedRole,
-                    country: selectedCountry.name,
-                    countryCode: selectedCountry.code,
-                    dial: selectedCountry.dial,
-                    state: selectedState,
-                    city: city || 'Surat'
-                };
-                localStorage.setItem('dtbrands_user', JSON.stringify(userData));
-                checkUserAuth();
+            .catch(function() {
+                showAuthNotice('Could not reach the registration service. Please try again.', false);
             });
         };
 
@@ -1924,8 +1982,18 @@
         };
 
         window.handleLogoutClick = function() {
-            localStorage.removeItem('dtbrands_user');
-            window.location.href = '/shop.php';
+            getLegacyAuthCsrfToken().then(function(token) {
+                var params = new URLSearchParams();
+                params.append('action', 'logout');
+                params.append('csrf_token', token);
+                return fetch('/api/auth/index.php', { method: 'POST', credentials: 'same-origin', body: params });
+            }).then(function(response) {
+                if (!response.ok) throw new Error('Logout request failed.');
+                localStorage.removeItem('dtbrands_user');
+                window.location.href = '/shop.php';
+            }).catch(function() {
+                showAuthNotice('Could not safely sign out. Please refresh and try again.', false);
+            });
         };
 
         /* Run on Page Load */

@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling catalogue data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * subcategories/edit.php — Edit Subcategory
@@ -9,23 +15,30 @@ $page_title = "Edit Subcategory";
 $active_nav = "catalogue";
 $active_subnav = "subcategories";
 
-$subcat_id = isset($_GET['id']) ? intval($_GET['id']) : 101;
-$category_data = [
-    'name' => ($subcat_id === 102 ? 'Banarasi Brocade' : ($subcat_id === 103 ? 'Chanderi & Tussar' : 'Kanjivaram Silk')),
-    'slug' => ($subcat_id === 102 ? 'banarasi-brocade' : ($subcat_id === 103 ? 'chanderi-tussar' : 'kanjivaram-silk')),
-    'parent' => 'Silk Sarees',
-    'desc' => 'Pure silk fabric with zari work, authentic temple borders and wholesale lots.',
-    'short_desc' => 'Surat Central Depot Kanjivaram Weaves',
-    'image' => '/assets/images/product1.png',
-    'banner' => '/assets/images/product2.png',
-    'display_style' => 'grid',
-    'active' => 1,
-    'featured' => 0,
-    'show_menu' => 1,
-    'show_home' => 0,
-    'show_search' => 1,
-    'show_filters' => 1
-];
+$subcat_id = isset($_GET['id']) && preg_match('/^[1-9][0-9]{0,9}$/D', (string)$_GET['id']) ? (int)$_GET['id'] : 0;
+require_once __DIR__ . '/../../../src/Database.php';
+$subcategory_data = [];
+$subcategory_form_error = '';
+if ($subcat_id > 0 && \DTBrand\Database::getConnection() !== null && !\DTBrand\Database::isMockMode()) {
+    try {
+        $loadedSubcategory = \DTBrand\Database::fetchOne('SELECT id, name, category_id, description, status FROM subcategories WHERE id = ? LIMIT 1', [$subcat_id]);
+        if ($loadedSubcategory) $subcategory_data = $loadedSubcategory;
+        else { http_response_code(404); $subcategory_form_error = 'No saved subcategory matches this ID.'; }
+    } catch (\Throwable $e) {
+        http_response_code(503);
+        $subcategory_form_error = 'Subcategory data could not be loaded. Check the database connection.';
+    }
+} elseif ($subcat_id > 0) {
+    http_response_code(503);
+    $subcategory_form_error = 'Subcategory storage is unavailable.';
+}
+if ($subcat_id <= 0) {
+    http_response_code(400);
+    $subcategory_form_error = 'A valid subcategory ID is required.';
+    $subcategory_data = ['id' => 0];
+}
+if (!$subcategory_data && $subcat_id > 0) $subcategory_data = ['id' => $subcat_id];
+$subcategoryHeading = (string)($subcategory_data['name'] ?? 'Subcategory');
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -50,12 +63,12 @@ $category_data = [
             
             <div class="wp-heading-wrap" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
                 <div>
-                    <h1 class="wp-heading-inline" style="font-size:20px; font-weight:800; color:#181512; margin:0;">Edit Subcategory: <?php echo htmlspecialchars($category_data['name']); ?></h1>
-                    <p style="font-size:12px; color:#64748b; margin:2px 0 0 0;">Parent Category: <strong><?php echo htmlspecialchars($category_data['parent']); ?></strong></p>
+                    <h1 class="wp-heading-inline" style="font-size:20px; font-weight:800; color:#181512; margin:0;">Edit Subcategory: <?php echo htmlspecialchars($subcategoryHeading, ENT_QUOTES, 'UTF-8'); ?></h1>
+                    <p style="font-size:12px; color:#64748b; margin:2px 0 0 0;">Update the saved subcategory and its parent category.</p>
                 </div>
             </div>
 
-            <?php include_once __DIR__ . '/../components/category-form.php'; ?>
+            <?php include_once __DIR__ . '/../components/subcategory-form.php'; ?>
 
         </main>
         <?php include_once __DIR__ . '/../../includes/adminfooter.php'; ?>
@@ -63,6 +76,6 @@ $category_data = [
 </div>
 
 <script src="/admin/catalogue/assets/js/catalogue.js?v=<?php echo time(); ?>"></script>
-<script src="/admin/catalogue/assets/js/categories.js?v=<?php echo time(); ?>"></script>
+<script src="/admin/catalogue/assets/js/subcategories.js?v=<?php echo time(); ?>"></script>
 </body>
 </html>

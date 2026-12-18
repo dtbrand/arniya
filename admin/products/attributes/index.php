@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling product data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * attributes/index.php — DT Brand's Master Textile Attributes & Taxonomies
@@ -35,16 +41,30 @@ if ($pdoAttr !== null && !Database::isMockMode()) {
              ORDER BY id ASC'
         );
         foreach ($rows as $r) {
-            $terms = json_decode((string)($r['values_json'] ?? '[]'), true);
-            if (!is_array($terms)) {
-                $terms = [];
+            $decodedTerms = json_decode((string)($r['values_json'] ?? '[]'), true);
+            $terms = [];
+            if (is_array($decodedTerms) && array_is_list($decodedTerms)) {
+                foreach ($decodedTerms as $term) {
+                    if (is_string($term)) {
+                        $termName = trim($term);
+                        $termHex = null;
+                    } elseif (is_array($term)) {
+                        $termName = isset($term['name']) && is_string($term['name']) ? trim($term['name']) : '';
+                        $termHex = isset($term['hex']) && is_string($term['hex']) ? trim($term['hex']) : null;
+                    } else {
+                        continue;
+                    }
+                    if ($termName === '') continue;
+                    if ($termHex !== null && !preg_match('/^#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?$/D', $termHex)) $termHex = null;
+                    $terms[] = ['name' => $termName, 'hex' => $termHex];
+                }
             }
             $totalTerms += count($terms);
             $attributes_list[] = [
                 'id' => (int)$r['id'],
                 'name' => (string)$r['name'],
                 'slug' => (string)$r['slug'],
-                'type' => (string)($r['type'] ?? 'Text Badge / Pill'),
+                'type' => (string)($r['type'] ?? 'text'),
                 'values' => $terms,
                 'created_at' => (string)($r['created_at'] ?? ''),
             ];
@@ -245,7 +265,8 @@ $totalProducts = count(ProductCatalog::getAll(true));
                                     <code style="font-size:11px; color:#646970; background:#f0f0f1; padding:1px 5px; border-radius:3px;"><?= htmlspecialchars($attr['slug']) ?></code>
                                 </td>
                                 <td style="padding:12px 10px;">
-                                    <span class="adm-badge" style="background:#FAF5E8; border:1px solid #D4AF37; color:#8A681F; font-size:11px; font-weight:700;"><?= htmlspecialchars($attr['type']) ?></span>
+                                    <?php $attrTypeLabels = ['text' => 'Text Pill / Button', 'select' => 'Dropdown Menu', 'color' => 'Color Attribute', 'size' => 'Size Specification', 'swatch' => 'Color Swatch']; ?>
+                                    <span class="adm-badge" style="background:#FAF5E8; border:1px solid #D4AF37; color:#8A681F; font-size:11px; font-weight:700;"><?= htmlspecialchars($attrTypeLabels[$attr['type']] ?? $attr['type']) ?></span>
                                 </td>
                                 <td style="padding:12px 12px;">
                                     <div style="display:flex; flex-wrap:wrap; gap:4px;">
@@ -271,7 +292,7 @@ $totalProducts = count(ProductCatalog::getAll(true));
                                         <a href="/admin/products/attributes/values.php?id=<?= (int)$attr['id'] ?>" class="dt-action-pill" style="background:#FAF5E8; border-color:#D4AF37; color:#8A681F;" title="Configure Terms">
                                             <span>Configure Terms</span>
                                         </a>
-                                        <button type="button" class="dt-action-pill" onclick="openEditAttrModal(<?= (int)$attr['id'] ?>, '<?= htmlspecialchars(addslashes($attr['name'])) ?>', '<?= htmlspecialchars(addslashes($attr['slug'])) ?>', '<?= htmlspecialchars(addslashes($attr['type'])) ?>')" style="background:#EFF6FF; border-color:#93C5FD; color:#1D4ED8;" title="Edit Attribute">
+                                        <button type="button" class="dt-action-pill" onclick="openEditAttrModal(<?= (int)$attr['id'] ?>, <?= htmlspecialchars(json_encode((string)(string)$attr['name'], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode((string)(string)$attr['slug'], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode((string)(string)$attr['type'], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>)" style="background:#EFF6FF; border-color:#93C5FD; color:#1D4ED8;" title="Edit Attribute">
                                             <span>Edit</span>
                                         </button>
                                         <button type="button" class="dt-action-pill" onclick="deleteAttrRow(<?= (int)$attr['id'] ?>)" style="background:#FEF2F2; border-color:#FECACA; color:#DC2626;" title="Delete Attribute">
@@ -311,10 +332,10 @@ $totalProducts = count(ProductCatalog::getAll(true));
             <div style="margin-bottom:12px;">
                 <label style="display:block; font-size:12px; font-weight:700; color:#181512; margin-bottom:4px;">Display Type</label>
                 <select id="newAttrType" style="width:100%; height:34px; padding:0 10px; font-size:12.5px; border:1px solid #c3c4c7; border-radius:4px; box-sizing:border-box;">
-                    <option value="Color Swatch / Hex">Color Swatch (Visual Palette)</option>
-                    <option value="Text Badge / Pill">Text Pill / Button</option>
-                    <option value="Size Specification">Size Specification</option>
-                    <option value="Dropdown Menu">Dropdown Menu</option>
+                    <option value="swatch">Color Swatch (Visual Palette)</option>
+                    <option value="text">Text Pill / Button</option>
+                    <option value="size">Size Specification</option>
+                    <option value="select">Dropdown Menu</option>
                 </select>
             </div>
             <div style="margin-bottom:12px;">
@@ -354,10 +375,10 @@ $totalProducts = count(ProductCatalog::getAll(true));
             <div style="margin-bottom:12px;">
                 <label style="display:block; font-size:12px; font-weight:700; color:#181512; margin-bottom:4px;">Display Type</label>
                 <select id="editAttrType" style="width:100%; height:34px; padding:0 10px; font-size:12.5px; border:1px solid #c3c4c7; border-radius:4px; box-sizing:border-box;">
-                    <option value="Color Swatch / Hex">Color Swatch (Visual Palette)</option>
-                    <option value="Text Badge / Pill">Text Pill / Button</option>
-                    <option value="Size Specification">Size Specification</option>
-                    <option value="Dropdown Menu">Dropdown Menu</option>
+                    <option value="swatch">Color Swatch (Visual Palette)</option>
+                    <option value="text">Text Pill / Button</option>
+                    <option value="size">Size Specification</option>
+                    <option value="select">Dropdown Menu</option>
                 </select>
             </div>
         </div>
@@ -393,7 +414,7 @@ function submitNewAttribute() {
         if (typeof window.showToast === 'function') window.showToast('Please enter an attribute name');
         return;
     }
-    const type = document.getElementById('newAttrType')?.value || 'Text Badge / Pill';
+    const type = document.getElementById('newAttrType')?.value || 'text';
     const termsRaw = document.getElementById('newAttrTerms')?.value.trim();
     const slug = 'pa_' + name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
     const termsArr = termsRaw ? termsRaw.split(',').map(s => s.trim()).filter(Boolean) : [];
@@ -405,11 +426,11 @@ function submitNewAttribute() {
     params.append('type', type);
     params.append('values', JSON.stringify(termsArr.map(t => ({ name: t, hex: null }))));
 
-    fetch('/api/attributes.php', { method: 'POST', body: params, credentials: 'same-origin' })
-        .then(r => r.json())
-        .then(data => {
-            if (data && data.success === false) {
-                if (typeof window.showToast === 'function') window.showToast(data.message || 'Could not save attribute');
+    window.dtAdminFetch('/api/attributes.php', { method: 'POST', body: params, credentials: 'same-origin' })
+        .then(r => r.json().then(data => ({ ok: r.ok, data })))
+        .then(({ ok, data }) => {
+            if (!ok || !data || data.success !== true) {
+                if (typeof window.showToast === 'function') window.showToast(data?.message || 'Could not save attribute', 'error');
                 return;
             }
             window.location.reload();
@@ -424,10 +445,10 @@ function deleteAttrRow(id) {
         const params = new URLSearchParams();
         params.append('action', 'delete');
         params.append('id', id);
-        fetch('/api/attributes.php', { method: 'POST', body: params, credentials: 'same-origin' })
-            .then(r => r.json())
-            .then(data => {
-                if (data && data.success === false) {
+        window.dtAdminFetch('/api/attributes.php', { method: 'POST', body: params, credentials: 'same-origin' })
+            .then(r => r.json().then(data => ({ ok: r.ok, data })))
+            .then(({ ok, data }) => {
+                if (!ok || !data || data.success !== true) {
                     if (typeof window.showToast === 'function') window.showToast(data.message || 'Delete failed', 'error');
                     return;
                 }
@@ -454,7 +475,13 @@ function openEditAttrModal(id, name, slug, type) {
     document.getElementById('editAttrId').value = id;
     document.getElementById('editAttrName').value = name;
     document.getElementById('editAttrSlug').value = slug;
-    document.getElementById('editAttrType').value = type || 'Text Badge / Pill';
+    const legacyTypes = {
+        'Color Swatch / Hex': 'swatch',
+        'Text Badge / Pill': 'text',
+        'Size Specification': 'size',
+        'Dropdown Menu': 'select'
+    };
+    document.getElementById('editAttrType').value = legacyTypes[type] || type || 'text';
     document.getElementById('editAttributeModal').style.display = 'flex';
 }
 
@@ -466,7 +493,7 @@ function saveEditedAttribute() {
     const id = document.getElementById('editAttrId').value;
     const name = document.getElementById('editAttrName').value.trim();
     const slug = document.getElementById('editAttrSlug').value.trim();
-    const type = document.getElementById('editAttrType').value;
+    const type = document.getElementById('editAttrType').value || 'text';
     if (!name) {
         if (typeof window.showToast === 'function') window.showToast('Attribute name is required');
         return;
@@ -478,11 +505,11 @@ function saveEditedAttribute() {
     params.append('name', name);
     params.append('slug', slug);
     params.append('type', type);
-    fetch('/api/attributes.php', { method: 'POST', body: params, credentials: 'same-origin' })
-        .then(r => r.json())
-        .then(data => {
-            if (data && data.success === false) {
-                if (typeof window.showToast === 'function') window.showToast(data.message || 'Update failed');
+    window.dtAdminFetch('/api/attributes.php', { method: 'POST', body: params, credentials: 'same-origin' })
+        .then(r => r.json().then(data => ({ ok: r.ok, data })))
+        .then(({ ok, data }) => {
+            if (!ok || !data || data.success !== true) {
+                if (typeof window.showToast === 'function') window.showToast(data?.message || 'Update failed', 'error');
                 return;
             }
             window.location.reload();
@@ -504,14 +531,22 @@ function handleAttrBulkAction() {
     }
     if (action === 'delete') {
         const doBulkDel = function() {
-            let done = 0;
-            ids.forEach(id => {
+            const requests = ids.map(id => {
                 const params = new URLSearchParams();
                 params.append('action', 'delete');
                 params.append('id', id);
-                fetch('/api/attributes.php', { method: 'POST', body: params, credentials: 'same-origin' })
-                    .then(() => { if (++done === ids.length) window.location.reload(); })
-                    .catch(() => { if (++done === ids.length) window.location.reload(); });
+                return window.dtAdminFetch('/api/attributes.php', { method: 'POST', body: params, credentials: 'same-origin' })
+                    .then(response => response.json().then(data => ({ ok: response.ok && data?.success === true, data })))
+                    .catch(() => ({ ok: false, data: null }));
+            });
+            Promise.all(requests).then(results => {
+                const failed = results.filter(result => !result.ok).length;
+                if (failed > 0 && typeof window.showToast === 'function') {
+                    window.showToast(`${failed} of ${ids.length} attribute(s) could not be deleted.`, 'error');
+                    window.setTimeout(() => window.location.reload(), 900);
+                    return;
+                }
+                window.location.reload();
             });
         };
 

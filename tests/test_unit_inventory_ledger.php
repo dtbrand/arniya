@@ -64,6 +64,15 @@ $sqlite->exec("
         category TEXT,
         wholesale_price REAL DEFAULT 1500
     );
+    CREATE TABLE product_variants (
+        id INTEGER PRIMARY KEY,
+        product_id INTEGER NOT NULL,
+        sku TEXT NOT NULL,
+        color_name TEXT,
+        size_name TEXT,
+        stock_qty INTEGER NOT NULL DEFAULT 0,
+        status TEXT DEFAULT 'active'
+    );
     CREATE TABLE inventory_ledger (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         product_id INTEGER NOT NULL,
@@ -80,6 +89,10 @@ $sqlite->exec("
     );
     INSERT INTO products (id, stock_qty, title, sku, category, wholesale_price)
     VALUES (1, 100, 'Kanjivaram Silk Saree', 'DT-KJ-01', 'Silk Sarees', 2500);
+    INSERT INTO products (id, stock_qty, title, sku, category, wholesale_price)
+    VALUES (2, 12, 'Mysore Silk Saree', 'DT-MS-02', 'Silk Sarees', 2100);
+    INSERT INTO product_variants (id, product_id, sku, color_name, size_name, stock_qty)
+    VALUES (1, 1, 'DT-KJ-01-RED-M', 'Red', 'M', 20), (2, 1, 'DT-KJ-01-BLUE-M', 'Blue', 'M', 10);
 ");
 
 // Verify SQLite MAX expression prevents negative stock
@@ -97,6 +110,194 @@ assert_test((int)$check === 0, "SQLite MAX(0, stock_qty - delta) safely clamps n
 $stmt->execute([75, 1]);
 $check2 = $sqlite->query("SELECT stock_qty FROM products WHERE id = 1")->fetchColumn();
 assert_test((int)$check2 === 75, "Stock correctly incremented to 75 units");
+
+// Exercise the real adjustment path, including stock/ledger atomicity.
+Database::setPdo($sqlite, false);
+$ledgerAvailable = InventoryManager::isLedgerAvailable();
+assert_test($ledgerAvailable, "Ledger availability check confirms a readable ledger schema");
+$adjustResult = ProductCatalog::adjustStock(1, 5, 'Test inward receipt', 'Unit Test', null, 'TEST-1', 'inward');
+$savedStock = (int)$sqlite->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn();
+$savedLedger = $sqlite->query('SELECT previous_qty, adjustment_qty, new_qty FROM inventory_ledger ORDER BY id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
+assert_test(($adjustResult['success'] ?? false) && $savedStock === 80, "Stock adjustment commits the changed quantity");
+assert_test($savedLedger && (int)$savedLedger['previous_qty'] === 75 && (int)$savedLedger['adjustment_qty'] === 5 && (int)$savedLedger['new_qty'] === 80, "Stock adjustment commits a matching ledger entry");
+InventoryManager::getLedger();
+InventoryManager::getLedgerCount();
+assert_test(InventoryManager::getLastLedgerDataStatus() === 'available' && InventoryManager::getLastLedgerCountStatus() === 'available', "Ledger readers expose successful populated reads separately from empty and failed queries");
+
+$wrongInwardDirection = ProductCatalog::adjustStock(1, -3, 'Invalid inward test', 'Unit Test', null, '', 'inward');
+$wrongOutwardDirection = ProductCatalog::adjustStock(1, 3, 'Invalid outward test', 'Unit Test', null, '', 'outward');
+$afterWrongDirectionsStock = (int)$sqlite->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn();
+$afterWrongDirectionsLedgerCount = (int)$sqlite->query('SELECT COUNT(*) FROM inventory_ledger')->fetchColumn();
+assert_test(!($wrongInwardDirection['success'] ?? true) && !($wrongOutwardDirection['success'] ?? true)
+    && $afterWrongDirectionsStock === 80 && $afterWrongDirectionsLedgerCount === 1,
+    "Stock movement direction must agree with its signed quantity before stock or ledger writes");
+
+$zeroResult = ProductCatalog::adjustStock(1, 0, 'No-op');
+$overdrawResult = ProductCatalog::adjustStock(1, -100, 'Overdraw test');
+$afterRejectedStock = (int)$sqlite->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn();
+$afterRejectedLedgerCount = (int)$sqlite->query('SELECT COUNT(*) FROM inventory_ledger')->fetchColumn();
+assert_test(!($zeroResult['success'] ?? true) && !($overdrawResult['success'] ?? true) && $afterRejectedStock === 80 && $afterRejectedLedgerCount === 1, "Zero and overdraw adjustments are rejected without stock or ledger changes");
+
+$sqlite->beginTransaction();
+$nestedAdjustment = ProductCatalog::adjustStock(1, -5, 'Nested transaction test');
+$sqlite->rollBack();
+$afterOuterRollback = (int)$sqlite->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn();
+$afterOuterLedgerCount = (int)$sqlite->query('SELECT COUNT(*) FROM inventory_ledger')->fetchColumn();
+assert_test(($nestedAdjustment['success'] ?? false) && $afterOuterRollback === 80 && $afterOuterLedgerCount === 1, "Stock adjustment savepoint rolls back with its caller transaction");
+
+$variantReceipt = ProductCatalog::adjustStock(1, 5, 'Variant receipt test', 'Unit Test', 1, 'VARIANT-TEST', 'inward');
+$variantParentStock = (int)$sqlite->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn();
+$variantStock = (int)$sqlite->query('SELECT stock_qty FROM product_variants WHERE id = 1')->fetchColumn();
+$variantLedger = $sqlite->query('SELECT variant_id, sku, previous_qty, adjustment_qty, new_qty FROM inventory_ledger ORDER BY id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
+assert_test(($variantReceipt['success'] ?? false) && $variantParentStock === 85 && $variantStock === 25
+    && (int)($variantReceipt['product_stock'] ?? 0) === 85 && (int)($variantReceipt['variant_stock'] ?? 0) === 25,
+    "Variant stock receipt updates both the sellable variant and product aggregate");
+assert_test($variantLedger && (int)$variantLedger['variant_id'] === 1 && $variantLedger['sku'] === 'DT-KJ-01-RED-M'
+    && (int)$variantLedger['previous_qty'] === 20 && (int)$variantLedger['adjustment_qty'] === 5 && (int)$variantLedger['new_qty'] === 25,
+    "Variant adjustment ledger identifies the variant SKU and records variant quantities");
+$variantOverdraw = ProductCatalog::adjustStock(1, -26, 'Variant overdraw test', 'Unit Test', 1, '', 'outward');
+$afterVariantOverdrawProduct = (int)$sqlite->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn();
+$afterVariantOverdrawVariant = (int)$sqlite->query('SELECT stock_qty FROM product_variants WHERE id = 1')->fetchColumn();
+$afterVariantOverdrawLedger = (int)$sqlite->query('SELECT COUNT(*) FROM inventory_ledger')->fetchColumn();
+assert_test(!($variantOverdraw['success'] ?? true) && $afterVariantOverdrawProduct === 85
+    && $afterVariantOverdrawVariant === 25 && $afterVariantOverdrawLedger === 2,
+    "Variant overdraw is rejected atomically without changing either stock balance or the ledger");
+$wrongProductVariant = ProductCatalog::adjustStock(2, 1, 'Wrong product variant test', 'Unit Test', 1, '', 'inward');
+$afterWrongProductStock = (int)$sqlite->query('SELECT stock_qty FROM products WHERE id = 2')->fetchColumn();
+$afterWrongProductLedger = (int)$sqlite->query('SELECT COUNT(*) FROM inventory_ledger')->fetchColumn();
+assert_test(!($wrongProductVariant['success'] ?? true) && $afterWrongProductStock === 12 && $afterWrongProductLedger === 2,
+    "Variant IDs are ownership-checked against the requested product before stock writes");
+
+$sqlite->exec('DROP TABLE inventory_ledger');
+$ledgerUnavailable = InventoryManager::isLedgerAvailable();
+assert_test(!$ledgerUnavailable, "Ledger availability check detects a missing ledger table");
+InventoryManager::getLedger();
+InventoryManager::getLedgerCount();
+assert_test(InventoryManager::getLastLedgerDataStatus() === 'query_error' && InventoryManager::getLastLedgerCountStatus() === 'query_error', "Ledger readers preserve query errors instead of presenting zero rows as a valid empty result");
+$ledgerFailure = ProductCatalog::adjustStock(1, 4, 'Missing ledger test');
+$afterLedgerFailureStock = (int)$sqlite->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn();
+assert_test(!($ledgerFailure['success'] ?? true) && $afterLedgerFailureStock === 85, "Ledger write failure rolls back the stock update and reports failure");
+Database::reset();
+
+$variantAdjustment = ProductCatalog::adjustStock(1, 1, 'Variant test', 'Unit Test', 99);
+assert_test(!($variantAdjustment['success'] ?? true) && str_contains($variantAdjustment['message'] ?? '', 'database'), "Variant adjustment fails closed when persistent storage is unavailable");
+
+$inventoryFormFiles = ['stock-in.php', 'stock-out.php', 'adjustment.php'];
+$inventoryFormsHonorApi = true;
+foreach ($inventoryFormFiles as $inventoryFormFile) {
+    $inventoryForm = file_get_contents(__DIR__ . '/../admin/inventory/' . $inventoryFormFile);
+    $inventoryFormsHonorApi = $inventoryFormsHonorApi
+        && str_contains($inventoryForm, '!res.ok || !data.success')
+        && str_contains($inventoryForm, 'No success was confirmed');
+}
+assert_test($inventoryFormsHonorApi, "Inventory forms display API failures and do not redirect as if stock was saved");
+$lowStockPage = (string)file_get_contents(__DIR__ . '/../admin/inventory/low-stock.php');
+$stockInPage = (string)file_get_contents(__DIR__ . '/../admin/inventory/stock-in.php');
+$stockOutPage = (string)file_get_contents(__DIR__ . '/../admin/inventory/stock-out.php');
+$adjustmentPage = (string)file_get_contents(__DIR__ . '/../admin/inventory/adjustment.php');
+$inventoryOverview = (string)file_get_contents(__DIR__ . '/../admin/inventory/index.php');
+$inventoryManager = (string)file_get_contents(__DIR__ . '/../src/InventoryManager.php');
+$inventoryExport = (string)file_get_contents(__DIR__ . '/../admin/inventory/export.php');
+$inventoryIndexPage = $inventoryOverview;
+$inventoryExportPage = $inventoryExport;
+$productApi = (string)file_get_contents(__DIR__ . '/../api/products.php');
+assert_test(
+    !str_contains($lowStockPage, 'reorderSingleSku')
+        && !str_contains($lowStockPage, 'reorderAllCritical')
+        && !str_contains($lowStockPage, '/api/products.php')
+        && !str_contains($lowStockPage, 'array_slice(')
+        && str_contains($lowStockPage, 'Record Received Stock')
+        && str_contains($lowStockPage, 'Inventory data is unavailable'),
+    "Low-stock watchlist does not fabricate alerts or mutate stock before goods are received"
+);
+assert_test(
+    str_contains($stockInPage, 'FILTER_VALIDATE_INT')
+        && str_contains($stockInPage, '$requestedProductId')
+        && str_contains($stockInPage, "'selected'"),
+    "Low-stock receipt link preselects a validated product in the stock-in form"
+);
+assert_test(
+    !str_contains($inventoryOverview, 'onchange="window.showToast(\'Filter applied!\')"')
+        && !str_contains($inventoryOverview, 'Surat Central Hub</td>')
+        && str_contains($inventoryOverview, 'Warehouse-level balances are not tracked')
+        && str_contains($inventoryOverview, 'Database unavailable')
+        && str_contains($inventoryOverview, 'newQty <= 25'),
+    "Inventory overview does not claim unsupported warehouse filters and uses the shared low-stock threshold"
+);
+assert_test(
+    str_contains($inventoryManager, '$stockLevel <= 25')
+        && str_contains($inventoryExport, '$qty <= 25')
+        && !str_contains($inventoryExport, '$qty <= 15'),
+    "Inventory metrics and stock export use the 25-unit watchlist threshold"
+);
+assert_test(
+    str_contains($productApi, 'FILTER_VALIDATE_INT')
+        && str_contains($productApi, 'non-zero whole number')
+        && str_contains($productApi, 'Stock movement type must be text.')
+        && str_contains($productApi, "['inward', 'outward', 'adjustment']")
+        && str_contains($productApi, 'Movement type does not match the quantity direction')
+        && !str_contains($productApi, '$data[\'operator\']'),
+    "Stock adjustment API validates quantity direction and movement type and uses the authenticated operator"
+);
+assert_test(
+    str_contains($inventoryOverview, '!res.ok')
+        && str_contains($inventoryOverview, "params.append('movement_type', 'adjustment')")
+        && str_contains($inventoryOverview, 'Stock adjustment was not saved.')
+        && str_contains($inventoryOverview, 'No change was confirmed.'),
+    "Inventory quick adjustments only update the UI after API success and surface failures"
+);
+assert_test(
+    str_contains($inventoryOverview, 'Low Variant Stock')
+        && str_contains($inventoryOverview, 'Adjust Variant Stock')
+        && str_contains($stockInPage, 'data-variants')
+        && str_contains($stockInPage, 'variant_id')
+        && str_contains($stockOutPage, 'variant_id')
+        && str_contains($adjustmentPage, 'variant-stock-picker.js')
+        && str_contains($lowStockPage, '&variant_id='),
+    "Admin inventory controls expose variant stock, preserve low-stock selection, and avoid product-only quick edits"
+);
+assert_test(
+    str_contains($inventoryExportPage, 'Variant Stock Units')
+        && str_contains($inventoryExportPage, 'Variant SKU')
+        && str_contains($inventoryExportPage, '$firstRow ? $qty :'),
+    "Inventory CSV exports variant balances without repeating aggregate totals"
+);
+assert_test(
+    !str_contains($stockInPage, 'value="50"')
+        && !str_contains($stockInPage, 'Jai Hanuman Tex Mills')
+        && !str_contains($stockInPage, 'Bhiwandi Western Hub'),
+    "Stock receipt form does not prefill fictional quantities, suppliers, or warehouse balances"
+);
+$ledgerPage = (string)file_get_contents(__DIR__ . '/../admin/inventory/ledger.php');
+assert_test(
+    str_contains($stockOutPage, 'Recent Order Items')
+        && !str_contains($stockOutPage, 'Surat Dispatch Lead')
+        && !str_contains($stockOutPage, 'Placed orders will automatically log stock deductions here'),
+    "Stock-out page labels order records accurately and does not invent an operator"
+);
+assert_test(
+    str_contains($ledgerPage, 'isLedgerAvailable()')
+        && str_contains($ledgerPage, 'getLastLedgerDataStatus()')
+        && str_contains($ledgerPage, 'getLastLedgerCountStatus()')
+        && str_contains($ledgerPage, "preg_match('/^[1-9][0-9]{0,5}$/D', \$rawPage)")
+        && str_contains($ledgerPage, '$page = min($page, $totalPages)')
+        && str_contains($ledgerPage, '$ledgerReadMismatch')
+        && str_contains($ledgerPage, 'Ledger records changed while this page was loading')
+        && str_contains($ledgerPage, 'An empty result cannot be confirmed')
+        && str_contains($ledgerPage, 'is_scalar($value)')
+        && str_contains($ledgerPage, '$validDate')
+        && str_contains($ledgerPage, '$allowedMovementTypes'),
+    "Ledger checks schema availability and validates untrusted filter parameters"
+);
+$inventoryExportPage = (string)file_get_contents(__DIR__ . '/../admin/inventory/export.php');
+$inventoryIndexPage = (string)file_get_contents(__DIR__ . '/../admin/inventory/index.php');
+$inventoryLedgerPage = (string)file_get_contents(__DIR__ . '/../admin/inventory/ledger.php');
+assert_test(
+    str_contains($inventoryExportPage, 'window.dtDownloadCsv(')
+        && str_contains($inventoryIndexPage, 'window.dtDownloadCsv(')
+        && str_contains($inventoryLedgerPage, 'window.dtDownloadCsv('),
+    "Inventory export buttons surface server errors through the shared CSV handler"
+);
 
 // Test 5: Check movement type determination logic
 $reasonInward = 'Consignment received at Surat Central';

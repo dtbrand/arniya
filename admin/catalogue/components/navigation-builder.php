@@ -1,10 +1,32 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling catalogue data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
+require_once __DIR__ . '/../../../src/Database.php';
+require_once __DIR__ . '/../../../src/ProductCatalog.php';
+require_once __DIR__ . '/../../../src/ContentManager.php';
 
 /**
  * navigation-builder.php — Visual Menu & Mega Menu Navigation Builder Component
  * DT Brand's & Jai Hanuman Tex
  */
+$navigationCategories = \DTBrand\ProductCatalog::getCategoriesWithDetails(true);
+$savedNavigation = \DTBrand\ContentManager::getStoreNavigationMenu();
+$navigationMenuConfigured = $savedNavigation !== null;
+$navigationItems = is_array($savedNavigation) ? $savedNavigation : [];
+if (!$navigationMenuConfigured) {
+    foreach ($navigationCategories as $category) {
+        $categoryName = trim((string)($category['name'] ?? ''));
+        if ($categoryName !== '') {
+            $navigationItems[] = ['label' => $categoryName, 'url' => '/shop.php?category=' . rawurlencode($categoryName), 'is_child' => false];
+        }
+    }
+}
+$navigationEscape = static fn($value): string => htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
 ?>
 <div class="dt-cat-card">
     <div class="dt-cat-card-header">
@@ -12,7 +34,7 @@
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#8A681F" stroke-width="2.2"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
             <span>Visual Navigation &amp; Mega Menu Builder</span>
         </h3>
-        <button type="button" class="dt-btn-action-sm gold" onclick="if(window.DT_NAVIGATION) window.DT_NAVIGATION.saveMenu(); else if(window.DT_CATALOGUE) window.DT_CATALOGUE.showToast('Navigation menu updated live!')" style="height:28px; padding:0 12px; font-size:11px;">Save Menu Structure</button>
+        <button type="button" class="dt-btn-action-sm gold" onclick="window.DT_NAVIGATION.saveMenu()" style="height:28px; padding:0 12px; font-size:11px;">Save Menu Settings</button>
     </div>
 
     <div style="padding:16px;">
@@ -40,22 +62,17 @@
                 <div class="dt-nav-avail-box">
                     <h4 style="font-size:12px; font-weight:800; color:#181512; margin:0 0 8px 0;">Quick Add Categories</h4>
                     <div style="display:flex; flex-direction:column; gap:6px;">
-                        <button type="button" class="dt-btn-action-sm pale-gold" onclick="window.DT_NAVIGATION.quickAdd('Silk Sarees', '/shop/silk-sarees')" style="justify-content:space-between; height:26px; font-size:11px;">
-                            <span>Silk Sarees</span>
+                        <?php if (!$navigationCategories): ?><span style="font-size:11px; color:#64748b;">No active categories are available.</span><?php endif; ?>
+                        <?php foreach ($navigationCategories as $quickCategory):
+                            $quickName = (string)($quickCategory['name'] ?? '');
+                            if ($quickName === '') { continue; }
+                            $quickUrl = '/shop.php?category=' . rawurlencode($quickName);
+                        ?>
+                        <button type="button" class="dt-btn-action-sm pale-gold" onclick="window.DT_NAVIGATION.quickAdd(<?= htmlspecialchars(json_encode($quickName, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode($quickUrl, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT), ENT_QUOTES, 'UTF-8') ?>)" style="justify-content:space-between; height:26px; font-size:11px;">
+                            <span><?= $navigationEscape($quickName) ?></span>
                             <span style="color:#8A681F; font-weight:800;">+ Add</span>
                         </button>
-                        <button type="button" class="dt-btn-action-sm pale-gold" onclick="window.DT_NAVIGATION.quickAdd('Bridal Lehengas', '/shop/bridal-lehengas')" style="justify-content:space-between; height:26px; font-size:11px;">
-                            <span>Bridal Lehengas</span>
-                            <span style="color:#8A681F; font-weight:800;">+ Add</span>
-                        </button>
-                        <button type="button" class="dt-btn-action-sm pale-gold" onclick="window.DT_NAVIGATION.quickAdd('Designer Kurtis', '/shop/designer-kurtis')" style="justify-content:space-between; height:26px; font-size:11px;">
-                            <span>Designer Kurtis</span>
-                            <span style="color:#8A681F; font-weight:800;">+ Add</span>
-                        </button>
-                        <button type="button" class="dt-btn-action-sm pale-gold" onclick="window.DT_NAVIGATION.quickAdd('Surat Heritage 2026', '/collection/surat-heritage-silk')" style="justify-content:space-between; height:26px; font-size:11px;">
-                            <span>Surat Heritage 2026</span>
-                            <span style="color:#8A681F; font-weight:800;">+ Add</span>
-                        </button>
+                        <?php endforeach; ?>
                     </div>
                 </div>
             </div>
@@ -67,77 +84,27 @@
                         <h4 style="font-size:13px; font-weight:800; color:#181512; margin:0;">Main Store Header Navigation Tree</h4>
                         <div style="font-size:11px; color:#64748b; margin-top:2px;">Drag items with mouse to reorder hierarchy. Use Indent to create sub-menus.</div>
                     </div>
-                    <span class="dt-badge gold" id="menuCountBadge">4 Top Items</span>
+                    <span class="dt-badge gold" id="menuCountBadge">Menu items</span>
                 </div>
 
                 <ul class="dt-menu-nest-list" id="navMenuList">
-                    <!-- Item 1 -->
-                    <li class="dt-menu-nest-item" draggable="true" id="nav-item-1">
+                    <?php foreach ($navigationItems as $index => $navigationItem): ?>
+                    <li class="dt-menu-nest-item<?= !empty($navigationItem['is_child']) ? ' is-child' : '' ?>" draggable="true" id="nav-item-<?= $index + 1 ?>">
                         <div style="display:flex; align-items:center; gap:8px;">
                             <span class="dt-menu-drag-grip" title="Drag to reorder">
                                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#8A681F" stroke-width="2.2"><circle cx="9" cy="12" r="1.2"></circle><circle cx="9" cy="5" r="1.2"></circle><circle cx="9" cy="19" r="1.2"></circle><circle cx="15" cy="12" r="1.2"></circle><circle cx="15" cy="5" r="1.2"></circle><circle cx="15" cy="19" r="1.2"></circle></svg>
                             </span>
-                            <strong class="dt-menu-label" style="font-size:12px; color:#181512;">Silk Sarees</strong>
-                            <code class="dt-menu-url" style="font-size:10.5px; color:#64748b;">/shop/silk-sarees</code>
+                            <strong class="dt-menu-label" style="font-size:12px; color:#181512;"><?= $navigationEscape($navigationItem['label']) ?></strong>
+                            <code class="dt-menu-url" style="font-size:10.5px; color:#64748b;"><?= $navigationEscape($navigationItem['url']) ?></code>
                         </div>
                         <div style="display:flex; gap:4px; align-items:center;">
-                            <button type="button" class="dt-btn-action-sm pale-gold" onclick="window.DT_NAVIGATION.toggleIndent(this)" style="height:24px; padding:0 8px; font-size:10.5px;">Indent <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-left:4px;"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg></button>
-                            <button type="button" class="dt-btn-action-sm danger" onclick="window.DT_NAVIGATION.removeItem(this)" style="height:24px; padding:0 6px; font-size:10.5px;">
+                            <button type="button" class="dt-btn-action-sm pale-gold" onclick="window.DT_NAVIGATION.toggleIndent(this)" style="height:24px; padding:0 8px; font-size:10.5px;"><?= !empty($navigationItem['is_child']) ? 'Outdent' : 'Indent' ?></button>
+                            <button type="button" class="dt-btn-action-sm danger" onclick="window.DT_NAVIGATION.removeItem(this)" style="height:24px; padding:0 6px; font-size:10.5px;" aria-label="Remove <?= $navigationEscape($navigationItem['label']) ?>">
                                 <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
                             </button>
                         </div>
                     </li>
-
-                    <!-- Item 2 (Child) -->
-                    <li class="dt-menu-nest-item is-child" draggable="true" id="nav-item-2">
-                        <div style="display:flex; align-items:center; gap:8px;">
-                            <span class="dt-menu-drag-grip" title="Drag to reorder">
-                                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#8A681F" stroke-width="2.2"><circle cx="9" cy="12" r="1.2"></circle><circle cx="9" cy="5" r="1.2"></circle><circle cx="9" cy="19" r="1.2"></circle><circle cx="15" cy="12" r="1.2"></circle><circle cx="15" cy="5" r="1.2"></circle><circle cx="15" cy="19" r="1.2"></circle></svg>
-                            </span>
-                            <strong class="dt-menu-label" style="font-size:12px; color:#181512;">Kanjivaram Silk</strong>
-                            <code class="dt-menu-url" style="font-size:10.5px; color:#64748b;">/shop/silk-sarees/kanjivaram</code>
-                        </div>
-                        <div style="display:flex; gap:4px; align-items:center;">
-                            <button type="button" class="dt-btn-action-sm pale-gold" onclick="window.DT_NAVIGATION.toggleIndent(this)" style="height:24px; padding:0 8px; font-size:10.5px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-right:4px;"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>Outdent</button>
-                            <button type="button" class="dt-btn-action-sm danger" onclick="window.DT_NAVIGATION.removeItem(this)" style="height:24px; padding:0 6px; font-size:10.5px;">
-                                <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-                            </button>
-                        </div>
-                    </li>
-
-                    <!-- Item 3 -->
-                    <li class="dt-menu-nest-item" draggable="true" id="nav-item-3">
-                        <div style="display:flex; align-items:center; gap:8px;">
-                            <span class="dt-menu-drag-grip" title="Drag to reorder">
-                                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#8A681F" stroke-width="2.2"><circle cx="9" cy="12" r="1.2"></circle><circle cx="9" cy="5" r="1.2"></circle><circle cx="9" cy="19" r="1.2"></circle><circle cx="15" cy="12" r="1.2"></circle><circle cx="15" cy="5" r="1.2"></circle><circle cx="15" cy="19" r="1.2"></circle></svg>
-                            </span>
-                            <strong class="dt-menu-label" style="font-size:12px; color:#181512;">Bridal Lehengas</strong>
-                            <code class="dt-menu-url" style="font-size:10.5px; color:#64748b;">/shop/bridal-lehengas</code>
-                        </div>
-                        <div style="display:flex; gap:4px; align-items:center;">
-                            <button type="button" class="dt-btn-action-sm pale-gold" onclick="window.DT_NAVIGATION.toggleIndent(this)" style="height:24px; padding:0 8px; font-size:10.5px;">Indent <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-left:4px;"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg></button>
-                            <button type="button" class="dt-btn-action-sm danger" onclick="window.DT_NAVIGATION.removeItem(this)" style="height:24px; padding:0 6px; font-size:10.5px;">
-                                <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-                            </button>
-                        </div>
-                    </li>
-
-                    <!-- Item 4 -->
-                    <li class="dt-menu-nest-item" draggable="true" id="nav-item-4">
-                        <div style="display:flex; align-items:center; gap:8px;">
-                            <span class="dt-menu-drag-grip" title="Drag to reorder">
-                                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#8A681F" stroke-width="2.2"><circle cx="9" cy="12" r="1.2"></circle><circle cx="9" cy="5" r="1.2"></circle><circle cx="9" cy="19" r="1.2"></circle><circle cx="15" cy="12" r="1.2"></circle><circle cx="15" cy="5" r="1.2"></circle><circle cx="15" cy="19" r="1.2"></circle></svg>
-                            </span>
-                            <strong class="dt-menu-label" style="font-size:12px; color:#181512;">Wholesale Hub</strong>
-                            <code class="dt-menu-url" style="font-size:10.5px; color:#64748b;">/wholesale/</code>
-                        </div>
-                        <div style="display:flex; gap:4px; align-items:center;">
-                            <button type="button" class="dt-btn-action-sm pale-gold" onclick="window.DT_NAVIGATION.toggleIndent(this)" style="height:24px; padding:0 8px; font-size:10.5px;">Indent <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-left:4px;"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg></button>
-                            <button type="button" class="dt-btn-action-sm danger" onclick="window.DT_NAVIGATION.removeItem(this)" style="height:24px; padding:0 6px; font-size:10.5px;">
-                                <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-                            </button>
-                        </div>
-                    </li>
+                    <?php endforeach; ?>
                 </ul>
             </div>
         </div>
@@ -145,7 +112,7 @@
         <!-- Dual Live Preview Box (Desktop Mega Menu vs Mobile Navigation Drawer) -->
         <div style="margin-top:20px; padding-top:16px; border-top:1px solid #e2e8f0;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-                <h4 style="font-size:13px; font-weight:800; color:#181512; margin:0;">Live Navigation Preview</h4>
+                <h4 style="font-size:13px; font-weight:800; color:#181512; margin:0;">Menu Preview</h4>
                 <div class="dt-device-switcher">
                     <button type="button" class="dt-device-btn active" id="btnNavDesk" onclick="window.DT_NAVIGATION.switchNavPreview('desk')" style="display:inline-flex; align-items:center; gap:5px;">
                         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>

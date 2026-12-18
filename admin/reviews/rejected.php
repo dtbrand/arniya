@@ -1,10 +1,12 @@
 <?php
 /* DT admin access guard (auto-inserted) */
+/* Require the admin guard before reading or moderating reviews. */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) require_once $__dtg;
+require_once $__dtg;
 
 /**
  * rejected.php - DT Brand's Admin Rejected & Flagged Customer Feedback
@@ -123,7 +125,7 @@ $totalCount = count($rejectedReviews);
                                 $isFlagged = ($r['status'] ?? '') === 'flagged';
                                 $reasonNote = $r['flag_reason'] ?? ($r['moderation_notes'] ?? 'Filtered by moderation rule');
                                 ?>
-                                <tr id="rejRow_<?= $rId ?>">
+                                <tr id="rejRow_<?= (int)$rId ?>">
                                     <td>
                                         <div style="font-weight:700; color:#181512;"><?= htmlspecialchars($r['customer_name'] ?? 'Submitter') ?></div>
                                         <div style="font-size:11px; color:#64748B; margin-top:2px;">
@@ -163,14 +165,14 @@ $totalCount = count($rejectedReviews);
                                     </td>
                                     <td style="text-align:right;">
                                         <div style="display:inline-flex; gap:6px;">
-                                            <button type="button" class="dt-btn dt-btn-emerald dt-btn-sm" style="display:inline-flex; align-items:center; gap:4px;" onclick="moderateAction(<?= $rId ?>, 'approve')" title="Approve and Publish to Storefront">
+                                            <button type="button" class="dt-btn dt-btn-emerald dt-btn-sm" style="display:inline-flex; align-items:center; gap:4px;" onclick="moderateAction(<?= (int)$rId ?>, 'approve')" title="Approve and Publish to Storefront">
                                                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>
                                                 <span>Restore</span>
                                             </button>
-                                            <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" onclick="moderateAction(<?= $rId ?>, 'unpublish')" title="Move to Pending Queue">
+                                            <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" onclick="moderateAction(<?= (int)$rId ?>, 'unpublish')" title="Move to Pending Queue">
                                                 <span>To Pending</span>
                                             </button>
-                                            <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="color:#DC2626; border-color:#FECACA; background:#FEF2F2;" onclick="moderateAction(<?= $rId ?>, 'delete')" title="Permanent Delete">
+                                            <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="color:#DC2626; border-color:#FECACA; background:#FEF2F2;" onclick="moderateAction(<?= (int)$rId ?>, 'delete')" title="Permanent Delete">
                                                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
                                             </button>
                                         </div>
@@ -192,14 +194,19 @@ function toast(m, type) {
     else console.warn(m);
 }
 
-function moderateAction(id, action) {
-    if (action === 'delete' && !confirm('Are you sure you want to permanently purge this entry from the database?')) return;
+function moderateAction(id, action, skipConfirm = false) {
+    if (action === 'delete' && !skipConfirm) {
+        window.dtShowConfirmModal('Are you sure you want to permanently purge this entry from the database?', function() {
+            moderateAction(id, action, true);
+        });
+        return;
+    }
 
     const params = new URLSearchParams();
     params.append('action', action);
     params.append('id', id);
 
-    fetch('/api/reviews.php', { method: 'POST', body: params })
+    window.dtAdminFetch('/api/reviews.php', { method: 'POST', body: params })
         .then(res => res.json())
         .then(data => {
             if (!data || !data.success) {

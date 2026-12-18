@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) { require_once $__dtg; } elseif (is_file(__DIR__ . '/../../includes/adminguard.php')) { require_once __DIR__ . '/../../includes/adminguard.php'; }
+/* Require the admin guard before handling order data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * order-items.php — Order Line Items Breakdown Table Component
@@ -11,6 +17,7 @@
  */
 $items = isset($order['items']) && is_array($order['items']) ? $order['items'] : [];
 $oiNoImage = '/assets/images/no-image.svg';
+$itemsReadAvailable = !array_key_exists('items_read_available', $order) || !empty($order['items_read_available']);
 ?>
 <div class="dt-detail-card">
     <div class="dt-detail-card-head">
@@ -22,7 +29,7 @@ $oiNoImage = '/assets/images/no-image.svg';
     <div class="dt-detail-card-body" style="padding:0;">
         <?php if (empty($items)): ?>
         <p style="margin:0; padding:18px; font-size:12px; color:#646970;">
-            No line items are stored against this order.
+            <?php echo $itemsReadAvailable ? 'No line items are stored against this order.' : 'Line items could not be read from the database.'; ?>
         </p>
         <?php else: ?>
         <table class="dt-item-table">
@@ -48,6 +55,8 @@ $oiNoImage = '/assets/images/no-image.svg';
                     $oiImg = trim((string)($it['img'] ?? ''));
                     $oiHasImg = ($oiImg !== '' && $oiImg !== $oiNoImage);
                     $oiPid = (int)($it['product_id'] ?? 0);
+                    $oiSellingType = strtolower((string)($it['selling_type'] ?? 'single_piece'));
+                    $oiQtyLabel = $oiSellingType === 'full_set' ? 'sets' : 'pcs';
                 ?>
                 <tr>
                     <td>
@@ -71,10 +80,10 @@ $oiNoImage = '/assets/images/no-image.svg';
                         <?php endif; ?>
                     </td>
                     <td style="text-align:center; font-weight:800; font-size:12px;">
-                        <?php echo $oiQty; ?> pcs
+                        <?php echo $oiQty; ?> <?php echo htmlspecialchars($oiQtyLabel, ENT_QUOTES, 'UTF-8'); ?>
                     </td>
                     <td style="text-align:right; font-weight:700; color:#475569;">
-                        ₹<?php echo number_format($oiPrice, 2); ?>
+                        ₹<?php echo number_format($oiPrice, 2); ?><?php if ($oiSellingType === 'full_set'): ?><span style="font-size:10px; color:#64748B;"> / set</span><?php endif; ?>
                     </td>
                     <td style="text-align:right; font-weight:800; color:#181512; font-size:13px;">
                         ₹<?php echo number_format($oiTotal, 2); ?>

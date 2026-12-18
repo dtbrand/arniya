@@ -5,14 +5,13 @@
  * Section 35: Central Enterprise Audit Log Admin
  */
 
-// Dual relative adminguard check
+/* Require the admin guard before displaying audit records. */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) {
-    require_once $__dtg;
-}
+require_once $__dtg;
 
 require_once __DIR__ . '/../../src/AuditManager.php';
 
@@ -82,6 +81,12 @@ function buildAuditQuery(array $overrides = []): string
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
 
+            <?php if (empty($result['available'])): ?>
+            <div role="status" style="margin:0 0 18px;padding:14px 16px;border:1px solid #FCD34D;border-radius:10px;background:#FFFBEB;color:#78350F;line-height:1.5;">
+                <strong>Persistent audit storage is unavailable.</strong> This page cannot confirm saved audit events. It will not show sample records as real history.
+            </div>
+            <?php endif; ?>
+
             <!-- Page Header -->
             <div class="adm-page-head">
                 <div class="adm-page-title-group">
@@ -92,14 +97,14 @@ function buildAuditQuery(array $overrides = []): string
                     <p class="adm-page-subtitle">Centralized administrative activity trail, causality chains, and forensic state diff tracking.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:10px; align-items:center;">
-                    <a href="/api/audit.php?action=export<?php echo !empty($_SERVER['QUERY_STRING']) ? '&' . htmlspecialchars($_SERVER['QUERY_STRING'], ENT_QUOTES, 'UTF-8') : ''; ?>" class="dt-btn-pale">
+                    <?php if (!empty($result['available'])): ?><button type="button" onclick="exportAuditCsv()" class="dt-btn-pale"><?php else: ?><span class="dt-btn-pale" aria-disabled="true" title="Persistent audit storage is unavailable" style="opacity:.55;pointer-events:none;"><?php endif; ?>
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
                             <polyline points="7 10 12 15 17 10"></polyline>
                             <line x1="12" y1="15" x2="12" y2="3"></line>
                         </svg>
                         <span>Export CSV</span>
-                    </a>
+                    <?php if (!empty($result['available'])): ?></button><?php else: ?></span><?php endif; ?>
                 </div>
             </div>
 
@@ -153,12 +158,13 @@ function buildAuditQuery(array $overrides = []): string
                     <div class="audit-form-group">
                         <label for="entity_type">Entity Category</label>
                         <select name="entity_type" id="entity_type" class="audit-input dt-input-field">
-                            <option value="">All Categories (15)</option>
+                            <option value="">All Categories</option>
                             <?php foreach (AuditManager::ALL_CATEGORIES as $cat): ?>
                                 <option value="<?php echo $cat; ?>" <?php echo $entityType === $cat ? 'selected' : ''; ?>>
                                     <?php echo ucfirst(str_replace('_', ' ', $cat)); ?>
                                 </option>
                             <?php endforeach; ?>
+                            <option value="customer" <?php echo $entityType === 'customer' ? 'selected' : ''; ?>>Customer</option>
                         </select>
                     </div>
 
@@ -356,6 +362,14 @@ function buildAuditQuery(array $overrides = []): string
     </div>
 </div>
 
+<script src="/admin/assets/js/admin.js?v=<?php echo time(); ?>"></script>
+<script>
+function exportAuditCsv() {
+    const params = new URLSearchParams(window.location.search);
+    params.set('action', 'export');
+    window.dtDownloadCsv('/api/audit.php?' + params.toString(), 'audit_log_export.csv');
+}
+</script>
 <script src="/admin/audit/audit.js?v=<?php echo time(); ?>"></script>
 </body>
 </html>

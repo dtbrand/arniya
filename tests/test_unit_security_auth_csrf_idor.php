@@ -96,6 +96,57 @@ run_test("Sec49.3: RateLimiter::clear Resets Blocked Key", function() {
     return $checkAfter['allowed'] === true;
 });
 
+run_test("Sec49.3a: RateLimiter fails closed if counter storage cannot be opened", function() {
+    $blocker = tempnam(sys_get_temp_dir(), 'dt_rate_limit_blocker_');
+    if ($blocker === false) return false;
+    putenv('DT_RATE_LIMIT_DIR=' . $blocker);
+    $result = RateLimiter::check('login', 'storage-failure-' . uniqid('', true), 5, 15);
+    putenv('DT_RATE_LIMIT_DIR');
+    @unlink($blocker);
+    return ($result['allowed'] ?? true) === false && ($result['error'] ?? '') === 'storage_unavailable';
+});
+
+run_test("Sec49.3b: RateLimiter fails closed on a corrupted counter file", function() {
+    $directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'dt_rate_limit_test_' . bin2hex(random_bytes(6));
+    if (!mkdir($directory, 0700)) return false;
+    $key = 'corrupt-' . uniqid('', true);
+    $filename = $directory . DIRECTORY_SEPARATOR . 'ratelimit_login_' . hash('sha256', 'login:' . $key) . '.json';
+    file_put_contents($filename, '{invalid json');
+    putenv('DT_RATE_LIMIT_DIR=' . $directory);
+    $result = RateLimiter::check('login', $key, 5, 15);
+    putenv('DT_RATE_LIMIT_DIR');
+    @unlink($filename);
+    @rmdir($directory);
+    return ($result['allowed'] ?? true) === false && ($result['error'] ?? '') === 'storage_unavailable';
+});
+
+run_test("Sec49.3c: RateLimiter refuses symlink counters without changing their targets", function() {
+    $directory = rtrim((string)(getenv('TMPDIR') ?: sys_get_temp_dir()), '/\\') . DIRECTORY_SEPARATOR . 'dt_rate_link_test_' . bin2hex(random_bytes(6));
+    if (!mkdir($directory, 0700)) return false;
+    $key = 'symlink-' . bin2hex(random_bytes(6));
+    $counter = $directory . DIRECTORY_SEPARATOR . 'ratelimit_login_' . hash('sha256', 'login:' . $key) . '.json';
+    $target = $directory . DIRECTORY_SEPARATOR . 'target.txt';
+    file_put_contents($target, 'unchanged');
+    if (!@symlink($target, $counter)) {
+        @unlink($target);
+        @rmdir($directory);
+        return true; // Symlink creation is unavailable on this platform.
+    }
+
+    putenv('DT_RATE_LIMIT_DIR=' . $directory);
+    $result = RateLimiter::check('login', $key, 5, 15);
+    RateLimiter::clear('login', $key);
+    putenv('DT_RATE_LIMIT_DIR');
+    $unchanged = file_get_contents($target) === 'unchanged';
+    $stillLink = is_link($counter);
+    @unlink($counter);
+    @unlink($target);
+    @rmdir($directory);
+    return ($result['allowed'] ?? true) === false
+        && ($result['error'] ?? '') === 'storage_unavailable'
+        && $unchanged && $stillLink;
+});
+
 run_test("Sec49.4: Session Idle Timeout Invalidation", function() {
     $_SESSION = [
         'user' => ['id' => 42, 'name' => 'Test User'],
@@ -118,6 +169,36 @@ run_test("Sec49.5: Session Absolute Timeout Invalidation", function() {
     dt_session_start();
     // After absolute timeout exceeded, session state must be wiped
     return empty($_SESSION['user']);
+});
+
+run_test("Sec49.5a: Session ID rotation does not reset the absolute lifetime", function() {
+    $started = time() - 43300;
+    $_SESSION = [
+        'user' => ['id' => 101, 'name' => 'Long Session User'],
+        '_last_activity' => time() - 10,
+        '_created' => time() - 2000,
+        '_absolute_created' => $started,
+    ];
+
+    dt_session_start();
+    return empty($_SESSION['user'])
+        && (int)($_SESSION['_absolute_created'] ?? 0) > $started
+        && (int)($_SESSION['_created'] ?? 0) >= $started;
+});
+
+run_test("Sec49.5b: Session ID rotation preserves the original absolute start", function() {
+    $started = time() - 1700;
+    $_SESSION = [
+        'user' => ['id' => 102, 'name' => 'Active Session User'],
+        '_last_activity' => time() - 10,
+        '_created' => time() - 1900,
+        '_absolute_created' => $started,
+    ];
+
+    dt_session_start();
+    return !empty($_SESSION['user'])
+        && (int)($_SESSION['_created'] ?? 0) >= $started
+        && (int)($_SESSION['_absolute_created'] ?? 0) === $started;
 });
 
 // ============================================================================
@@ -238,8 +319,18 @@ run_test("Sec54.2: Order Details Ownership Rejects Mismatched Customer ID", func
     $orderCustId = (int)($order['customer_id'] ?? 0);
 
     $isOwner = ($orderCustId === $userId)
-        || (!empty($userPhone) && $digits($order['customer_phone'] ?? '') !== '' && $digits($order['customer_phone'] ?? '') === $digits($userPhone));
+        || ($orderCustId <= 0 && !empty($userPhone) && $digits($order['customer_phone'] ?? '') !== '' && $digits($order['customer_phone'] ?? '') === $digits($userPhone));
 
+    return $isOwner === false;
+});
+
+run_test("Sec54.2a: Matching phone cannot override another customer's order ID", function() {
+    $currentUser = ['id' => 15, 'phone' => '9222222222'];
+    $order = ['id' => 602, 'customer_id' => 25, 'customer_phone' => '9222222222'];
+    $userId = (int)($currentUser['id'] ?? 0);
+    $orderCustId = (int)($order['customer_id'] ?? 0);
+    $isOwner = ($orderCustId === $userId)
+        || ($orderCustId <= 0 && (string)$order['customer_phone'] === (string)$currentUser['phone']);
     return $isOwner === false;
 });
 

@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
-/* DT admin access guard */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling system requests. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * admin/system/cache.php — Cache & OPcache Manager
@@ -21,11 +27,11 @@ $page_title    = 'Cache Manager — DT Brand\'s';
 /* ── OPcache data ── */
 $opcStatus = function_exists('opcache_get_status') ? opcache_get_status(false) : null;
 $opcEnabled = !empty($opcStatus['opcache_enabled']);
-$opcHitRate = 0;
+$opcHitRate = null;
 if ($opcEnabled && isset($opcStatus['opcache_statistics'])) {
     $s = $opcStatus['opcache_statistics'];
     $total = ($s['hits'] ?? 0) + ($s['misses'] ?? 0);
-    $opcHitRate = $total > 0 ? round(($s['hits'] / $total) * 100, 1) : 0;
+    $opcHitRate = $total > 0 ? round(($s['hits'] / $total) * 100, 1) : null;
     $opcFiles   = $s['num_cached_scripts'] ?? 0;
     $opcKeys    = $s['num_cached_keys'] ?? 0;
 }
@@ -37,7 +43,7 @@ $opcMemPct   = $opcMemTotal > 0 ? round(($opcMemUsed / $opcMemTotal) * 100) : 0;
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta charset="UTF-8"><meta name="csrf-token" content="<?= htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8') ?>"><meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><?= htmlspecialchars($page_title) ?></title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -50,6 +56,7 @@ $opcMemPct   = $opcMemTotal > 0 ? round(($opcMemUsed / $opcMemTotal) * 100) : 0;
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php include __DIR__ . '/_availability_notice.php'; ?>
 
             <div class="adm-page-head" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:18px;">
                 <div>
@@ -67,29 +74,29 @@ $opcMemPct   = $opcMemTotal > 0 ? round(($opcMemUsed / $opcMemTotal) * 100) : 0;
 
             <!-- OPcache Stats Grid -->
             <div class="sys-health-grid" style="margin-bottom:20px;">
-                <div class="sys-health-card <?= $opcEnabled ? 'pass' : 'fail' ?>">
-                    <div class="sys-health-icon <?= $opcEnabled ? 'pass' : 'fail' ?>">
+                <div class="sys-health-card <?= $opcEnabled ? 'pass' : 'unknown' ?>">
+                    <div class="sys-health-icon <?= $opcEnabled ? 'pass' : 'unknown' ?>">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
                     </div>
                     <div class="sys-health-label">OPcache Status</div>
                     <div class="sys-health-value"><?= $opcEnabled ? 'Active' : 'Disabled' ?></div>
                     <div class="sys-health-meta">PHP OPcache Bytecode</div>
                 </div>
-                <div class="sys-health-card <?= $opcHitRate >= 80 ? 'pass' : ($opcHitRate >= 50 ? 'warn' : 'unknown') ?>">
-                    <div class="sys-health-icon <?= $opcHitRate >= 80 ? 'pass' : 'warn' ?>">
+                <div class="sys-health-card <?= $opcHitRate === null ? 'unknown' : ($opcHitRate >= 80 ? 'pass' : ($opcHitRate >= 50 ? 'warn' : 'unknown')) ?>">
+                    <div class="sys-health-icon <?= $opcHitRate === null ? 'unknown' : ($opcHitRate >= 80 ? 'pass' : 'warn') ?>">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
                     </div>
                     <div class="sys-health-label">Hit Rate</div>
-                    <div class="sys-health-value"><?= $opcHitRate ?>%</div>
+                    <div class="sys-health-value"><?= $opcHitRate === null ? 'N/A' : $opcHitRate . '%' ?></div>
                     <div class="sys-health-meta"><?= ($opcFiles ?? 0) ?> scripts cached</div>
                 </div>
-                <div class="sys-health-card <?= $opcMemPct < 80 ? 'pass' : 'warn' ?>">
-                    <div class="sys-health-icon <?= $opcMemPct < 80 ? 'pass' : 'warn' ?>">
+                <div class="sys-health-card <?= !$opcEnabled ? 'unknown' : ($opcMemPct < 80 ? 'pass' : 'warn') ?>">
+                    <div class="sys-health-icon <?= !$opcEnabled ? 'unknown' : ($opcMemPct < 80 ? 'pass' : 'warn') ?>">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="2" y="2" width="20" height="8" rx="2" ry="2"/><rect x="2" y="14" width="20" height="8" rx="2" ry="2"/></svg>
                     </div>
                     <div class="sys-health-label">OPcache Memory</div>
-                    <div class="sys-health-value"><?= $opcMemUsed ?> MB</div>
-                    <div class="sys-health-meta"><?= $opcMemPct ?>% of <?= $opcMemTotal ?> MB used</div>
+                    <div class="sys-health-value"><?= $opcEnabled ? $opcMemUsed . ' MB' : 'N/A' ?></div>
+                    <div class="sys-health-meta"><?= $opcEnabled ? $opcMemPct . '% of ' . $opcMemTotal . ' MB used' : 'OPcache is not enabled' ?></div>
                 </div>
                 <div class="sys-health-card pass">
                     <div class="sys-health-icon pass">
@@ -144,7 +151,7 @@ $opcMemPct   = $opcMemTotal > 0 ? round(($opcMemUsed / $opcMemTotal) * 100) : 0;
                             <div class="sys-list-meta"><?= htmlspecialchars($a['desc']) ?></div>
                         </div>
                         <div class="sys-list-actions">
-                            <button class="sys-btn-pale" onclick="sysPurgeCache('<?= $a['type'] ?>')">
+                            <button class="sys-btn-pale" onclick="sysPurgeCache(<?php echo htmlspecialchars(json_encode((string)($a['type'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">
                                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
                                 Purge
                             </button>
@@ -163,15 +170,15 @@ $opcMemPct   = $opcMemTotal > 0 ? round(($opcMemUsed / $opcMemTotal) * 100) : 0;
                     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;">
                         <?php
                         $cacheConfig = [
-                            ['label'=>'Static Assets TTL',   'value'=>($cacheStats['static_ttl'] ?? '30 days'),       'ok'=>true],
-                            ['label'=>'Gzip Compression',    'value'=>($cacheStats['gzip'] ?? 'Enabled'),             'ok'=>true],
-                            ['label'=>'Brotli Compression',  'value'=>($cacheStats['brotli'] ?? 'Available'),         'ok'=>true],
-                            ['label'=>'Browser Cache',       'value'=>($cacheStats['browser_cache'] ?? 'Active'),     'ok'=>true],
+                            ['label'=>'Static Assets TTL',   'value'=>'Not measured', 'ok'=>null],
+                            ['label'=>'Gzip Compression',    'value'=>'Not measured', 'ok'=>null],
+                            ['label'=>'Brotli Compression',  'value'=>'Not measured', 'ok'=>null],
+                            ['label'=>'Browser Cache',       'value'=>'Not measured', 'ok'=>null],
                         ];
                         foreach ($cacheConfig as $cc):
-                        $bg = $cc['ok'] ? '#DCFCE7' : '#FEF2F2';
-                        $cl = $cc['ok'] ? '#15803D' : '#DC2626';
-                        $bd = $cc['ok'] ? '#BBF7D0' : '#FECACA';
+                        $bg = $cc['ok'] === null ? '#F8FAFC' : ($cc['ok'] ? '#DCFCE7' : '#FEF2F2');
+                        $cl = $cc['ok'] === null ? '#64748B' : ($cc['ok'] ? '#15803D' : '#DC2626');
+                        $bd = $cc['ok'] === null ? '#E2E8F0' : ($cc['ok'] ? '#BBF7D0' : '#FECACA');
                         ?>
                         <div style="padding:12px;background:<?= $bg ?>;border:1px solid <?= $bd ?>;border-radius:8px;">
                             <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:<?= $cl ?>;margin-bottom:4px;"><?= htmlspecialchars($cc['label']) ?></div>

@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = __DIR__ . '/../../includes/adminguard.php'; if (!is_file($__dtg)) $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling customer data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * customer-profile.php — Customer 360° Identity Card & Contact Tools
@@ -101,7 +107,7 @@ $initials = strtoupper(
             <span class="dt-cust-contact-val"><?= $cPhone !== '' ? htmlspecialchars($cPhone) : 'No phone on file' ?></span>
             <?php if ($cPhone !== ''): ?>
             <div style="display:flex; gap:4px;">
-                <button type="button" class="dt-cust-contact-btn" onclick="copyToClipboard('<?= htmlspecialchars($cPhone, ENT_QUOTES) ?>', 'Phone Number')">Copy</button>
+                <button type="button" class="dt-cust-contact-btn" onclick="copyToClipboard(<?php echo htmlspecialchars(json_encode((string)($cPhone), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, 'Phone Number')">Copy</button>
                 <a href="tel:<?= rawurlencode($cPhone) ?>" class="dt-cust-contact-btn">Call</a>
             </div>
             <?php endif; ?>
@@ -111,7 +117,7 @@ $initials = strtoupper(
             <span class="dt-cust-contact-val"><?= $cEmail !== '' ? htmlspecialchars($cEmail) : 'No email on file' ?></span>
             <?php if ($cEmail !== ''): ?>
             <div style="display:flex; gap:4px;">
-                <button type="button" class="dt-cust-contact-btn" onclick="copyToClipboard('<?= htmlspecialchars($cEmail, ENT_QUOTES) ?>', 'Email')">Copy</button>
+                <button type="button" class="dt-cust-contact-btn" onclick="copyToClipboard(<?php echo htmlspecialchars(json_encode((string)($cEmail), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, 'Email')">Copy</button>
                 <a href="mailto:<?= rawurlencode($cEmail) ?>" class="dt-cust-contact-btn">Email</a>
             </div>
             <?php endif; ?>
@@ -133,7 +139,7 @@ $initials = strtoupper(
             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
             <span>Edit Profile Details</span>
         </a>
-        <button type="button" class="dt-btn dt-btn-pale" style="width:100%;" onclick="openCustomerStatusModal('<?= (int)$customer_id ?>', '<?= htmlspecialchars($cStatus) ?>')">
+        <button type="button" class="dt-btn dt-btn-pale" style="width:100%;" onclick="openCustomerStatusModal('<?= (int)$customer_id ?>', <?php echo htmlspecialchars(json_encode((string)($cStatus), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">
             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.3"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
             <span>Adjust Account Standing</span>
         </button>
@@ -145,7 +151,7 @@ $initials = strtoupper(
         ?>
         <?php if ($cleanPhone !== ''): ?>
         <button type="button" class="dt-btn dt-btn-pale" style="width:100%;"
-                onclick="sendCustomerResetLink('<?= (int)$customer_id ?>', '<?= htmlspecialchars($cleanPhone, ENT_QUOTES) ?>', '<?= htmlspecialchars($cName, ENT_QUOTES) ?>')">
+                onclick="sendCustomerResetLink('<?= (int)$customer_id ?>', <?php echo htmlspecialchars(json_encode((string)($cleanPhone), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($cName), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">
             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.3"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
             <span>Send Reset Link on WhatsApp</span>
         </button>

@@ -5,11 +5,13 @@
  * DT Brand's & Jai Hanuman Tex
  */
 
+/* Require the admin guard before handling notification settings or records. */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) require_once $__dtg;
+require_once $__dtg;
 
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/NotificationManager.php';
@@ -17,12 +19,13 @@ require_once __DIR__ . '/../../src/NotificationManager.php';
 use DTBrand\Database;
 use DTBrand\NotificationManager;
 
-$page_title = "Gateway Providers Health Monitor";
+$page_title = "Notification Provider Configuration";
 $active_nav = "notifications";
 $active_subnav = "providers";
 
 // Section 31 Mandate: Secrets are NEVER displayed (masked at model layer)
 $providers = NotificationManager::getProviders();
+$providersDataStatus = NotificationManager::getLastProvidersDataStatus();
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -42,16 +45,22 @@ $providers = NotificationManager::getProviders();
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php if (\DTBrand\Database::isMockMode()): ?>
+            <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">Demo mode: sample notification records are shown. Provider checks and delivery actions do not contact providers, and template changes are unavailable until the database is connected.</div>
+            <?php endif; ?>
+            <?php if (in_array($providersDataStatus, ['unavailable', 'query_error'], true)): ?>
+            <div role="alert" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #FECACA;border-radius:10px;background:#FEF2F2;color:#991B1B;font-weight:600;">Provider configuration data could not be read. This does not confirm that no provider records exist.</div>
+            <?php endif; ?>
 
             <!-- Page Header -->
             <div class="adm-page-head" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:18px;">
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title" style="display:flex; align-items:center; gap:10px; margin:0;">
-                        <span>Gateway Providers Health Monitor</span>
-                        <span class="adm-badge gold" style="font-size:0.7rem; font-weight:800;">4 CLOUD CARRIERS</span>
+                        <span>Notification Provider Configuration</span>
+                        <span class="adm-badge gold" style="font-size:0.7rem; font-weight:800;"><?= in_array($providersDataStatus, ['unavailable', 'query_error'], true) ? 'N/A' : count($providers) ?> PROVIDER RECORDS</span>
                     </h1>
                     <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">
-                        Real-time connectivity, latency diagnostics &amp; zero-leak encrypted credential vault across WhatsApp, SMTP, SMS &amp; FCM.
+                        Saved provider records and masked settings. Provider delivery and live health checks are not implemented.
                     </p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:8px;">
@@ -67,9 +76,9 @@ $providers = NotificationManager::getProviders();
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
                     </div>
                     <div>
-                        <strong style="font-size:0.95rem; color:#14532D; display:block;">Zero Plaintext Secret Exposure Guarantee (Section 31 Mandate)</strong>
+                        <strong style="font-size:0.95rem; color:#713F12; display:block;">Secret Display Protection</strong>
                         <p style="margin:2px 0 0 0; font-size:0.8rem; color:#166534; line-height:1.45;">
-                            All cloud API tokens, private authentication keys, SMTP passwords, and server credentials are encrypted and strictly masked (<span class="dt-secret-pill">••••••••••••••••</span>). Production keys are loaded via Hostinger environment variables.
+                            Secret values are masked in this view (<span class="dt-secret-pill">••••••••••••••••</span>). Encryption at rest and production secret sourcing have not been verified.
                         </p>
                     </div>
                 </div>
@@ -77,6 +86,11 @@ $providers = NotificationManager::getProviders();
 
             <!-- Provider Cards Grid -->
             <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); gap:18px;">
+                <?php if (empty($providers)): ?>
+                    <div class="adm-card" style="grid-column:1/-1;text-align:center;padding:24px;color:#64748B;">
+                        <?= in_array($providersDataStatus, ['unavailable', 'query_error'], true) ? 'Provider records are unavailable.' : 'No provider configuration records are available.' ?>
+                    </div>
+                <?php endif; ?>
                 <?php foreach ($providers as $p): ?>
                     <?php
                         $cfg = json_decode($p['config_json'] ?? '{}', true) ?: [];
@@ -96,9 +110,8 @@ $providers = NotificationManager::getProviders();
                                     </h3>
                                     <code style="font-size:0.75rem; color:#64748B;">key: <?= htmlspecialchars($p['provider_key']) ?></code>
                                 </div>
-                                <span class="dt-status-badge delivered">
-                                    <span class="dt-radar-dot-green"></span>
-                                    <?= htmlspecialchars($p['status']) ?>
+                                <span class="dt-status-badge <?= Database::isMockMode() ? 'demo' : 'pending' ?>">
+                                    <?= Database::isMockMode() ? 'Demo only' : 'Stored status: ' . htmlspecialchars((string)($p['status'] ?? 'unknown')) . ' · unverified' ?>
                                 </span>
                             </div>
 
@@ -107,13 +120,14 @@ $providers = NotificationManager::getProviders();
                                 <span style="font-size:0.7rem; font-weight:800; color:#64748B; text-transform:uppercase; display:block; margin-bottom:6px;">Parameters &amp; Security Vault:</span>
                                 <table style="width:100%; font-size:0.78rem; border-collapse:collapse;">
                                     <?php foreach ($cfg as $k => $v): ?>
+                                        <?php $providerConfigValue = is_scalar($v) || $v === null ? (string)$v : (json_encode($v, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '[unavailable]'); ?>
                                         <tr style="border-bottom:1px solid #EDF2F7;">
                                             <td style="padding:4px 0; color:#64748B; font-weight:600;"><?= htmlspecialchars($k) ?></td>
                                             <td style="padding:4px 0; text-align:right;">
-                                                <?php if (str_contains($v, '••••')): ?>
-                                                    <span class="dt-secret-pill"><?= htmlspecialchars($v) ?></span>
+                                                <?php if (str_contains($providerConfigValue, '••••')): ?>
+                                                    <span class="dt-secret-pill"><?= htmlspecialchars($providerConfigValue) ?></span>
                                                 <?php else: ?>
-                                                    <code style="background:#FFFFFF; padding:2px 6px; border-radius:4px; border:1px solid #CBD5E1; color:#1E293B; font-weight:700;"><?= htmlspecialchars($v) ?></code>
+                                                    <code style="background:#FFFFFF; padding:2px 6px; border-radius:4px; border:1px solid #CBD5E1; color:#1E293B; font-weight:700;"><?= htmlspecialchars($providerConfigValue) ?></code>
                                                 <?php endif; ?>
                                             </td>
                                         </tr>
@@ -124,19 +138,19 @@ $providers = NotificationManager::getProviders();
                             <!-- Health Metrics -->
                             <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.78rem; color:#64748B; margin-bottom:14px;">
                                 <div>
-                                    Ping Latency: <strong id="latency-<?= htmlspecialchars($p['provider_key']) ?>" style="color:<?= $borderCol ?>;"><?= (int)($p['latency_ms'] ?? 35) ?>ms</strong>
+                                    Last recorded latency: <strong id="latency-<?= htmlspecialchars($p['provider_key']) ?>" style="color:<?= $borderCol ?>;"><?= isset($p['latency_ms']) && $p['latency_ms'] !== '' ? (int)$p['latency_ms'] . 'ms' : 'Not recorded' ?></strong>
                                 </div>
                                 <div>
-                                    Last Ping: <span style="color:#111827; font-weight:600;"><?= htmlspecialchars(date('H:i:s', strtotime($p['last_health_check'] ?? 'now'))) ?></span>
+                                    Last recorded health check: <span style="color:#111827; font-weight:600;"><?php $providerHealthTimestamp = !empty($p['last_health_check']) ? strtotime((string)$p['last_health_check']) : false; ?><?= $providerHealthTimestamp === false ? 'Not recorded' : htmlspecialchars(date('d M Y H:i:s', $providerHealthTimestamp)) ?></span>
                                 </div>
                             </div>
                         </div>
 
                         <!-- Action Button -->
                         <div style="border-top:1px solid #EAE5D9; padding-top:12px; display:flex; justify-content:flex-end;">
-                            <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="display:inline-flex; align-items:center; gap:6px;" onclick="window.DTNotifications.testProvider('<?= addslashes($p['provider_key']) ?>', this)">
+                            <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="display:inline-flex; align-items:center; gap:6px;" disabled title="Provider health checks are not implemented">
                                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
-                                <span>Ping Handshake</span>
+                                <span>Health check unavailable</span>
                             </button>
                         </div>
                     </div>

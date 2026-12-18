@@ -1,10 +1,12 @@
 <?php
 /* DT admin access guard (auto-inserted) */
+/* Require the admin guard before reading or moderating reviews. */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) require_once $__dtg;
+require_once $__dtg;
 
 /**
  * audit.php - DT Brand's Review Moderation Audit Trail & Compliance Ledger

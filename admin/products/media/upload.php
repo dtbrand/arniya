@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling product data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * media/upload.php — Real media upload screen
@@ -53,7 +59,7 @@ $active_subnav = "media";
                     </div>
                     <h3>Click to choose photos or videos (or drop them here)</h3>
                     <p style="font-size:0.8rem; color:#7A7266; margin-top:4px;">Supported: WebP, PNG, JPG, GIF, MP4. Max 10 MB per image, 25 MB per video.</p>
-                    <input type="file" id="mFile" style="display:none;" multiple accept="image/*,video/mp4">
+                    <input type="file" id="mFile" style="display:none;" multiple accept="image/jpeg,image/png,image/webp,image/gif,video/mp4">
                 </div>
                 <div id="uploadResults" style="margin-top:14px;"></div>
             </div>
@@ -93,9 +99,22 @@ function uploadOne(file) {
     row.textContent = 'Uploading ' + file.name + '...';
     results.prepend(row);
 
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'video/mp4'];
+    const maxBytes = file.type === 'video/mp4' ? 25 * 1024 * 1024 : 10 * 1024 * 1024;
+    if (!allowedTypes.includes(file.type)) {
+        row.className = 'upload-result err';
+        row.textContent = 'Failed: ' + file.name + ' — choose JPG, PNG, WebP, GIF, or MP4.';
+        return;
+    }
+    if (file.size < 1 || file.size > maxBytes) {
+        row.className = 'upload-result err';
+        row.textContent = 'Failed: ' + file.name + ' — file is empty or exceeds the size limit.';
+        return;
+    }
+
     const fd = new FormData();
     fd.append('file', file);
-    fetch('/api/upload.php', { method: 'POST', body: fd, credentials: 'same-origin' })
+    window.dtAdminFetch('/api/upload.php', { method: 'POST', body: fd, credentials: 'same-origin' })
         .then(r => r.json().then(data => ({ status: r.status, data })))
         .then(({ status, data }) => {
             if (status === 200 && data && data.success) {

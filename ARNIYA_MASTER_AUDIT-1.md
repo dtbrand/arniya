@@ -157,10 +157,11 @@ arniya/                              ← Root (public_html on Hostinger)
 | **CSS Animations** | ✅ Gold Running Focus Line + QR Laser Scanner Ray |
 | **Deployment Spec** | ✅ Triple-Sync: Local → GitHub → Hostinger FTP |
 | **Credentials Stored** | ⛔ **CRITICAL SECURITY ISSUE** — FTP password, DB password, live credentials stored in plaintext in a public GitHub repo |
-| **Live Server IP** | `147.93.99.134` — exposed publicly |
-| **DB Password** | `Gautam@9006` — exposed publicly |
-| **FTP Password** | `Gautam@9006` — exposed publicly |
-| **Admin Default Creds** | `admin@jaihanumantex.in / DtBrand@Admin2026` — exposed publicly |
+| **Live Server IP** | `[REDACTED_HOST]` — exposed publicly |
+| **DB Password** | `[REDACTED_SECRET]` — exposed publicly |
+| **FTP Password** | `[REDACTED_SECRET]` — exposed publicly |
+| **Admin Default Creds** | [REDACTED; rotate credentials] |
+| **Git History Review** | Local verification found credential-like fixed assignments on `origin/main` and in reachable history. Current working files are redacted; this does not remove historical blobs. Rotate affected DB, FTP, payment, and administrator credentials, then coordinate history cleanup before publishing a rewritten branch. |
 | **Action Required** | 🔴 IMMEDIATE: Rotate all credentials. Remove GEMINI.md from public repo or move to `.gitignore`d secrets file |
 
 ---
@@ -365,7 +366,7 @@ arniya/                              ← Root (public_html on Hostinger)
 
 | Security Concern | Status |
 |---|---|
-| Default Admin Password | 🔴 `DtBrand@Admin2026` stored in public GEMINI.md — change immediately |
+| Default Admin Password | 🔴 `[REDACTED]` reported in the 16 Sep 2026 audit as present in public GEMINI.md; value redacted, verify rotation |
 | Session Timeout | ⚠️ Not confirmed |
 | IP Whitelist | ⚠️ Not confirmed |
 | 2FA | ⚠️ Not present |
@@ -583,8 +584,8 @@ Developer's Machine (Local)
            │
            ▼
     Hostinger Live FTP
-    Host: 147.93.99.134 (Port 21)
-    User: u602484543.jaihanumantex.in
+    Host: [REDACTED_HOST] (Port 21)
+    User: [REDACTED_FTP_USER]
     Remote: /public_html
     - Auto-upload via Python ftplib script
     - Targets only modified files
@@ -597,11 +598,11 @@ Developer's Machine (Local)
 
 | Item | Value |
 |---|---|
-| FTP Host | `147.93.99.134` Port `21` |
-| FTP Username | `u602484543.jaihanumantex.in` |
+| FTP Host | `[REDACTED_HOST]` Port `21` |
+| FTP Username | `[REDACTED_FTP_USER]` |
 | Remote Root | `/public_html` |
 | DB Host | `localhost` Port `3306` |
-| DB Name | `u602484543_demodt121` |
+| DB Name | `[REDACTED_DATABASE]` |
 | Live URL | `https://jaihanumantex.in/` |
 | GitHub Repo | `https://github.com/dtbrand/arniya.git` |
 
@@ -780,7 +781,7 @@ Developer's Machine (Local)
 
 ```
 1. Rotate all exposed credentials:
-   - DB password (u602484543_demodt121)
+   - DB password ([REDACTED_DATABASE])
    - FTP password
    - Admin panel password
 
@@ -789,12 +790,12 @@ Developer's Machine (Local)
 
 3. Add .env file (NOT committed to git):
    DB_HOST=localhost
-   DB_NAME=u602484543_demodt121
-   DB_USER=u602484543_demodt121
-   DB_PASS=<new-secure-password>
-   FTP_HOST=147.93.99.134
-   FTP_USER=u602484543.jaihanumantex.in
-   FTP_PASS=<new-secure-password>
+   DB_NAME=[REDACTED_DATABASE]
+   DB_USER=YOUR_DB_USER
+   DB_PASS=YOUR_SECRET
+   FTP_HOST=[REDACTED_HOST]
+   FTP_USER=YOUR_FTP_USER
+   FTP_PASS=YOUR_SECRET
 
 4. Add .env to .gitignore
 

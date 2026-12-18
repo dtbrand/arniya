@@ -1,6 +1,12 @@
 <?php
 require_once __DIR__ . '/_shared.php';
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before reading or saving settings. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * company.php — Company & Legal Business Profile
@@ -61,7 +67,7 @@ echo dt_set_save_button(); ?>
                 <div class="adm-form-grid">
                     <div class="adm-form-group">
                         <label class="adm-form-label">Legal Business Name *</label>
-                        <input type="text" class="adm-form-input" id="dtSet-company_legal_name" required value="<?= htmlspecialchars(dt_set('company_legal_name', 'Jai Hanuman Tex (DT Brand\'s)')) ?>">
+                        <input type="text" class="adm-form-input" id="dtSet-company_legal_name" required placeholder="Enter the registered legal name" value="<?= htmlspecialchars(dt_set('company_legal_name', '')) ?>">
                     </div>
                     <div class="adm-form-group">
                         <label class="adm-form-label">GSTIN <span style="color:#B45309; font-weight:700;">(required for B2B invoicing)</span></label>
@@ -77,7 +83,7 @@ echo dt_set_save_button(); ?>
                     </div>
                     <div class="adm-form-group">
                         <label class="adm-form-label">State</label>
-                        <input type="text" class="adm-form-input" id="dtSet-company_state" value="<?= htmlspecialchars(dt_set('company_state', 'Gujarat')) ?>">
+                        <input type="text" class="adm-form-input" id="dtSet-company_state" value="<?= htmlspecialchars(dt_set('company_state', '')) ?>">
                     </div>
                     <div class="adm-form-group">
                         <label class="adm-form-label">PIN Code</label>
@@ -92,6 +98,7 @@ if (dt_set('company_gstin', '') === ''): ?>
                 </p>
                 <?php
 endif; ?>
+                <?php echo dt_db_unavailable_banner('Company settings database unavailable'); ?>
             </div>
 
         </main>

@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling product data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * media/index.php — DT Brand's Master Product Media Library
@@ -19,21 +25,33 @@ $active_subnav = "media";
 
 $uploadDir = dirname(__DIR__, 3) . '/assets/images/uploads';
 $media_assets = [];
+$mediaLoadError = null;
 
 if (is_dir($uploadDir)) {
-    foreach (scandir($uploadDir) ?: [] as $fname) {
+    $files = @scandir($uploadDir);
+    if ($files === false) {
+        $mediaLoadError = 'The media directory could not be read. Check the server folder permissions and retry.';
+    }
+    foreach ($files === false ? [] : $files as $fname) {
         if ($fname === '.' || $fname === '..' || $fname === '.htaccess') {
             continue;
         }
         $full = $uploadDir . '/' . $fname;
-        if (!is_file($full)) {
+        // Do not expose or offer actions for symlinks that may point outside
+        // the managed uploads directory.
+        if (is_link($full) || !is_file($full)) {
             continue;
         }
         $ext = strtolower(pathinfo($fname, PATHINFO_EXTENSION));
         if (!in_array($ext, ['jpg', 'jpeg', 'png', 'webp', 'gif', 'mp4'], true)) {
             continue;
         }
-        $bytes = (int)filesize($full);
+        $bytes = @filesize($full);
+        $modifiedAt = @filemtime($full);
+        if (!is_int($bytes) || !is_int($modifiedAt)) {
+            $mediaLoadError = 'Some media files could not be read. Check server file permissions; displayed totals may be incomplete.';
+            continue;
+        }
         $media_assets[] = [
             'filename' => $fname,
             'url' => '/assets/images/uploads/' . rawurlencode($fname),
@@ -42,14 +60,17 @@ if (is_dir($uploadDir)) {
                 ? number_format($bytes / 1048576, 1) . ' MB'
                 : number_format($bytes / 1024, 0) . ' KB',
             'bytes' => $bytes,
-            'date' => date('d M Y', (int)filemtime($full)),
+            'date' => date('d M Y', $modifiedAt),
+            'modified_at' => $modifiedAt,
             'is_video' => $ext === 'mp4',
         ];
     }
+} elseif (file_exists($uploadDir) || is_link($uploadDir)) {
+    $mediaLoadError = 'The media path exists but is not an accessible directory. Check the server folder configuration.';
 }
-// Newest first (timestamped filenames sort chronologically).
+// Newest first, including files created outside this upload endpoint.
 usort($media_assets, static function (array $a, array $b): int {
-    return strcmp($b['filename'], $a['filename']);
+    return $b['modified_at'] <=> $a['modified_at'];
 });
 ?>
 <!DOCTYPE html>
@@ -108,6 +129,7 @@ usort($media_assets, static function (array $a, array $b): int {
         border-radius: 4px; border: 1px solid; cursor: pointer;
         display: inline-flex; align-items: center; gap: 3px; text-decoration: none;
     }
+    .dt-media-btn-pill:disabled { opacity: .6; cursor: wait; }
     .dt-media-actions-bar { display: flex; gap: 5px; margin-top: 8px; flex-wrap: wrap; }
     </style>
 </head>
@@ -122,7 +144,7 @@ usort($media_assets, static function (array $a, array $b): int {
             <div class="wp-heading-wrap" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
                 <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
                     <h1 class="wp-heading-inline" style="font-size:22px; font-weight:800; color:#181512; margin:0;">Product Media Library</h1>
-                    <span class="adm-badge gold" style="font-weight:700; font-size:11px; padding:3px 8px;"><?php echo count($media_assets); ?> Files On Disk</span>
+                    <span id="mediaFileCountBadge" class="adm-badge gold" style="font-weight:700; font-size:11px; padding:3px 8px;"><?php echo count($media_assets); ?> Files On Disk</span>
                 </div>
                 <div style="display:flex; align-items:center; gap:8px;">
                     <a href="/admin/products/" class="wp-button" style="height:32px; padding:0 11px; display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:600; text-decoration:none; background:#FAF5E8; border:1px solid #D4AF37; color:#8A681F;">Back to Products</a>
@@ -138,14 +160,14 @@ usort($media_assets, static function (array $a, array $b): int {
                 <div class="dt-kpi-card">
                     <div>
                         <div style="font-size:11px; color:#646970; font-weight:600;">FILES ON DISK</div>
-                        <div style="font-size:17px; font-weight:800; color:#181512;"><?php echo count($media_assets); ?></div>
+                        <div id="mediaFileCount" style="font-size:17px; font-weight:800; color:#181512;"><?php echo count($media_assets); ?></div>
                     </div>
                 </div>
                 <div class="dt-kpi-card">
                     <div>
                         <div style="font-size:11px; color:#646970; font-weight:600;">TOTAL SIZE</div>
                         <?php $totalBytes = array_sum(array_column($media_assets, 'bytes')); ?>
-                        <div style="font-size:17px; font-weight:800; color:#15803D;"><?php echo number_format($totalBytes / 1048576, 2); ?> MB</div>
+                        <div id="mediaTotalSize" style="font-size:17px; font-weight:800; color:#15803D;"><?php echo number_format($totalBytes / 1048576, 2); ?> MB</div>
                     </div>
                 </div>
                 <div class="dt-kpi-card">
@@ -157,36 +179,41 @@ usort($media_assets, static function (array $a, array $b): int {
             </div>
 
             <!-- 3. Search -->
+            <?php if ($mediaLoadError !== null): ?>
+                <div role="status" style="margin:0 0 12px; padding:12px 14px; color:#92400E; background:#FFFBEB; border:1px solid #F59E0B; border-radius:8px; font-size:13px;">
+                    <?= htmlspecialchars($mediaLoadError, ENT_QUOTES, 'UTF-8') ?>
+                </div>
+            <?php endif; ?>
             <div class="wp-search-box" style="display:flex; align-items:center; gap:6px; margin-bottom:12px;">
                 <input type="text" id="mediaSearchInput" class="wp-search-input" placeholder="Search file names…" style="height:32px; padding-left:12px; width:260px; font-size:12px; border:1px solid #c3c4c7; border-radius:4px; outline:none;" oninput="searchMedia(this.value)">
             </div>
 
             <!-- 4. Grid -->
             <div class="dt-media-gallery-grid" id="mediaGridContainer">
-                <?php if (empty($media_assets)): ?>
-                    <div style="grid-column:1/-1; padding:32px; text-align:center; color:#64748B; border:1.5px dashed #D4AF37; border-radius:8px;">
+                <?php if (empty($media_assets) && $mediaLoadError === null): ?>
+                    <div id="mediaEmptyState" style="grid-column:1/-1; padding:32px; text-align:center; color:#64748B; border:1.5px dashed #D4AF37; border-radius:8px;">
                         No media uploaded yet. Click <strong>Upload Media</strong> to add the first file — uploads go to
                         <code>/assets/images/uploads/</code> and appear here instantly.
                     </div>
                 <?php else: ?>
                     <?php foreach ($media_assets as $asset): ?>
-                    <div class="dt-media-card" data-title="<?= htmlspecialchars($asset['filename']) ?>">
+                    <div class="dt-media-card" data-title="<?= htmlspecialchars($asset['filename'], ENT_QUOTES, 'UTF-8') ?>" data-bytes="<?= (int)$asset['bytes'] ?>">
                         <div class="dt-media-card-img-wrap">
                             <?php if (!$asset['is_video']): ?>
-                                <img src="<?= htmlspecialchars($asset['url']) ?>" alt="<?= htmlspecialchars($asset['filename']) ?>" class="dt-media-card-img" onerror="this.src='/assets/images/no-image.svg';">
+                        <img src="<?= htmlspecialchars($asset['url'], ENT_QUOTES, 'UTF-8') ?>" alt="<?= htmlspecialchars($asset['filename'], ENT_QUOTES, 'UTF-8') ?>" class="dt-media-card-img" onerror="this.src='/assets/images/no-image.svg';">
                             <?php else: ?>
-                                <video src="<?= htmlspecialchars($asset['url']) ?>" class="dt-media-card-img" muted></video>
+                        <video src="<?= htmlspecialchars($asset['url'], ENT_QUOTES, 'UTF-8') ?>" class="dt-media-card-img" muted></video>
                             <?php endif; ?>
                             <span class="dt-media-badge-format"><?= htmlspecialchars($asset['format']) ?></span>
                             <span class="dt-media-badge-size"><?= htmlspecialchars($asset['size']) ?></span>
                         </div>
                         <div class="dt-media-card-content">
-                            <strong style="font-size:11.5px; color:#181512; display:block; line-height:1.25; margin-bottom:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="<?= htmlspecialchars($asset['filename']) ?>"><?= htmlspecialchars($asset['filename']) ?></strong>
-                            <span style="font-size:10px; color:#8c8f94;"><?= htmlspecialchars($asset['date']) ?></span>
+                            <strong style="font-size:11.5px; color:#181512; display:block; line-height:1.25; margin-bottom:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="<?= htmlspecialchars($asset['filename'], ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($asset['filename'], ENT_QUOTES, 'UTF-8') ?></strong>
+                            <span style="font-size:10px; color:#8c8f94;"><?= htmlspecialchars($asset['date'], ENT_QUOTES, 'UTF-8') ?></span>
                             <div class="dt-media-actions-bar">
-                                <a href="<?= htmlspecialchars($asset['url']) ?>" target="_blank" class="dt-media-btn-pill" style="background:#EFF6FF; border-color:#93C5FD; color:#1D4ED8;">View</a>
-                                <button type="button" class="dt-media-btn-pill" onclick="copyMediaUrl('<?= htmlspecialchars($asset['url']) ?>')" style="background:#FAF5E8; border-color:#D4AF37; color:#8A681F;">Copy URL</button>
-                                <button type="button" class="dt-media-btn-pill" onclick="deleteMediaFile('<?= htmlspecialchars(addslashes($asset['filename'])) ?>', this)" style="background:#FEF2F2; border-color:#FECACA; color:#DC2626;">Delete</button>
+                                <a href="<?= htmlspecialchars($asset['url'], ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener noreferrer" class="dt-media-btn-pill" style="background:#EFF6FF; border-color:#93C5FD; color:#1D4ED8;">View</a>
+                                <button type="button" class="dt-media-btn-pill" onclick="copyMediaUrl(<?php echo htmlspecialchars(json_encode((string)($asset['url'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)" style="background:#FAF5E8; border-color:#D4AF37; color:#8A681F;">Copy URL</button>
+                                <button type="button" class="dt-media-btn-pill" onclick="deleteMediaFile(<?php echo htmlspecialchars(json_encode((string)($asset['filename'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, this)" style="background:#FEF2F2; border-color:#FECACA; color:#DC2626;">Delete</button>
                             </div>
                         </div>
                     </div>
@@ -207,46 +234,93 @@ function searchMedia(q) {
     });
 }
 
-function copyMediaUrl(url) {
-    const abs = location.origin + url;
-    if (navigator.clipboard) {
-        navigator.clipboard.writeText(abs).then(() => {
-            if (typeof window.showToast === 'function') window.showToast('URL copied: ' + url);
-        });
+function mediaToast(message, type) {
+    if (window.DTProducts && typeof window.DTProducts.showToast === 'function') {
+        window.DTProducts.showToast(message, type || 'info');
+    } else if (typeof window.showToast === 'function') {
+        window.showToast(message, type || 'info');
+    }
+}
+
+async function copyMediaUrl(url) {
+    const absoluteUrl = new URL(url, window.location.origin).href;
+    try {
+        if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(absoluteUrl);
+        } else {
+            const input = document.createElement('textarea');
+            input.value = absoluteUrl;
+            input.setAttribute('readonly', '');
+            input.style.position = 'fixed';
+            input.style.opacity = '0';
+            document.body.appendChild(input);
+            input.select();
+            const copied = document.execCommand('copy');
+            input.remove();
+            if (!copied) throw new Error('Clipboard access is unavailable.');
+        }
+        mediaToast('Media URL copied to clipboard.', 'success');
+    } catch (error) {
+        mediaToast('Could not copy the media URL. Open the file and copy its address manually.', 'error');
+    }
+}
+
+function updateMediaStats() {
+    const cards = Array.from(document.querySelectorAll('#mediaGridContainer .dt-media-card'));
+    const count = cards.length;
+    const totalBytes = cards.reduce((sum, card) => sum + (Number(card.dataset.bytes) || 0), 0);
+    const badge = document.getElementById('mediaFileCountBadge');
+    const countMetric = document.getElementById('mediaFileCount');
+    const sizeMetric = document.getElementById('mediaTotalSize');
+    if (badge) badge.textContent = count + ' Files On Disk';
+    if (countMetric) countMetric.textContent = String(count);
+    if (sizeMetric) sizeMetric.textContent = (totalBytes / 1048576).toFixed(2) + ' MB';
+    const emptyState = document.getElementById('mediaEmptyState');
+    if (count === 0 && !emptyState) {
+        const message = document.createElement('div');
+        message.id = 'mediaEmptyState';
+        message.style.cssText = 'grid-column:1/-1; padding:32px; text-align:center; color:#64748B; border:1.5px dashed #D4AF37; border-radius:8px;';
+        message.textContent = 'No media uploaded yet. Use Upload Media to add a file.';
+        document.getElementById('mediaGridContainer').appendChild(message);
     }
 }
 
 function deleteMediaFile(filename, btn) {
+    if (!window.DTProducts || typeof window.DTProducts.confirmModal !== 'function') {
+        mediaToast('The confirmation dialog is unavailable. Reload this page before deleting media.', 'error');
+        return;
+    }
     const doDel = function() {
+        if (!btn || btn.disabled) return;
+        btn.disabled = true;
         const params = new URLSearchParams();
         params.append('filename', filename);
-        fetch('/api/media/delete.php', { method: 'POST', body: params, credentials: 'same-origin' })
-            .then(r => r.json())
-            .then(data => {
-                if (data && data.success === false) {
-                    if (typeof window.showToast === 'function') window.showToast(data.message || 'Delete failed', 'error');
-                    return;
+        window.dtAdminFetch('/api/media/delete.php', { method: 'POST', body: params, credentials: 'same-origin' })
+            .then(async response => {
+                const data = await response.json().catch(() => null);
+                if (!response.ok || !data || data.success !== true) {
+                    throw new Error((data && data.message) || ('Delete failed (HTTP ' + response.status + ').'));
                 }
                 const card = btn.closest('.dt-media-card');
                 if (card) card.remove();
-                if (typeof window.showToast === 'function') window.showToast('"' + filename + '" deleted', 'success');
+                updateMediaStats();
+                mediaToast('"' + filename + '" deleted.', 'success');
             })
-            .catch(() => {
-                if (typeof window.showToast === 'function') window.showToast('Could not reach the server', 'error');
+            .catch(error => {
+                mediaToast(error.message || 'Could not reach the server. The file was not removed from this list.', 'error');
+            })
+            .finally(() => {
+                if (btn.isConnected) btn.disabled = false;
             });
     };
 
-    if (window.DTProducts && typeof window.DTProducts.confirmModal === 'function') {
-        window.DTProducts.confirmModal(
-            'Delete Media Asset',
-            'Permanently delete "' + filename + '" from the server?',
-            doDel,
-            'Delete Permanently',
-            true
-        );
-    } else {
-        doDel();
-    }
+    window.DTProducts.confirmModal(
+        'Delete Media Asset',
+        'Permanently delete "' + filename + '" from the server?',
+        doDel,
+        'Delete Permanently',
+        true
+    );
 }
 </script>
 <script src="/admin/assets/js/admin.js?v=<?php echo time(); ?>"></script>

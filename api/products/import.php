@@ -32,6 +32,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 }
 
 dt_api_require_admin('import products');
+dt_api_require_csrf();
 
 if (empty($_FILES['file']) || !is_uploaded_file($_FILES['file']['tmp_name'] ?? '')) {
     http_response_code(400);
@@ -41,19 +42,30 @@ if (empty($_FILES['file']) || !is_uploaded_file($_FILES['file']['tmp_name'] ?? '
 
 $upload = $_FILES['file'];
 if ($upload['error'] !== UPLOAD_ERR_OK) {
-    http_response_code(400);
-    echo json_encode(['success' => false, 'message' => 'Upload error code ' . $upload['error'] . '.']);
+    $uploadError = (int)$upload['error'];
+    $uploadMessages = [
+        UPLOAD_ERR_INI_SIZE => 'The server upload limit was exceeded. Reduce the CSV file size or ask the host administrator to raise the upload limit.',
+        UPLOAD_ERR_FORM_SIZE => 'The uploaded CSV exceeds the form size limit.',
+        UPLOAD_ERR_PARTIAL => 'The CSV upload was interrupted. Try uploading the file again.',
+        UPLOAD_ERR_NO_FILE => 'No CSV file was received. Choose a file and try again.',
+        UPLOAD_ERR_NO_TMP_DIR => 'The server upload temporary directory is unavailable. Contact the host administrator.',
+        UPLOAD_ERR_CANT_WRITE => 'The server could not save the uploaded file. Contact the host administrator.',
+        UPLOAD_ERR_EXTENSION => 'A server extension stopped the upload. Contact the host administrator.',
+    ];
+    http_response_code(in_array($uploadError, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true) ? 413 : 400);
+    echo json_encode(['success' => false, 'message' => $uploadMessages[$uploadError] ?? 'The CSV could not be uploaded. Try again or contact the host administrator.']);
+    exit;
+}
+if ((int)($upload['size'] ?? 0) > 25 * 1024 * 1024) {
+    http_response_code(413);
+    echo json_encode(['success' => false, 'message' => 'CSV files must be 25 MB or smaller. Nothing was imported.']);
     exit;
 }
 
 // CSV only. A .xlsx would need a parser library the host does not have, so
 // the wizard offers a downloadable CSV template instead.
 $originalName = strtolower((string)$upload['name']);
-$mime = '';
-if (function_exists('mime_content_type')) {
-    $mime = (string)mime_content_type($upload['tmp_name']);
-}
-if (!str_ends_with($originalName, '.csv') && !in_array($mime, ['text/plain', 'text/csv', 'application/csv', 'application/vnd.ms-excel'], true)) {
+if (!str_ends_with($originalName, '.csv')) {
     http_response_code(400);
     echo json_encode(['success' => false, 'message' => 'Only .csv files are supported. Download the template, fill it in, and re-upload.']);
     exit;
@@ -77,7 +89,23 @@ if ($header === false || count($header) === 0) {
 $map = [];
 foreach ($header as $i => $col) {
     $key = strtolower(trim((string)$col));
+    // Product exports include a UTF-8 BOM for spreadsheet compatibility.
+    // Remove it from the first column name so exported CSVs can be re-imported.
+    if ($i === 0) {
+        $key = preg_replace('/^\xEF\xBB\xBF/', '', $key) ?? $key;
+    }
     $map[$key] = $i;
+}
+$hasTitleColumn = count(array_intersect(['title', 'name', 'product_title', 'product name'], array_keys($map))) > 0;
+$hasPriceColumn = count(array_intersect(['retail_price', 'price', 'selling_price'], array_keys($map))) > 0;
+if (!$hasTitleColumn || !$hasPriceColumn) {
+    fclose($handle);
+    http_response_code(400);
+    echo json_encode([
+        'success' => false,
+        'message' => 'CSV header must include a title column (title, name, or product_title) and a retail price column (retail_price, price, or selling_price). Nothing was imported.'
+    ]);
+    exit;
 }
 $pick = static function (array $row, array $names) use ($map): string {
     foreach ($names as $n) {
@@ -88,6 +116,24 @@ $pick = static function (array $row, array $names) use ($map): string {
     return '';
 };
 
+// Enforce the batch size advertised by the import wizard before creating any
+// products, so oversized files cannot leave a partially imported catalog.
+$dataRows = 0;
+while (($row = fgetcsv($handle)) !== false) {
+    if ($row === [null] || (count($row) === 1 && trim((string)$row[0]) === '')) {
+        continue;
+    }
+    $dataRows++;
+    if ($dataRows > 5000) {
+        fclose($handle);
+        http_response_code(413);
+        echo json_encode(['success' => false, 'message' => 'A batch may contain at most 5,000 product rows. Nothing was imported.']);
+        exit;
+    }
+}
+rewind($handle);
+fgetcsv($handle); // Skip the header again before the import pass.
+
 $pdo = Database::getConnection();
 if ($pdo === null || Database::isMockMode()) {
     fclose($handle);
@@ -96,11 +142,48 @@ if ($pdo === null || Database::isMockMode()) {
     exit;
 }
 
+// ProductCatalog::create() makes a duplicate SKU unique by suffixing it.
+// Imports must preserve the submitted identifier, so reject existing SKUs
+// before writes instead of silently changing the imported data.
+$incomingSkus = [];
+while (($row = fgetcsv($handle)) !== false) {
+    if ($row === [null] || (count($row) === 1 && trim((string)$row[0]) === '')) {
+        continue;
+    }
+    $sku = trim($pick($row, ['sku', 'sku_code']));
+    if ($sku !== '') {
+        $incomingSkus[strtoupper($sku)] = $sku;
+    }
+}
+$existingSkus = [];
+try {
+    foreach (array_chunk(array_values($incomingSkus), 500) as $skuBatch) {
+        $placeholders = implode(',', array_fill(0, count($skuBatch), '?'));
+        $stmt = $pdo->prepare('SELECT UPPER(sku) AS sku_key FROM products WHERE UPPER(sku) IN (' . $placeholders . ')');
+        $stmt->execute($skuBatch);
+        foreach ($stmt->fetchAll(\PDO::FETCH_COLUMN) as $skuKey) {
+            $existingSkus[strtoupper((string)$skuKey)] = true;
+        }
+    }
+} catch (\Throwable $e) {
+    error_log('Product CSV import duplicate SKU check failed: ' . $e->getMessage());
+    fclose($handle);
+    http_response_code(503);
+    echo json_encode(['success' => false, 'message' => 'Could not verify existing product SKUs. Nothing was imported.']);
+    exit;
+}
+rewind($handle);
+fgetcsv($handle); // Skip the header again before the import pass.
+
 $totalRows = 0;
 $imported = 0;
 $failed = 0;
 $errors = [];
 $seenSkus = [];
+$isValidProductImportMoney = static function (string $value): bool {
+    return preg_match('/^[0-9]{1,8}(?:\\.[0-9]{1,2})?$/D', $value) === 1
+        && (float)$value <= 99999999.99;
+};
 
 while (($row = fgetcsv($handle)) !== false) {
     if ($row === [null] || (count($row) === 1 && trim((string)$row[0]) === '')) {
@@ -112,14 +195,55 @@ while (($row = fgetcsv($handle)) !== false) {
     $priceRaw = $pick($row, ['retail_price', 'price', 'selling_price']);
     $skuIn = $pick($row, ['sku', 'sku_code']);
 
-    if ($title === '' || (float)$priceRaw <= 0) {
+    if ($title === '' || !$isValidProductImportMoney($priceRaw) || (float)$priceRaw <= 0) {
         $failed++;
-        $errors[] = 'Row ' . $totalRows . ': missing title or price — skipped.';
+        $errors[] = 'Row ' . $totalRows . ': missing title or a valid positive retail price — skipped.';
         continue;
+    }
+
+    $invalidNumericField = '';
+    foreach ([
+        'mrp' => $pick($row, ['mrp', 'retail_mrp']),
+        'wholesale price' => $pick($row, ['wholesale_price', 'wholesale_rate']),
+        'reseller price' => $pick($row, ['reseller_price']),
+        'stock quantity' => $pick($row, ['stock_qty', 'stock', 'qty']),
+    ] as $field => $rawValue) {
+        if ($rawValue === '') {
+            continue;
+        }
+        $isValidValue = $field === 'stock quantity'
+            ? preg_match('/^(?:0|[1-9][0-9]{0,9})$/D', $rawValue) === 1 && (int)$rawValue <= 1000000000
+            : $isValidProductImportMoney($rawValue);
+        if (!$isValidValue) {
+            $invalidNumericField = $field;
+            break;
+        }
+    }
+    if ($invalidNumericField !== '') {
+        $failed++;
+        $errors[] = 'Row ' . $totalRows . ': invalid ' . $invalidNumericField . ' value — skipped.';
+        continue;
+    }
+    $statusRaw = $pick($row, ['status']);
+    if ($statusRaw !== '') {
+        $statusValue = str_replace([' ', '-'], '_', strtolower($statusRaw));
+        if (in_array($statusValue, ['published', 'active'], true)) {
+            $statusValue = 'in_stock';
+        }
+        if (!in_array($statusValue, ['in_stock', 'low_stock', 'out_of_stock', 'draft'], true)) {
+            $failed++;
+            $errors[] = 'Row ' . $totalRows . ': invalid product status — use in_stock, low_stock, out_of_stock, or draft.';
+            continue;
+        }
     }
     if ($skuIn !== '' && isset($seenSkus[strtoupper($skuIn)])) {
         $failed++;
         $errors[] = 'Row ' . $totalRows . ': duplicate SKU "' . $skuIn . '" inside this file — skipped.';
+        continue;
+    }
+    if ($skuIn !== '' && isset($existingSkus[strtoupper($skuIn)])) {
+        $failed++;
+        $errors[] = 'Row ' . $totalRows . ': SKU "' . $skuIn . '" already exists in the catalog — skipped.';
         continue;
     }
 

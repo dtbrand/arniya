@@ -5,16 +5,17 @@
  * DT Brand's & Jai Hanuman Tex
  */
 
-/* DT admin access guard (hardened fallback) */
-$__dtg1 = __DIR__ . '/../includes/adminguard.php';
-$__dtg2 = __DIR__ . '/../../admin/includes/adminguard.php';
-$__dtg3 = (isset($_SERVER['DOCUMENT_ROOT']) && $_SERVER['DOCUMENT_ROOT']) ? $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php' : '';
-if (is_file($__dtg1)) { require_once $__dtg1; }
-elseif (is_file($__dtg2)) { require_once $__dtg2; }
-elseif ($__dtg3 && is_file($__dtg3)) { require_once $__dtg3; }
+/* Require the admin guard before handling any marketing request. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/ContentManager.php';
+require_once __DIR__ . '/_require_live_content_storage.php';
 
 use DTBrand\Database;
 use DTBrand\ContentManager;
@@ -57,14 +58,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         ];
 
         if ($id > 0 && $data['content_body'] !== '') {
-            ContentManager::updateShareTemplate($id, $data);
-            $message = "Template #{$id} updated successfully!";
+            if (ContentManager::updateShareTemplate($id, $data)) $message = "Template #{$id} updated successfully!";
+            else $error = "Template #{$id} could not be updated.";
         }
     } elseif ($action === 'delete_template') {
         $id = (int)($_POST['id'] ?? 0);
         if ($id > 0) {
-            ContentManager::deleteShareTemplate($id);
-            $message = "Template #{$id} deleted.";
+            if (ContentManager::deleteShareTemplate($id)) $message = "Template #{$id} deleted.";
+            else $error = "Template #{$id} could not be deleted.";
         }
     }
 }
@@ -240,13 +241,14 @@ $sampleVars = [
                         </div>
 
                         <div style="display:flex; justify-content:space-between; align-items:center; border-top:1px solid #F1F5F9; padding-top:10px; margin-top:6px;">
-                            <a href="<?php echo $waUrl; ?>" target="_blank" class="dt-btn-emerald" style="font-size:11px;">
+                            <a href="<?php echo $waUrl; ?>" target="_blank" rel="noopener noreferrer" class="dt-btn-emerald" style="font-size:11px;">
                                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
                                 <span>Test on WhatsApp</span>
                             </a>
                             <div style="display:inline-flex; gap:6px;">
-                                <button type="button" class="dt-btn-pale" style="font-size:11px;" onclick='openEditTemplateModal(<?php echo json_encode($t); ?>)'>Edit</button>
+                                <button type="button" class="dt-btn-pale" style="font-size:11px;" onclick='openEditTemplateModal(<?php echo htmlspecialchars(json_encode($t, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, "UTF-8"); ?>)'>Edit</button>
                                 <form method="POST" style="margin:0;" onsubmit="return confirm('Delete this share template?');">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                                     <input type="hidden" name="action" value="delete_template">
                                     <input type="hidden" name="id" value="<?php echo $tId; ?>">
                                     <button type="submit" class="dt-btn-danger" style="font-size:11px;">Delete</button>
@@ -266,6 +268,7 @@ $sampleVars = [
     <div style="background:#FFFFFF; border-radius:12px; width:95%; max-width:540px; padding:22px; border:1.5px solid var(--dt-gold);">
         <h3 id="tplModalHeading" style="margin:0 0 14px 0; font-size:1.15rem; font-weight:800; color:#181512;">Add Share Template</h3>
         <form method="POST" id="tplForm">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
             <input type="hidden" name="action" id="tplFormAction" value="create_template">
             <input type="hidden" name="id" id="tplId" value="">
             <div style="display:flex; flex-direction:column; gap:12px;">

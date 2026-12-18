@@ -10,6 +10,36 @@ use PDO;
 
 class InventoryManager
 {
+    private static string $lastLedgerDataStatus = 'unavailable';
+    private static string $lastLedgerCountStatus = 'unavailable';
+
+    public static function getLastLedgerDataStatus(): string
+    {
+        return self::$lastLedgerDataStatus;
+    }
+
+    public static function getLastLedgerCountStatus(): string
+    {
+        return self::$lastLedgerCountStatus;
+    }
+
+    /** Check that the ledger and its product join are readable. */
+    public static function isLedgerAvailable(): bool
+    {
+        $db = Database::getConnection();
+        if ($db === null || Database::isMockMode()) {
+            return false;
+        }
+
+        try {
+            $db->query('SELECT 1 FROM inventory_ledger l LEFT JOIN products p ON l.product_id = p.id LIMIT 0');
+            return true;
+        } catch (\Throwable $e) {
+            error_log('InventoryManager::isLedgerAvailable error: ' . $e->getMessage());
+            return false;
+        }
+    }
+
     /**
      * Fetch paginated inventory ledger records with flexible filters
      */
@@ -17,6 +47,7 @@ class InventoryManager
     {
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
+            self::$lastLedgerDataStatus = Database::isMockMode() ? 'demo' : 'unavailable';
             return [];
         }
 
@@ -70,8 +101,11 @@ class InventoryManager
             $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
 
             $stmt->execute();
-            return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+            $records = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+            self::$lastLedgerDataStatus = $records === [] ? 'empty' : 'available';
+            return $records;
         } catch (\Throwable $e) {
+            self::$lastLedgerDataStatus = 'query_error';
             error_log("InventoryManager::getLedger error: " . $e->getMessage());
             return [];
         }
@@ -84,6 +118,7 @@ class InventoryManager
     {
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
+            self::$lastLedgerCountStatus = Database::isMockMode() ? 'demo' : 'unavailable';
             return 0;
         }
 
@@ -131,8 +166,11 @@ class InventoryManager
 
             $stmt->execute();
             $row = $stmt->fetch(PDO::FETCH_ASSOC);
-            return (int)($row['cnt'] ?? 0);
+            $count = (int)($row['cnt'] ?? 0);
+            self::$lastLedgerCountStatus = $count === 0 ? 'empty' : 'available';
+            return $count;
         } catch (\Throwable $e) {
+            self::$lastLedgerCountStatus = 'query_error';
             error_log("InventoryManager::getLedgerCount error: " . $e->getMessage());
             return 0;
         }
@@ -155,10 +193,15 @@ class InventoryManager
             $wp = (float)($p['wholesale_price'] ?? 0);
             $totalStockUnits += $qty;
             $totalInventoryValuation += ($qty * $wp);
-            if ($qty <= 0) {
-                $outOfStockCount++;
-            } elseif ($qty <= 15) {
-                $lowStockCount++;
+            $variants = array_values(array_filter((array)($p['variants'] ?? []), static function ($variant) {
+                return is_array($variant) && (int)($variant['id'] ?? $variant['variant_id'] ?? 0) > 0;
+            }));
+            $stockLevels = $variants !== []
+                ? array_map(static fn($variant) => (int)($variant['stock_qty'] ?? 0), $variants)
+                : [$qty];
+            foreach ($stockLevels as $stockLevel) {
+                if ($stockLevel <= 0) $outOfStockCount++;
+                elseif ($stockLevel <= 25) $lowStockCount++;
             }
         }
 

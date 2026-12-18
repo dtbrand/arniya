@@ -35,14 +35,19 @@ CREATE TABLE IF NOT EXISTS `product_price_history` (
 -- 2. DATABASE INTEGRITY INDEXES (Section 40 & 41)
 -- ═══════════════════════════════════════════════════════════════════════════════════════
 
--- Ensure index on products category and brand
+-- Ensure brand_id column and composite index on products category and brand
+SET @bcol = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='products' AND COLUMN_NAME='brand_id');
+SET @bsql = IF(@bcol=0, 'ALTER TABLE `products` ADD COLUMN `brand_id` INT UNSIGNED NULL DEFAULT NULL AFTER `category_id`', 'SELECT 1');
+PREPARE _stb FROM @bsql; EXECUTE _stb; DEALLOCATE PREPARE _stb;
+
 SET @x = (SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='products' AND INDEX_NAME='idx_products_cat_brand');
 SET @s = IF(@x=0, 'ALTER TABLE `products` ADD INDEX `idx_products_cat_brand` (`category_id`, `brand_id`)', 'SELECT 1');
 PREPARE _st FROM @s; EXECUTE _st; DEALLOCATE PREPARE _st;
 
--- Ensure index on orders customer and status
+-- Ensure index on orders customer and status (fulfillment_status in master schema)
+SET @oscol = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='orders' AND COLUMN_NAME='fulfillment_status');
 SET @x = (SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='orders' AND INDEX_NAME='idx_orders_cust_status');
-SET @s = IF(@x=0, 'ALTER TABLE `orders` ADD INDEX `idx_orders_cust_status` (`customer_id`, `order_status`)', 'SELECT 1');
+SET @s = IF(@x=0 AND @oscol>0, 'ALTER TABLE `orders` ADD INDEX `idx_orders_cust_status` (`customer_id`, `fulfillment_status`)', 'SELECT 1');
 PREPARE _st FROM @s; EXECUTE _st; DEALLOCATE PREPARE _st;
 
 -- Ensure index on order_items order and product

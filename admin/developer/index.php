@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before exposing developer diagnostics. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * admin/developer/index.php — Master Developer & API Console
@@ -44,6 +50,7 @@ $page_title = 'Developer & API Console — DT Brand\'s';
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">Live HTTP probes are not implemented, so endpoint health, uptime, and latency are unavailable.<?php if (\DTBrand\Database::isMockMode()): ?> API registry and related records are sample data.<?php endif; ?></div>
 
             <div class="dev-container">
                 <!-- Page Header -->
@@ -98,16 +105,16 @@ $page_title = 'Developer & API Console — DT Brand\'s';
                             <span>API Health Score</span>
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="2.2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"></path></svg>
                         </div>
-                        <div class="dev-kpi-value" style="color:#15803D;"><?= $health['health_score'] ?>%</div>
-                        <div class="dev-kpi-sub">Uptime: <?= htmlspecialchars($health['uptime_percent']) ?></div>
+                        <div class="dev-kpi-value" style="color:#15803D;"><?= $health['health_score'] === null ? 'Unavailable' : (int)$health['health_score'] . '%' ?></div>
+                        <div class="dev-kpi-sub">Uptime: <?= htmlspecialchars((string)($health['uptime_percent_formatted'] ?? 'Unavailable')) ?></div>
                     </div>
                     <div class="dev-kpi-card">
                         <div class="dev-kpi-label">
                             <span>Average Latency</span>
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D97706" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
                         </div>
-                        <div class="dev-kpi-value"><?= $health['avg_latency_ms'] ?>ms</div>
-                        <div class="dev-kpi-sub" style="color:#15803D;">Ultra-Fast Execution</div>
+                        <div class="dev-kpi-value"><?= $health['avg_latency_ms'] === null ? 'Unavailable' : (int)$health['avg_latency_ms'] . 'ms' ?></div>
+                        <div class="dev-kpi-sub">Live probe unavailable</div>
                     </div>
                     <div class="dev-kpi-card">
                         <div class="dev-kpi-label">
@@ -153,11 +160,10 @@ $page_title = 'Developer & API Console — DT Brand\'s';
                                         </td>
                                         <td><span class="dev-method dev-method-<?= strtolower($ep['method']) ?>"><?= htmlspecialchars($ep['method']) ?></span></td>
                                         <td id="<?= $targetId ?>">
-                                            <span class="dev-status dev-status-success"><?= $ep['status_code'] ?> OK</span>
-                                            <span style="font-weight:700; margin-left:6px; color:#15803D;"><?= $ep['latency_ms'] ?>ms</span>
+                                            <span class="dev-status dev-status-warning">Unavailable</span>
                                         </td>
                                         <td>
-                                            <button class="dt-btn-pale" onclick="DevStudio.pingEndpoint('<?= htmlspecialchars($ep['endpoint']) ?>', '<?= htmlspecialchars($ep['method']) ?>', '<?= $targetId ?>')">
+                                            <button class="dt-btn-pale" onclick="DevStudio.pingEndpoint(<?php echo htmlspecialchars(json_encode((string)($ep['endpoint']), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($ep['method']), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($targetId), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">
                                                 Ping
                                             </button>
                                         </td>
@@ -207,7 +213,7 @@ $page_title = 'Developer & API Console — DT Brand\'s';
                                             </span>
                                         </td>
                                         <td>
-                                            <button class="dt-btn-pale" onclick="DevStudio.showPayloadModal('Webhook <?= htmlspecialchars($wh['event_id']) ?>', <?= htmlspecialchars(json_encode($wh['payload_json'])) ?>)">
+                                            <button class="dt-btn-pale" onclick="DevStudio.showPayloadModal(<?= htmlspecialchars(json_encode('Webhook ' . (string)$wh['event_id'], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode($wh['payload_json'], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE)) ?>)">
                                                 Inspect
                                             </button>
                                         </td>
@@ -249,7 +255,7 @@ $page_title = 'Developer & API Console — DT Brand\'s';
                                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path></svg>
                                 <span>Webhook Events</span>
                             </div>
-                            <p style="margin:0; font-size:0.8rem; color:#64748B;">Inbound/outbound webhook delivery logs, payload inspection, 1-click redelivery &amp; HMAC tester.</p>
+                            <p style="margin:0; font-size:0.8rem; color:#64748B;">Inbound/outbound event ledger, payload inspection, HMAC tester; webhook redelivery is unavailable.</p>
                         </a>
 
                         <a href="/admin/developer/queue.php" style="text-decoration:none; color:inherit; border:1px solid #E2E8F0; border-radius:10px; padding:18px; background:#F8FAFC; transition:all 0.2s;" onmouseover="this.style.borderColor='#D4AF37'; this.style.background='#FAF5E8';" onmouseout="this.style.borderColor='#E2E8F0'; this.style.background='#F8FAFC';">

@@ -1,188 +1,147 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling catalogue data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
+require_once __DIR__ . '/../../../src/ProductCatalog.php';
+require_once __DIR__ . '/../../../src/Database.php';
 
 /**
- * merchandising-panel.php — Visual Merchandising, Product Pinning & Sorting Rules Component
- * DT Brand's & Jai Hanuman Tex
+ * merchandising-panel.php — Products and persisted merchandising preferences.
  */
-$display_cat_name = isset($cat_name) && !empty($cat_name) ? $cat_name : 'Silk Sarees';
+$merchCategories = \DTBrand\ProductCatalog::getCategoriesWithDetails(false);
+$merchCategoryId = (int)(isset($cat) && is_array($cat) ? ($cat['id'] ?? 0) : ($_GET['category_id'] ?? 0));
+$merchCategory = null;
+foreach ($merchCategories as $candidate) {
+    if ((int)($candidate['id'] ?? 0) === $merchCategoryId) {
+        $merchCategory = $candidate;
+        break;
+    }
+}
+if (!$merchCategory && $merchCategories) {
+    $merchCategory = $merchCategories[0];
+    $merchCategoryId = (int)($merchCategory['id'] ?? 0);
+}
+$merchCategoryName = (string)($merchCategory['name'] ?? '');
+$merchProducts = [];
+foreach (\DTBrand\ProductCatalog::getAll(true) as $product) {
+    $sameCategory = (int)($product['category_id'] ?? 0) === $merchCategoryId;
+    if (!$sameCategory && $merchCategoryName !== '') {
+        $sameCategory = strcasecmp(trim((string)($product['category'] ?? '')), trim($merchCategoryName)) === 0;
+    }
+    if ($sameCategory) {
+        $merchProducts[] = $product;
+    }
+}
+
+$merchSettings = [];
+$merchDb = \DTBrand\Database::getConnection();
+if ($merchDb !== null && !\DTBrand\Database::isMockMode() && $merchCategoryId > 0) {
+    try {
+        $settingKey = 'merchandising_order_category_' . $merchCategoryId;
+        $stmt = $merchDb->prepare('SELECT value FROM settings WHERE key_name = ? LIMIT 1');
+        $stmt->execute([$settingKey]);
+        $decodedSettings = json_decode((string)$stmt->fetchColumn(), true);
+        if (is_array($decodedSettings)) {
+            foreach ($decodedSettings as $setting) {
+                $productId = (int)($setting['product_id'] ?? 0);
+                if ($productId > 0) {
+                    $merchSettings[$productId] = $setting;
+                }
+            }
+        }
+    } catch (\Throwable $e) {
+        $merchSettings = [];
+    }
+}
+usort($merchProducts, static function (array $a, array $b) use ($merchSettings): int {
+    $aSetting = $merchSettings[(int)($a['id'] ?? 0)] ?? [];
+    $bSetting = $merchSettings[(int)($b['id'] ?? 0)] ?? [];
+    $aPinned = !empty($aSetting['pinned']) ? 1 : 0;
+    $bPinned = !empty($bSetting['pinned']) ? 1 : 0;
+    return ($bPinned <=> $aPinned)
+        ?: ((int)($aSetting['position'] ?? PHP_INT_MAX) <=> (int)($bSetting['position'] ?? PHP_INT_MAX))
+        ?: ((int)($a['id'] ?? 0) <=> (int)($b['id'] ?? 0));
+});
+$merchEscape = static fn($value): string => htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
 ?>
 <div class="dt-cat-card">
     <div class="dt-cat-card-header">
         <h3 class="dt-cat-card-title">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="#8A681F" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
-            <span>Visual Merchandising: <?php echo htmlspecialchars($display_cat_name); ?> (Position Priority)</span>
+            <span>Product Merchandising<?= $merchCategoryName !== '' ? ': ' . $merchEscape($merchCategoryName) : '' ?></span>
         </h3>
-        <div style="display:flex; gap:6px; align-items:center;">
-            <select class="wp-select" onchange="if(this.value) window.location.href = '/admin/catalogue/categories/view.php?id=' + this.value" style="height:28px; font-size:11.5px; min-width:200px;">
-                <option value="1" <?php echo $display_cat_name === 'Silk Sarees & Handlooms' ? 'selected' : ''; ?>>Category: Silk Sarees (420 SKUs)</option>
-                <option value="2" <?php echo $display_cat_name === 'Bridal & Festive Lehengas' ? 'selected' : ''; ?>>Category: Bridal Lehengas (280 SKUs)</option>
-                <option value="3" <?php echo $display_cat_name === 'Designer Kurtis & Tunics' ? 'selected' : ''; ?>>Category: Designer Kurtis (310 SKUs)</option>
-                <option value="4" <?php echo $display_cat_name === 'Dress Materials & Unstitched' ? 'selected' : ''; ?>>Category: Dress Materials (230 SKUs)</option>
-                <option value="5" <?php echo $display_cat_name === 'Banarasi Brocades' ? 'selected' : ''; ?>>Category: Banarasi Brocades (185 SKUs)</option>
-                <option value="6" <?php echo $display_cat_name === 'Festive Dupattas & Stoles' ? 'selected' : ''; ?>>Category: Festive Dupattas (95 SKUs)</option>
+        <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+            <label for="merchCategorySelect" class="sr-only">Choose category</label>
+            <select id="merchCategorySelect" class="wp-select" onchange="if(this.value) window.location.href='/admin/catalogue/merchandising.php?category_id='+encodeURIComponent(this.value)" style="height:28px; font-size:11.5px; min-width:200px;">
+                <?php foreach ($merchCategories as $option): ?><option value="<?= (int)$option['id'] ?>" <?= (int)$option['id'] === $merchCategoryId ? 'selected' : '' ?>><?= $merchEscape($option['name']) ?> (<?= (int)($option['products_count'] ?? 0) ?> products)</option><?php endforeach; ?>
             </select>
-            <button type="button" class="dt-btn-action-sm gold" onclick="if(window.DT_CATALOGUE) window.DT_CATALOGUE.showToast('Merchandising order saved live!')" style="height:28px; padding:0 12px; font-size:11px;">Save Merchandising</button>
+            <button type="button" class="dt-btn-action-sm gold" onclick="window.dtSaveMerchandising('category_<?= $merchCategoryId ?>')" style="height:28px; padding:0 12px; font-size:11px;">Save Merchandising</button>
         </div>
     </div>
-
+    <script>
+    window.dtSaveMerchandising = function(categoryKey) {
+        var items = Array.from(document.querySelectorAll('.dt-merch-item')).map(function(card, idx) {
+            var positionSelect = card.querySelector('.dt-merch-pos-select');
+            return {
+                product_id: Number(card.dataset.productId) || 0,
+                position: positionSelect ? Number(positionSelect.value) : idx + 1,
+                pinned: card.classList.contains('is-pinned'),
+                hidden: card.classList.contains('is-hidden')
+            };
+        });
+        var positions = items.map(function(item) { return item.position; });
+        if (new Set(positions).size !== positions.length) {
+            if (window.DT_CATALOGUE) window.DT_CATALOGUE.showToast('Choose a unique display position for every product before saving.');
+            return;
+        }
+        window.dtAdminFetch('/api/content.php', {
+            method: 'POST', credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'save_merchandising', category: categoryKey, items: items })
+        })
+        .then(function(response) { return response.json(); })
+        .then(function(result) {
+            if (window.DT_CATALOGUE) window.DT_CATALOGUE.showToast(result && result.success ? 'Merchandising preferences saved.' : ((result && result.message) || 'Could not save merchandising preferences.'));
+        })
+        .catch(function() { if (window.DT_CATALOGUE) window.DT_CATALOGUE.showToast('Network error saving merchandising preferences.'); });
+    };
+    </script>
     <div style="padding:16px;">
+        <?php if (!$merchCategory): ?>
+            <p style="color:#64748b;">No saved categories are available.</p>
+        <?php elseif (!$merchProducts): ?>
+            <p style="color:#64748b;">No products are assigned to this category.</p>
+        <?php else: ?>
         <div class="dt-merch-grid">
-            <!-- Product 1 (Pinned) -->
-            <div class="dt-merch-item is-pinned" id="merch-item-1">
-                <span class="dt-merch-rank-badge">#1 PINNED</span>
-                <img src="/assets/images/product1.png" onerror="this.src='/assets/images/product1.png';" class="dt-merch-img" alt="Product 1">
-                <strong style="font-size:12px; color:#181512; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Kanjivaram Gold Zari</strong>
-                <div style="font-size:11px; color:#15803D; font-weight:700; margin:2px 0;">₹2,850 <small style="color:#64748b;">(Wholesale)</small></div>
+            <?php foreach ($merchProducts as $index => $product):
+                $productId = (int)($product['id'] ?? 0);
+                $preference = $merchSettings[$productId] ?? [];
+                $position = max(1, (int)($preference['position'] ?? ($index + 1)));
+                $pinned = !empty($preference['pinned']);
+                $hidden = !empty($preference['hidden']);
+                $productTitle = (string)($product['title'] ?? $product['name'] ?? 'Product');
+                $productImage = (string)($product['image'] ?? '/assets/images/no-image.svg');
+                $productWholesale = (float)($product['wholesale_price'] ?? 0);
+            ?>
+            <div class="dt-merch-item<?= $pinned ? ' is-pinned' : '' ?><?= $hidden ? ' is-hidden' : '' ?>" id="merch-item-<?= $productId ?>" data-product-id="<?= $productId ?>">
+                <span class="dt-merch-rank-badge">#<?= $position ?><?= $pinned ? ' PINNED' : '' ?></span>
+                <img src="<?= $merchEscape($productImage) ?>" onerror="this.src='/assets/images/no-image.svg';" class="dt-merch-img" alt="<?= $merchEscape($productTitle) ?>">
+                <strong style="font-size:12px; color:#181512; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"><?= $merchEscape($productTitle) ?></strong>
+                <div style="font-size:11px; color:#15803D; font-weight:700; margin:2px 0;"><?= $productWholesale > 0 ? '₹' . number_format($productWholesale) : 'Wholesale price not set' ?><?= $productWholesale > 0 ? ' <small style="color:#64748b;">(Wholesale)</small>' : '' ?></div>
                 <div class="dt-merch-ctrls">
-                    <select class="dt-merch-pos-select" title="Change display order position" onchange="if(window.DT_CATALOGUE) window.DT_CATALOGUE.showToast('Position updated to #' + this.value)">
-                        <option value="1" selected>Pos 1</option>
-                        <option value="2">Pos 2</option>
-                        <option value="3">Pos 3</option>
-                        <option value="4">Pos 4</option>
-                        <option value="5">Pos 5</option>
-                        <option value="6">Pos 6</option>
-                        <option value="7">Pos 7</option>
+                    <select class="dt-merch-pos-select" aria-label="Display position for <?= $merchEscape($productTitle) ?>">
+                        <?php for ($pos = 1; $pos <= count($merchProducts); $pos++): ?><option value="<?= $pos ?>" <?= $pos === $position ? 'selected' : '' ?>>Position <?= $pos ?></option><?php endfor; ?>
                     </select>
-                    <button type="button" class="dt-btn-action-sm pale-gold" onclick="window.DT_MERCH.togglePin(this, 'merch-item-1', 'Kanjivaram Gold Zari')" style="height:22px; padding:0 6px; font-size:10px;">
-                        <svg viewBox="0 0 24 24" width="10" height="10" fill="#8A681F" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
-                        <span>Pinned</span>
-                    </button>
-                    <button type="button" class="dt-btn-action-sm pale-gold" onclick="window.DT_MERCH.toggleHide(this, 'merch-item-1', 'Kanjivaram Gold Zari')" style="height:22px; padding:0 5px; font-size:10px;" title="Hide from shop">
-                        <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
-                    </button>
+                    <button type="button" class="dt-btn-action-sm pale-gold" onclick="window.DT_MERCH.togglePin(this, 'merch-item-<?= $productId ?>', <?= htmlspecialchars(json_encode($productTitle, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT), ENT_QUOTES, 'UTF-8') ?>)" style="height:22px; padding:0 6px; font-size:10px;"><?= $pinned ? 'Pinned' : 'Pin' ?></button>
+                    <button type="button" class="dt-btn-action-sm pale-gold" onclick="window.DT_MERCH.toggleHide(this, 'merch-item-<?= $productId ?>', <?= htmlspecialchars(json_encode($productTitle, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT), ENT_QUOTES, 'UTF-8') ?>)" style="height:22px; padding:0 5px; font-size:10px;" title="Toggle visibility"><?= $hidden ? 'Hidden' : 'Visible' ?></button>
                 </div>
             </div>
-
-            <!-- Product 2 -->
-            <div class="dt-merch-item" id="merch-item-2">
-                <span class="dt-merch-rank-badge">#2</span>
-                <img src="/assets/images/product6.png" onerror="this.src='/assets/images/product3.png';" class="dt-merch-img" alt="Product 2">
-                <strong style="font-size:12px; color:#181512; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Royal Velvet Bridal Zardosi</strong>
-                <div style="font-size:11px; color:#15803D; font-weight:700; margin:2px 0;">₹11,500 <small style="color:#64748b;">(Wholesale)</small></div>
-                <div class="dt-merch-ctrls">
-                    <select class="dt-merch-pos-select" title="Change display order position" onchange="if(window.DT_CATALOGUE) window.DT_CATALOGUE.showToast('Position updated to #' + this.value)">
-                        <option value="1">Pos 1</option>
-                        <option value="2" selected>Pos 2</option>
-                        <option value="3">Pos 3</option>
-                        <option value="4">Pos 4</option>
-                        <option value="5">Pos 5</option>
-                        <option value="6">Pos 6</option>
-                        <option value="7">Pos 7</option>
-                    </select>
-                    <button type="button" class="dt-btn-action-sm pale-gold" onclick="window.DT_MERCH.togglePin(this, 'merch-item-2', 'Royal Velvet Bridal Zardosi')" style="height:22px; padding:0 6px; font-size:10px;">
-                        <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="17" x2="12" y2="22"></line><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"></path></svg>
-                        <span>Pin</span>
-                    </button>
-                    <button type="button" class="dt-btn-action-sm pale-gold" onclick="window.DT_MERCH.toggleHide(this, 'merch-item-2', 'Royal Velvet Bridal Zardosi')" style="height:22px; padding:0 5px; font-size:10px;" title="Hide from shop">
-                        <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
-                    </button>
-                </div>
-            </div>
-
-            <!-- Product 3 -->
-            <div class="dt-merch-item" id="merch-item-3">
-                <span class="dt-merch-rank-badge">#3</span>
-                <img src="/assets/images/product2.png" onerror="this.src='/assets/images/product2.png';" class="dt-merch-img" alt="Product 3">
-                <strong style="font-size:12px; color:#181512; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Banarasi Kadhwa Brocade</strong>
-                <div style="font-size:11px; color:#15803D; font-weight:700; margin:2px 0;">₹3,200 <small style="color:#64748b;">(Wholesale)</small></div>
-                <div class="dt-merch-ctrls">
-                    <select class="dt-merch-pos-select" title="Change display order position" onchange="if(window.DT_CATALOGUE) window.DT_CATALOGUE.showToast('Position updated to #' + this.value)">
-                        <option value="1">Pos 1</option>
-                        <option value="2">Pos 2</option>
-                        <option value="3" selected>Pos 3</option>
-                        <option value="4">Pos 4</option>
-                        <option value="5">Pos 5</option>
-                        <option value="6">Pos 6</option>
-                        <option value="7">Pos 7</option>
-                    </select>
-                    <button type="button" class="dt-btn-action-sm pale-gold" onclick="window.DT_MERCH.togglePin(this, 'merch-item-3', 'Banarasi Kadhwa Brocade')" style="height:22px; padding:0 6px; font-size:10px;">
-                        <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="17" x2="12" y2="22"></line><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"></path></svg>
-                        <span>Pin</span>
-                    </button>
-                    <button type="button" class="dt-btn-action-sm pale-gold" onclick="window.DT_MERCH.toggleHide(this, 'merch-item-3', 'Banarasi Kadhwa Brocade')" style="height:22px; padding:0 5px; font-size:10px;" title="Hide from shop">
-                        <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
-                    </button>
-                </div>
-            </div>
-
-            <!-- Product 4 -->
-            <div class="dt-merch-item" id="merch-item-4">
-                <span class="dt-merch-rank-badge">#4</span>
-                <img src="/assets/images/product4.png" onerror="this.src='/assets/images/product4.png';" class="dt-merch-img" alt="Product 4">
-                <strong style="font-size:12px; color:#181512; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Anarkali Festive Kurti Set</strong>
-                <div style="font-size:11px; color:#15803D; font-weight:700; margin:2px 0;">₹1,650 <small style="color:#64748b;">(Wholesale)</small></div>
-                <div class="dt-merch-ctrls">
-                    <select class="dt-merch-pos-select" title="Change display order position" onchange="if(window.DT_CATALOGUE) window.DT_CATALOGUE.showToast('Position updated to #' + this.value)">
-                        <option value="1">Pos 1</option>
-                        <option value="2">Pos 2</option>
-                        <option value="3">Pos 3</option>
-                        <option value="4" selected>Pos 4</option>
-                        <option value="5">Pos 5</option>
-                        <option value="6">Pos 6</option>
-                        <option value="7">Pos 7</option>
-                    </select>
-                    <button type="button" class="dt-btn-action-sm pale-gold" onclick="window.DT_MERCH.togglePin(this, 'merch-item-4', 'Anarkali Festive Kurti Set')" style="height:22px; padding:0 6px; font-size:10px;">
-                        <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="17" x2="12" y2="22"></line><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"></path></svg>
-                        <span>Pin</span>
-                    </button>
-                    <button type="button" class="dt-btn-action-sm pale-gold" onclick="window.DT_MERCH.toggleHide(this, 'merch-item-4', 'Anarkali Festive Kurti Set')" style="height:22px; padding:0 5px; font-size:10px;" title="Hide from shop">
-                        <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
-                    </button>
-                </div>
-            </div>
-
-            <!-- Product 5 -->
-            <div class="dt-merch-item" id="merch-item-5">
-                <span class="dt-merch-rank-badge">#5</span>
-                <img src="/assets/images/product5.png" onerror="this.src='/assets/images/product5.png';" class="dt-merch-img" alt="Product 5">
-                <strong style="font-size:12px; color:#181512; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Pure Modal Silk Material</strong>
-                <div style="font-size:11px; color:#15803D; font-weight:700; margin:2px 0;">₹1,420 <small style="color:#64748b;">(Wholesale)</small></div>
-                <div class="dt-merch-ctrls">
-                    <select class="dt-merch-pos-select" title="Change display order position" onchange="if(window.DT_CATALOGUE) window.DT_CATALOGUE.showToast('Position updated to #' + this.value)">
-                        <option value="1">Pos 1</option>
-                        <option value="2">Pos 2</option>
-                        <option value="3">Pos 3</option>
-                        <option value="4">Pos 4</option>
-                        <option value="5" selected>Pos 5</option>
-                        <option value="6">Pos 6</option>
-                        <option value="7">Pos 7</option>
-                    </select>
-                    <button type="button" class="dt-btn-action-sm pale-gold" onclick="window.DT_MERCH.togglePin(this, 'merch-item-5', 'Pure Modal Silk Material')" style="height:22px; padding:0 6px; font-size:10px;">
-                        <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="17" x2="12" y2="22"></line><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"></path></svg>
-                        <span>Pin</span>
-                    </button>
-                    <button type="button" class="dt-btn-action-sm pale-gold" onclick="window.DT_MERCH.toggleHide(this, 'merch-item-5', 'Pure Modal Silk Material')" style="height:22px; padding:0 5px; font-size:10px;" title="Hide from shop">
-                        <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
-                    </button>
-                </div>
-            </div>
-
-            <!-- Product 6 -->
-            <div class="dt-merch-item" id="merch-item-6">
-                <span class="dt-merch-rank-badge">#6</span>
-                <img src="/assets/images/product3.png" onerror="this.src='/assets/images/product3.png';" class="dt-merch-img" alt="Product 6">
-                <strong style="font-size:12px; color:#181512; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Bandhani Festive Dupatta</strong>
-                <div style="font-size:11px; color:#15803D; font-weight:700; margin:2px 0;">₹890 <small style="color:#64748b;">(Wholesale)</small></div>
-                <div class="dt-merch-ctrls">
-                    <select class="dt-merch-pos-select" title="Change display order position" onchange="if(window.DT_CATALOGUE) window.DT_CATALOGUE.showToast('Position updated to #' + this.value)">
-                        <option value="1">Pos 1</option>
-                        <option value="2">Pos 2</option>
-                        <option value="3">Pos 3</option>
-                        <option value="4">Pos 4</option>
-                        <option value="5">Pos 5</option>
-                        <option value="6" selected>Pos 6</option>
-                        <option value="7">Pos 7</option>
-                    </select>
-                    <button type="button" class="dt-btn-action-sm pale-gold" onclick="window.DT_MERCH.togglePin(this, 'merch-item-6', 'Bandhani Festive Dupatta')" style="height:22px; padding:0 6px; font-size:10px;">
-                        <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="17" x2="12" y2="22"></line><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"></path></svg>
-                        <span>Pin</span>
-                    </button>
-                    <button type="button" class="dt-btn-action-sm pale-gold" onclick="window.DT_MERCH.toggleHide(this, 'merch-item-6', 'Bandhani Festive Dupatta')" style="height:22px; padding:0 5px; font-size:10px;" title="Hide from shop">
-                        <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
-                    </button>
-                </div>
-            </div>
+            <?php endforeach; ?>
         </div>
+        <?php endif; ?>
     </div>
 </div>

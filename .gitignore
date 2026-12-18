@@ -35,6 +35,7 @@ auth.json
 *.log
 logs/
 backups/
+storage/cron-locks/
 build/
 dist/
 temp_*
@@ -62,3 +63,6 @@ _sandbox/
 _scratch/
 dist/
 .freebuff/
+
+# Local AI/chat attachments may contain credentials or private screenshots
+.gemini/

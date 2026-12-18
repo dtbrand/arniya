@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) { require_once $__dtg; } elseif (is_file(__DIR__ . '/../includes/adminguard.php')) { require_once __DIR__ . '/../includes/adminguard.php'; }
+/* Require the admin guard before handling order data. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * out-for-delivery.php — Out For Delivery Filtered View
@@ -48,7 +54,7 @@ $matching_count = count(array_filter($orders_all, function($o) use ($active_stat
     return ($o['status'] ?? '') === $active_status_key;
 }));
 ?>
-                                <strong><?php echo number_format($matching_count); ?></strong> Out for Delivery
+                                <strong><?php echo \DTBrand\OrderManager::wasLastGetAllReadAvailable() ? number_format($matching_count) : '—'; ?></strong> Out for Delivery
                             </span>
                         </h1>
                         <p class="dt-orders-subtitle">Consignments loaded for destination hub dispatch and local doorstep delivery.</p>

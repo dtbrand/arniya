@@ -168,22 +168,23 @@ $completed = false;
 // ONE-CLICK HOSTINGER AUTO-INSTALL (step=auto)
 $isAutoInstall = isset($_GET['auto']) || isset($_POST['auto_install']);
 
-// Auto-fill Hostinger production defaults
+// Never ship installation credentials. Values can be entered by the operator
+// or supplied through the private deployment environment.
 $hostingerDefaults = [
-    'db_host'     => 'localhost',
-    'db_port'     => '3306',
-    'db_name'     => 'u602484543_demodt121',
-    'db_user'     => 'u602484543_demodt121',
-    'db_pass'     => 'Gautam@9006',
-    'site_domain' => 'harmitethnic.com',
-    'site_name'   => "DT Brand's — Harmit Ethnic",
-    'site_tagline'=> 'Premium Ethnic Wear, Reseller & Wholesale Hub',
+    'db_host'     => getenv('DB_HOST') ?: 'localhost',
+    'db_port'     => getenv('DB_PORT') ?: '3306',
+    'db_name'     => getenv('DB_DATABASE') ?: (getenv('DB_NAME') ?: ''),
+    'db_user'     => getenv('DB_USERNAME') ?: (getenv('DB_USER') ?: ''),
+    'db_pass'     => '',
+    'site_domain' => '',
+    'site_name'   => "DT Brand's & Jai Hanuman Tex",
+    'site_tagline'=> 'Textile and ethnic wear commerce',
     'whatsapp'    => '917046363528',
     'upi_vpa'     => '917046363528@okaxis',
     'timezone'    => 'Asia/Kolkata',
     'currency'    => 'INR',
     'admin_name'  => 'DT Brand Admin',
-    'admin_email' => 'admin@harmitethnic.com',
+    'admin_email' => getenv('ADMIN_EMAIL') ?: '',
 ];
 
 // ─── STEP HANDLERS ───
@@ -426,54 +427,16 @@ if ($step === 5 && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC, PDO::ATTR_EMULATE_PREPARES => true]
                 );
 
-                // ─── RUN ALL MIGRATIONS ───
-                $migrations = [
-                    '2026_08_23_000001_create_initial_schema.sql',
-                    '2026_08_24_000001_full_production_schema.sql',
-                    '2026_08_25_production_upgrade.sql',
-                    '2026_08_29_000001_reconcile_full_schema.sql',
-                    '2026_08_30_000001_add_brands_and_admin_tables.sql',
-                    '2026_08_31_000001_seed_ethnic_pillars_and_subcategories.sql',
-                    '2026_09_02_000001_create_payment_gateways_and_webhooks.sql',
-                    '2026_09_07_000001_add_missing_columns_indexes_and_fixes.sql',
-                ];
-
-                // Create migrations tracking table
-                $pdo->exec("
-                    CREATE TABLE IF NOT EXISTS `_migrations` (
-                        `id` INT AUTO_INCREMENT PRIMARY KEY,
-                        `migration` VARCHAR(255) NOT NULL UNIQUE,
-                        `applied_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-                ");
-
-                $applied = $pdo->query("SELECT `migration` FROM `_migrations`")->fetchAll(PDO::FETCH_COLUMN);
-
-                foreach ($migrations as $migration) {
-                    if (in_array($migration, $applied)) continue;
-                    $file = __DIR__ . '/database/migrations/' . $migration;
-                    if (file_exists($file)) {
-                        $sql = file_get_contents($file);
-                        // Split file into individual statements and execute one by one
-                        // This is required because PDO::exec() may not handle multi-statement SQL reliably
-                        $statements = array_filter(
-                            array_map('trim', preg_split('/;\s*$/m', $sql)),
-                            fn($s) => $s !== '' && !preg_match('/^\s*(--.*)$/', $s)
-                        );
-                        foreach ($statements as $stmt) {
-                            if (trim($stmt) === '') continue;
-                            try {
-                                $pdo->exec($stmt);
-                            } catch (PDOException $stmtEx) {
-                                // Re-throw with context about which statement failed
-                                throw new PDOException(
-                                    "[{$migration}] " . $stmtEx->getMessage() . " | Statement: " . substr(trim($stmt), 0, 200),
-                                    (string)$stmtEx->getCode()
-                                );
-                            }
-                        }
-                        $pdo->prepare("INSERT IGNORE INTO `_migrations` (`migration`) VALUES (?)")->execute([$migration]);
-                    }
+                // ─── RUN THE COMPLETE ORDERED MIGRATION SET ───
+                require_once __DIR__ . '/database/migrate.php';
+                $migrationRunner = new DatabaseMigrationRunner(__DIR__ . '/database/migrations', '');
+                $migrationRunner->setPDO($pdo);
+                $migrationResult = $migrationRunner->runMigrations(true);
+                if (($migrationResult['status'] ?? '') !== 'success') {
+                    $migrationErrors = array_values(array_filter($migrationResult['executed'] ?? [], static function ($entry) {
+                        return ($entry['status'] ?? '') === 'ERROR';
+                    }));
+                    throw new RuntimeException('Database migrations failed: ' . json_encode($migrationErrors, JSON_UNESCAPED_SLASHES));
                 }
 
                 // ─── SEED ADMIN USER ───
@@ -498,11 +461,14 @@ if ($step === 5 && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     'install_version' => '2.0.0',
                 ];
 
-                // Ensure settings table uses key_name column (consistent with migrations)
-                // Drop and recreate ONLY if it has the wrong `key` column (from a partial run)
-                $hasKeyCol = $pdo->query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='settings' AND COLUMN_NAME='key'")->fetchColumn();
-                if ($hasKeyCol) {
-                    $pdo->exec("DROP TABLE IF EXISTS `settings`");
+                // Preserve existing configuration when upgrading the legacy `key` schema.
+                $hasKeyCol = (int)$pdo->query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='settings' AND COLUMN_NAME='key'")->fetchColumn() > 0;
+                $hasKeyNameCol = (int)$pdo->query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='settings' AND COLUMN_NAME='key_name'")->fetchColumn() > 0;
+                if ($hasKeyCol && !$hasKeyNameCol) {
+                    $pdo->exec("ALTER TABLE `settings` CHANGE COLUMN `key` `key_name` VARCHAR(100) NOT NULL");
+                } elseif ($hasKeyCol && $hasKeyNameCol) {
+                    // Keep the new key_name values when present and import legacy-only keys.
+                    $pdo->exec("INSERT IGNORE INTO `settings` (`key_name`, `value`) SELECT `key`, `value` FROM `settings` WHERE `key` IS NOT NULL AND `key` <> ''");
                 }
                 $pdo->exec("
                     CREATE TABLE IF NOT EXISTS `settings` (
@@ -1051,7 +1017,7 @@ $stepLabels = ['Requirements Check', 'Database Setup', 'Admin Account', 'Site Co
                 <?php if ($prefill): ?>
                 <div style="background:#DCFCE7; border:1px solid #15803D; border-radius:10px; padding:12px 16px; margin-bottom:20px; display:flex; align-items:center; gap:10px; font-size:0.85rem; color:#15803D; font-weight:600;">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                    Hostinger production credentials auto-filled for <strong>harmitethnic.com</strong>
+                    Non-secret connection fields are prefilled where available. Enter credentials from your private server secret store.
                 </div>
                 <?php endif; ?>
 
@@ -1065,16 +1031,16 @@ $stepLabels = ['Requirements Check', 'Database Setup', 'Admin Account', 'Site Co
                 </div>
                 <div class="form-group">
                     <label class="form-label" for="db_name">Database Name</label>
-                    <input type="text" id="db_name" name="db_name" class="form-input" value="<?= $prefill ? htmlspecialchars($def['db_name']) : '' ?>" placeholder="u602484543_demodt121" required>
+                    <input type="text" id="db_name" name="db_name" class="form-input" value="<?= $prefill ? htmlspecialchars($def['db_name']) : '' ?>" placeholder="Application database name" required>
                     <div class="form-hint">Will be created if it doesn't exist</div>
                 </div>
                 <div class="form-group">
                     <label class="form-label" for="db_user">Database Username</label>
-                    <input type="text" id="db_user" name="db_user" class="form-input" value="<?= $prefill ? htmlspecialchars($def['db_user']) : '' ?>" placeholder="u602484543_demodt121" required>
+                    <input type="text" id="db_user" name="db_user" class="form-input" value="<?= $prefill ? htmlspecialchars($def['db_user']) : '' ?>" placeholder="Database user" required>
                 </div>
                 <div class="form-group">
                     <label class="form-label" for="db_pass">Database Password</label>
-                    <input type="<?= $prefill ? 'text' : 'password' ?>" id="db_pass" name="db_pass" class="form-input" value="<?= $prefill ? htmlspecialchars($def['db_pass']) : '' ?>" placeholder="Your DB Password">
+                    <input type="password" id="db_pass" name="db_pass" class="form-input" value="" placeholder="Database password" autocomplete="new-password">
                 </div>
                 
                 <div class="form-group">

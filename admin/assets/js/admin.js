@@ -3,312 +3,136 @@
  * DT Brand's & Jai Hanuman Tex
  */
 
+window.dtDownloadCsv = window.dtDownloadCsv || function(url, fallbackName) {
+    return fetch(url, {
+        method: 'GET',
+        credentials: 'same-origin',
+        headers: { 'Accept': 'text/csv, application/json' }
+    }).then(function(response) {
+        var contentType = (response.headers.get('Content-Type') || '').toLowerCase();
+        if (!response.ok || contentType.indexOf('text/csv') === -1) {
+            return response.text().then(function(body) {
+                var data = {};
+                try { data = JSON.parse(body); } catch (ignore) {}
+                var serverMessage = data.message || data.error || String(body || '').trim().slice(0, 240);
+                throw new Error(serverMessage || 'The CSV export could not be generated.');
+            });
+        }
+        return response.blob().then(function(blob) {
+            var disposition = response.headers.get('Content-Disposition') || '';
+            var match = disposition.match(/filename="?([^";]+)"?/i);
+            var link = document.createElement('a');
+            var objectUrl = URL.createObjectURL(blob);
+            link.href = objectUrl;
+            link.download = match ? match[1] : (fallbackName || 'dtbrand-export.csv');
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            window.setTimeout(function() { URL.revokeObjectURL(objectUrl); }, 1000);
+            if (typeof window.showToast === 'function') window.showToast('CSV downloaded.');
+        });
+    }).catch(function(error) {
+        if (typeof window.showToast === 'function') window.showToast(error.message || 'The CSV export could not be generated.');
+    });
+};
+
 (function() {
     'use strict';
 
-    // ════ LIVE DATASETS & REAL DYNAMIC ENGINE ════
-    let products = (window.DT_DASH && Array.isArray(window.DT_DASH.products) && window.DT_DASH.products.length)
+    // ════ LIVE DATASETS & REAL DYNAMIC ENGINE (No Demo Fallbacks) ════
+    let products = (window.DT_DASH && Array.isArray(window.DT_DASH.products))
         ? window.DT_DASH.products
-        : ((window.DT_GLOBAL_PRODS && Array.isArray(window.DT_GLOBAL_PRODS) && window.DT_GLOBAL_PRODS.length)
-            ? window.DT_GLOBAL_PRODS
-            : [
-        {
-            id: 111,
-            sku: 'KLN-SR-111',
-            hsn: '5007',
-            name: 'Pure Dola Silk Meenakari Saree',
-            category: 'Sarees',
-            retail_price: 3499,
-            wholesale_price: 1399,
-            reseller_price: 1599,
-            moq: 8,
-            stock: 95,
-            image: '/assets/images/product2.png',
-            badge: 'New Catalogue',
-            color: 'Crimson Rani',
-            fabric: 'Dola Silk',
-            status: 'In Stock'
-        },
-        {
-            id: 109,
-            sku: 'KLN-KT-109',
-            hsn: '6204',
-            name: 'Party Festive Sharara Suit Set',
-            category: 'Kurtis',
-            retail_price: 2699,
-            wholesale_price: 989,
-            reseller_price: 1199,
-            moq: 8,
-            stock: 125,
-            image: '/assets/images/product5.png',
-            badge: 'New Arrival',
-            color: 'Teal Blue',
-            fabric: 'Chanderi Gotapatti',
-            status: 'In Stock'
-        },
-        {
-            id: 110,
-            sku: 'KLN-SR-110',
-            hsn: '5007',
-            name: 'Paithani Rich Pallu Saree',
-            category: 'Sarees',
-            retail_price: 3199,
-            wholesale_price: 1249,
-            reseller_price: 1449,
-            moq: 8,
-            stock: 110,
-            image: '/assets/images/product1.png',
-            badge: 'New Catalogue',
-            color: 'Bottle Green',
-            fabric: 'Art Silk Peacock Pallu',
-            status: 'In Stock'
-        },
-        {
-            id: 106,
-            sku: 'KLN-SR-106',
-            hsn: '5007',
-            name: 'Chanderi Silk Festive Saree',
-            category: 'Sarees',
-            retail_price: 1599,
-            wholesale_price: 649,
-            reseller_price: 799,
-            moq: 12,
-            stock: 190,
-            image: '/assets/images/product1.png',
-            badge: 'Festive Hot',
-            color: 'Peacock Green',
-            fabric: 'Chanderi Zari',
-            status: 'In Stock'
-        },
-        {
-            id: 6,
-            sku: 'KLN-LH-006',
-            hsn: '6204',
-            name: 'Bridal Zardosi Lehenga Set',
-            category: 'Lehengas',
-            retail_price: 24999,
-            wholesale_price: 16499,
-            reseller_price: 18999,
-            moq: 2,
-            stock: 35,
-            image: '/assets/images/product6.png',
-            badge: 'Bridal Couture',
-            color: 'Crimson Red',
-            fabric: 'Micro Velvet & Zari',
-            status: 'In Stock'
-        },
-        {
-            id: 104,
-            sku: 'KLN-KT-104',
-            hsn: '6204',
-            name: 'Chikan Embroidered Rayon Kurti',
-            category: 'Kurtis',
-            retail_price: 999,
-            wholesale_price: 399,
-            reseller_price: 499,
-            moq: 18,
-            stock: 8,
-            image: '/assets/images/product6.png',
-            badge: 'Low Stock',
-            color: 'Pastel Mint',
-            fabric: 'Lakhnavi Handwork',
-            status: 'Low Stock'
-        },
-        {
-            id: 114,
-            sku: 'KLN-GW-114',
-            hsn: '6204',
-            name: 'Indo-Western Embroidered Gown',
-            category: 'Gowns',
-            retail_price: 4599,
-            wholesale_price: 1999,
-            reseller_price: 2299,
-            moq: 6,
-            stock: 65,
-            image: '/assets/images/product6.png',
-            badge: 'New Catalogue',
-            color: 'Wine Burgundy',
-            fabric: 'Silk Velvet Zari',
-            status: 'In Stock'
-        },
-        {
-            id: 116,
-            sku: 'KLN-DM-116',
-            hsn: '5208',
-            name: 'Pure Cotton Unstitched Suit Lot',
-            category: 'Dress Materials',
-            retail_price: 1499,
-            wholesale_price: 599,
-            reseller_price: 749,
-            moq: 12,
-            stock: 180,
-            image: '/assets/images/product8.png',
-            badge: 'New Arrival',
-            color: 'Pastel Sky',
-            fabric: '60x60 Cambric Cotton',
-            status: 'In Stock'
-        }
-    ]);
+        : ((window.DT_GLOBAL_PRODS && Array.isArray(window.DT_GLOBAL_PRODS)) ? window.DT_GLOBAL_PRODS : []);
+    let currentProductRows = products.slice();
+    let currentProductPage = 1;
+    const productPageSize = 25;
 
-    let orders = (window.DT_DASH && Array.isArray(window.DT_DASH.orders) && window.DT_DASH.orders.length)
+    let orders = (window.DT_DASH && Array.isArray(window.DT_DASH.orders))
         ? window.DT_DASH.orders
-        : ((window.DT_GLOBAL_ORDERS && Array.isArray(window.DT_GLOBAL_ORDERS) && window.DT_GLOBAL_ORDERS.length)
-            ? window.DT_GLOBAL_ORDERS
-            : [
-        {
-            id: 'ORD-9842',
-            date: 'Today, 04:30 PM',
-            customer: 'Ananya Sharma',
-            phone: '7046363528',
-            city: 'Mumbai, MH',
-            channel: 'B2C Shop',
-            items: 'Nilambari Silk Saree (Qty: 1)',
-            total: 4899,
-            payment: 'Prepaid (UPI)',
-            status: 'In Transit',
-            tracking: 'DELHIVERY: DL789234901'
-        },
-        {
-            id: 'ORD-9841',
-            date: 'Today, 02:15 PM',
-            customer: 'Vardhman Textiles',
-            phone: '7046363528',
-            city: 'Surat, GJ',
-            channel: 'Wholesale B2B',
-            items: 'Pure Dola Silk Lot (Qty: 24 pcs)',
-            total: 33576,
-            payment: 'Bank Wire / RTGS',
-            status: 'Packed',
-            tracking: 'TCI FREIGHT: TCI-66291'
-        },
-        {
-            id: 'ORD-9840',
-            date: 'Today, 11:45 AM',
-            customer: 'Pooja Varma',
-            phone: '7046363528',
-            city: 'Jaipur, RJ',
-            channel: 'Reseller',
-            items: 'Chikan Rayon Kurti (Qty: 3)',
-            total: 2997,
-            payment: 'COD',
-            status: 'Confirmed',
-            tracking: 'Pending Dispatch'
-        },
-        {
-            id: 'ORD-9839',
-            date: 'Yesterday, 06:10 PM',
-            customer: 'Meera Boutique',
-            phone: '7046363528',
-            city: 'Bengaluru, KA',
-            channel: 'Retailer',
-            items: 'Bridal Zardosi Lehenga (Qty: 2)',
-            total: 32998,
-            payment: 'Credit (Net 15)',
-            status: 'Delivered',
-            tracking: 'BLUEDART: BD992018273'
-        },
-        {
-            id: 'ORD-9838',
-            date: 'Yesterday, 03:20 PM',
-            customer: 'Sneha Patel',
-            phone: '7046363528',
-            city: 'Ahmedabad, GJ',
-            channel: 'B2C Shop',
-            items: 'Georgette Bloom Saree (Qty: 1)',
-            total: 3299,
-            payment: 'Prepaid (Card)',
-            status: 'Delivered',
-            tracking: 'DELHIVERY: DL782019283'
-        }
-    ]);
+        : ((window.DT_GLOBAL_ORDERS && Array.isArray(window.DT_GLOBAL_ORDERS)) ? window.DT_GLOBAL_ORDERS : []);
 
-    let partners = (window.DT_DASH && Array.isArray(window.DT_DASH.partners) && window.DT_DASH.partners.length)
+    let partners = (window.DT_DASH && Array.isArray(window.DT_DASH.partners))
         ? window.DT_DASH.partners
-        : ((window.DT_GLOBAL_PARTNERS && Array.isArray(window.DT_GLOBAL_PARTNERS) && window.DT_GLOBAL_PARTNERS.length)
-            ? window.DT_GLOBAL_PARTNERS
-            : [
-        {
-            id: 'WS-101',
-            name: 'Kalyan Brocade Hub',
-            phone: '7046363528',
-            type: 'Wholesaler',
-            tier: 'Tier 1 (Diamond)',
-            gst: '24AAACR4920M1Z2',
-            orders_count: 18,
-            total_spend: '₹4,85,200',
-            kyc: 'Verified'
-        },
-        {
-            id: 'RS-402',
-            name: 'Pooja Collection',
-            phone: '7046363528',
-            type: 'Reseller',
-            tier: 'Gold Reseller',
-            gst: 'Unregistered (Individual)',
-            orders_count: 42,
-            total_spend: '₹1,24,600',
-            kyc: 'Verified'
-        },
-        {
-            id: 'RET-305',
-            name: 'Radha Krishna Silks',
-            phone: '7046363528',
-            type: 'Retailer',
-            tier: 'Silver Retailer',
-            gst: '24BBBCR5921M1Z1',
-            orders_count: 6,
-            total_spend: '₹68,900',
-            kyc: 'Pending Review'
-        },
-        {
-            id: 'WS-102',
-            name: 'Shree Balaji Sarees',
-            phone: '7046363528',
-            type: 'Wholesaler',
-            tier: 'Tier 2 (Platinum)',
-            gst: '19AAECJ1928K1Z5',
-            orders_count: 14,
-            total_spend: '₹3,42,000',
-            kyc: 'Verified'
-        }
-    ]);
+        : ((window.DT_GLOBAL_PARTNERS && Array.isArray(window.DT_GLOBAL_PARTNERS)) ? window.DT_GLOBAL_PARTNERS : []);
 
-    let waLeads = [
-        {
-            name: 'Kavita Joshi',
-            phone: '7046363528',
-            inquiry: 'Interested in Paithani Rich Pallu Saree wholesale batch (20 pcs)',
-            time: '5m ago',
-            tag: 'Wholesale Lead'
-        },
-        {
-            name: 'Amitabh Textiles',
-            phone: '7046363528',
-            inquiry: 'Need GST invoice download for Consignment #ORD-9841',
-            time: '24m ago',
-            tag: 'Order Support'
-        },
-        {
-            name: 'Simran Sethi (Reseller)',
-            phone: '7046363528',
-            inquiry: 'How to calculate 25% margin in smart share catalog links?',
-            time: '1h ago',
-            tag: 'Reseller Help'
-        },
-        {
-            name: 'Ritu Chawla',
-            phone: '7046363528',
-            inquiry: 'Is the Crimson Red Bridal Lehenga available in Free Size?',
-            time: '2h ago',
-            tag: 'Product Inquiry'
-        }
-    ];
+    let waLeads = (window.DT_DASH && Array.isArray(window.DT_DASH.wa_leads)) ? window.DT_DASH.wa_leads : [];
+
+    function escapeHtml(value) {
+        return String(value == null ? '' : value)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#039;');
+    }
+
+    function searchText(value) {
+        return String(value == null ? '' : value);
+    }
+
+    function safeSearchImage(value) {
+        const image = searchText(value).trim();
+        if (!image || /[\\\u0000-\u001f\u007f]/.test(image)) return '/assets/images/no-image.svg';
+        if (/^(?:\/(?:assets|uploads|storage)\/|(?:assets|uploads|storage)\/)/i.test(image)) return image;
+        if (/^https:\/\/[^\s"'<>]+$/i.test(image)) return image;
+        return '/assets/images/no-image.svg';
+    }
+
+    function searchNumber(value) {
+        const number = Number(value);
+        return Number.isFinite(number) ? Math.max(0, number) : 0;
+    }
+
+    function admConfirmAction(msg, onConfirm) {
+        var old = document.getElementById('admInlineConfirmBox');
+        if (old) old.remove();
+        var el = document.createElement('div');
+        el.id = 'admInlineConfirmBox';
+        el.style.cssText = 'position:fixed;inset:0;background:rgba(17,24,39,0.55);z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px;';
+        el.innerHTML = '<div style="background:#fff;border-radius:12px;max-width:390px;width:100%;border:1.5px solid #D4AF37;box-shadow:0 20px 45px rgba(0,0,0,0.3);overflow:hidden;font-family:Inter,sans-serif;">' +
+            '<div style="padding:13px 18px;background:#181512;color:#D4AF37;font-weight:800;font-size:14px;">Confirm Action</div>' +
+            '<div class="adm-confirm-msg" style="padding:18px;font-size:13.5px;color:#1F2937;line-height:1.5;"></div>' +
+            '<div style="padding:12px 18px;display:flex;justify-content:flex-end;gap:10px;background:#F9FAFB;border-top:1px solid #E5E7EB;">' +
+                '<button type="button" class="adm-btn-secondary adm-cnf-cancel">Cancel</button>' +
+                '<button type="button" class="adm-btn-primary adm-cnf-ok">Confirm</button>' +
+            '</div></div>';
+        el.querySelector('.adm-confirm-msg').textContent = msg;
+        el.querySelector('.adm-cnf-cancel').onclick = function() { el.remove(); };
+        el.querySelector('.adm-cnf-ok').onclick = function() { el.remove(); onConfirm(); };
+        el.onclick = function(e) { if (e.target === el) el.remove(); };
+        document.body.appendChild(el);
+    }
+    window.dtShowConfirmModal = admConfirmAction;
+    window.dtShowPromptModal = function(msg, defVal, onSubmit) {
+        var old = document.getElementById('admInlinePromptBox');
+        if (old) old.remove();
+        var el = document.createElement('div');
+        el.id = 'admInlinePromptBox';
+        el.style.cssText = 'position:fixed;inset:0;background:rgba(17,24,39,0.55);z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px;';
+        el.innerHTML = '<div style="background:#fff;border-radius:12px;max-width:410px;width:100%;border:1.5px solid #D4AF37;box-shadow:0 20px 45px rgba(0,0,0,0.3);overflow:hidden;font-family:Inter,sans-serif;">' +
+            '<div style="padding:13px 18px;background:#181512;color:#D4AF37;font-weight:800;font-size:14px;">Input Required</div>' +
+            '<div style="padding:18px;"><div class="adm-prm-msg" style="font-size:13px;color:#1F2937;margin-bottom:10px;"></div><input type="text" class="adm-form-input adm-prm-inp" style="width:100%;box-sizing:border-box;"></div>' +
+            '<div style="padding:12px 18px;display:flex;justify-content:flex-end;gap:10px;background:#F9FAFB;border-top:1px solid #E5E7EB;">' +
+                '<button type="button" class="adm-btn-secondary adm-prm-cancel">Cancel</button>' +
+                '<button type="button" class="adm-btn-primary adm-prm-ok">Submit</button>' +
+            '</div></div>';
+        el.querySelector('.adm-prm-msg').textContent = msg;
+        var inp = el.querySelector('.adm-prm-inp');
+        inp.value = defVal || '';
+        el.querySelector('.adm-prm-cancel').onclick = function() { el.remove(); };
+        el.querySelector('.adm-prm-ok').onclick = function() { var v = inp.value.trim(); el.remove(); if (v && typeof onSubmit === 'function') onSubmit(v); };
+        inp.onkeydown = function(e) { if (e.key === 'Enter') el.querySelector('.adm-prm-ok').click(); if (e.key === 'Escape') el.remove(); };
+        el.onclick = function(e) { if (e.target === el) el.remove(); };
+        document.body.appendChild(el);
+        inp.focus();
+    };
 
     // ════ INITIALIZATION ════
     document.addEventListener('DOMContentLoaded', function() {
         initSidebar();
         initTabs();
         initCharts();
+        initProductFilters();
         renderProductsTable();
         renderOrdersTable();
         renderPartnersTable();
@@ -688,25 +512,25 @@
         
         // Match Products
         const matchingProds = (products || []).filter(p => 
-            (p.name && p.name.toLowerCase().includes(q)) || 
-            (p.sku && p.sku.toLowerCase().includes(q)) ||
-            (p.category && p.category.toLowerCase().includes(q)) ||
-            (p.fabric && p.fabric.toLowerCase().includes(q))
+            searchText(p.name).toLowerCase().includes(q) ||
+            searchText(p.sku).toLowerCase().includes(q) ||
+            searchText(p.category).toLowerCase().includes(q) ||
+            searchText(p.fabric).toLowerCase().includes(q)
         ).slice(0, 4);
 
         // Match Orders
         const matchingOrders = (orders || []).filter(o => 
-            (o.id && o.id.toLowerCase().includes(q)) || 
-            (o.customer && o.customer.toLowerCase().includes(q)) ||
-            (o.city && o.city.toLowerCase().includes(q)) ||
-            (o.status && o.status.toLowerCase().includes(q))
+            searchText(o.id).toLowerCase().includes(q) ||
+            searchText(o.customer).toLowerCase().includes(q) ||
+            searchText(o.city).toLowerCase().includes(q) ||
+            searchText(o.status).toLowerCase().includes(q)
         ).slice(0, 3);
 
         // Match Partners / Wholesalers
         const matchingPartners = (partners || []).filter(pt => 
-            (pt.name && pt.name.toLowerCase().includes(q)) || 
-            (pt.city && pt.city.toLowerCase().includes(q)) ||
-            (pt.phone && pt.phone.toLowerCase().includes(q))
+            searchText(pt.name).toLowerCase().includes(q) ||
+            searchText(pt.city).toLowerCase().includes(q) ||
+            searchText(pt.phone).toLowerCase().includes(q)
         ).slice(0, 3);
 
         const totalMatches = matchingProds.length + matchingOrders.length + matchingPartners.length;
@@ -715,7 +539,7 @@
             targetContainer.innerHTML = `
                 <div class="adm-live-search-empty">
                     <div style="margin-bottom:6px; color:#8A681F;"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg></div>
-                    <div style="font-weight:700; color:#181512; margin-bottom:3px;">No direct matches found for "${query}"</div>
+                    <div style="font-weight:700; color:#181512; margin-bottom:3px;">No direct matches found for "${escapeHtml(query)}"</div>
                     <div style="font-size:11px; color:#64748B;">Try searching by Product Name (e.g. <i>Saree</i>), SKU (e.g. <i>KLN-SR-111</i>), or Order # (e.g. <i>DTB-001620</i>).</div>
                 </div>
             `;
@@ -725,7 +549,7 @@
 
         let html = `
             <div class="adm-live-search-header">
-                <span style="display:inline-flex; align-items:center; gap:6px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg> Instant Live Results for "<b>${query}</b>"</span>
+                <span style="display:inline-flex; align-items:center; gap:6px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg> Instant Live Results for "<b>${escapeHtml(query)}</b>"</span>
                 <span class="adm-live-search-count-badge">${totalMatches} Result${totalMatches === 1 ? '' : 's'}</span>
             </div>
         `;
@@ -740,20 +564,25 @@
                     </div>
             `;
             matchingProds.forEach(p => {
+                const productId = searchText(p.id);
+                const sku = searchText(p.sku);
+                const name = searchText(p.name);
+                const category = searchText(p.category);
+                const image = safeSearchImage(p.image);
                 html += `
-                    <div class="adm-live-search-item" onclick="window.selectSearchProduct('${p.id}', '${p.sku}')">
-                        <img src="${p.image}" onerror="this.src='/assets/images/product1.png';" alt="${p.name}" class="adm-live-search-thumb">
+                    <div class="adm-live-search-item" data-search-action="product" data-search-id="${escapeHtml(productId)}" data-search-sku="${escapeHtml(sku)}" role="button" tabindex="0">
+                        <img src="${escapeHtml(image)}" onerror="this.src='/assets/images/no-image.svg';" alt="${escapeHtml(name)}" class="adm-live-search-thumb">
                         <div class="adm-live-search-info">
-                            <div class="adm-live-search-title">${p.name}</div>
+                            <div class="adm-live-search-title">${escapeHtml(name)}</div>
                             <div class="adm-live-search-sub">
-                                <span style="font-weight:700; color:#8A681F;">${p.sku}</span>
+                                <span style="font-weight:700; color:#8A681F;">${escapeHtml(sku)}</span>
                                 <span>•</span>
-                                <span>${p.category}</span>
+                                <span>${escapeHtml(category)}</span>
                                 <span>•</span>
-                                <span style="color:#15803D; font-weight:700;">₹${(p.wholesale_price || 0).toLocaleString()} (Wholesale)</span>
+                                <span style="color:#15803D; font-weight:700;">₹${searchNumber(p.wholesale_price).toLocaleString()} (Wholesale)</span>
                             </div>
                         </div>
-                        <span class="adm-live-search-badge" style="background:#DCFCE7; color:#15803D; border:1px solid #BBF7D0;">${p.stock} in Stock</span>
+                        <span class="adm-live-search-badge" style="background:#DCFCE7; color:#15803D; border:1px solid #BBF7D0;">${searchNumber(p.stock)} in Stock</span>
                     </div>
                 `;
             });
@@ -772,20 +601,21 @@
             matchingOrders.forEach(o => {
                 const statusColor = o.status === 'Delivered' ? '#15803D' : (o.status === 'Processing' ? '#B45309' : '#1D4ED8');
                 const statusBg = o.status === 'Delivered' ? '#DCFCE7' : (o.status === 'Processing' ? '#FEF3C7' : '#EFF6FF');
+                const orderId = searchText(o.id);
                 html += `
-                    <div class="adm-live-search-item" onclick="window.selectSearchOrder('${o.id}')">
+                    <div class="adm-live-search-item" data-search-action="order" data-search-id="${escapeHtml(orderId)}" role="button" tabindex="0">
                         <div class="adm-live-search-avatar" style="border-radius:6px; display:inline-flex; align-items:center; justify-content:center;">
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>
                         </div>
                         <div class="adm-live-search-info">
-                            <div class="adm-live-search-title">Order #${o.id} — ${o.customer}</div>
+                            <div class="adm-live-search-title">Order #${escapeHtml(orderId)} — ${escapeHtml(o.customer)}</div>
                             <div class="adm-live-search-sub">
-                                <span>${o.city || 'Surat Central Depot'}</span>
+                                <span>${escapeHtml(o.city || 'Surat Central Depot')}</span>
                                 <span>•</span>
-                                <span style="font-weight:700; color:#181512;">₹${(o.amount || 0).toLocaleString()}</span>
+                                <span style="font-weight:700; color:#181512;">₹${searchNumber(o.amount).toLocaleString()}</span>
                             </div>
                         </div>
-                        <span class="adm-live-search-badge" style="background:${statusBg}; color:${statusColor}; border:1px solid ${statusColor}33;">${o.status}</span>
+                        <span class="adm-live-search-badge" style="background:${statusBg}; color:${statusColor}; border:1px solid ${statusColor}33;">${escapeHtml(o.status)}</span>
                     </div>
                 `;
             });
@@ -802,19 +632,20 @@
                     </div>
             `;
             matchingPartners.forEach(pt => {
-                const initials = pt.name ? pt.name.split(' ').map(w => w[0]).join('').substring(0,2).toUpperCase() : 'PT';
+                const partnerName = searchText(pt.name);
+                const initials = partnerName ? partnerName.split(' ').map(w => w[0]).join('').substring(0,2).toUpperCase() : 'PT';
                 html += `
-                    <div class="adm-live-search-item" onclick="window.selectSearchPartner('${pt.name}')">
-                        <div class="adm-live-search-avatar">${initials}</div>
+                    <div class="adm-live-search-item" data-search-action="partner" data-search-name="${escapeHtml(partnerName)}" role="button" tabindex="0">
+                        <div class="adm-live-search-avatar">${escapeHtml(initials)}</div>
                         <div class="adm-live-search-info">
-                            <div class="adm-live-search-title">${pt.name}</div>
+                            <div class="adm-live-search-title">${escapeHtml(partnerName)}</div>
                             <div class="adm-live-search-sub">
-                                <span>${pt.city}</span>
+                                <span>${escapeHtml(pt.city)}</span>
                                 <span>•</span>
-                                <span>${pt.phone}</span>
+                                <span>${escapeHtml(pt.phone)}</span>
                             </div>
                         </div>
-                        <span class="adm-live-search-badge" style="background:#FAF5E8; color:#8A681F; border:1px solid #D4AF37;">${pt.tier || 'Verified Wholesaler'}</span>
+                        <span class="adm-live-search-badge" style="background:#FAF5E8; color:#8A681F; border:1px solid #D4AF37;">${escapeHtml(pt.tier || 'Verified Wholesaler')}</span>
                     </div>
                 `;
             });
@@ -825,7 +656,7 @@
         html += `
             <div class="adm-live-search-footer">
                 <span>Click any record to navigate</span>
-                <span style="color:#8A681F; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:4px;" onclick="window.executeGlobalSearch('${query}')">View Full Results <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg></span>
+                <span style="color:#8A681F; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:4px;" data-search-action="all" data-search-query="${escapeHtml(query)}" role="button" tabindex="0">View Full Results <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg></span>
             </div>
         `;
 
@@ -1216,8 +1047,42 @@
     }
 
     // ════ PRODUCT CATALOG RENDERING & CRUD ════
+    function updateProductPagination() {
+        const total = currentProductRows.length;
+        const pages = Math.max(1, Math.ceil(total / productPageSize));
+        currentProductPage = Math.max(1, Math.min(currentProductPage, pages));
+        const start = total ? ((currentProductPage - 1) * productPageSize) + 1 : 0;
+        const end = Math.min(currentProductPage * productPageSize, total);
+        const info = document.getElementById('admProductsPageInfo');
+        const label = document.getElementById('admProductsPageLabel');
+        if (info) info.textContent = 'Showing ' + start.toLocaleString('en-IN') + ' – ' + end.toLocaleString('en-IN') + ' of ' + total.toLocaleString('en-IN') + ' products';
+        if (label) label.textContent = 'Page ' + currentProductPage + ' of ' + pages;
+        const states = [
+            ['admProductsFirstPage', currentProductPage <= 1],
+            ['admProductsPrevPage', currentProductPage <= 1],
+            ['admProductsNextPage', currentProductPage >= pages],
+            ['admProductsLastPage', currentProductPage >= pages]
+        ];
+        states.forEach(function(state) {
+            const button = document.getElementById(state[0]);
+            if (button) button.disabled = state[1];
+        });
+    }
+
     function renderProductsTable(filteredList) {
-        const list = filteredList || products;
+        currentProductRows = Array.isArray(filteredList) ? filteredList : products;
+        currentProductPage = 1;
+        const count = products.length.toLocaleString('en-IN');
+        const badge = document.getElementById('admProductsCountBadge');
+        const kpi = document.getElementById('admTotalProductsKpi');
+        if (badge) badge.textContent = count;
+        if (kpi) kpi.textContent = count + ' Products';
+        renderProductPageRows();
+    }
+
+    function renderProductPageRows() {
+        updateProductPagination();
+        const list = currentProductRows.slice((currentProductPage - 1) * productPageSize, currentProductPage * productPageSize);
         const tbody = document.getElementById('admProductsTableBody');
         if (!tbody) return;
 
@@ -1228,10 +1093,9 @@
 
         tbody.innerHTML = list.map(p => {
             const badgeClass = p.status === 'In Stock' ? 'success' : (p.status === 'Low Stock' ? 'warning' : 'danger');
-            const brand = p.brand || (p.category === 'Silk Sarees' || p.category === 'Sarees' ? 'DT Signature' : (p.category === 'Lehengas' ? 'DT Couture' : 'Arniya Heritage'));
-            const variants = p.variants || (p.color ? `Color: ${p.color}` : '3 Colors');
-            const resellerPrice = p.reseller_price || Math.round(p.retail_price * 0.77);
-            const rating = p.rating ? String(p.rating).replace(/[★\s]/g, '') : '5.0';
+            const brand = p.brand || 'Not recorded';
+            const variants = Number(p.variants) > 0 ? Number(p.variants) + ' variants' : 'Not recorded';
+            const priceText = function(value) { return Number(value) > 0 ? '₹' + Number(value).toLocaleString('en-IN') : 'Not configured'; };
 
             return `
                 <tr>
@@ -1240,39 +1104,70 @@
                     </td>
                     <td>
                         <div class="adm-table-prod-cell">
-                            <img src="${p.image}" onerror="this.src='/assets/images/product1.png';" alt="${p.name}" class="adm-prod-thumb">
+                            <img src="${escapeHtml(p.image)}" onerror="this.src='/assets/images/no-image.svg';" alt="${escapeHtml(p.name)}" class="adm-prod-thumb">
                             <div class="adm-prod-meta">
-                                <a href="/admin/products/view.php?id=${p.id}" class="adm-prod-title" style="color:#181512; text-decoration:none; font-weight:700;">${p.name}</a>
-                                <span class="adm-prod-sub">SKU: ${p.sku} | HSN: ${p.hsn} | Fabric: ${p.fabric}</span>
+                                <a href="/admin/products/view.php?id=${encodeURIComponent(String(p.id))}" class="adm-prod-title" style="color:#181512; text-decoration:none; font-weight:700;">${escapeHtml(p.name)}</a>
+                                <span class="adm-prod-sub">SKU: ${escapeHtml(p.sku)} | HSN: ${escapeHtml(p.hsn || 'Not recorded')} | Fabric: ${escapeHtml(p.fabric)}</span>
                             </div>
                         </div>
                     </td>
-                    <td><strong>${p.category}</strong></td>
-                    <td><span style="font-size:0.75rem; color:#8A681F; font-weight:700;">${brand}</span></td>
-                    <td><span style="background:#FAF5E8; padding:2px 6px; border-radius:4px; font-size:0.72rem; font-weight:700; color:#5A4210;">${variants}</span></td>
+                    <td><strong>${escapeHtml(p.category)}</strong></td>
+                    <td><span style="font-size:0.75rem; color:#8A681F; font-weight:700;">${escapeHtml(brand)}</span></td>
+                    <td><span style="background:#FAF5E8; padding:2px 6px; border-radius:4px; font-size:0.72rem; font-weight:700; color:#5A4210;">${escapeHtml(variants)}</span></td>
                     <td>
                         <div style="display:flex; flex-direction:column; gap:2px;">
-                            <span style="font-weight:700; color:#181512;">₹${p.retail_price.toLocaleString('en-IN')} (Retail)</span>
-                            <span style="font-size:0.72rem; color:#7E22CE; font-weight:700;">₹${resellerPrice.toLocaleString('en-IN')} (Reseller)</span>
-                            <span style="font-size:0.72rem; color:#8A681F; font-weight:700;">₹${p.wholesale_price.toLocaleString('en-IN')} (Wholesale)</span>
+                            <span style="font-weight:700; color:#181512;">${priceText(p.retail_price)} (Retail)</span>
+                            <span style="font-size:0.72rem; color:#7E22CE; font-weight:700;">${priceText(p.reseller_price)} (Reseller)</span>
+                            <span style="font-size:0.72rem; color:#8A681F; font-weight:700;">${priceText(p.wholesale_price)} (Wholesale)</span>
                         </div>
                     </td>
-                    <td><span style="font-weight:700; background:#FAF5E8; color:#8A681F; padding:2px 8px; border-radius:6px; border:1px solid rgba(212,175,55,0.3);">${p.moq} pcs</span></td>
-                    <td><strong>${p.stock} units</strong></td>
-                    <td><span style="color:#D4AF37; font-weight:800; display:inline-flex; align-items:center; gap:3px;"><svg width="12" height="12" viewBox="0 0 24 24" fill="#D4AF37" stroke="#D4AF37" stroke-width="1"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg> ${rating}</span> <small style="color:#7A7266;">(128)</small></td>
-                    <td><span class="adm-badge ${badgeClass}">${p.status}</span></td>
+                    <td><span style="font-weight:700; background:#FAF5E8; color:#8A681F; padding:2px 8px; border-radius:6px; border:1px solid rgba(212,175,55,0.3);">${Number(p.moq) > 0 ? escapeHtml(p.moq) + ' pcs' : 'Not configured'}</span></td>
+                    <td><strong>${escapeHtml(p.stock)} units</strong></td>
+                    <td>${Number(p.rating) > 0 ? `<span style="color:#D4AF37;font-weight:800;">${Number(p.rating).toFixed(1)}</span>${Number(p.reviews_count) > 0 ? ` <small style="color:#7A7266;">(${Number(p.reviews_count)})</small>` : ''}` : 'Not rated'}</td>
+                    <td><span class="adm-badge ${badgeClass}">${escapeHtml(p.status)}</span></td>
                     <td>
                         <div class="adm-action-btn-group">
-                            <a href="/admin/products/view.php?id=${p.id}" class="adm-action-btn" title="View Details"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></a>
-                            <a href="/admin/products/edit.php?id=${p.id}" class="adm-action-btn" title="Edit"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg></a>
-                            <a href="/admin/products/duplicate.php?id=${p.id}" class="adm-action-btn" title="Duplicate"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></a>
-                            <button type="button" class="adm-action-btn wa" title="Share via WhatsApp" onclick="window.shareProductWhatsApp(${p.id})"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg></button>
-                            <button type="button" class="adm-action-btn danger" title="Delete Product" onclick="window.deleteProduct(${p.id})"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button>
+                            <a href="/admin/products/view.php?id=${encodeURIComponent(String(p.id))}" class="adm-action-btn" title="View Details"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></a>
+                            <a href="/admin/products/edit.php?id=${encodeURIComponent(String(p.id))}" class="adm-action-btn" title="Edit"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg></a>
+                            <a href="/admin/products/duplicate.php?id=${encodeURIComponent(String(p.id))}" class="adm-action-btn" title="Duplicate"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></a>
+                            <button type="button" class="adm-action-btn wa" title="Share via WhatsApp" onclick="window.shareProductWhatsApp(${Number(p.id) || 0})"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg></button>
+                            <button type="button" class="adm-action-btn danger" title="Delete Product" onclick="window.deleteProduct(${Number(p.id) || 0})"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button>
                         </div>
                     </td>
                 </tr>
             `;
         }).join('');
+    }
+
+    window.changeAdminProductPage = function(direction) {
+        const pages = Math.max(1, Math.ceil(currentProductRows.length / productPageSize));
+        if (direction === 'first') currentProductPage = 1;
+        else if (direction === 'last') currentProductPage = pages;
+        else if (direction === 'previous') currentProductPage = Math.max(1, currentProductPage - 1);
+        else if (direction === 'next') currentProductPage = Math.min(pages, currentProductPage + 1);
+        renderProductPageRows();
+    };
+
+    function initProductFilters() {
+        const categories = Array.from(new Set(products.map(function(p) { return String(p.category || '').trim(); }).filter(Boolean))).sort();
+        const brands = Array.from(new Set(products.map(function(p) { return String(p.brand || '').trim(); }).filter(Boolean))).sort();
+        [['admProdCatFilter', categories, 'All Categories'], ['admProdBrandFilter', brands, 'All Brands']].forEach(function(config) {
+            const select = document.getElementById(config[0]);
+            if (!select) return;
+            const selected = select.value || 'all';
+            select.textContent = '';
+            const allOption = document.createElement('option');
+            allOption.value = 'all';
+            allOption.textContent = config[2];
+            select.appendChild(allOption);
+            config[1].forEach(function(value) {
+                const option = document.createElement('option');
+                option.value = value;
+                option.textContent = value;
+                select.appendChild(option);
+            });
+            if (Array.from(select.options).some(function(option) { return option.value === selected; })) select.value = selected;
+        });
     }
 
     function filterProducts(query) {
@@ -1282,11 +1177,15 @@
         const q = (query || (document.getElementById('admProdSearch') ? document.getElementById('admProdSearch').value : '')).toLowerCase();
 
         const filtered = products.filter(p => {
-            const brand = p.brand || (p.category === 'Silk Sarees' || p.category === 'Sarees' ? 'DT Signature' : (p.category === 'Lehengas' ? 'DT Couture' : 'Arniya Heritage'));
-            const matchesQuery = !q || p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q) || p.category.toLowerCase().includes(q) || (p.fabric && p.fabric.toLowerCase().includes(q));
-            const matchesCat = catFilter === 'all' || p.category.toLowerCase().includes(catFilter.toLowerCase());
-            const matchesBrand = brandFilter === 'all' || brand.toLowerCase().includes(brandFilter.toLowerCase());
-            const matchesStock = stockFilter === 'all' || p.status.toLowerCase().replace(' ', '') === stockFilter.toLowerCase().replace(' ', '');
+            const brand = p.brand || 'Not recorded';
+            const name = String(p.name || '').toLowerCase();
+            const sku = String(p.sku || '').toLowerCase();
+            const category = String(p.category || '').toLowerCase();
+            const fabric = String(p.fabric || '').toLowerCase();
+            const matchesQuery = !q || name.includes(q) || sku.includes(q) || category.includes(q) || fabric.includes(q);
+            const matchesCat = catFilter === 'all' || category.includes(catFilter.toLowerCase());
+            const matchesBrand = brandFilter === 'all' || String(brand).toLowerCase().includes(brandFilter.toLowerCase());
+            const matchesStock = stockFilter === 'all' || String(p.status || '').toLowerCase().replace(/[ _-]/g, '') === stockFilter.toLowerCase().replace(/[ _-]/g, '');
             return matchesQuery && matchesCat && matchesBrand && matchesStock;
         });
 
@@ -1302,38 +1201,41 @@
         if (!tbody) return;
 
         if (list.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:30px; color:#8C8478;">No orders found matching criteria.</td></tr>`;
+            const unavailable = window.DT_DASH && window.DT_DASH.ordersAvailable === false;
+            const message = unavailable
+                ? 'Order records are unavailable because the database could not be read.'
+                : (orders.length === 0 ? 'No saved orders were found.' : 'No saved orders match the selected filters.');
+            tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:30px; color:#8C8478;">${escapeHtml(message)}</td></tr>`;
             return;
         }
 
         tbody.innerHTML = list.map(o => {
-            const statusClass = o.status === 'Delivered' ? 'success' : (o.status === 'In Transit' || o.status === 'Packed' ? 'info' : (o.status === 'Confirmed' ? 'gold' : 'warning'));
+            const normalizedStatus = String(o.status || '').toLowerCase().replace(/[\s_-]+/g, '');
+            const statusClass = normalizedStatus === 'delivered' ? 'success' : (['dispatched', 'shipped', 'outfordelivery', 'packed'].includes(normalizedStatus) ? 'info' : (['cancelled', 'returned', 'refunded'].includes(normalizedStatus) ? 'danger' : (['confirmed', 'paid'].includes(normalizedStatus) ? 'gold' : 'warning')));
             return `
                 <tr>
                     <td>
                         <div style="display:flex; flex-direction:column; gap:2px;">
-                            <strong style="color:#181512; font-size:0.86rem;">${o.id}</strong>
-                            <span style="font-size:0.7rem; color:#8C8478;">${o.date}</span>
+                            <strong style="color:#181512; font-size:0.86rem;">${escapeHtml(o.id)}</strong>
+                            <span style="font-size:0.7rem; color:#8C8478;">${escapeHtml(o.date)}</span>
                         </div>
                     </td>
                     <td>
                         <div style="display:flex; flex-direction:column; gap:2px;">
-                            <strong>${o.customer}</strong>
-                            <span style="font-size:0.72rem; color:#8A681F;">+91 ${o.phone} • ${o.city}</span>
+                            <strong>${escapeHtml(o.customer)}</strong>
+                            <span style="font-size:0.72rem; color:#8A681F;">${escapeHtml(o.phone || 'Phone not recorded')} • ${escapeHtml(o.city)}</span>
                         </div>
                     </td>
-                    <td><span style="font-weight:700; font-size:0.75rem; background:#F8F6F0; padding:3px 8px; border-radius:6px; border:1px solid #E5E1D7;">${o.channel}</span></td>
-                    <td><span style="font-size:0.8rem; color:#3B352E;">${o.items}</span></td>
-                    <td><strong>₹${o.total.toLocaleString('en-IN')}</strong> <br><span style="font-size:0.68rem; color:#15803D;">${o.payment}</span></td>
-                    <td><span class="adm-badge ${statusClass}">${o.status}</span></td>
+                    <td><span style="font-weight:700; font-size:0.75rem; background:#F8F6F0; padding:3px 8px; border-radius:6px; border:1px solid #E5E1D7;">${escapeHtml(o.channel)}</span></td>
+                    <td><span style="font-size:0.8rem; color:#3B352E;">${escapeHtml(o.items)}</span></td>
+                    <td><strong>${o.total === null || !Number.isFinite(Number(o.total)) ? 'Not recorded' : '₹' + Number(o.total).toLocaleString('en-IN')}</strong> <br><span style="font-size:0.68rem; color:#15803D;">${escapeHtml(o.payment)}</span></td>
+                    <td><span class="adm-badge ${statusClass}">${escapeHtml(o.status)}</span></td>
                     <td>
                         <div class="adm-action-btn-group">
-                            <button class="adm-action-btn wa" title="Send WhatsApp Status Alert" onclick="window.sendOrderWhatsApp('${o.id}')">
+                            <button class="adm-action-btn wa dt-btn dt-btn-emerald" title="Prepare a WhatsApp status message" onclick="window.sendOrderWhatsApp(${escapeHtml(JSON.stringify(String(o.id)))})" ${String(o.phone || '').trim() ? '' : 'disabled aria-disabled="true"'}>
                                 <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
                             </button>
-                            <button class="adm-action-btn" title="View & Print GST Invoice" onclick="window.openInvoiceModal('${o.id}')">
-                                <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
-                            </button>
+                            <a class="dt-btn dt-btn-pale dt-btn-sm" title="Open the saved order record" href="/admin/orders/view.php?id=${encodeURIComponent(String(o.recordId || ''))}" style="text-decoration:none;">Open Order</a>
                         </div>
                     </td>
                 </tr>
@@ -1346,10 +1248,11 @@
         const status = document.getElementById('admOrderStatusFilter') ? document.getElementById('admOrderStatusFilter').value : 'all';
         const q = (query || (document.getElementById('admOrderSearch') ? document.getElementById('admOrderSearch').value : '')).toLowerCase();
 
+        const normalize = value => String(value || '').toLowerCase().replace(/[\s_-]+/g, '');
         const filtered = orders.filter(o => {
-            const matchesQuery = !q || o.id.toLowerCase().includes(q) || o.customer.toLowerCase().includes(q) || o.phone.includes(q);
-            const matchesChannel = channel === 'all' || o.channel.toLowerCase().includes(channel.toLowerCase());
-            const matchesStatus = status === 'all' || o.status.toLowerCase().replace(' ', '') === status.toLowerCase().replace(' ', '');
+            const matchesQuery = !q || String(o.id || '').toLowerCase().includes(q) || String(o.customer || '').toLowerCase().includes(q) || String(o.phone || '').includes(q);
+            const matchesChannel = channel === 'all' || normalize(o.channel).includes(normalize(channel));
+            const matchesStatus = status === 'all' || normalize(o.status) === normalize(status);
             return matchesQuery && matchesChannel && matchesStatus;
         });
 
@@ -1364,28 +1267,40 @@
         const tbody = document.getElementById('admPartnersTableBody');
         if (!tbody) return;
 
+        if (list.length === 0) {
+            const available = window.DT_DASH && window.DT_DASH.partnersAvailable === true;
+            const message = !available
+                ? 'Trade account records are unavailable because the customer database could not be read.'
+                : (partners.length === 0 ? 'No saved wholesale, reseller, or retailer accounts were found.' : 'No trade accounts in this preview match the selected search.');
+            tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;padding:30px;color:#64748B;">${escapeHtml(message)}</td></tr>`;
+            return;
+        }
+
         tbody.innerHTML = list.map(p => {
-            const kycClass = p.kyc === 'Verified' ? 'success' : 'warning';
+            const kycClass = p.kyc === 'Verified' ? 'success' : (p.kyc === 'Rejected' ? 'danger' : (p.kyc === 'Unverified' ? 'info' : 'warning'));
+            const contactName = String(p.contact_name || '');
+            const phoneLabel = String(p.phone || 'Phone not recorded');
             return `
                 <tr>
-                    <td><strong>${p.id}</strong></td>
+                    <td><strong>${escapeHtml(p.id)}</strong></td>
                     <td>
                         <div style="display:flex; flex-direction:column; gap:2px;">
-                            <strong style="color:#181512;">${p.name}</strong>
-                            <span style="font-size:0.72rem; color:#8A681F;">+91 ${p.phone}</span>
+                            <strong style="color:#181512;">${escapeHtml(p.name)}</strong>
+                            <span style="font-size:0.72rem; color:#8A681F;">${contactName && contactName !== p.name ? 'Contact: ' + escapeHtml(contactName) + ' • ' : ''}${escapeHtml(phoneLabel)}</span>
                         </div>
                     </td>
-                    <td><span style="font-weight:700; color:#181512;">${p.type}</span></td>
-                    <td><span style="background:#FAF5E8; color:#8A681F; padding:2px 8px; border-radius:6px; font-weight:700; border:1px solid rgba(212,175,55,0.3);">${p.tier}</span></td>
-                    <td><code style="font-size:0.75rem; background:#F2EFE8; padding:2px 6px; border-radius:4px;">${p.gst}</code></td>
-                    <td><strong>${p.total_spend}</strong> (${p.orders_count} orders)</td>
-                    <td><span class="adm-badge ${kycClass}">${p.kyc}</span></td>
+                    <td><span style="font-weight:700; color:#181512;">${escapeHtml(p.type)}</span></td>
+                    <td><span style="background:#FAF5E8; color:#8A681F; padding:2px 8px; border-radius:6px; font-weight:700; border:1px solid rgba(212,175,55,0.3);">${escapeHtml(p.tier)}</span></td>
+                    <td><code style="font-size:0.75rem; background:#F2EFE8; padding:2px 6px; border-radius:4px;">${escapeHtml(p.gst)}</code></td>
+                    <td><strong>${escapeHtml(p.total_spend)}</strong> (${escapeHtml(p.orders_count)} recorded orders)</td>
+                    <td><span class="adm-badge ${kycClass}">${escapeHtml(p.kyc)}</span></td>
                     <td>
                         <div class="adm-action-btn-group">
-                            <button class="adm-action-btn wa" title="Chat on WhatsApp" onclick="window.openDirectWhatsApp('${p.phone}', 'Hello ${p.name}, regarding your DT Brand partner account...')">
-                                <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
+                            <button type="button" class="dt-btn dt-btn-emerald dt-btn-sm" title="Prepare WhatsApp draft" ${p.phone ? `onclick="window.openDirectWhatsApp(${escapeHtml(JSON.stringify(String(p.phone)))}, ${escapeHtml(JSON.stringify('Hello ' + String(p.contact_name || p.name || '') + ', regarding your DT Brand trade account...'))})"` : 'disabled aria-disabled="true"'}>
+                                <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg><span>Draft</span>
                             </button>
-                            ${p.kyc === 'Pending KYC' ? `<button class="adm-action-btn" title="Approve KYC" style="color:#15803D;" onclick="window.approveKYC('${p.id}')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg></button>` : ''}
+                            ${p.kyc === 'Pending KYC' ? `<a class="dt-btn dt-btn-pale dt-btn-sm" href="/admin/customers/pending.php" title="Review saved KYC documents" style="text-decoration:none;">Review KYC</a>` : ''}
+                            <a class="dt-btn dt-btn-pale dt-btn-sm" href="/admin/customers/edit.php?id=${encodeURIComponent(String(p.raw_id || ''))}" title="Open saved customer record" style="text-decoration:none;">Open</a>
                         </div>
                     </td>
                 </tr>
@@ -1395,19 +1310,32 @@
 
     function filterPartners(query) {
         const q = (query || (document.getElementById('admPartnerSearch') ? document.getElementById('admPartnerSearch').value : '')).toLowerCase();
-        const filtered = partners.filter(p => !q || p.name.toLowerCase().includes(q) || p.phone.includes(q) || p.id.toLowerCase().includes(q) || p.type.toLowerCase().includes(q));
+        const filtered = partners.filter(p => !q || [p.name, p.contact_name, p.phone, p.id, p.type, p.tier, p.gst, p.kyc].some(value => String(value || '').toLowerCase().includes(q)));
         renderPartnersTable(filtered);
     }
     window.filterPartners = filterPartners;
 
     function filterCustomers(query) {
         // Customer directory filter
-        const q = (query || '').toLowerCase();
-        const rows = document.querySelectorAll('#admCustomersTableBody tr');
-        rows.forEach(r => {
-            const text = r.textContent.toLowerCase();
-            r.style.display = !q || text.includes(q) ? '' : 'none';
+        const input = document.getElementById('admCustomerSearch');
+        const q = String(query == null ? (input ? input.value : '') : query).trim().toLowerCase();
+        const tbody = document.getElementById('admCustomersTableBody');
+        if (!tbody) return;
+        const rows = Array.from(tbody.querySelectorAll('tr[data-customer-row="true"]'));
+        let visibleRows = 0;
+        rows.forEach(row => {
+            const matches = !q || row.textContent.toLowerCase().includes(q);
+            row.style.display = matches ? '' : 'none';
+            if (matches) visibleRows++;
         });
+        const emptyState = document.getElementById('admCustomersEmptyState');
+        if (emptyState && rows.length > 0) {
+            const hasMatches = visibleRows > 0;
+            emptyState.style.display = hasMatches ? 'none' : '';
+            if (!hasMatches) {
+                emptyState.innerHTML = '<td colspan="7" style="text-align:center;padding:32px 16px;color:#64748B;"><strong>No matching customers</strong><br>No customer in this 15-record dashboard preview matches the search. Open the full customer CRM to search all records.</td>';
+            }
+        }
     }
     window.filterCustomers = filterCustomers;
 
@@ -1416,20 +1344,34 @@
         const container = document.getElementById('admWaLeadsList');
         if (!container) return;
 
+        if (!waLeads.length) {
+            const customerDataStatus = window.DT_DASH && window.DT_DASH.customerDataStatus;
+            const message = customerDataStatus !== 'database'
+                ? 'Customer contact records are unavailable because the saved customer list could not be read.'
+                : 'No saved customer records with a phone number were found.';
+            container.innerHTML = `<div style="padding:16px;color:#64748B;font-size:0.82rem;">${escapeHtml(message)}</div>`;
+            return;
+        }
+
         container.innerHTML = waLeads.map(lead => {
-            const initial = lead.name.charAt(0);
+            const name = String(lead.name || 'Customer');
+            const initial = name.charAt(0).toUpperCase();
             return `
-                <div class="adm-wa-lead-item" onclick="window.openDirectWhatsApp('${lead.phone}', 'Hello ${lead.name}, regarding your inquiry with DT Brand...')">
+                <div class="adm-wa-lead-item">
                     <div class="adm-wa-lead-left">
-                        <div class="adm-wa-avatar">${initial}</div>
+                        <div class="adm-wa-avatar">${escapeHtml(initial)}</div>
                         <div class="adm-wa-lead-meta">
-                            <span class="adm-wa-lead-name">${lead.name} <small style="color:#8A681F;">+91 ${lead.phone}</small></span>
-                            <span class="adm-wa-lead-inquiry">${lead.inquiry}</span>
+                            <span class="adm-wa-lead-name">${escapeHtml(name)} <small style="color:#8A681F;">${escapeHtml(lead.phone || 'Phone not recorded')}</small></span>
+                            <span class="adm-wa-lead-inquiry">${escapeHtml(lead.summary || 'Customer account')}</span>
                         </div>
                     </div>
                     <div style="display:flex; flex-direction:column; align-items:flex-end; gap:4px;">
-                        <span class="adm-badge gold" style="font-size:0.64rem;">${lead.tag}</span>
-                        <span style="font-size:0.68rem; color:#8C8478;">${lead.time}</span>
+                        <span class="adm-badge gold" style="font-size:0.64rem;">${escapeHtml(lead.tag)}</span>
+                        <span style="font-size:0.68rem; color:#8C8478;">${escapeHtml(lead.added || 'Added date not recorded')}</span>
+                        <button type="button" class="dt-btn dt-btn-emerald dt-btn-sm" aria-label="Prepare a WhatsApp draft for ${escapeHtml(name)}" onclick="window.openDirectWhatsApp(${escapeHtml(JSON.stringify(String(lead.phone)))}, ${escapeHtml(JSON.stringify('Hello ' + name + ', regarding your customer account with DT Brand...'))})">
+                            <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
+                            <span>Prepare draft</span>
+                        </button>
                     </div>
                 </div>
             `;
@@ -1442,9 +1384,9 @@
         const previewBox = document.getElementById('admBroadcastPreview');
 
         const templates = {
-            'catalogue': "*DT BRAND'S LUXURY ETHNIC FRESH CATALOGUE*\n\nDear {Name},\nExplore our latest 2026 Pure Silk Sarees & Designer Lehengas crafted for premium festive collections.\n\n*View & Order Online:* https://jaihanumantex.in/shop\n\n_Special 15% VIP Discount Applied!_",
-            'festive': "*EXCLUSIVE FESTIVE BONANZA — 40% OFF*\n\nNamaste {Name},\nStock up your boutique with high-margin Silk Sarees & Sharara Suits before wedding season rush.\n\n*Wholesale MOQ:* Only 8 pcs\n*Dispatch:* 24 Hours Express",
-            'wholesale_drop': "*WHOLESALE BULK LOT PRICE DROP ALERT*\n\nDear Partner,\nPrices on Chanderi & Dola Silk lots reduced by up to ₹250/pc for 30+ pc lots.\n\nReply YES to receive full PDF Catalogue with HSN codes."
+            'catalogue': "*DT BRAND'S SAMPLE CATALOGUE MESSAGE*\n\nDear {Name},\nExplore our current collection: {Collection}.\n\n*View & Order Online:* https://jaihanumantex.in/shop\n\nOffer: {Verified Offer}",
+            'festive': "*SAMPLE SEASONAL MESSAGE*\n\nNamaste {Name},\nOur current seasonal collection is {Collection}.\n\nOffer details: {Verified Offer}\n\nPlease confirm availability and terms before sharing.",
+            'wholesale_drop': "*SAMPLE WHOLESALE UPDATE*\n\nDear Partner,\nAvailable items: {Products}.\nMinimum order: {Verified MOQ}.\nCurrent terms: {Verified Terms}.\n\nPlease confirm these details before sending."
         };
 
         if (templateSelect && msgTextarea && previewBox) {
@@ -1461,7 +1403,7 @@
             function updatePreview() {
                 let text = msgTextarea.value || '';
                 text = text.replace('{Name}', 'Customer Name');
-                previewBox.innerHTML = text.replace(/\n/g, '<br>').replace(/\*(.*?)\*/g, '<strong>$1</strong>').replace(/_(.*?)_/g, '<em>$1</em>');
+                previewBox.innerHTML = escapeHtml(text).replace(/\n/g, '<br>').replace(/\*(.*?)\*/g, '<strong>$1</strong>').replace(/_(.*?)_/g, '<em>$1</em>');
             }
         }
     }
@@ -1485,21 +1427,21 @@
     };
 
     window.openEditProductModal = function(id) {
-        const prod = products.find(p => p.id === id);
+        const prod = products.find(p => Number(p.id) === Number(id));
         if (!prod) return;
 
         document.getElementById('admProductModalTitle').textContent = 'Edit Product — ' + prod.name;
         document.getElementById('admProductId').value = prod.id;
-        document.getElementById('admProductName').value = prod.name;
-        document.getElementById('admProductSku').value = prod.sku;
-        document.getElementById('admProductHsn').value = prod.hsn;
-        document.getElementById('admProductCategory').value = prod.category;
-        document.getElementById('admProductRetailPrice').value = prod.retail_price;
-        document.getElementById('admProductWholesalePrice').value = prod.wholesale_price;
-        document.getElementById('admProductMoq').value = prod.moq;
-        document.getElementById('admProductStock').value = prod.stock;
-        document.getElementById('admProductFabric').value = prod.fabric;
-        document.getElementById('admProductStatus').value = prod.status;
+        document.getElementById('admProductName').value = prod.name || '';
+        document.getElementById('admProductSku').value = prod.sku || '';
+        document.getElementById('admProductHsn').value = prod.hsn || '5007';
+        document.getElementById('admProductCategory').value = prod.category || 'Sarees';
+        document.getElementById('admProductRetailPrice').value = prod.retail_price || 0;
+        document.getElementById('admProductWholesalePrice').value = prod.wholesale_price || 0;
+        document.getElementById('admProductMoq').value = prod.moq || 1;
+        document.getElementById('admProductStock').value = prod.stock || 0;
+        document.getElementById('admProductFabric').value = prod.fabric || '';
+        document.getElementById('admProductStatus').value = prod.status || 'In Stock';
 
         document.getElementById('admProductModal').classList.add('open');
     };
@@ -1521,80 +1463,112 @@
         const moq = parseInt(document.getElementById('admProductMoq').value, 10) || 8;
         const stock = parseInt(document.getElementById('admProductStock').value, 10) || 0;
         const fabric = document.getElementById('admProductFabric').value.trim();
-        const status = document.getElementById('admProductStatus').value;
+        const statusLabel = document.getElementById('admProductStatus').value;
+        const dbStatus = statusLabel === 'Out of Stock' ? 'out_of_stock' : (statusLabel === 'Low Stock' ? 'low_stock' : 'in_stock');
 
-        if (id) {
-            // Update
-            const p = products.find(prod => prod.id == id);
-            if (p) {
-                p.name = name;
-                p.sku = sku;
-                p.hsn = hsn;
-                p.category = category;
-                p.retail_price = retail;
-                p.wholesale_price = wholesale;
-                p.moq = moq;
-                p.stock = stock;
-                p.fabric = fabric;
-                p.status = status;
-                window.showToast('Product updated successfully: ' + name);
+        const payload = {
+            action: id ? 'update' : 'create',
+            id: id ? Number(id) : undefined,
+            title: name,
+            name: name,
+            sku: sku,
+            hsn_code: hsn,
+            category: category,
+            retail_price: retail,
+            wholesale_price: wholesale,
+            moq: moq,
+            stock_qty: stock,
+            fabric: fabric,
+            status: dbStatus
+        };
+
+        window.dtAdminFetch('/api/products.php', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        })
+        .then(function(r) { return r.json().catch(function() { return {}; }).then(function(d) { return { ok: r.ok, d: d }; }); })
+        .then(function(res) {
+            if (!res.ok || !res.d || !res.d.success) {
+                window.showToast((res.d && res.d.message) ? res.d.message : 'Failed to save product in database.');
+                return;
             }
-        } else {
-            // Create
-            const newProd = {
-                id: Date.now(),
-                sku: sku,
-                hsn: hsn,
-                name: name,
-                category: category,
-                retail_price: retail,
-                wholesale_price: wholesale,
-                reseller_price: wholesale + 200,
-                moq: moq,
-                stock: stock,
-                image: '/assets/images/product1.png',
-                badge: 'New Arrival',
-                color: 'Assorted',
-                fabric: fabric,
-                status: status
+            const saved = res.d.product || {};
+            const row = {
+                id: Number(saved.id || id || Date.now()),
+                sku: saved.sku || sku,
+                hsn: saved.hsn_code || hsn,
+                name: saved.title || saved.name || name,
+                category: saved.category_name || category,
+                retail_price: Number(saved.retail_price ?? retail),
+                wholesale_price: Number(saved.wholesale_price ?? wholesale),
+                reseller_price: Number(saved.reseller_price ?? (id ? (products.find(function(prod) { return Number(prod.id) === Number(id); }) || {}).reseller_price || 0 : 0)),
+                moq: Number(saved.moq ?? moq),
+                stock: Number(saved.stock_qty ?? stock),
+                image: saved.primary_image || '/assets/images/no-image.svg',
+                fabric: saved.fabric || fabric,
+                status: stock <= 0 ? 'Out of Stock' : statusLabel
             };
-            products.unshift(newProd);
-            window.showToast('New product added to catalog: ' + name);
-        }
-
-        window.closeAdmModal('admProductModal');
-        renderProductsTable();
+            if (id) {
+                const idx = products.findIndex(prod => Number(prod.id) === Number(id));
+                if (idx >= 0) products[idx] = Object.assign({}, products[idx], row);
+            } else {
+                products.unshift(row);
+            }
+            initProductFilters();
+            window.showToast(res.d.message || ('Product saved to database: ' + name));
+            window.closeAdmModal('admProductModal');
+            renderProductsTable();
+        })
+        .catch(function() {
+            window.showToast('Network error while saving product.');
+        });
     };
 
     window.deleteProduct = function(id) {
-        if (confirm('Are you sure you want to remove this product from the catalog?')) {
-            products = products.filter(p => p.id !== id);
-            renderProductsTable();
-            window.showToast('Product removed from catalog.');
-        }
-    };
-
-    window.approveKYC = function(partnerId) {
-        const partner = partners.find(p => p.id === partnerId);
-        if (partner) {
-            partner.kyc = 'Verified';
-            renderPartnersTable();
-            window.showToast(`Partner KYC Approved for ${partner.name}!`);
-        }
+        admConfirmAction('Are you sure you want to permanently remove this product from the database catalog?', function() {
+            window.dtAdminFetch('/api/products.php', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'delete', id: Number(id) })
+            })
+            .then(function(r) { return r.json(); })
+            .then(function(res) {
+                if (!res || !res.success) {
+                    window.showToast((res && res.message) ? res.message : 'Failed to delete product.');
+                    return;
+                }
+                products = products.filter(p => Number(p.id) !== Number(id));
+                renderProductsTable();
+                window.showToast(res.message || 'Product removed from live database.');
+            })
+            .catch(function() {
+                window.showToast('Network error while deleting product.');
+            });
+        });
     };
 
     // ════ WHATSAPP ACTIONS ════
     window.openDirectWhatsApp = function(phone, msg) {
-        const cleanPhone = phone.replace(/[^0-9]/g, '');
+        const cleanPhone = String(phone || '').replace(/[^0-9]/g, '');
+        if (!cleanPhone) {
+            if (typeof window.showToast === 'function') window.showToast('A saved customer phone number is required to prepare a WhatsApp message.');
+            return;
+        }
+        const localPhone = cleanPhone.length === 11 && cleanPhone.startsWith('0') ? cleanPhone.slice(1) : cleanPhone;
+        const destination = localPhone.length === 10 ? '91' + localPhone : localPhone;
         const encoded = encodeURIComponent(msg || 'Hello from DT Brand Admin');
-        window.open(`https://wa.me/91${cleanPhone}?text=${encoded}`, '_blank');
+        window.open(`https://wa.me/${destination}?text=${encoded}`, '_blank');
     };
 
     window.sendOrderWhatsApp = function(orderId) {
         const order = orders.find(o => o.id === orderId);
         if (!order) return;
-
-        const msg = `*DT BRAND'S ORDER UPDATE — ${order.id}*\n\nNamaste ${order.customer},\nYour order for *${order.items}* (Total: ₹${order.total.toLocaleString('en-IN')}) is now *${order.status}*.\n\n*Tracking:* ${order.tracking}\n\nThank you for choosing DT Brand's Heritage Luxury.`;
+        const amount = order.total === null || !Number.isFinite(Number(order.total)) ? 'amount not recorded' : `₹${Number(order.total).toLocaleString('en-IN')}`;
+        const tracking = order.tracking && order.tracking !== 'Not recorded' ? `\n\nTracking reference: ${order.tracking}` : '';
+        const msg = `*DT BRAND'S ORDER UPDATE — ${order.id}*\n\nNamaste ${order.customer},\nYour order (total: ${amount}) is currently marked *${order.status}*.${tracking}\n\nPlease reply if you need assistance.`;
         window.openDirectWhatsApp(order.phone, msg);
     };
 
@@ -1605,45 +1579,137 @@
     // The surviving one fetches the product from /api/products.php.
 
     window.launchBroadcast = function() {
-        const count = document.getElementById('admBroadcastAudience')?.value === 'all' ? '1,420' : '285';
-        window.showToast(`WhatsApp Broadcast initiated successfully to ${count} recipients.`);
+        const rawAud = (document.getElementById('admBroadcastAudience')?.value || 'all').toLowerCase();
+        const audienceMap = { wholesalers: 'wholesale', resellers: 'reseller', vip: 'retail', all: 'all' };
+        const audience = audienceMap[rawAud] || rawAud;
+        const message = (document.getElementById('admBroadcastMessage')?.value || '').trim();
+        const templateKey = document.getElementById('admBroadcastTemplate')?.value || 'dt_festive_alert';
+        if (!message) {
+            window.showToast('Please enter a broadcast message before sending.');
+            return;
+        }
+        window.showToast('Checking WhatsApp broadcast service...');
+        window.dtAdminFetch('/api/whatsapp.php', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'broadcast', audience: audience, message: message, template_key: templateKey })
+        })
+        .then(function(r) { return r.json(); })
+        .then(function(res) {
+            if (!res || !res.success) {
+                window.showToast((res && (res.error || res.message)) ? (res.error || res.message) : 'Broadcast failed.');
+                return;
+            }
+            const cnt = res.recipients_count ?? res.recipient_count ?? 0;
+            const cmp = res.campaign_id ? ` (${res.campaign_id})` : '';
+            window.showToast(`Broadcast queued${cmp} to ${cnt} verified contact(s).`);
+        })
+        .catch(function() {
+            window.showToast('Network error launching WhatsApp broadcast.');
+        });
+    };
+
+    window.saveAdminStoreSettings = function(e) {
+        if (e && e.preventDefault) e.preventDefault();
+        const btn = document.getElementById('admSaveStoreSettingsBtn');
+        if (btn && btn.disabled) {
+            window.showToast('Store settings cannot be saved until the saved values and write permission are available.');
+            return false;
+        }
+        const settings = {
+            site_name: document.getElementById('admSetSiteName')?.value.trim() || '',
+            store_title: document.getElementById('admSetSiteName')?.value.trim() || '',
+            company_gstin: document.getElementById('admSetGstin')?.value.trim() || '',
+            company_address: document.getElementById('admSetAddress')?.value.trim() || '',
+            whatsapp_number: document.getElementById('admSetWhatsapp')?.value.trim() || '',
+            support_email: document.getElementById('admSetEmail')?.value.trim() || ''
+        };
+        if (btn) btn.disabled = true;
+        window.dtAdminFetch('/api/settings.php', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'save', settings: settings })
+        })
+        .then(function(r) { return r.json().catch(function() { return {}; }).then(function(d) { return { ok: r.ok, d: d }; }); })
+        .then(function(res) {
+            if (btn) btn.disabled = false;
+            if (!res.ok || !res.d || !res.d.success) {
+                window.showToast((res.d && res.d.message) ? res.d.message : 'Failed to save settings.');
+                return;
+            }
+            window.showToast(res.d.message || 'Store settings saved.');
+        })
+        .catch(function() {
+            if (btn) btn.disabled = false;
+            window.showToast('Network error saving settings.');
+        });
+        return false;
+    };
+
+    window.triggerDashboardDbBackup = function(btn) {
+        if (btn) btn.disabled = true;
+        window.showToast('Creating real MariaDB SQL backup snapshot...');
+        const body = new URLSearchParams({ action: 'create' });
+        window.dtAdminFetch('/api/system/backup.php', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: body.toString()
+        })
+        .then(function(r) { return r.json().catch(function() { return {}; }).then(function(d) { return { ok: r.ok, d: d }; }); })
+        .then(function(res) {
+            if (btn) btn.disabled = false;
+            if (!res.ok || !res.d || !res.d.success) {
+                window.showToast((res.d && res.d.message) ? res.d.message : 'Backup failed.');
+                return;
+            }
+            window.showToast(res.d.message || ('Snapshot created: ' + res.d.name));
+        })
+        .catch(function() {
+            if (btn) btn.disabled = false;
+            window.showToast('Network error creating database snapshot.');
+        });
     };
 
     // ════ INVOICE MODAL ════
-    window.openInvoiceModal = function(orderId) {
-        const order = orders.find(o => o.id === orderId);
-        if (!order) return;
 
-        document.getElementById('invOrderNumber').textContent = order.id;
-        document.getElementById('invOrderDate').textContent = order.date;
-        document.getElementById('invCustomerName').textContent = order.customer;
-        document.getElementById('invCustomerPhone').textContent = '+91 ' + order.phone;
-        document.getElementById('invCustomerCity').textContent = order.city;
-        document.getElementById('invItemDesc').textContent = order.items;
-        document.getElementById('invItemTotal').textContent = '₹' + order.total.toLocaleString('en-IN');
-        document.getElementById('invGrandTotal').textContent = '₹' + order.total.toLocaleString('en-IN');
-
-        document.getElementById('admInvoiceModal').classList.add('open');
-    };
 
     // ════ EXPORT TO CSV ════
+    const csvCell = function(value) {
+        let text = String(value == null ? '' : value);
+        if (/^(?:[\t\r]|[\s\x00-\x1F]*[=+@-])/.test(text)) text = "'" + text;
+        return '"' + text.replace(/"/g, '""') + '"';
+    };
+
     window.exportTableToCSV = function(type) {
+        // Bulk catalog and order downloads must pass through server-side RBAC.
+        if (type === 'products') {
+            window.dtDownloadCsv('/api/products/export.php?scope=all', 'dtbrand-products.csv');
+            return;
+        }
+        if (type === 'orders') {
+            window.dtDownloadCsv('/admin/orders/export.php?download=1&format=csv', 'dtbrand-orders.csv');
+            return;
+        }
+
         let csv = '';
         let filename = `${type}_report_${Date.now()}.csv`;
 
         if (type === 'products') {
-            csv = 'ID,SKU,Name,Category,RetailPrice,WholesalePrice,MOQ,Stock,Status\n';
+            csv = ['ID', 'SKU', 'Name', 'Category', 'RetailPrice', 'WholesalePrice', 'MOQ', 'Stock', 'Status'].map(csvCell).join(',') + '\r\n';
             products.forEach(p => {
-                csv += `"${p.id}","${p.sku}","${p.name}","${p.category}",${p.retail_price},${p.wholesale_price},${p.moq},${p.stock},"${p.status}"\n`;
+                csv += [p.id, p.sku, p.name, p.category, p.retail_price, p.wholesale_price, p.moq, p.stock, p.status].map(csvCell).join(',') + '\r\n';
             });
         } else if (type === 'orders') {
-            csv = 'OrderID,Date,Customer,Phone,Channel,Items,Total,Payment,Status,Tracking\n';
+            csv = ['OrderID', 'Date', 'Customer', 'Phone', 'Channel', 'Items', 'Total', 'Payment', 'Status', 'Tracking'].map(csvCell).join(',') + '\r\n';
             orders.forEach(o => {
-                csv += `"${o.id}","${o.date}","${o.customer}","${o.phone}","${o.channel}","${o.items}",${o.total},"${o.payment}","${o.status}","${o.tracking}"\n`;
+                csv += [o.id, o.date, o.customer, o.phone, o.channel, o.items, o.total, o.payment, o.status, o.tracking].map(csvCell).join(',') + '\r\n';
             });
         }
 
-        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
         const link = document.createElement('a');
         link.href = URL.createObjectURL(blob);
         link.download = filename;
@@ -1669,6 +1735,26 @@
     };
 
     window.exportCurrentTable = function(customName) {
+        if (customName === 'products_catalog') {
+            window.dtDownloadCsv('/api/products/export.php?scope=all', 'dtbrand-products.csv');
+            return;
+        }
+        if (customName === 'inventory_stock') {
+            window.dtDownloadCsv('/admin/inventory/export.php?download=1', 'dtbrand-stock.csv');
+            return;
+        }
+        if (customName === 'pricing_matrix') {
+            window.dtDownloadCsv('/api/products/export.php?scope=all', 'dtbrand-pricing.csv');
+            return;
+        }
+        if (customName === 'customer_reviews') {
+            window.dtDownloadCsv('/api/reviews.php?action=export&status=all', 'dtbrand-reviews.csv');
+            return;
+        }
+        if (customName === 'payment_transactions') {
+            window.dtDownloadCsv('/admin/payments/?export=csv', 'dtbrand-payments.csv');
+            return;
+        }
         const table = document.querySelector('.adm-table');
         if (!table) {
             window.showToast('No table data available to export.');
@@ -1680,13 +1766,13 @@
             let rowData = [];
             const cols = r.querySelectorAll('th, td');
             cols.forEach(c => {
-                let text = c.innerText.replace(/"/g, '""').replace(/\n/g, ' ').trim();
-                rowData.push(`"${text}"`);
+                let text = c.innerText.replace(/\r\n?/g, '\n').trim();
+                rowData.push(csvCell(text));
             });
             csv.push(rowData.join(','));
         });
 
-        const csvContent = csv.join('\n');
+        const csvContent = '\uFEFF' + csv.join('\r\n');
         const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
         const link = document.createElement('a');
         const filename = (customName || 'dt_brand_admin_export') + '_' + Date.now() + '.csv';
@@ -1730,7 +1816,7 @@
                 if (e.target === modal) window.closeUniversalModal();
             });
         }
-        document.getElementById('admUniversalModalTitle').innerHTML = title;
+        document.getElementById('admUniversalModalTitle').textContent = title;
         document.getElementById('admUniversalModalBody').innerHTML = bodyHtml;
         modal.classList.add('open');
     };
@@ -1752,7 +1838,8 @@
 
         const toast = document.createElement('div');
         toast.className = 'adm-toast';
-        toast.innerHTML = `<span style="display:inline-flex; align-items:center; color:#8A681F;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></span> <span>${msg}</span>`;
+        toast.innerHTML = `<span style="display:inline-flex; align-items:center; color:#8A681F;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></span> <span></span>`;
+        toast.querySelector('span:last-child').textContent = String(msg == null ? '' : msg);
         box.appendChild(toast);
 
         setTimeout(() => {
@@ -1802,7 +1889,7 @@
         var pid = Number(id) || 0;
         if (pid <= 0) return;
         if (typeof window.showToast === 'function') window.showToast('Duplicating product in the database...');
-        fetch('/api/products.php', {
+        window.dtAdminFetch('/api/products.php', {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             body: 'action=duplicate&id=' + encodeURIComponent(pid)
@@ -1826,8 +1913,8 @@
         if (pid <= 0) return;
         // The products table has no "archived" state; draft is the one that
         // takes a product off the storefront while keeping the row.
-        if (!confirm('Move this product to draft so it no longer appears on the storefront?')) return;
-        fetch('/api/products.php', {
+        admConfirmAction('Move this product to draft so it no longer appears on the storefront?', function() {
+        window.dtAdminFetch('/api/products.php', {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             body: 'action=toggle_status&id=' + encodeURIComponent(pid) + '&status=draft'
@@ -1844,6 +1931,7 @@
             .catch(function() {
                 if (typeof window.showToast === 'function') window.showToast('Network error while archiving the product.');
             });
+        });
     };
 
 })();

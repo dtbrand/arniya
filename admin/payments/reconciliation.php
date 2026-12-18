@@ -1,13 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted with dual relative fallback) */
-$__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+/* Require the admin guard before handling payment records. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = __DIR__ . '/../includes/adminguard.php';
-    if (!is_file($__dtg)) {
-        $__dtg = dirname(__DIR__, 2) . '/admin/includes/adminguard.php';
-    }
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) require_once $__dtg;
+require_once $__dtg;
 
 /**
  * reconciliation.php — 3-Way Financial Reconciliation Console
@@ -27,6 +25,53 @@ $active_subnav = "reconciliation";
 $reconciliationData = PaymentManager::reconcileOrders(['limit' => 150]);
 $summary = $reconciliationData['summary'] ?? [];
 $records = $reconciliationData['records'] ?? [];
+$reconciliationAvailable = ($reconciliationData['available'] ?? false) === true;
+
+if (($_GET['export'] ?? '') === 'csv') {
+    if (!$reconciliationAvailable) {
+        http_response_code(503);
+        exit('Reconciliation export is unavailable until live payment data can be read.');
+    }
+    $pdo = Database::getConnection();
+    try {
+        if ($pdo === null || Database::isMockMode()) throw new RuntimeException('Live database unavailable');
+        $expectedCount = (int)$pdo->query('SELECT COUNT(*) FROM orders')->fetchColumn();
+    } catch (\Throwable $e) {
+        http_response_code(503);
+        exit('Reconciliation export is unavailable until the complete order set can be counted.');
+    }
+    $safeCell = static function ($value): string {
+        $text = (string)$value;
+        return $text !== '' && preg_match('/^(?:[\t\r]|[\s\x00-\x1F]*[=+@-])/', $text) ? "'" . $text : $text;
+    };
+    header('Content-Type: text/csv; charset=utf-8');
+    header('Content-Disposition: attachment; filename="payment_reconciliation_' . date('Ymd_His') . '.csv"');
+    header('Cache-Control: private, no-cache, no-store, must-revalidate');
+    $output = fopen('php://output', 'w');
+    fputs($output, "\xEF\xBB\xBF");
+    fputcsv($output, ['Order Number', 'Order Amount (INR)', 'Order Status', 'Gateway', 'Gateway Amount (INR)', 'Variance (INR)', 'Gateway Reference / UTR', 'Status', 'Audit Notes']);
+    $exportedCount = 0;
+    for ($offset = 0; $offset < $expectedCount; $offset += 500) {
+        $batch = PaymentManager::reconcileOrders(['limit' => 500, 'offset' => $offset]);
+        $batchRecords = $batch['records'] ?? [];
+        if (($batch['available'] ?? false) !== true) break;
+        foreach ($batchRecords as $record) {
+            fputcsv($output, [
+                $safeCell($record['order_number'] ?? ''), number_format((float)($record['order_amount'] ?? 0), 2, '.', ''),
+                $safeCell($record['order_status'] ?? ''), $safeCell($record['gateway'] ?? ''),
+                number_format((float)($record['gateway_amount'] ?? 0), 2, '.', ''), number_format((float)($record['discrepancy_amount'] ?? 0), 2, '.', ''),
+                $safeCell($record['gateway_ref'] ?? ''), $safeCell($record['status'] ?? ''), $safeCell($record['notes'] ?? ''),
+            ]);
+        }
+        $exportedCount += count($batchRecords);
+        if (count($batchRecords) < min(500, $expectedCount - $offset)) break;
+    }
+    if ($exportedCount !== $expectedCount) {
+        fputcsv($output, ['EXPORT INCOMPLETE', '', '', '', '', '', '', '', 'Expected ' . $expectedCount . ' orders; exported ' . $exportedCount . '. Retry after checking payment storage.']);
+    }
+    fclose($output);
+    exit;
+}
 
 $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1.5px; display:inline-block;"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>';
 ?>
@@ -52,8 +97,8 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title">
                         <span>Financial 3-Way Reconciliation</span>
-                        <span class="adm-badge <?= ($summary['discrepancy_count'] ?? 0) === 0 ? 'success' : 'amber' ?>">
-                            <?= ($summary['discrepancy_count'] ?? 0) === 0 ? '100% BALANCED' : ($summary['discrepancy_count'] . ' DISCREPANCIES') ?>
+                        <span class="adm-badge <?= !$reconciliationAvailable ? 'amber' : (($summary['discrepancy_count'] ?? 0) === 0 ? 'success' : 'amber') ?>">
+                            <?= !$reconciliationAvailable ? 'AUDIT UNAVAILABLE' : (($summary['discrepancy_count'] ?? 0) === 0 ? 'BALANCED' : ((int)$summary['discrepancy_count'] . ' DISCREPANCIES')) ?>
                         </span>
                     </h1>
                     <p class="adm-page-subtitle">Continuous reconciliation across Storefront Orders, Gateway Captures, and Bank UTR settlements.</p>
@@ -63,7 +108,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
                         <span>Transactions Ledger</span>
                     </a>
-                    <button type="button" class="dt-btn dt-btn-pale" onclick="exportReconciliationCSV()" style="display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:700; padding:6px 14px;">
+                    <button type="button" class="dt-btn dt-btn-pale" onclick="exportReconciliationCSV()" <?= !$reconciliationAvailable ? 'disabled title="Audit data is unavailable"' : '' ?> style="display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:700; padding:6px 14px;">
                         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                         <span>Export CSV</span>
                     </button>
@@ -74,6 +119,13 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                 </div>
             </div>
 
+            <?php if (!$reconciliationAvailable): ?>
+                <div role="status" style="margin:0 0 16px; padding:14px 16px; border:1px solid #F59E0B; border-radius:10px; background:#FFFBEB; color:#78350F;">
+                    <strong>Reconciliation unavailable.</strong>
+                    <?= htmlspecialchars((string)($reconciliationData['error'] ?? 'Live payment data could not be read. No reconciliation result is available.'), ENT_QUOTES, 'UTF-8') ?>
+                </div>
+            <?php endif; ?>
+
             <!-- KPI Ribbon -->
             <div class="adm-kpi-grid">
                 <div class="adm-kpi-card">
@@ -83,7 +135,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val"><?= (int)($summary['total_orders'] ?? 0) ?></div>
+                    <div class="adm-kpi-val"><?= $reconciliationAvailable ? (int)($summary['total_orders'] ?? 0) : '—' ?></div>
                     <div class="adm-kpi-bottom">
                         <span class="adm-kpi-delta up">Storefront &amp; API Volume</span>
                     </div>
@@ -96,9 +148,9 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="2.2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val" style="color:#15803D;"><?= $rupeeSvg ?> <?= number_format((float)($summary['matched_amount'] ?? 0), 2) ?></div>
+                    <div class="adm-kpi-val" style="color:#15803D;"><?= $reconciliationAvailable ? $rupeeSvg . ' ' . number_format((float)($summary['matched_amount'] ?? 0), 2) : '—' ?></div>
                     <div class="adm-kpi-bottom">
-                        <span class="adm-kpi-delta up"><?= (int)($summary['reconciled_count'] ?? 0) ?> Orders Fully Reconciled</span>
+                        <span class="adm-kpi-delta up"><?= $reconciliationAvailable ? (int)($summary['reconciled_count'] ?? 0) . ' Orders Fully Reconciled' : 'Unavailable' ?></span>
                     </div>
                 </div>
 
@@ -109,11 +161,11 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#B45309" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val" style="color:<?= ($summary['discrepancy_count'] ?? 0) > 0 ? '#DC2626' : '#15803D' ?>;">
-                        <?= $rupeeSvg ?> <?= number_format((float)($summary['discrepancy_amount'] ?? 0), 2) ?>
+                    <div class="adm-kpi-val" style="color:<?= !$reconciliationAvailable || ($summary['discrepancy_count'] ?? 0) > 0 ? '#DC2626' : '#15803D' ?>;">
+                        <?= $reconciliationAvailable ? $rupeeSvg . ' ' . number_format((float)($summary['discrepancy_amount'] ?? 0), 2) : '—' ?>
                     </div>
                     <div class="adm-kpi-bottom">
-                        <span class="adm-kpi-delta down"><?= (int)($summary['discrepancy_count'] ?? 0) ?> Exceptions Flagged</span>
+                        <span class="adm-kpi-delta down"><?= $reconciliationAvailable ? (int)($summary['discrepancy_count'] ?? 0) . ' Exceptions Flagged' : 'Unavailable' ?></span>
                     </div>
                 </div>
 
@@ -124,11 +176,11 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#DC2626" stroke-width="2.2"><polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2"></polygon><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val" style="color:<?= ($summary['unpaid_captured_count'] ?? 0) > 0 ? '#DC2626' : '#15803D' ?>;">
-                        <?= (int)($summary['unpaid_captured_count'] ?? 0) ?>
+                    <div class="adm-kpi-val" style="color:<?= !$reconciliationAvailable || ($summary['unpaid_captured_count'] ?? 0) > 0 ? '#DC2626' : '#15803D' ?>;">
+                        <?= $reconciliationAvailable ? (int)($summary['unpaid_captured_count'] ?? 0) : '—' ?>
                     </div>
                     <div class="adm-kpi-bottom">
-                        <span class="adm-kpi-delta down">Captured but Unmarked</span>
+                        <span class="adm-kpi-delta down"><?= $reconciliationAvailable ? 'Captured but Unmarked' : 'Unavailable' ?></span>
                     </div>
                 </div>
             </div>
@@ -136,7 +188,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
             <!-- Reconciliation Table -->
             <div class="adm-table-card">
                 <div class="adm-table-toolbar">
-                    <div><h3 style="font-family:var(--adm-font-serif); font-size:1.05rem; font-weight:800; margin:0;">3-Way Audit Ledger (<?= count($records) ?> Audited Items)</h3></div>
+                    <div><h3 style="font-family:var(--adm-font-serif); font-size:1.05rem; font-weight:800; margin:0;">3-Way Audit Ledger (<?= $reconciliationAvailable ? count($records) . ' Audited Items' : 'Unavailable' ?>)</h3></div>
                 </div>
                 <div class="adm-table-responsive">
                     <table class="adm-table" id="reconTable">
@@ -179,6 +231,9 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                                             $bClass = 'gray';
                                             if ($r['status'] === 'matched') $bClass = 'success';
                                             elseif ($r['status'] === 'unpaid_order') $bClass = 'danger';
+                                            elseif ($r['status'] === 'duplicate_capture_review') $bClass = 'danger';
+                                            elseif ($r['status'] === 'late_payment_refund_review') $bClass = 'danger';
+                                            elseif ($r['status'] === 'duplicate_utr_review') $bClass = 'danger';
                                             elseif ($r['status'] === 'discrepancy') $bClass = 'amber';
                                             ?>
                                             <span class="adm-badge <?= $bClass ?>"><?= strtoupper(str_replace('_', ' ', $r['status'])) ?></span>
@@ -188,7 +243,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                                 <?php endforeach; ?>
                             <?php else: ?>
                                 <tr>
-                                    <td colspan="9" style="text-align:center; padding:35px; color:#64748B;">No orders available for reconciliation audit.</td>
+                                    <td colspan="9" style="text-align:center; padding:35px; color:#64748B;"><?= $reconciliationAvailable ? 'No orders available for reconciliation audit.' : 'Audit results are unavailable until the live payment database can be read.' ?></td>
                                 </tr>
                             <?php endif; ?>
                         </tbody>
@@ -203,24 +258,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
 
 <script>
 function exportReconciliationCSV() {
-    var csv = [];
-    var rows = document.querySelectorAll("#reconTable tr");
-    for (var i = 0; i < rows.length; i++) {
-        var row = [], cols = rows[i].querySelectorAll("td, th");
-        for (var j = 0; j < cols.length; j++) {
-            var text = cols[j].innerText.replace(/(\r\n|\n|\r)/gm, " ").replace(/"/g, '""');
-            row.push('"' + text.trim() + '"');
-        }
-        csv.push(row.join(","));
-    }
-    var csvFile = new Blob([csv.join("\n")], { type: "text/csv" });
-    var downloadLink = document.createElement("a");
-    downloadLink.download = "reconciliation_audit_" + (new Date().toISOString().slice(0,10)) + ".csv";
-    downloadLink.href = window.URL.createObjectURL(csvFile);
-    downloadLink.style.display = "none";
-    document.body.appendChild(downloadLink);
-    downloadLink.click();
-    document.body.removeChild(downloadLink);
+    window.dtDownloadCsv(window.location.pathname + '?export=csv', 'payment_reconciliation.csv');
 }
 </script>
 <script src="/admin/assets/js/admin.js?v=<?php echo time(); ?>"></script>

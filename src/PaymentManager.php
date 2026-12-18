@@ -90,19 +90,16 @@ class PaymentManager
                     $safeCfg = [
                         'upi_vpa'       => $cfg['upi_vpa'] ?? '917046363528@okaxis',
                         'upi_name'      => $cfg['upi_name'] ?? "DT Brand's & Jai Hanuman Tex",
-                        'backup_vpa'    => $cfg['backup_vpa'] ?? 'dtbrands@icici',
                         'mcc'           => $cfg['mcc'] ?? '5691',
                         'auto_open_app' => !empty($cfg['auto_open_app']),
-                        'dynamic_qr'    => !empty($cfg['dynamic_qr']),
-                        'require_utr'   => !empty($cfg['require_utr'])
+                        'dynamic_qr'    => !empty($cfg['dynamic_qr'])
                     ];
                     break;
                 case 'razorpay':
                     $safeCfg = [
                         'key_id'       => $cfg['key_id'] ?? (getenv('RAZORPAY_KEY_ID') ?: ''),
                         'is_test'      => !empty($g['is_test_mode']),
-                        'theme_color'  => $cfg['theme_color'] ?? '#8A681F',
-                        'auto_capture' => !empty($cfg['auto_capture'])
+                        'theme_color'  => $cfg['theme_color'] ?? '#8A681F'
                     ];
                     break;
                 case 'cashfree':
@@ -117,8 +114,6 @@ class PaymentManager
                         'handling_fee'    => (float)($cfg['handling_fee'] ?? 0),
                         'min_order'       => (float)($cfg['min_order'] ?? 299),
                         'max_order'       => (float)($cfg['max_order'] ?? 25000),
-                        'verify_otp'      => !empty($cfg['verify_otp']),
-                        'partial_deposit' => (float)($cfg['partial_deposit'] ?? 0)
                     ];
                     break;
                 case 'whatsapp_pay':
@@ -213,13 +208,21 @@ class PaymentManager
                 'error'   => 'Razorpay API credentials not configured.'
             ];
         }
+        $testKeyMismatch = (!empty($rzpGate['is_test_mode']) && str_starts_with($keyId, 'rzp_live_'))
+            || (empty($rzpGate['is_test_mode']) && str_starts_with($keyId, 'rzp_test_'));
+        if ($testKeyMismatch) {
+            return [
+                'success' => false,
+                'error' => 'Razorpay key ID does not match the selected test or live mode.'
+            ];
+        }
 
         $amountInPaise = (int)round($amount * 100);
         $payload = [
             'amount'          => $amountInPaise,
             'currency'        => 'INR',
             'receipt'         => $orderNumber,
-            'payment_capture' => !empty($cfg['auto_capture']) ? 1 : 1,
+            'payment_capture' => 1,
             'notes'           => [
                 'order_number' => $orderNumber,
                 'store'        => "DT Brand's & Jai Hanuman Tex"
@@ -275,6 +278,54 @@ class PaymentManager
         return hash_equals($expected, $signature);
     }
 
+    /** Fetch Razorpay's canonical payment record instead of trusting callback fields. */
+    public static function verifyRazorpayPaymentDetails(string $orderId, string $paymentId): array
+    {
+        $gate = self::getGateway('razorpay');
+        $cfg = $gate['config'] ?? [];
+        $keyId = trim((string)($cfg['key_id'] ?? (getenv('RAZORPAY_KEY_ID') ?: '')));
+        $keySecret = trim((string)($cfg['key_secret'] ?? (getenv('RAZORPAY_KEY_SECRET') ?: '')));
+        $orderId = trim($orderId);
+        $paymentId = trim($paymentId);
+        if ($keyId === '' || $keySecret === '' || $orderId === '' || $paymentId === '' || !function_exists('curl_init')) {
+            return ['verified' => false, 'error' => 'Razorpay payment verification is unavailable.'];
+        }
+
+        $ch = curl_init('https://api.razorpay.com/v1/payments/' . rawurlencode($paymentId));
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_USERPWD => $keyId . ':' . $keySecret,
+            CURLOPT_HTTPHEADER => ['Accept: application/json'],
+            CURLOPT_TIMEOUT => 15,
+            CURLOPT_SSL_VERIFYPEER => true
+        ]);
+        $response = curl_exec($ch);
+        $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlError = curl_error($ch);
+        curl_close($ch);
+
+        if ($response === false || $httpCode < 200 || $httpCode >= 300) {
+            error_log('Razorpay payment lookup failed: ' . ($curlError !== '' ? $curlError : 'HTTP ' . $httpCode));
+            return ['verified' => false, 'error' => 'Razorpay could not confirm this payment.'];
+        }
+        $payment = json_decode((string)$response, true);
+        if (!is_array($payment)
+            || (string)($payment['id'] ?? '') !== $paymentId
+            || (string)($payment['order_id'] ?? '') !== $orderId
+            || strtolower((string)($payment['status'] ?? '')) !== 'captured'
+            || strtoupper((string)($payment['currency'] ?? '')) !== 'INR'
+            || (int)($payment['amount'] ?? 0) <= 0) {
+            return ['verified' => false, 'error' => 'Razorpay payment is not captured for the saved gateway order.'];
+        }
+
+        return [
+            'verified' => true,
+            'amount' => ((int)$payment['amount']) / 100,
+            'currency' => 'INR',
+            'payment' => $payment
+        ];
+    }
+
     /**
      * Verify Razorpay webhook signature
      */
@@ -310,6 +361,123 @@ class PaymentManager
     }
 
     /**
+     * Server-side verification of a Cashfree PG order payment via Cashfree /pg/orders/{order_id}/payments
+     */
+    public static function verifyCashfreeOrderPayment(string $orderNumber, string $cfPaymentId = '', string $cfOrderId = ''): array
+    {
+        $cfGate = self::getGateway('cashfree');
+        $cfg = $cfGate['config'] ?? [];
+        $appId = trim((string)($cfg['app_id'] ?? (getenv('CASHFREE_APP_ID') ?: '')));
+        $secretKey = trim((string)($cfg['secret_key'] ?? (getenv('CASHFREE_SECRET_KEY') ?: '')));
+        $isTest = !empty($cfGate['is_test_mode']);
+
+        if (empty($appId) || empty($secretKey)) {
+            return [
+                'success'  => false,
+                'verified' => false,
+                'error'    => 'Cashfree API credentials not configured; cannot verify payment server-side.'
+            ];
+        }
+
+        $lookupOrderId = $cfOrderId;
+        $expectedAmount = null;
+        $db = Database::getConnection();
+        if ($db) {
+            try {
+                $stmt = $db->prepare("SELECT gateway_order_id, amount FROM `payment_transactions` WHERE `order_number` = :ord AND `gateway` = 'cashfree' ORDER BY id DESC LIMIT 1");
+                $stmt->execute([':ord' => $orderNumber]);
+                $tx = $stmt->fetch(\PDO::FETCH_ASSOC);
+                if ($tx) {
+                    if ($lookupOrderId === '' && !empty($tx['gateway_order_id'])) {
+                        $lookupOrderId = (string)$tx['gateway_order_id'];
+                    }
+                    $expectedAmount = (float)$tx['amount'];
+                }
+            } catch (\Throwable $e) {}
+        }
+
+        if ($lookupOrderId === '') {
+            return [
+                'success'  => false,
+                'verified' => false,
+                'error'    => 'Missing Cashfree gateway_order_id for this order.'
+            ];
+        }
+        if ($cfOrderId !== '' && $lookupOrderId !== $cfOrderId) {
+            return ['success' => false, 'verified' => false, 'error' => 'Cashfree order does not match this saved order.'];
+        }
+        if ($expectedAmount === null || $expectedAmount <= 0) {
+            return ['success' => false, 'verified' => false, 'error' => 'No saved Cashfree payment attempt exists for this order.'];
+        }
+
+        $baseUrl = $isTest ? 'https://sandbox.cashfree.com/pg' : 'https://api.cashfree.com/pg';
+        $ch = curl_init($baseUrl . '/orders/' . rawurlencode($lookupOrderId) . '/payments');
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HTTPHEADER     => [
+                'Accept: application/json',
+                'x-client-id: ' . $appId,
+                'x-client-secret: ' . $secretKey,
+                'x-api-version: 2023-08-01'
+            ],
+            CURLOPT_TIMEOUT        => 15
+        ]);
+        $resp = curl_exec($ch);
+        $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $err = curl_error($ch);
+        curl_close($ch);
+
+        if ($err || $httpCode < 200 || $httpCode >= 300) {
+            return [
+                'success'  => false,
+                'verified' => false,
+                'error'    => 'Cashfree verification request failed' . ($err ? ': ' . $err : ' (HTTP ' . $httpCode . ')')
+            ];
+        }
+
+        $payments = json_decode((string)$resp, true);
+        if (!is_array($payments)) {
+            return ['success' => false, 'verified' => false, 'error' => 'Invalid Cashfree verification response.'];
+        }
+
+        foreach ($payments as $p) {
+            if (!is_array($p)) continue;
+            $status = strtoupper((string)($p['payment_status'] ?? ''));
+            $pid = (string)($p['cf_payment_id'] ?? '');
+            $amt = (float)($p['payment_amount'] ?? 0);
+            if ($status === 'SUCCESS' && ($cfPaymentId === '' || $pid === $cfPaymentId)) {
+                if ((int)round($amt * 100) !== (int)round($expectedAmount * 100)) {
+                    return [
+                        'success'  => false,
+                        'verified' => false,
+                        'error'    => 'Cashfree payment amount mismatch.'
+                    ];
+                }
+                if (!self::verifyStoredCapture($orderNumber, 'cashfree', $lookupOrderId, $amt, 'INR')) {
+                    return [
+                        'success' => false,
+                        'verified' => false,
+                        'error' => 'Cashfree payment does not match the saved order.'
+                    ];
+                }
+                return [
+                    'success'       => true,
+                    'verified'      => true,
+                    'cf_payment_id' => $pid ?: $cfPaymentId,
+                    'payment_amount' => $amt,
+                    'cf_order_id'    => $lookupOrderId
+                ];
+            }
+        }
+
+        return [
+            'success'  => false,
+            'verified' => false,
+            'error'    => 'Cashfree payment not confirmed as SUCCESS.'
+        ];
+    }
+
+    /**
      * Create Cashfree Order
      */
     public static function createCashfreeOrder(string $orderNumber, float $amount, string $customerPhone, string $customerName = 'Customer', string $customerEmail = 'customer@dtbrands.com'): array
@@ -317,8 +485,8 @@ class PaymentManager
         $cfGate = self::getGateway('cashfree');
         $cfg = $cfGate['config'] ?? [];
 
-        $appId = trim((string)($cfg['app_id'] ?? ''));
-        $secretKey = trim((string)($cfg['secret_key'] ?? ''));
+        $appId = trim((string)($cfg['app_id'] ?? (getenv('CASHFREE_APP_ID') ?: '')));
+        $secretKey = trim((string)($cfg['secret_key'] ?? (getenv('CASHFREE_SECRET_KEY') ?: '')));
         $isTest = !empty($cfGate['is_test_mode']);
 
         if (empty($appId) || empty($secretKey)) {
@@ -340,7 +508,7 @@ class PaymentManager
                 'customer_email' => $customerEmail ?: 'guest@jaihanumantex.in'
             ],
             'order_meta' => [
-                'return_url' => 'https://jaihanumantex.in/checkout.php?status=success&order_id={order_id}'
+                'return_url' => 'https://jaihanumantex.in/checkout.php?status=success&cashfree_order_id={order_id}&app_order_number=' . rawurlencode($orderNumber)
             ]
         ];
 
@@ -406,6 +574,33 @@ class PaymentManager
                 }
             } catch (\Throwable $pe) {}
 
+            $eventId = trim((string)($data['gateway_event_id'] ?? ''));
+            $gateway = strtolower(trim((string)($data['gateway'] ?? 'direct_upi')));
+            if ($hasEventId && $eventId !== '') {
+                $existing = $db->prepare('SELECT id FROM payment_transactions WHERE gateway = ? AND gateway_event_id = ? ORDER BY id DESC LIMIT 1');
+                $existing->execute([$gateway, $eventId]);
+                $existingId = (int)$existing->fetchColumn();
+                if ($existingId > 0) {
+                    $updates = ['status = ?', 'amount = ?', 'currency = ?', 'gateway_order_id = ?', 'gateway_payment_id = ?', 'webhook_payload = ?', 'notes = ?'];
+                    $updateParams = [
+                        $data['status'] ?? 'pending',
+                        (float)($data['amount'] ?? 0),
+                        $data['currency'] ?? 'INR',
+                        $data['gateway_order_id'] ?? null,
+                        $data['gateway_payment_id'] ?? null,
+                        isset($data['webhook_payload']) ? (is_array($data['webhook_payload']) ? json_encode($data['webhook_payload']) : (string)$data['webhook_payload']) : null,
+                        $data['notes'] ?? null,
+                    ];
+                    if ($hasFailureReason) {
+                        $updates[] = 'failure_reason = ?';
+                        $updateParams[] = $data['failure_reason'] ?? null;
+                    }
+                    $updateParams[] = $existingId;
+                    $update = $db->prepare('UPDATE payment_transactions SET ' . implode(', ', $updates) . ' WHERE id = ?');
+                    return $update->execute($updateParams) ? $existingId : 0;
+                }
+            }
+
             $extraCols = "";
             $extraVals = "";
             $params = [
@@ -461,6 +656,44 @@ class PaymentManager
     }
 
     /**
+     * Verify a gateway capture against the persisted order total and the
+     * gateway order created for that order. Client or webhook payload values
+     * never establish the expected amount.
+     */
+    public static function verifyStoredCapture(string $orderNumber, string $gateway, string $gatewayOrderId, float $capturedAmount, string $currency = 'INR'): bool
+    {
+        $orderNumber = trim($orderNumber);
+        $gateway = strtolower(trim($gateway));
+        $gatewayOrderId = trim($gatewayOrderId);
+        if ($orderNumber === '' || $gatewayOrderId === '' || strtoupper(trim($currency)) !== 'INR' || $capturedAmount <= 0) {
+            return false;
+        }
+
+        $db = Database::getConnection();
+        if ($db === null || Database::isMockMode()) return false;
+
+        try {
+            $orderStmt = $db->prepare('SELECT total_amount, payment_status FROM orders WHERE order_number = ? LIMIT 1');
+            $orderStmt->execute([$orderNumber]);
+            $order = $orderStmt->fetch(PDO::FETCH_ASSOC);
+            if (!$order || !in_array(strtolower((string)$order['payment_status']), ['pending', 'paid'], true)) return false;
+
+            $txStmt = $db->prepare("SELECT amount, currency FROM payment_transactions WHERE order_number = ? AND gateway = ? AND gateway_order_id = ? ORDER BY id DESC LIMIT 1");
+            $txStmt->execute([$orderNumber, $gateway, $gatewayOrderId]);
+            $transaction = $txStmt->fetch(PDO::FETCH_ASSOC);
+            if (!$transaction || strtoupper((string)($transaction['currency'] ?? 'INR')) !== 'INR') return false;
+
+            $expectedPaise = (int)round((float)$order['total_amount'] * 100);
+            $ledgerPaise = (int)round((float)$transaction['amount'] * 100);
+            $capturedPaise = (int)round($capturedAmount * 100);
+            return $expectedPaise > 0 && $ledgerPaise === $expectedPaise && $capturedPaise === $expectedPaise;
+        } catch (\Throwable $e) {
+            error_log('Stored payment capture verification failed: ' . $e->getMessage());
+            return false;
+        }
+    }
+
+    /**
      * Mark Order as Paid & Decrement Stock in Database (Audit Safeguard)
      */
     public static function markOrderPaidAndAdjustStock(string $orderNumber, string $gateway, string $paymentRef = '', array $extraData = []): bool
@@ -470,15 +703,46 @@ class PaymentManager
             return true;
         }
 
+        $ownsTransaction = false;
         try {
+            $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
+            if (!$db->inTransaction()) {
+                $db->beginTransaction();
+                $ownsTransaction = true;
+            }
             // Idempotency check (Section 23 & 34: Safe against duplicate callbacks)
-            $stmtCheck = $db->prepare("SELECT payment_status FROM `orders` WHERE `order_number` = :ord LIMIT 1");
+            $lockClause = $driver === 'mysql' ? ' FOR UPDATE' : '';
+            $stmtCheck = $db->prepare("SELECT * FROM `orders` WHERE `order_number` = :ord LIMIT 1{$lockClause}");
             $stmtCheck->execute([':ord' => $orderNumber]);
-            $currentStatus = $stmtCheck->fetchColumn();
+            $currentOrder = $stmtCheck->fetch(PDO::FETCH_ASSOC);
+            $currentStatus = $currentOrder['payment_status'] ?? false;
 
-            if ($currentStatus === 'paid') {
+            if ($currentStatus === false) {
+                if ($ownsTransaction) $db->rollBack();
+                return false;
+            }
+            if (strtolower((string)$currentStatus) === 'paid') {
+                $existingGateway = strtolower(trim((string)($currentOrder['payment_gateway'] ?? '')));
+                $existingPaymentRef = trim((string)($currentOrder['gateway_payment_id'] ?? ''));
+                $incomingPaymentRef = trim($paymentRef);
+                if ($existingGateway !== strtolower(trim($gateway))
+                    || $existingPaymentRef === ''
+                    || $incomingPaymentRef === ''
+                    || !hash_equals($existingPaymentRef, $incomingPaymentRef)) {
+                    $duplicateNote = '[duplicate_payment_capture_refund_required]';
+                    $notesSql = $driver === 'sqlite'
+                        ? "COALESCE(`notes`, '') || ' {$duplicateNote}'"
+                        : "CONCAT(COALESCE(`notes`, ''), ' {$duplicateNote}')";
+                    $noteUpdate = $db->prepare("UPDATE `orders` SET `notes` = {$notesSql} WHERE `order_number` = :ord");
+                    $noteUpdate->execute([':ord' => $orderNumber]);
+                }
+                if ($ownsTransaction) $db->commit();
                 return true;
             }
+
+            $cancelledAfterReservation = strtolower((string)(
+                $currentOrder['fulfillment_status'] ?? ($currentOrder['order_status'] ?? ($currentOrder['status'] ?? ''))
+            )) === 'cancelled';
 
             // 1. Update Order Table
             $stmtOrder = $db->prepare("
@@ -494,6 +758,23 @@ class PaymentManager
                 ':pid'     => $paymentRef,
                 ':ord'     => $orderNumber
             ]);
+
+            if ($cancelledAfterReservation) {
+                // A gateway may report a capture after an unpaid order was
+                // cancelled and stock released. Record the real payment, keep
+                // fulfillment cancelled, and flag it for refund reconciliation.
+                try {
+                    $noteAppend = $driver === 'sqlite'
+                        ? "COALESCE(`notes`, '') || ' [late_payment_after_cancel_refund_required]'"
+                        : "CONCAT(COALESCE(`notes`, ''), ' [late_payment_after_cancel_refund_required]')";
+                    $db->prepare("UPDATE `orders` SET `notes` = {$noteAppend} WHERE `order_number` = :ord")
+                        ->execute([':ord' => $orderNumber]);
+                } catch (\Throwable $noteError) {
+                    error_log('Late cancelled-order payment note could not be saved: ' . $noteError->getMessage());
+                }
+                if ($ownsTransaction) $db->commit();
+                return true;
+            }
 
             // 2. Fetch order items to decrement inventory stock safely (if not already reserved)
             $alreadyDecremented = false;
@@ -542,6 +823,10 @@ class PaymentManager
                 $stmtItems->execute([':ord' => $orderNumber]);
                 $items = $stmtItems->fetchAll(PDO::FETCH_ASSOC);
 
+                if (empty($items)) {
+                    throw new \RuntimeException("Order {$orderNumber} has no line items to reconcile against inventory.");
+                }
+
                 if (!empty($items)) {
                     $col = 'stock_qty';
                     try {
@@ -563,20 +848,20 @@ class PaymentManager
                         $col = 'stock_qty';
                     }
 
-                    $safeStockExpr = $isSqlite ? "MAX(0, `{$col}` - :qty)" : "GREATEST(0, `{$col}` - :qty)";
+                    $safeStockExpr = $isSqlite ? "MAX(0, `{$col}` - :qty_dec)" : "GREATEST(0, `{$col}` - :qty_dec)";
                     $stmtDec = $db->prepare("
                         UPDATE `products` 
                         SET `{$col}` = {$safeStockExpr}
-                        WHERE `id` = :pid AND `{$col}` >= :qty
+                        WHERE `id` = :pid AND `{$col}` >= :qty_chk
                     ");
 
-                    $safeVarStockExpr = $isSqlite ? "MAX(0, `stock_qty` - :qty)" : "GREATEST(0, `stock_qty` - :qty)";
+                    $safeVarStockExpr = $isSqlite ? "MAX(0, `stock_qty` - :qty_dec)" : "GREATEST(0, `stock_qty` - :qty_dec)";
                     $stmtDecVar = null;
                     try {
                         $stmtDecVar = $db->prepare("
                             UPDATE `product_variants` 
                             SET `stock_qty` = {$safeVarStockExpr}
-                            WHERE `id` = :vid AND `stock_qty` >= :qty
+                            WHERE `id` = :vid AND `stock_qty` >= :qty_chk
                         ");
                     } catch (\Throwable $ve) {}
 
@@ -584,30 +869,46 @@ class PaymentManager
                         $pid = (int)($item['product_id'] ?? 0);
                         $qty = (int)($item['quantity'] ?? 1);
                         $vid = (int)($item['variant_id'] ?? 0);
-                        if ($pid > 0 && $qty > 0) {
-                            $stmtDec->execute([':qty' => $qty, ':pid' => $pid]);
-
-                            // Log to inventory_ledger
-                            try {
-                                $nowSql = $isSqlite ? "datetime('now')" : "NOW()";
-                                $db->prepare("
-                                    INSERT INTO `inventory_ledger` 
-                                    (`product_id`, `variant_id`, `sku`, `movement_type`, `previous_qty`, `adjustment_qty`, `new_qty`, `reason`, `reference_id`, `operator`, `created_at`)
-                                    SELECT `id`, :vid, `sku`, 'order_deduction', `{$col}` + :qty, -:qty, `{$col}`, :reason, :ref, 'System/PaymentManager', {$nowSql}
-                                    FROM `products` WHERE `id` = :pid LIMIT 1
-                                ")->execute([
-                                    ':vid' => $vid > 0 ? $vid : null,
-                                    ':qty' => $qty,
-                                    ':reason' => "Order #{$orderNumber} verified payment ({$gateway})",
-                                    ':ref' => $orderNumber,
-                                    ':pid' => $pid
-                                ]);
-                            } catch (\Throwable $le) {}
+                        if ($pid <= 0 || $qty <= 0) {
+                            throw new \RuntimeException("Order {$orderNumber} contains an invalid inventory line item.");
                         }
-                        if ($vid > 0 && $qty > 0 && $stmtDecVar !== null) {
-                            try {
-                                $stmtDecVar->execute([':qty' => $qty, ':vid' => $vid]);
-                            } catch (\Throwable $dve) {}
+                        $stmtDec->execute([':qty_dec' => $qty, ':qty_chk' => $qty, ':pid' => $pid]);
+                        if ($stmtDec->rowCount() !== 1) {
+                            throw new \RuntimeException("Inventory stock could not be decremented for product #{$pid}.");
+                        }
+
+                        // Log to inventory_ledger
+                        try {
+                            $nowSql = $isSqlite ? "datetime('now')" : "NOW()";
+                            $db->prepare("
+                                INSERT INTO `inventory_ledger`
+                                (`product_id`, `variant_id`, `sku`, `movement_type`, `previous_qty`, `adjustment_qty`, `new_qty`, `reason`, `reference_id`, `operator`, `created_at`)
+                                SELECT `id`, :vid, `sku`, 'order_deduction', `{$col}` + :qty_prev, :qty_adj, `{$col}`, :reason, :ref, 'System/PaymentManager', {$nowSql}
+                                FROM `products` WHERE `id` = :pid LIMIT 1
+                            ")->execute([
+                                ':vid' => $vid > 0 ? $vid : null,
+                                ':qty_prev' => $qty,
+                                ':qty_adj' => -$qty,
+                                ':reason' => "Order #{$orderNumber} verified payment ({$gateway})",
+                                ':ref' => $orderNumber,
+                                ':pid' => $pid
+                            ]);
+                        } catch (\Throwable $le) {
+                            // Stock changes and the movement ledger are one
+                            // financial/inventory operation. Do not report a
+                            // successful capture reconciliation if its audit
+                            // row could not be written; the surrounding
+                            // transaction will roll back the order and stock.
+                            throw new \RuntimeException('Inventory movement could not be recorded.', 0, $le);
+                        }
+                        if ($vid > 0) {
+                            if ($stmtDecVar === null) {
+                                throw new \RuntimeException("Variant inventory could not be accessed for variant #{$vid}.");
+                            }
+                            $stmtDecVar->execute([':qty_dec' => $qty, ':qty_chk' => $qty, ':vid' => $vid]);
+                            if ($stmtDecVar->rowCount() !== 1) {
+                                throw new \RuntimeException("Inventory stock could not be decremented for variant #{$vid}.");
+                            }
                         }
                     }
 
@@ -625,11 +926,75 @@ class PaymentManager
                 }
             }
 
+            if ($ownsTransaction) $db->commit();
             return true;
         } catch (\Throwable $e) {
+            if ($ownsTransaction && $db->inTransaction()) {
+                try { $db->rollBack(); } catch (\Throwable $rollbackError) {}
+            }
             error_log("PaymentManager::markOrderPaidAndAdjustStock error: " . $e->getMessage());
             return false;
         }
+    }
+
+    private static function gatewayConfigKeys(): array
+    {
+        return [
+            'direct_upi' => ['upi_vpa', 'upi_name', 'mcc', 'auto_open_app', 'dynamic_qr'],
+            'razorpay' => ['key_id', 'key_secret', 'webhook_secret', 'theme_color'],
+            'cashfree' => ['app_id', 'secret_key', 'webhook_secret', 'theme_color'],
+            'cod' => ['handling_fee', 'min_order', 'max_order'],
+            'whatsapp_pay' => ['phone', 'auto_upi_link', 'welcome_msg']
+        ];
+    }
+
+    /** Validate gateway fields before attempting persistent storage. */
+    public static function isGatewayConfigValid(string $gatewayKey, array $data): bool
+    {
+        $configKeys = self::gatewayConfigKeys();
+        if (!isset($configKeys[$gatewayKey])) {
+            return false;
+        }
+        if (array_key_exists('config', $data) && !is_array($data['config'])) {
+            return false;
+        }
+        foreach (['is_active', 'is_test_mode', 'is_recommended'] as $flagKey) {
+            if (array_key_exists($flagKey, $data) && !in_array($data[$flagKey], [0, 1, '0', '1'], true)) {
+                return false;
+            }
+        }
+        $submittedConfig = is_array($data['config'] ?? null) ? $data['config'] : [];
+        foreach ($submittedConfig as $configKey => $value) {
+            if (!in_array($configKey, $configKeys[$gatewayKey], true) || !is_scalar($value)) {
+                return false;
+            }
+            $textValue = trim((string)$value);
+            if (strlen($textValue) > 4096) return false;
+            if (in_array($configKey, ['handling_fee', 'min_order', 'max_order'], true) && $textValue !== '') {
+                $amount = (is_int($value) || is_float($value) || is_string($value)) ? (float)$value : INF;
+                $validText = !is_string($value) || preg_match('/^[0-9]{1,8}(?:\\.[0-9]{1,2})?$/D', $textValue) === 1;
+                if (!$validText || !is_finite($amount) || $amount < 0 || $amount > 10000000
+                    || round($amount, 2) !== $amount) {
+                    return false;
+                }
+            }
+            if ($configKey === 'theme_color' && $textValue !== '' && !preg_match('/^#[0-9A-Fa-f]{6}$/', $textValue)) return false;
+            if ($configKey === 'mcc' && $textValue !== '' && !preg_match('/^\d{4}$/', $textValue)) return false;
+            if ($configKey === 'phone' && $textValue !== '' && !preg_match('/^\+?\d{10,15}$/', $textValue)) return false;
+            if ($configKey === 'upi_vpa' && $textValue !== '' && !preg_match('/^[A-Za-z0-9._-]{2,256}@[A-Za-z0-9.-]{2,64}$/', $textValue)) return false;
+        }
+        foreach (['auto_open_app', 'dynamic_qr', 'auto_upi_link'] as $configFlag) {
+            if (array_key_exists($configFlag, $submittedConfig) && !in_array($submittedConfig[$configFlag], [0, 1, '0', '1', false, true, ''], true)) {
+                return false;
+            }
+        }
+        if ($gatewayKey === 'cod') {
+            $min = isset($submittedConfig['min_order']) && is_numeric($submittedConfig['min_order']) ? (float)$submittedConfig['min_order'] : null;
+            $max = isset($submittedConfig['max_order']) && is_numeric($submittedConfig['max_order']) ? (float)$submittedConfig['max_order'] : null;
+            if ($min !== null && $max !== null && $min > $max) return false;
+        }
+
+        return true;
     }
 
     /**
@@ -637,6 +1002,9 @@ class PaymentManager
      */
     public static function saveGatewayConfig(string $gatewayKey, array $data): bool
     {
+        $configKeys = self::gatewayConfigKeys();
+        if (!self::isGatewayConfigValid($gatewayKey, $data)) return false;
+
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
             return false;
@@ -650,7 +1018,22 @@ class PaymentManager
             $isTest = isset($data['is_test_mode']) ? (int)$data['is_test_mode'] : (int)($existing['is_test_mode'] ?? 0);
             $isRec = isset($data['is_recommended']) ? (int)$data['is_recommended'] : (int)($existing['is_recommended'] ?? 0);
             $sortOrder = isset($data['sort_order']) ? (int)$data['sort_order'] : (int)($existing['sort_order'] ?? 0);
-            $config = $data['config'] ?? ($existing['config'] ?? []);
+            $existingConfig = is_array($existing['config'] ?? null) ? $existing['config'] : [];
+            $submittedConfig = is_array($data['config'] ?? null) ? $data['config'] : [];
+            $config = $existingConfig;
+            $secretKeys = ['key_secret', 'secret_key', 'webhook_secret'];
+            foreach ($configKeys[$gatewayKey] as $configKey) {
+                if (!array_key_exists($configKey, $submittedConfig)) {
+                    continue;
+                }
+                $value = $submittedConfig[$configKey];
+                if (in_array($configKey, $secretKeys, true) && (!is_scalar($value) || trim((string)$value) === '')) {
+                    continue;
+                }
+                if (is_scalar($value) || $value === null) {
+                    $config[$configKey] = $value;
+                }
+            }
 
             if ($db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
                 $stmt = $db->prepare("
@@ -718,11 +1101,9 @@ class PaymentManager
                 'config'         => [
                     'upi_vpa'       => '917046363528@okaxis',
                     'upi_name'      => "DT Brand's & Jai Hanuman Tex",
-                    'backup_vpa'    => 'dtbrands@icici',
                     'mcc'           => '5691',
                     'auto_open_app' => true,
-                    'dynamic_qr'    => true,
-                    'require_utr'   => true
+                    'dynamic_qr'    => true
                 ]
             ],
             'razorpay' => [
@@ -738,7 +1119,6 @@ class PaymentManager
                     'key_id'         => getenv('RAZORPAY_KEY_ID') ?: '',
                     'key_secret'     => getenv('RAZORPAY_KEY_SECRET') ?: '',
                     'webhook_secret' => getenv('RAZORPAY_WEBHOOK_SECRET') ?: '',
-                    'auto_capture'   => true,
                     'theme_color'    => '#8A681F'
                 ]
             ],
@@ -768,11 +1148,9 @@ class PaymentManager
                 'is_recommended' => false,
                 'sort_order'     => 4,
                 'config'         => [
-                    'handling_fee'    => 0,
-                    'min_order'       => 299,
-                    'max_order'       => 25000,
-                    'verify_otp'      => false,
-                    'partial_deposit' => 0
+                    'handling_fee' => 0,
+                    'min_order'    => 299,
+                    'max_order'    => 25000
                 ]
             ],
             'whatsapp_pay' => [
@@ -844,35 +1222,17 @@ class PaymentManager
         $payloadStr = is_array($payload) ? json_encode($payload) : (string)$payload;
         $ip = $ipAddress ?: ($_SERVER['REMOTE_ADDR'] ?? '127.0.0.1');
 
-        if (!empty($eventId) && self::isWebhookEventProcessed($gateway, $eventId)) {
-            // Log the duplicate attempt
-            try {
-                if ($db !== null && !Database::isMockMode()) {
-                    $db->prepare("
-                        INSERT INTO `payment_webhooks` 
-                        (`gateway`, `event_id`, `event_type`, `signature_header`, `payload_json`, `status`, `ip_address`, `processed_at`)
-                        VALUES (:gw, :eid, :etype, :sig, :payload, 'REPLAY_IGNORED', :ip, NOW())
-                    ")->execute([
-                        ':gw'      => $gateway,
-                        ':eid'     => $eventId,
-                        ':etype'   => $eventType,
-                        ':sig'     => $signature,
-                        ':payload' => $payloadStr,
-                        ':ip'      => $ip
-                    ]);
-                }
-            } catch (\Throwable $e) {}
-
-            return [
-                'idempotent' => false,
-                'status'     => 'REPLAY_IGNORED',
-                'event_id'   => $eventId,
-                'message'    => 'Duplicate webhook event ignored. Stock decrement skipped.'
-            ];
+        if ($db === null && !Database::isMockMode()) {
+            return ['idempotent' => false, 'status' => 'STORAGE_FAILED', 'event_id' => $eventId, 'message' => 'Webhook event could not be durably recorded.'];
         }
-
-        if (!empty($eventId)) {
-            self::$mockWebhooks[$gateway . ':' . $eventId] = $status;
+        if ($db === null && Database::isMockMode()) {
+            $key = $gateway . ':' . (string)$eventId;
+            $existingStatus = strtoupper((string)(self::$mockWebhooks[$key] ?? ''));
+            if (!empty($eventId) && in_array($existingStatus, ['PROCESSING', 'PROCESSED'], true)) {
+                return ['idempotent' => false, 'status' => 'REPLAY_IGNORED', 'event_id' => $eventId, 'message' => 'Duplicate webhook event is already processing or processed.'];
+            }
+            if (!empty($eventId)) self::$mockWebhooks[$key] = $status;
+            return ['idempotent' => true, 'status' => $status, 'event_id' => $eventId, 'message' => 'Webhook event recorded successfully.'];
         }
 
         try {
@@ -880,7 +1240,7 @@ class PaymentManager
                 $db->prepare("
                     INSERT INTO `payment_webhooks` 
                     (`gateway`, `event_id`, `event_type`, `signature_header`, `payload_json`, `status`, `ip_address`, `processed_at`)
-                    VALUES (:gw, :eid, :etype, :sig, :payload, :status, :ip, NOW())
+                    VALUES (:gw, :eid, :etype, :sig, :payload, :status, :ip, CURRENT_TIMESTAMP)
                 ")->execute([
                     ':gw'      => $gateway,
                     ':eid'     => $eventId,
@@ -892,7 +1252,39 @@ class PaymentManager
                 ]);
             }
         } catch (\Throwable $e) {
+            // The unique (gateway, event_id) index arbitrates simultaneous
+            // deliveries. Process a previously failed event by atomically
+            // claiming its row; an already processing/processed event is a replay.
+            if ($db !== null && !Database::isMockMode() && !empty($eventId)) {
+                try {
+                    $existingStmt = $db->prepare('SELECT status FROM `payment_webhooks` WHERE `gateway` = ? AND `event_id` = ? ORDER BY `id` LIMIT 1');
+                    $existingStmt->execute([$gateway, $eventId]);
+                    $existingStatus = strtoupper(trim((string)$existingStmt->fetchColumn()));
+                    $retryCondition = '';
+                    if ($existingStatus === 'FAILED') {
+                        $retryCondition = "`status` = 'FAILED'";
+                    } elseif ($existingStatus === 'PROCESSING') {
+                        $staleCutoff = $db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
+                            ? "`status` = 'PROCESSING' AND `processed_at` < datetime('now', '-15 minutes')"
+                            : "`status` = 'PROCESSING' AND `processed_at` < DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 15 MINUTE)";
+                        $retryCondition = $staleCutoff;
+                    }
+                    if ($retryCondition !== '') {
+                        $retryStmt = $db->prepare("UPDATE `payment_webhooks` SET `event_type` = ?, `signature_header` = ?, `payload_json` = ?, `status` = 'PROCESSING', `ip_address` = ?, `processed_at` = CURRENT_TIMESTAMP WHERE `gateway` = ? AND `event_id` = ? AND {$retryCondition}");
+                        $retryStmt->execute([$eventType, $signature, $payloadStr, $ip, $gateway, $eventId]);
+                        if ($retryStmt->rowCount() === 1) {
+                            return ['idempotent' => true, 'status' => 'PROCESSING', 'event_id' => $eventId, 'message' => 'Webhook event was claimed for processing or retry.'];
+                        }
+                    }
+                    if (in_array($existingStatus, ['PROCESSING', 'PROCESSED', 'FAILED'], true)) {
+                        return ['idempotent' => false, 'status' => 'REPLAY_IGNORED', 'event_id' => $eventId, 'message' => 'Duplicate webhook event is already processing or processed.'];
+                    }
+                } catch (\Throwable $lookupError) {
+                    error_log('PaymentManager::recordWebhookEvent duplicate lookup error: ' . $lookupError->getMessage());
+                }
+            }
             error_log("PaymentManager::recordWebhookEvent error: " . $e->getMessage());
+            return ['idempotent' => false, 'status' => 'STORAGE_FAILED', 'event_id' => $eventId, 'message' => 'Webhook event could not be durably recorded.'];
         }
 
         return [
@@ -903,6 +1295,37 @@ class PaymentManager
         ];
     }
 
+    /** Update the durable webhook ledger after processing has actually finished. */
+    public static function updateWebhookEventStatus(string $gateway, string $eventId, string $status): bool
+    {
+        $gateway = strtolower(trim($gateway));
+        $eventId = trim($eventId);
+        $status = strtoupper(trim($status));
+        if ($gateway === '' || $eventId === '' || !in_array($status, ['PROCESSING', 'PROCESSED', 'FAILED'], true)) return false;
+
+        $db = Database::getConnection();
+        if ($db === null || Database::isMockMode()) {
+            self::$mockWebhooks[$gateway . ':' . $eventId] = $status;
+            return true;
+        }
+
+        try {
+            $stmt = $db->prepare('UPDATE payment_webhooks SET status = ?, processed_at = CURRENT_TIMESTAMP WHERE gateway = ? AND event_id = ?');
+            if (!$stmt->execute([$status, $gateway, $eventId])) return false;
+            try {
+                $db->prepare('UPDATE webhook_events SET status = ?, updated_at = NOW() WHERE event_id = ? AND source_gateway = ?')
+                    ->execute([strtolower($status), $eventId, $gateway]);
+            } catch (\Throwable $secondaryLedgerError) {
+                // The payment ledger is authoritative; the generic webhook
+                // delivery ledger is supplementary on installations where it exists.
+            }
+            return true;
+        } catch (\Throwable $e) {
+            error_log('PaymentManager::updateWebhookEventStatus error: ' . $e->getMessage());
+            return false;
+        }
+    }
+
     /**
      * 3-Way Financial Reconciliation Engine (Orders vs Payment Transactions vs Settlements)
      */
@@ -911,6 +1334,8 @@ class PaymentManager
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
             return [
+                'available' => false,
+                'error' => 'Live payment database is unavailable; reconciliation was not run.',
                 'summary' => [
                     'total_orders'         => 0,
                     'reconciled_count'     => 0,
@@ -924,9 +1349,10 @@ class PaymentManager
         }
 
         try {
-            $limit = isset($filters['limit']) ? (int)$filters['limit'] : 100;
-            $orderSql = "SELECT `id`, `order_number`, `total_amount`, `payment_status`, `payment_gateway`, `gateway_payment_id`, `created_at` 
-                         FROM `orders` ORDER BY `id` DESC LIMIT {$limit}";
+            $limit = max(1, min(1000, (int)($filters['limit'] ?? 100)));
+            $offset = max(0, (int)($filters['offset'] ?? 0));
+            $orderSql = "SELECT `id`, `order_number`, `total_amount`, `payment_status`, `payment_gateway`, `gateway_payment_id`, `notes`, `created_at`
+                         FROM `orders` ORDER BY `id` DESC LIMIT {$limit} OFFSET {$offset}";
             $orders = $db->query($orderSql)->fetchAll(PDO::FETCH_ASSOC);
 
             $records = [];
@@ -959,10 +1385,34 @@ class PaymentManager
 
                 $status = 'matched';
                 $diff = abs($orderAmt - $txAmt);
+                $recordDiscrepancyAmount = $diff;
                 $note = 'Financial ledger verified';
+                $duplicateCaptureMarker = '[duplicate_payment_capture_refund_required]';
+                $duplicateCaptureCount = substr_count((string)($ord['notes'] ?? ''), $duplicateCaptureMarker);
+                $latePaymentMarker = '[late_payment_after_cancel_refund_required]';
+                $latePaymentCount = substr_count((string)($ord['notes'] ?? ''), $latePaymentMarker);
+                $duplicateUtrMarker = '[duplicate_utr_review_required]';
+                $duplicateUtrCount = substr_count((string)($ord['notes'] ?? ''), $duplicateUtrMarker);
 
-                if ($orderStatus === 'paid') {
-                    if (!$tx || $txStatus !== 'captured') {
+                if ($duplicateUtrCount > 0) {
+                    $status = 'duplicate_utr_review';
+                    $note = 'This order shares a UTR with another order; verify ownership and reconcile the payment assignment.';
+                    $discrepancyCount++;
+                    $recordDiscrepancyAmount = $orderAmt;
+                    $discrepancyAmount += $recordDiscrepancyAmount;
+                } elseif ($orderStatus === 'paid') {
+                    if ($duplicateCaptureCount > 0 || $latePaymentCount > 0) {
+                        $status = $duplicateCaptureCount > 0
+                            ? 'duplicate_capture_review'
+                            : 'late_payment_refund_review';
+                        $reviewNotes = [];
+                        if ($duplicateCaptureCount > 0) $reviewNotes[] = 'Multiple provider captures were recorded or suspected; review transactions and any excess refund.';
+                        if ($latePaymentCount > 0) $reviewNotes[] = 'Payment was captured after order cancellation; review refund reconciliation.';
+                        $note = implode(' ', $reviewNotes);
+                        $discrepancyCount++;
+                        $recordDiscrepancyAmount = $orderAmt * ($duplicateCaptureCount + $latePaymentCount);
+                        $discrepancyAmount += $recordDiscrepancyAmount;
+                    } elseif (!$tx || $txStatus !== 'captured') {
                         $status = 'missing_gateway';
                         $note = 'Order marked paid in storefront, but no captured gateway transaction found';
                         $discrepancyCount++;
@@ -998,7 +1448,7 @@ class PaymentManager
                     'gateway_amount'     => $txAmt,
                     'gateway_status'     => $txStatus,
                     'gateway_ref'        => $txRef,
-                    'discrepancy_amount' => $diff,
+                    'discrepancy_amount' => $recordDiscrepancyAmount,
                     'status'             => $status,
                     'notes'              => $note,
                     'date'               => $ord['created_at']
@@ -1006,6 +1456,7 @@ class PaymentManager
             }
 
             return [
+                'available' => true,
                 'summary' => [
                     'total_orders'          => $totalOrders,
                     'reconciled_count'      => $reconciledCount,
@@ -1019,6 +1470,8 @@ class PaymentManager
         } catch (\Throwable $e) {
             error_log("PaymentManager::reconcileOrders error: " . $e->getMessage());
             return [
+                'available' => false,
+                'error' => 'Reconciliation could not be completed because the payment database query failed.',
                 'summary' => [
                     'total_orders'         => 0,
                     'reconciled_count'     => 0,

@@ -7,18 +7,19 @@
 /* DT admin access guard */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) {
-    require_once $__dtg;
-}
+require_once $__dtg;
 
 require_once __DIR__ . '/../../src/ReportManager.php';
 use DTBrand\ReportManager;
 
 $catData = ReportManager::getCategoriesReport();
+$categoryUnavailable = in_array($catData['data_status'] ?? 'unavailable', ['unavailable', 'query_error'], true);
+$categoryDemo = ($catData['data_status'] ?? '') === 'demo';
 
-$page_title = "Category Sales & Margins";
+$page_title = "Category Sales";
 $active_nav = "reports";
 $current_subnav = "categories";
 
@@ -48,10 +49,10 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
             <div class="adm-page-head">
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title">
-                        <span>Category Sales &amp; Margins</span>
+                        <span>Category Sales</span>
                         <span class="dt-badge gold">Product Mix</span>
                     </h1>
-                    <p class="adm-page-subtitle">Understand product pillar revenue distribution across Handloom Silk Sarees, Kurtis, Festive Lehengas, and Wedding lines.</p>
+                    <p class="adm-page-subtitle">Review product counts, recorded order item subtotals, and category share.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:10px; align-items:center;">
                     <a href="/admin/reports/" class="dt-btn dt-btn-pale">
@@ -65,6 +66,12 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                 </div>
             </div>
 
+            <?php if ($categoryUnavailable): ?>
+                <div class="dt-report-alert" role="alert">Category data could not be loaded. Check the products and order items tables, then refresh.</div>
+            <?php elseif ($categoryDemo): ?>
+                <div class="dt-report-alert" role="status">Demo category data is shown. It does not represent live catalog or order records.</div>
+            <?php endif; ?>
+
             <!-- Summary KPI Ribbon -->
             <div class="dt-report-kpi-grid">
                 <div class="dt-report-kpi-card">
@@ -74,9 +81,9 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
                         </div>
                     </div>
-                    <div class="dt-report-kpi-val"><?= $rupeeSvg ?> <?= number_format($catData['total_gmv']) ?></div>
+                    <div class="dt-report-kpi-val"><?= $categoryUnavailable ? 'N/A' : $rupeeSvg . ' ' . number_format($catData['total_gmv']) ?></div>
                     <div class="dt-report-kpi-sub">
-                        <span class="dt-badge emerald"><?= count($catData['categories']) ?> Active Pillars</span>
+                        <span class="dt-badge emerald"><?= $categoryUnavailable ? 'Source unavailable' : count($catData['categories']) . ' Categories' ?></span>
                     </div>
                 </div>
 
@@ -88,9 +95,9 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                         </div>
                     </div>
                     <?php $topCat = !empty($catData['categories']) ? $catData['categories'][0] : null; ?>
-                    <div class="dt-report-kpi-val"><?= $topCat ? htmlspecialchars($topCat['name']) : 'Silk Sarees' ?></div>
+                    <div class="dt-report-kpi-val"><?= $categoryUnavailable ? 'N/A' : ($topCat ? htmlspecialchars($topCat['name']) : 'None recorded') ?></div>
                     <div class="dt-report-kpi-sub">
-                        <span class="dt-badge gold"><?= $topCat ? $topCat['share_pct'] : 84.9 ?>% Market Share</span>
+                        <span class="dt-badge gold"><?= $categoryUnavailable || !$topCat || $topCat['share_pct'] === null ? 'Share unavailable' : $topCat['share_pct'] . '% of recorded subtotal' ?></span>
                     </div>
                 </div>
             </div>
@@ -108,14 +115,19 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                         <thead>
                             <tr>
                                 <th>Category Name</th>
-                                <th style="text-align:center;">Active SKUs</th>
+                                <th style="text-align:center;">Products</th>
                                 <th style="text-align:center;">Units Sold</th>
                                 <th style="text-align:right;">Average Price Point</th>
-                                <th style="text-align:right;">Gross GMV Generated</th>
-                                <th style="text-align:center;">Revenue Share</th>
+                                <th style="text-align:right;">Recorded Order Item Subtotal</th>
+                                <th style="text-align:center;">Subtotal Share</th>
                             </tr>
                         </thead>
                         <tbody>
+                            <?php if ($categoryUnavailable): ?>
+                            <tr><td colspan="6">Category data is unavailable.</td></tr>
+                            <?php elseif (empty($catData['categories'])): ?>
+                            <tr><td colspan="6">No categories found.</td></tr>
+                            <?php endif; ?>
                             <?php foreach ($catData['categories'] as $c): ?>
                             <tr>
                                 <td style="font-weight:700; color:#111827;"><?= htmlspecialchars($c['name']) ?></td>
@@ -126,9 +138,9 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                 <td style="text-align:center;">
                                     <div style="display:flex; align-items:center; gap:8px; justify-content:center;">
                                         <div class="dt-progress-bar-wrap" style="width:90px;">
-                                            <div class="dt-progress-bar-fill" style="width:<?= $c['share_pct'] ?>%;"></div>
+                                            <div class="dt-progress-bar-fill" style="width:<?= $c['share_pct'] ?? 0 ?>%;"></div>
                                         </div>
-                                        <span style="font-size:0.78rem; font-weight:800;"><?= $c['share_pct'] ?>%</span>
+                                        <span style="font-size:0.78rem; font-weight:800;"><?= $c['share_pct'] === null ? 'N/A' : $c['share_pct'] . '%' ?></span>
                                     </div>
                                 </td>
                             </tr>

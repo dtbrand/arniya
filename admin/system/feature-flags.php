@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
-/* DT admin access guard */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling system requests. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * admin/system/feature-flags.php — Feature Flag Governance Centre
@@ -14,6 +20,7 @@ $csrf  = $_SESSION['csrf_token'] ?? bin2hex(random_bytes(16));
 $_SESSION['csrf_token'] = $csrf;
 
 $flags = $sm->getFeatureFlags();
+$flagsTableAvailable = $sm->isSystemTableAvailable('feature_flags');
 
 // Group by category
 $grouped = [];
@@ -28,7 +35,7 @@ $page_title    = 'Feature Flags — DT Brand\'s';
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta charset="UTF-8"><meta name="csrf-token" content="<?= htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8') ?>"><meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><?= htmlspecialchars($page_title) ?></title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -41,6 +48,7 @@ $page_title    = 'Feature Flags — DT Brand\'s';
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php include __DIR__ . '/_availability_notice.php'; ?>
 
             <div class="adm-page-head" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:18px;">
                 <div>
@@ -48,11 +56,11 @@ $page_title    = 'Feature Flags — DT Brand\'s';
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><line x1="4" y1="9" x2="20" y2="9"/><line x1="4" y1="15" x2="20" y2="15"/><line x1="10" y1="3" x2="8" y2="21"/><line x1="16" y1="3" x2="14" y2="21"/></svg>
                         Feature Flags
                     </h1>
-                    <p class="adm-page-subtitle" style="margin:4px 0 0;color:#64748B;font-size:.82rem;">Toggle application features without deploying code. Changes take effect immediately.</p>
+                    <p class="adm-page-subtitle" style="margin:4px 0 0;color:#64748B;font-size:.82rem;">Review stored flag values and whether application code currently consumes them.</p>
                 </div>
                 <div style="display:flex;gap:8px;align-items:center;">
-                    <span class="sys-health-badge pass" style="font-size:.68rem;"><?= count(array_filter($flags, fn($f) => !empty($f['enabled']))) ?> Enabled</span>
-                    <span class="sys-health-badge" style="font-size:.68rem;background:#F1F5F9;color:#64748B;"><?= count(array_filter($flags, fn($f) => empty($f['enabled']))) ?> Disabled</span>
+                    <span class="sys-health-badge pass" style="font-size:.68rem;"><?= count(array_filter($flags, fn($f) => !empty($f['is_enabled']))) ?> Enabled in registry</span>
+                    <span class="sys-health-badge" style="font-size:.68rem;background:#F1F5F9;color:#64748B;"><?= count(array_filter($flags, fn($f) => empty($f['is_enabled']))) ?> Disabled in registry</span>
                     <a href="/admin/system/" class="sys-btn-pale">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="15 18 9 12 15 6"/></svg>
                         Suite
@@ -64,8 +72,8 @@ $page_title    = 'Feature Flags — DT Brand\'s';
             <div class="sys-card">
                 <div class="sys-card-body" style="text-align:center;padding:40px;color:#94A3B8;">
                     <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="margin:0 auto 12px;display:block;color:#CBD5E1;"><line x1="4" y1="9" x2="20" y2="9"/><line x1="4" y1="15" x2="20" y2="15"/><line x1="10" y1="3" x2="8" y2="21"/><line x1="16" y1="3" x2="14" y2="21"/></svg>
-                    <div style="font-size:14px;font-weight:700;color:#64748B;margin-bottom:6px;">No Feature Flags Defined</div>
-                    <div style="font-size:12.5px;">Run the migration to create the <code>feature_flags</code> table, then seed flags via the SystemManager.</div>
+                    <div style="font-size:14px;font-weight:700;color:#64748B;margin-bottom:6px;"><?= $flagsTableAvailable ? 'No Feature Flag Records Found' : 'Feature Flag Table Unavailable' ?></div>
+                    <div style="font-size:12.5px;"><?= $flagsTableAvailable ? 'Create feature flag records through the approved migration or administration workflow.' : 'The database does not currently expose the feature_flags table.' ?></div>
                 </div>
             </div>
             <?php else: ?>
@@ -78,20 +86,21 @@ $page_title    = 'Feature Flags — DT Brand\'s';
                 </div>
                 <div>
                 <?php foreach ($catFlags as $flag):
-                    $enabled    = !empty($flag['enabled']);
-                    $key        = htmlspecialchars($flag['key'] ?? $flag['flag_key'] ?? '');
-                    $label      = htmlspecialchars($flag['label'] ?? $flag['flag_key'] ?? '');
+                    $enabled    = !empty($flag['is_enabled']);
+                    $key        = htmlspecialchars($flag['flag_key'] ?? '');
+                    $label      = htmlspecialchars($flag['title'] ?? $flag['flag_key'] ?? '');
                     $desc       = htmlspecialchars($flag['description'] ?? '');
-                    $rollout    = $flag['rollout_percentage'] ?? 100;
+                    $rollout    = $flag['rollout_percentage'] ?? null;
                     $updatedAt  = $flag['updated_at'] ?? null;
                     $updatedBy  = $flag['updated_by_name'] ?? null;
+                    $runtimeWired = !empty($flag['runtime_wired']);
                 ?>
                 <div class="sys-toggle-row" style="padding:14px 18px;">
                     <div class="sys-toggle-info">
                         <div style="display:flex;align-items:center;gap:8px;">
                             <div class="sys-toggle-name"><?= $label ?></div>
                             <code style="font-size:10.5px;color:#8A681F;background:#FAF5E8;border:1px solid #E6CA65;padding:1px 7px;border-radius:5px;"><?= $key ?></code>
-                            <?php if ($rollout < 100): ?>
+                            <?php if ($rollout !== null && $rollout < 100): ?>
                             <span class="sys-health-badge warn" style="font-size:.6rem;"><?= $rollout ?>% rollout</span>
                             <?php endif; ?>
                         </div>
@@ -103,13 +112,12 @@ $page_title    = 'Feature Flags — DT Brand\'s';
                         <?php endif; ?>
                     </div>
                     <div style="display:flex;align-items:center;gap:12px;flex-shrink:0;margin-left:16px;">
-                        <span style="font-size:11.5px;font-weight:700;color:<?= $enabled ? '#15803D' : '#94A3B8' ?>;"><?= $enabled ? 'ON' : 'OFF' ?></span>
-                        <label class="sys-toggle">
-                            <input type="checkbox" id="flag-<?= $key ?>"
-                                <?= $enabled ? 'checked' : '' ?>
-                                onchange="sysFlagToggle('<?= $key ?>', this.checked)">
-                            <span class="sys-toggle-slider"></span>
-                        </label>
+                        <span style="font-size:11.5px;font-weight:700;color:<?= $enabled ? '#15803D' : '#64748B' ?>;"><?= $enabled ? 'ON' : 'OFF' ?> in registry</span>
+                        <?php if ($runtimeWired): ?>
+                        <a href="/admin/system/maintenance.php" class="sys-btn-pale" style="font-size:11px;padding:5px 9px;">Open protected control</a>
+                        <?php else: ?>
+                        <span class="sys-health-badge warn" style="font-size:.62rem;">Runtime not wired</span>
+                        <?php endif; ?>
                     </div>
                 </div>
                 <?php endforeach; ?>
@@ -123,7 +131,7 @@ $page_title    = 'Feature Flags — DT Brand\'s';
             <div style="background:#EFF6FF;border:1px solid #BFDBFE;border-radius:10px;padding:14px 18px;display:flex;gap:10px;align-items:flex-start;margin-top:4px;">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#1D4ED8" stroke-width="2.2" style="flex-shrink:0;margin-top:1px;"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
                 <div style="font-size:12.5px;color:#1E40AF;">
-                    Feature flags are stored in the <code>feature_flags</code> database table and cached in-memory. Toggling a flag fires an <strong>Audit Trail</strong> entry and takes effect within one request cycle.
+                    These values are registry records. The application currently reads <code>maintenance_mode</code> only, and that flag is managed through the password re-authenticated Maintenance Mode screen. Other registered flags are not yet connected to runtime behavior.
                 </div>
             </div>
 

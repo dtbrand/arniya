@@ -33,9 +33,15 @@
     .pdp-mobile-bottom-bar {
         display: flex !important;
     }
-    /* Add padding to page bottom so content doesn't get covered by sticky bar */
-    .pdp-main-wrapper {
+    /* Add padding to page bottom when master footer is absent, and clear sticky bar above master footer bottom on mobile */
+    body:not(:has(.dt-master-footer)) .pdp-main-wrapper {
         padding-bottom: calc(68px + env(safe-area-inset-bottom, 0px)) !important;
+    }
+    body:has(.dt-master-footer) {
+        padding-bottom: 0 !important;
+    }
+    body:has(#pdpMobileBar) .dt-master-footer {
+        padding-bottom: calc(74px + env(safe-area-inset-bottom, 0px)) !important;
     }
 }
 @media (min-width: 769px) {
@@ -45,28 +51,14 @@
 }
 
 /* ── Auto-Hide Sticky Bottom Bar When ANY Modal / Drawer / Popup is Open ── */
+body.pdp-popup-active .pdp-mobile-bottom-bar,
 body.modal-open .pdp-mobile-bottom-bar,
 body.drawer-open .pdp-mobile-bottom-bar,
 body.cart-open .pdp-mobile-bottom-bar,
+body.wishlist-open .pdp-mobile-bottom-bar,
 body.qv-open .pdp-mobile-bottom-bar,
-body:has(.cart-drawer-backdrop.active) .pdp-mobile-bottom-bar,
-body:has(.wishlist-drawer-backdrop.active) .pdp-mobile-bottom-bar,
-body:has(#quickViewModal.active) .pdp-mobile-bottom-bar,
-body:has(.quickview-modal-backdrop.active) .pdp-mobile-bottom-bar,
-body:has(#pdpLightboxOverlay.open) .pdp-mobile-bottom-bar,
-body:has(#pdpWaCheckoutModal.open) .pdp-mobile-bottom-bar,
-body:has(#pdpWriteReviewModal.open) .pdp-mobile-bottom-bar,
-body:has(#pdpSizeGuideModal.open) .pdp-mobile-bottom-bar,
-body:has(#pdpSizeChartModal.open) .pdp-mobile-bottom-bar,
-body:has(.pdp-modal-overlay.open) .pdp-mobile-bottom-bar,
-body:has(#smartShareModal.active) .pdp-mobile-bottom-bar,
-body:has(.smart-share-backdrop.active) .pdp-mobile-bottom-bar,
-body:has(#reelsModal.active) .pdp-mobile-bottom-bar,
-body:has(.reels-modal-overlay.active) .pdp-mobile-bottom-bar,
-body:has(#accountModalBackdrop.open) .pdp-mobile-bottom-bar,
-body:has(.account-modal-backdrop.open) .pdp-mobile-bottom-bar,
-body:has(#checkoutModal.active) .pdp-mobile-bottom-bar,
-body:has(.checkout-modal-backdrop.active) .pdp-mobile-bottom-bar,
+body.qv-modal-open .pdp-mobile-bottom-bar,
+body.reels-open .pdp-mobile-bottom-bar,
 .pdp-mobile-bottom-bar.hide-for-modal {
     transform: translateY(120%) !important;
     opacity: 0 !important;

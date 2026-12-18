@@ -7,19 +7,23 @@
 /* DT admin access guard */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) {
-    require_once $__dtg;
-}
+require_once $__dtg;
 
+require_once __DIR__ . '/report-filters.php';
 require_once __DIR__ . '/../../src/ReportManager.php';
 use DTBrand\ReportManager;
 
-$range = isset($_GET['range']) ? trim($_GET['range']) : 'all';
-$channel = isset($_GET['channel']) ? trim($_GET['channel']) : 'all';
+$rangeFilter = dt_reports_normalize_filter($_GET['range'] ?? null, ['all', 'today', 'yesterday', '7d', '30d', 'mtd', 'last_month', 'ytd'], 'all');
+$channelFilter = dt_reports_normalize_filter($_GET['channel'] ?? null, ['all', 'wholesale', 'retailer', 'reseller', 'retail', 'other'], 'all');
+$range = $rangeFilter['value'];
+$channel = $channelFilter['value'];
+$invalidReportFilter = $rangeFilter['invalid'] || $channelFilter['invalid'];
 
 $sales = ReportManager::getSalesReport($range, $channel);
+$reportUnavailable = in_array($sales['data_status'] ?? 'unavailable', ['unavailable', 'query_error'], true);
 
 $page_title = "Sales & Channel Analytics";
 $active_nav = "reports";
@@ -47,6 +51,13 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php dt_reports_filter_warning($invalidReportFilter); ?>
+
+            <?php if ($reportUnavailable): ?>
+            <div role="alert" style="margin:0 0 16px;padding:14px 16px;border:1px solid #DC2626;border-radius:10px;background:#FEF2F2;color:#991B1B;">Sales data could not be loaded. Values are unavailable, not zero.</div>
+            <?php elseif (($sales['data_status'] ?? '') === 'demo'): ?>
+            <div role="status" style="margin:0 0 16px;padding:14px 16px;border:1px solid #D97706;border-radius:10px;background:#FFFBEB;color:#92400E;">Demo figures are enabled for this test environment and are not business records.</div>
+            <?php endif; ?>
             
             <div class="adm-page-head">
                 <div class="adm-page-title-group">
@@ -97,9 +108,9 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
                         </div>
                     </div>
-                    <div class="dt-report-kpi-val"><?= $rupeeSvg ?> <?= number_format($sales['total_revenue']) ?></div>
+                    <div class="dt-report-kpi-val"><?= $reportUnavailable ? 'N/A' : $rupeeSvg . ' ' . number_format($sales['total_revenue']) ?></div>
                     <div class="dt-report-kpi-sub">
-                        <span class="dt-badge emerald"><?= number_format($sales['total_orders']) ?> Orders Recorded</span>
+                        <span class="dt-badge emerald"><?= $reportUnavailable ? 'N/A' : number_format($sales['total_orders']) ?> Orders Recorded</span>
                     </div>
                 </div>
 
@@ -110,9 +121,9 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path></svg>
                         </div>
                     </div>
-                    <div class="dt-report-kpi-val"><?= $rupeeSvg ?> <?= number_format($sales['channels']['wholesale']['revenue']) ?></div>
+                    <div class="dt-report-kpi-val"><?= $reportUnavailable ? 'N/A' : $rupeeSvg . ' ' . number_format($sales['channels']['wholesale']['revenue']) ?></div>
                     <div class="dt-report-kpi-sub">
-                        <span class="dt-badge gold"><?= $sales['channels']['wholesale']['share'] ?>% of Total Sales</span>
+                        <span class="dt-badge gold"><?= $reportUnavailable || $sales['channels']['wholesale']['share'] === null ? 'N/A' : $sales['channels']['wholesale']['share'] . '%' ?> of Total Sales</span>
                     </div>
                 </div>
 
@@ -123,9 +134,9 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"></rect><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"></path></svg>
                         </div>
                     </div>
-                    <div class="dt-report-kpi-val"><?= $rupeeSvg ?> <?= number_format($sales['channels']['retailer']['revenue']) ?></div>
+                    <div class="dt-report-kpi-val"><?= $reportUnavailable ? 'N/A' : $rupeeSvg . ' ' . number_format($sales['channels']['retailer']['revenue']) ?></div>
                     <div class="dt-report-kpi-sub">
-                        <span class="dt-badge amber"><?= $sales['channels']['retailer']['count'] ?> Orders Placed</span>
+                        <span class="dt-badge amber"><?= $reportUnavailable ? 'N/A' : $sales['channels']['retailer']['count'] ?> Orders Placed</span>
                     </div>
                 </div>
 
@@ -136,9 +147,9 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
                         </div>
                     </div>
-                    <div class="dt-report-kpi-val"><?= $rupeeSvg ?> <?= number_format($sales['channels']['reseller']['revenue']) ?></div>
+                    <div class="dt-report-kpi-val"><?= $reportUnavailable ? 'N/A' : $rupeeSvg . ' ' . number_format($sales['channels']['reseller']['revenue']) ?></div>
                     <div class="dt-report-kpi-sub">
-                        <span class="dt-badge emerald">AOV: <?= $rupeeSvg ?> <?= number_format($sales['channels']['reseller']['aov']) ?></span>
+                        <span class="dt-badge emerald">AOV: <?= $reportUnavailable || $sales['channels']['reseller']['aov'] === null ? 'N/A' : $rupeeSvg . ' ' . number_format($sales['channels']['reseller']['aov']) ?></span>
                     </div>
                 </div>
             </div>
@@ -170,19 +181,19 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                     <div style="font-weight:700; color:#111827;"><?= htmlspecialchars($ch['name']) ?></div>
                                     <div style="font-size:0.75rem; color:#64748B;">Identifier: <?= htmlspecialchars($code) ?></div>
                                 </td>
-                                <td style="text-align:center; font-weight:700;"><?= number_format($ch['count']) ?></td>
-                                <td style="text-align:right; font-weight:800; color:#111827;"><?= $rupeeSvg ?> <?= number_format($ch['revenue']) ?></td>
-                                <td style="text-align:right; color:#475569; font-weight:600;"><?= $rupeeSvg ?> <?= number_format($ch['aov']) ?></td>
+                                <td style="text-align:center; font-weight:700;"><?= $reportUnavailable ? 'N/A' : number_format($ch['count']) ?></td>
+                                <td style="text-align:right; font-weight:800; color:#111827;"><?= $reportUnavailable ? 'N/A' : $rupeeSvg . ' ' . number_format($ch['revenue']) ?></td>
+                                <td style="text-align:right; color:#475569; font-weight:600;"><?= $reportUnavailable || $ch['aov'] === null ? 'N/A' : $rupeeSvg . ' ' . number_format($ch['aov']) ?></td>
                                 <td style="text-align:center;">
                                     <div style="display:flex; align-items:center; gap:8px; justify-content:center;">
                                         <div class="dt-progress-bar-wrap" style="width:80px;">
-                                            <div class="dt-progress-bar-fill" style="width:<?= $ch['share'] ?>%; background:<?= $ch['color'] ?>;"></div>
+                                            <div class="dt-progress-bar-fill" style="width:<?= $ch['share'] ?? 0 ?>%; background:<?= $ch['color'] ?>;"></div>
                                         </div>
-                                        <span style="font-size:0.78rem; font-weight:800;"><?= $ch['share'] ?>%</span>
+                                        <span style="font-size:0.78rem; font-weight:800;"><?= $reportUnavailable || $ch['share'] === null ? 'N/A' : $ch['share'] . '%' ?></span>
                                     </div>
                                 </td>
                                 <td style="text-align:center;">
-                                    <a href="/api/reports.php?action=export&type=sales&channel=<?= urlencode($code) ?>&format=csv" class="dt-btn dt-btn-pale" style="padding:4px 8px; font-size:0.72rem;">CSV</a>
+                                    <button type="button" onclick="window.dtDownloadCsv('/api/reports.php?action=export&amp;type=sales&amp;channel=<?= rawurlencode($code) ?>&amp;format=csv', 'dtbrand-sales-<?= htmlspecialchars($code, ENT_QUOTES, 'UTF-8') ?>.csv')" class="dt-btn dt-btn-pale" style="padding:4px 8px; font-size:0.72rem;">CSV</button>
                                 </td>
                             </tr>
                             <?php endforeach; ?>

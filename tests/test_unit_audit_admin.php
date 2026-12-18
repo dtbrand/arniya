@@ -156,6 +156,11 @@ foreach ($filteredAuth['items'] as $item) {
     }
 }
 assertCondition(true, "All returned items strictly match entity_type='auth'");
+$commerceFiltered = $manager->getLogs(['entity_types' => ['order', 'payment'], 'limit' => 500]);
+assertCondition(!empty($commerceFiltered['items']), 'Filtering by multiple entity types returns matching commerce audit records');
+foreach ($commerceFiltered['items'] as $item) {
+    assertCondition(in_array($item['entity_type'] ?? '', ['order', 'payment'], true), 'Multiple entity type filters exclude unrelated audit records');
+}
 
 $filteredStatus = $manager->getLogs(['status' => 'warning']);
 assertCondition(!empty($filteredStatus['items']), "Filtering by status='warning' returns records");
@@ -186,6 +191,11 @@ assertCondition($trace[0]['action'] === 'step_1_create', "Correlation trace orde
 
 $entityHist = $manager->getEntityHistory('order', 'ORD-100');
 assertCondition(!empty($entityHist), "getEntityHistory returns lifecycle events for target entity");
+$exactCustomerId = 'customer-exact-' . mt_rand(1000, 9999);
+$manager->log(['action' => 'customer_target_event', 'entity_type' => 'customer', 'entity_id' => $exactCustomerId]);
+$manager->log(['action' => 'customer_lookalike_event', 'entity_type' => 'customer', 'entity_id' => 'prefix-' . $exactCustomerId]);
+$exactCustomerHistory = $manager->getEntityHistory('customer', $exactCustomerId);
+assertCondition(count($exactCustomerHistory) === 1 && ($exactCustomerHistory[0]['action'] ?? '') === 'customer_target_event', "getEntityHistory matches exact entity IDs without substring collisions");
 
 // ── 8. Telemetry Stats & KPI Ribbon ──
 echo "\n--- 8. Telemetry Stats & KPI Ribbon ---\n";
@@ -202,11 +212,17 @@ assertCondition(AuditManager::sanitizeCsvValue('+CMD|calc') === "'+CMD|calc", "F
 assertCondition(AuditManager::sanitizeCsvValue('-CMD|calc') === "'-CMD|calc", "Formula injection sanitizes '-'");
 assertCondition(AuditManager::sanitizeCsvValue('@SUM(1+1)') === "'@SUM(1+1)", "Formula injection sanitizes '@'");
 assertCondition(AuditManager::sanitizeCsvValue("\tTAB_VAL") === "'\tTAB_VAL", "Formula injection sanitizes tab character");
+assertCondition(AuditManager::sanitizeCsvValue("  =1+1") === "'  =1+1", "Formula injection sanitizes formulas after leading whitespace");
+assertCondition(AuditManager::sanitizeCsvValue("\n@SUM(1+1)") === "'\n@SUM(1+1)", "Formula injection sanitizes formulas after leading control characters");
 assertCondition(AuditManager::sanitizeCsvValue('Normal Text') === 'Normal Text', "Formula injection preserves safe text");
 
 $csv = $manager->exportCsv();
-assertCondition(!empty($csv), "exportCsv produces non-empty CSV string");
-assertCondition(str_contains($csv, 'Log ID') && str_contains($csv, 'Correlation ID') && str_contains($csv, 'Timestamp') && str_contains($csv, 'Actor Name'), "CSV contains RFC-4180 headers");
+assertCondition($csv === '', "exportCsv refuses to emit sample or unavailable audit records");
+$auditManagerSource = (string)file_get_contents(__DIR__ . '/../src/AuditManager.php');
+$auditApiSource = (string)file_get_contents(__DIR__ . '/../api/audit.php');
+$auditPageSource = (string)file_get_contents(__DIR__ . '/../admin/audit/index.php');
+assertCondition(str_contains($auditManagerSource, "\$filters['limit'] = 500") && str_contains($auditManagerSource, "\$pageFilters['offset'] = \$offset") && str_contains($auditManagerSource, 'EXPORT INCOMPLETE'), "Audit CSV export paginates through all matching records and marks incomplete reads");
+assertCondition(str_contains($auditApiSource, "\$csv === ''") && str_contains($auditApiSource, "'audit_export_unavailable'") && str_contains($auditPageSource, "!empty(\$result['available'])") && str_contains($auditPageSource, 'window.dtDownloadCsv(') && str_contains($auditPageSource, "params.set('action', 'export')"), "Audit export returns unavailable errors and the page uses the shared downloader with safe filter parameters");
 
 // ── 10. Log Retention & Self-Auditing Purge ──
 echo "\n--- 10. Log Retention & Self-Auditing Purge ---\n";
@@ -265,6 +281,16 @@ assertCondition(str_contains($sidebarContent, 'href="/admin/audit/"'), "Sidebar 
 assertCondition(str_contains($sidebarContent, 'href="/admin/audit/security.php"'), "Sidebar includes subnav link to security.php");
 assertCondition(str_contains($sidebarContent, 'href="/admin/audit/products.php"'), "Sidebar includes subnav link to products.php");
 assertCondition(str_contains($sidebarContent, 'href="/admin/audit/orders.php"'), "Sidebar includes subnav link to orders.php");
+$commerceAuditPage = (string)file_get_contents(__DIR__ . '/../admin/audit/orders.php');
+assertCondition(str_contains($commerceAuditPage, "'entity_types' => \$domain !== '' ? [\$domain] : \$commerceDomains") && str_contains($commerceAuditPage, "'page'   => \$page") && str_contains($commerceAuditPage, '$logsUnavailable'), 'Commerce audit page filters and paginates the complete matching log set and distinguishes unavailable storage');
+$auditFeedPage = (string)file_get_contents(__DIR__ . '/../admin/audit/index.php');
+$auditEventDetails = (string)file_get_contents(__DIR__ . '/../admin/audit/details.php');
+assertCondition(str_contains($auditFeedPage, 'value="customer"') && str_contains($auditEventDetails, 'Open Customer Dossier'), 'Central audit feed filters customer events and links them back to the customer dossier');
+$approvalQueue = (string)file_get_contents(__DIR__ . '/../admin/customers/pending.php');
+$customerApi = (string)file_get_contents(__DIR__ . '/../api/customers.php');
+assertCondition(str_contains($approvalQueue, 'Required for rejection.') && str_contains($customerApi, "' Review note: ' . \$reviewNote"), 'KYC rejection requires and records a reviewer explanation');
+$customerActivity = (string)file_get_contents(__DIR__ . '/../admin/customers/components/customer-activity.php');
+assertCondition(str_contains($customerActivity, "customer_status_updated") && str_contains($customerActivity, 'Customer account activated') && str_contains($customerActivity, 'customer_profile_updated'), 'Customer activity timeline displays audited account and profile decisions');
 
 // ── 13. API Endpoint Hardening ──
 echo "\n--- 13. API Endpoint Hardening ---\n";
@@ -272,7 +298,9 @@ $apiFile = __DIR__ . '/../api/audit.php';
 assertCondition(file_exists($apiFile), "API endpoint api/audit.php exists");
 $apiContent = file_get_contents($apiFile);
 assertCondition(str_contains($apiContent, '_guard.php'), "api/audit.php enforces _guard.php");
-assertCondition(str_contains($apiContent, 'dt_api_is_admin'), "api/audit.php enforces admin authentication check");
+assertCondition(str_contains($apiContent, 'dt_api_require_admin'), "api/audit.php enforces admin authentication and role permissions");
+assertCondition(!str_contains($apiContent, 'Access-Control-Allow-Origin: *'), "api/audit.php does not allow wildcard CORS");
+assertCondition(str_contains($apiContent, 'dt_api_require_csrf'), "api/audit.php enforces CSRF on mutations");
 
 echo "\n======================================================================\n";
 echo "  SECTION 35 TEST RESULTS: {$passed} PASSED, {$failed} FAILED\n";

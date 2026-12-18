@@ -7,17 +7,18 @@
 /* DT admin access guard */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) {
-    require_once $__dtg;
-}
+require_once $__dtg;
 
 require_once __DIR__ . '/../../src/ReportManager.php';
 use DTBrand\ReportManager;
 
 $limit = isset($_GET['limit']) ? max(1, (int)$_GET['limit']) : 50;
-$products = ReportManager::getProductsPerformanceReport($limit);
+$productReport = ReportManager::getProductsPerformanceReport($limit);
+$products = $productReport['products'] ?? [];
+$reportUnavailable = in_array($productReport['data_status'] ?? 'unavailable', ['unavailable', 'query_error'], true);
 
 $page_title = "Product Sales Performance";
 $active_nav = "reports";
@@ -45,6 +46,12 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+
+            <?php if ($reportUnavailable): ?>
+            <div role="alert" style="margin:0 0 16px;padding:14px 16px;border:1px solid #DC2626;border-radius:10px;background:#FEF2F2;color:#991B1B;">Product report data could not be loaded. An empty list cannot be treated as zero products.</div>
+            <?php elseif (($productReport['data_status'] ?? '') === 'demo'): ?>
+            <div role="status" style="margin:0 0 16px;padding:14px 16px;border:1px solid #D97706;border-radius:10px;background:#FFFBEB;color:#92400E;">Demo figures are enabled for this test environment and are not business records.</div>
+            <?php endif; ?>
             
             <div class="adm-page-head">
                 <div class="adm-page-title-group">
@@ -52,7 +59,7 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                         <span>Product Sales Performance</span>
                         <span class="dt-badge gold">Catalog Intelligence</span>
                     </h1>
-                    <p class="adm-page-subtitle">Granular SKU-level analytics tracking units sold, gross merchandise value (GMV), stock turn velocity, and gross margins.</p>
+                    <p class="adm-page-subtitle">Lifetime units sold and order item subtotals are shown alongside current listed price and stock. Product cost and margin are unavailable until recorded.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:10px; align-items:center;">
                     <a href="/admin/reports/" class="dt-btn dt-btn-pale">
@@ -89,9 +96,9 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                 <div class="dt-report-table-header">
                     <div class="dt-report-table-title">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>
-                        <span>Product Performance Rankings (By GMV)</span>
+                        <span>Product Rankings (By Recorded Order Item Subtotal)</span>
                     </div>
-                    <span class="dt-badge gold"><?= count($products) ?> SKUs Listed</span>
+                    <span class="dt-badge gold"><?= $reportUnavailable ? 'N/A' : count($products) ?> SKUs Listed</span>
                 </div>
                 <div class="adm-table-responsive" style="overflow-x:auto;">
                     <table class="dt-report-table">
@@ -100,16 +107,20 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                 <th>Product Details</th>
                                 <th>Category</th>
                                 <th style="text-align:right;">Retail Price</th>
-                                <th style="text-align:right;">Wholesale Cost</th>
-                                <th style="text-align:center;">Margin %</th>
+                                <th style="text-align:right;">Recorded Purchase Cost</th>
+                                <th style="text-align:center;">Margin</th>
                                 <th style="text-align:center;">Live Stock</th>
                                 <th style="text-align:center;">Units Sold</th>
-                                <th style="text-align:right;">Total GMV</th>
-                                <th style="text-align:center;">Velocity</th>
+                                <th style="text-align:right;">Order Item Subtotal</th>
+                                <th style="text-align:center;">Lifetime Volume Band</th>
                             </tr>
                         </thead>
                         <tbody>
-                            <?php foreach ($products as $idx => $p): 
+                            <?php if ($reportUnavailable): ?>
+                            <tr><td colspan="9" style="padding:18px;text-align:center;color:#991B1B;">Report data unavailable.</td></tr>
+                            <?php elseif (empty($products)): ?>
+                            <tr><td colspan="9" style="padding:18px;text-align:center;color:#64748B;">No product records were found for this report.</td></tr>
+                            <?php else: foreach ($products as $idx => $p):
                                 $velClass = 'gold';
                                 if ($p['velocity'] === 'Fast Mover') $velClass = 'emerald';
                                 elseif ($p['velocity'] === 'Slow Mover') $velClass = 'crimson';
@@ -123,8 +134,8 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                     <span class="dt-badge blue"><?= htmlspecialchars($p['category']) ?></span>
                                 </td>
                                 <td style="text-align:right; font-weight:700; color:#111827;"><?= $rupeeSvg ?> <?= number_format($p['price']) ?></td>
-                                <td style="text-align:right; color:#64748B;"><?= $rupeeSvg ?> <?= number_format($p['cost_price']) ?></td>
-                                <td style="text-align:center; font-weight:800; color:#15803D;"><?= $p['margin_pct'] ?>%</td>
+                                <td style="text-align:right; color:#64748B;"><?= $p['cost_price'] === null ? 'N/A' : $rupeeSvg . ' ' . number_format($p['cost_price']) ?></td>
+                                <td style="text-align:center; font-weight:800; color:#64748B;"><?= $p['margin_pct'] === null ? 'N/A' : $p['margin_pct'] . '%' ?></td>
                                 <td style="text-align:center;">
                                     <?php if ($p['stock'] <= 0): ?>
                                         <span class="dt-badge crimson">Out of Stock</span>
@@ -140,7 +151,7 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                     <span class="dt-badge <?= $velClass ?>"><?= htmlspecialchars($p['velocity']) ?></span>
                                 </td>
                             </tr>
-                            <?php endforeach; ?>
+                            <?php endforeach; endif; ?>
                         </tbody>
                     </table>
                 </div>

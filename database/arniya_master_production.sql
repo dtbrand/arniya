@@ -33,6 +33,22 @@ CREATE TABLE IF NOT EXISTS `subcategories` (
     FOREIGN KEY (`category_id`) REFERENCES `categories`(`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS `product_brands` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `name` VARCHAR(150) NOT NULL,
+    `slug` VARCHAR(150) NOT NULL UNIQUE,
+    `description` TEXT NULL,
+    `logo_url` VARCHAR(255) NULL,
+    `seo_title` VARCHAR(255) NULL,
+    `seo_description` VARCHAR(500) NULL,
+    `tier` VARCHAR(50) NULL,
+    `status` ENUM('active','inactive') NOT NULL DEFAULT 'active',
+    `created_at` DATETIME DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX `idx_brand_slug` (`slug`),
+    INDEX `idx_brand_status` (`status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- ── 3. PRODUCTS TABLE ──
 CREATE TABLE IF NOT EXISTS `products` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
@@ -40,6 +56,7 @@ CREATE TABLE IF NOT EXISTS `products` (
     `title` VARCHAR(255) NOT NULL,
     `slug` VARCHAR(255) NOT NULL UNIQUE,
     `category_id` INT DEFAULT 1,
+    `brand_id` INT UNSIGNED DEFAULT NULL,
     `category_name` VARCHAR(100) NOT NULL,
     `fabric` VARCHAR(100) DEFAULT 'Pure Silk',
     `weave` VARCHAR(100) DEFAULT 'Handloom Brocade',
@@ -71,6 +88,18 @@ CREATE TABLE IF NOT EXISTS `products` (
     INDEX `idx_status` (`status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS `product_attributes` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `name` VARCHAR(150) NOT NULL,
+    `slug` VARCHAR(150) NOT NULL UNIQUE,
+    `type` ENUM('text','select','color','size','swatch') NOT NULL DEFAULT 'text',
+    `values_json` TEXT NULL,
+    `status` ENUM('active','inactive') NOT NULL DEFAULT 'active',
+    `created_at` DATETIME DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX `idx_attr_slug` (`slug`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- ── 4. PRODUCT MEDIA TABLE ──
 CREATE TABLE IF NOT EXISTS `product_media` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
@@ -99,10 +128,11 @@ CREATE TABLE IF NOT EXISTS `banners` (
 CREATE TABLE IF NOT EXISTS `customers` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
     `name` VARCHAR(150) NOT NULL,
+    `business_name` VARCHAR(150) DEFAULT NULL,
     `phone` VARCHAR(20) NOT NULL UNIQUE,
     `email` VARCHAR(150),
     `password_hash` VARCHAR(255) DEFAULT NULL,
-    `type` ENUM('retail', 'wholesale', 'reseller') DEFAULT 'retail',
+    `type` ENUM('retail', 'retailer', 'wholesale', 'reseller') DEFAULT 'retail',
     `city` VARCHAR(100),
     `state` VARCHAR(100),
     `tier` VARCHAR(50) DEFAULT 'Standard',
@@ -111,7 +141,9 @@ CREATE TABLE IF NOT EXISTS `customers` (
     `total_orders` INT DEFAULT 0,
     `lifetime_spend` DECIMAL(12,2) DEFAULT 0.00,
     `gstin` VARCHAR(20) DEFAULT NULL,
+    `gst_verified` TINYINT(1) NOT NULL DEFAULT 0,
     `pan` VARCHAR(20) DEFAULT NULL,
+    `kyc_status` ENUM('unverified', 'pending', 'verified', 'rejected') NOT NULL DEFAULT 'unverified',
     `commission_rate` DECIMAL(5,2) DEFAULT 0.00,
     `reset_token` VARCHAR(100) DEFAULT NULL,
     `reset_expires` TIMESTAMP NULL DEFAULT NULL,
@@ -144,9 +176,40 @@ CREATE TABLE IF NOT EXISTS `addresses` (
     `city` VARCHAR(100) NOT NULL,
     `state` VARCHAR(100) NOT NULL,
     `pincode` VARCHAR(10) NOT NULL,
-    `address_type` ENUM('home', 'work', 'warehouse') DEFAULT 'home',
+    `address_type` VARCHAR(32) NOT NULL DEFAULT 'home',
     `is_default` TINYINT(1) DEFAULT 0,
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (`customer_id`) REFERENCES `customers`(`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ── 6C-1. B2B WALLET & REQUEST LEDGER ──
+CREATE TABLE IF NOT EXISTS `wallets` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `customer_id` INT NOT NULL UNIQUE,
+    `balance` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    `pending_payout` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    `lifetime_earned` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX `idx_wallet_customer` (`customer_id`),
+    FOREIGN KEY (`customer_id`) REFERENCES `customers`(`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `wallet_transactions` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `wallet_id` INT NOT NULL,
+    `customer_id` INT NOT NULL,
+    `order_id` INT DEFAULT NULL,
+    `transaction_type` ENUM('credit', 'debit', 'payout', 'adjustment') NOT NULL,
+    `amount` DECIMAL(10,2) NOT NULL,
+    `balance_after` DECIMAL(12,2) NOT NULL,
+    `reference_note` VARCHAR(255) DEFAULT NULL,
+    `status` ENUM('completed', 'pending', 'cancelled') NOT NULL DEFAULT 'completed',
+    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX `idx_wtx_customer` (`customer_id`),
+    INDEX `idx_wtx_order` (`order_id`),
+    INDEX `idx_wtx_status_type` (`status`, `transaction_type`),
+    FOREIGN KEY (`wallet_id`) REFERENCES `wallets`(`id`) ON DELETE CASCADE,
     FOREIGN KEY (`customer_id`) REFERENCES `customers`(`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -218,10 +281,21 @@ CREATE TABLE IF NOT EXISTS `orders` (
     `gst_rate` DECIMAL(4,2) DEFAULT 5.00,
     `gst_amount` DECIMAL(10,2) DEFAULT 0.00,
     `shipping_fee` DECIMAL(10,2) DEFAULT 0.00,
+    `payment_fee` DECIMAL(10,2) NOT NULL DEFAULT 0.00,
     `total_amount` DECIMAL(12,2) NOT NULL,
+    `shipping_address` TEXT DEFAULT NULL,
+    `shipping_city` VARCHAR(100) DEFAULT NULL,
+    `shipping_state` VARCHAR(100) DEFAULT NULL,
+    `shipping_pincode` VARCHAR(10) DEFAULT NULL,
+    `billing_name` VARCHAR(150) DEFAULT NULL,
+    `billing_gstin` VARCHAR(20) DEFAULT NULL,
+    `billing_address` TEXT DEFAULT NULL,
+    `billing_city` VARCHAR(100) DEFAULT NULL,
+    `billing_state` VARCHAR(100) DEFAULT NULL,
+    `billing_pincode` VARCHAR(10) DEFAULT NULL,
     `payment_method` VARCHAR(50) DEFAULT 'razorpay',
-    `payment_status` ENUM('pending', 'paid', 'credit', 'refunded') DEFAULT 'paid',
-    `fulfillment_status` ENUM('unfulfilled', 'processing', 'dispatched', 'delivered', 'cancelled') DEFAULT 'dispatched',
+    `payment_status` ENUM('pending', 'paid', 'credit', 'failed', 'partially_refunded', 'refunded') DEFAULT 'paid',
+    `fulfillment_status` ENUM('pending', 'confirmed', 'unfulfilled', 'processing', 'packed', 'dispatched', 'shipped', 'out_for_delivery', 'delivered', 'cancelled', 'return_initiated', 'returned', 'refunded') DEFAULT 'dispatched',
     `tracking_number` VARCHAR(100) DEFAULT NULL,
     `courier_name` VARCHAR(100) DEFAULT 'Delhivery Express',
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -246,7 +320,7 @@ CREATE TABLE IF NOT EXISTS `order_items` (
 CREATE TABLE IF NOT EXISTS `coupons` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
     `code` VARCHAR(50) NOT NULL UNIQUE,
-    `discount_type` ENUM('percentage', 'flat') DEFAULT 'percentage',
+    `discount_type` ENUM('percentage', 'flat', 'fixed') NOT NULL DEFAULT 'percentage',
     `discount_value` DECIMAL(10,2) NOT NULL,
     `min_order_value` DECIMAL(10,2) DEFAULT 0.00,
     `max_discount` DECIMAL(10,2) DEFAULT 0.00,
@@ -269,6 +343,14 @@ CREATE TABLE IF NOT EXISTS `reviews` (
 -- ==============================================================================
 -- MASTER SEED DATA INSERTS
 -- ==============================================================================
+
+CREATE TABLE IF NOT EXISTS `settings` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `key_name` VARCHAR(100) NOT NULL UNIQUE,
+    `value` TEXT NULL,
+    `updated_at` DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX `idx_settings_key_name` (`key_name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Seed Categories
 INSERT INTO `categories` (`id`, `name`, `slug`, `description`, `products_count`, `display_order`) VALUES
@@ -324,5 +406,38 @@ INSERT INTO `coupons` (`id`, `code`, `discount_type`, `discount_value`, `min_ord
 INSERT INTO `reviews` (`id`, `product_id`, `customer_name`, `rating`, `review_title`, `review_text`, `verified_buyer`) VALUES
 (1, 1, 'Meenakshi Iyer (Chennai)', 5, 'Exceptional Pure Silk Quality', 'The zari weave and silk weight are outstanding. Looks exactly like authentic showroom sarees.', 1),
 (2, 2, 'Sunita Agarwal (Varanasi)', 5, 'Grand Banarasi Craftsmanship', 'Heavy brocade with pure tested zari pallu. Highly recommended for festive gifting.', 1);
+
+
+-- Webhook event ledger used by payment callbacks, carrier callbacks and developer tools.
+CREATE TABLE IF NOT EXISTS `webhook_events` (
+    `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    `provider` VARCHAR(50) NULL DEFAULT NULL,
+    `event_id` VARCHAR(150) NOT NULL UNIQUE,
+    `event_type` VARCHAR(64) NOT NULL DEFAULT 'system.event',
+    `direction` ENUM('inbound', 'outbound') NOT NULL DEFAULT 'inbound',
+    `source_gateway` VARCHAR(50) NOT NULL DEFAULT 'system',
+    `target_url` VARCHAR(255) NULL,
+    `payload` JSON NULL,
+    `payload_json` LONGTEXT NULL,
+    `headers_json` TEXT NULL,
+    `signature` VARCHAR(255) NULL,
+    `signature_valid` TINYINT(1) DEFAULT 1,
+    `status` ENUM('received', 'processing', 'processed', 'pending', 'delivered', 'failed') NOT NULL DEFAULT 'received',
+    `http_status` INT NULL,
+    `response_body` TEXT NULL,
+    `attempts` INT NOT NULL DEFAULT 1,
+    `max_attempts` INT NOT NULL DEFAULT 5,
+    `next_retry_at` DATETIME NULL,
+    `error` TEXT DEFAULT NULL,
+    `received_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    `processed_at` TIMESTAMP NULL DEFAULT NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX `idx_webhook_provider` (`provider`),
+    INDEX `idx_webhook_status` (`status`),
+    INDEX `idx_wh_type` (`event_type`),
+    INDEX `idx_wh_gateway` (`source_gateway`),
+    INDEX `idx_wh_created` (`created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 SET FOREIGN_KEY_CHECKS = 1;

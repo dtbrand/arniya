@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) { require_once $__dtg; } elseif (is_file(__DIR__ . '/../../includes/adminguard.php')) { require_once __DIR__ . '/../../includes/adminguard.php'; }
+/* Require the admin guard before handling order data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * order-actions.php — Update Status, Cancel, Invoice & Packing Slip Popup Modals
@@ -39,19 +45,19 @@
                 <!-- Recommended 1-Click Fast Presets (100% Real Vector SVGs) -->
                 <div style="font-size:11px; color:#64748B; margin-bottom:6px; font-weight:700;">Recommended Fast Transitions:</div>
                 <div style="display:flex; flex-wrap:wrap; gap:6px;">
-                    <button type="button" class="dt-btn dt-btn-pale" onclick="window.DT_ORDER_STATUS.selectPreset('packed', 'QC Passed - 100% Handloom Silk Mark Verified')" style="padding:5px 10px; font-size:11px; font-weight:700; display:inline-flex; align-items:center; gap:5px;">
+                    <button type="button" class="dt-btn dt-btn-pale" onclick="window.DT_ORDER_STATUS.selectPreset('packed', '')" style="padding:5px 10px; font-size:11px; font-weight:700; display:inline-flex; align-items:center; gap:5px;">
                         <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
-                        <span>Packed &amp; QC Pass</span>
+                        <span>Mark Packed</span>
                     </button>
-                    <button type="button" class="dt-btn dt-btn-pale" onclick="window.DT_ORDER_STATUS.selectPreset('shipped', 'Dispatched from Surat Dock 1 via VRL Logistics')" style="padding:5px 10px; font-size:11px; font-weight:700; display:inline-flex; align-items:center; gap:5px;">
+                    <button type="button" class="dt-btn dt-btn-pale" onclick="window.DT_ORDER_STATUS.selectPreset('shipped', '')" style="padding:5px 10px; font-size:11px; font-weight:700; display:inline-flex; align-items:center; gap:5px;">
                         <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.3"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>
                         <span>Handover to Courier</span>
                     </button>
-                    <button type="button" class="dt-btn dt-btn-pale" onclick="window.DT_ORDER_STATUS.selectPreset('out_for_delivery', 'Out for local godown delivery')" style="padding:5px 10px; font-size:11px; font-weight:700; display:inline-flex; align-items:center; gap:5px;">
+                    <button type="button" class="dt-btn dt-btn-pale" onclick="window.DT_ORDER_STATUS.selectPreset('out_for_delivery', '')" style="padding:5px 10px; font-size:11px; font-weight:700; display:inline-flex; align-items:center; gap:5px;">
                         <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
                         <span>Out for Delivery</span>
                     </button>
-                    <button type="button" class="dt-btn dt-btn-pale" onclick="window.DT_ORDER_STATUS.selectPreset('delivered', 'Delivered to consignee and payment cleared')" style="padding:5px 10px; font-size:11px; font-weight:800; display:inline-flex; align-items:center; gap:5px;">
+                    <button type="button" class="dt-btn dt-btn-pale" onclick="window.DT_ORDER_STATUS.selectPreset('delivered', '')" style="padding:5px 10px; font-size:11px; font-weight:800; display:inline-flex; align-items:center; gap:5px;">
                         <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="#15803D" stroke-width="2.4"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
                         <span>Delivered</span>
                     </button>
@@ -64,19 +70,20 @@
                 <select id="modalNewStatus" class="dt-order-search-input" style="height:38px; font-weight:750; border-radius:6px; border:1px solid #D4AF37; background:#FFFFFF; padding:0 10px; width:100%; box-sizing:border-box;">
                     <optgroup label="Warehouse &amp; Production Phase">
                         <option value="pending">Pending Verification</option>
-                        <option value="confirmed">Confirmed / Payment Verified</option>
+                        <option value="unfulfilled">Unfulfilled</option>
+                        <option value="confirmed">Confirmed</option>
                         <option value="processing">Processing &amp; Loom Weaving</option>
-                        <option value="packed">Packed &amp; QC Silk Mark Passed</option>
+                        <option value="packed">Packed</option>
                     </optgroup>
                     <optgroup label="Logistics &amp; Transport Phase">
-                        <option value="shipped">Shipped / In Transit (Depot Dispatch)</option>
+                        <option value="dispatched">Dispatched</option>
+                        <option value="shipped">Shipped / In Transit</option>
                         <option value="out_for_delivery">Out for Godown Delivery</option>
                         <option value="delivered">Delivered</option>
                     </optgroup>
                     <optgroup label="Reverse &amp; Exceptions">
                         <option value="return_initiated">Return Initiated</option>
                         <option value="returned">Returned to Depot</option>
-                        <option value="refunded">Refunded &amp; Closed</option>
                         <option value="cancelled">Cancelled</option>
                     </optgroup>
                 </select>
@@ -86,52 +93,29 @@
             <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
                 <div>
                     <label style="font-size:11.5px; font-weight:750; color:#181512; display:block; margin-bottom:4px;">Logistics Carrier</label>
-                    <select id="modalCarrierSelect" class="dt-order-search-input" style="height:38px; border-radius:6px; border:1px solid #D4AF37; background:#FFFFFF; padding:0 10px; width:100%; box-sizing:border-box; font-weight:600;">
-                        <option value="VRL Logistics Depot">VRL Logistics Depot (Surat)</option>
-                        <option value="BlueDart Surface">BlueDart Surface Cargo</option>
-                        <option value="Delhivery Express">Delhivery B2B Freight</option>
-                        <option value="TCI Freight Godown">TCI Freight (Ring Road)</option>
-                        <option value="DTDC Wholesale">DTDC Wholesale Parcel</option>
-                        <option value="Safexpress Depot">Safexpress Logistics Hub</option>
-                        <option value="Local Surat Depot Delivery">Local Surat Auto Delivery</option>
-                    </select>
+                    <input type="text" id="modalCarrierSelect" maxlength="100" autocomplete="off" placeholder="Enter the actual carrier name" class="dt-order-search-input" style="height:38px; border-radius:6px; border:1px solid #D4AF37; background:#FFFFFF; padding:0 10px; width:100%; box-sizing:border-box; font-weight:600;">
                 </div>
                 <div>
                     <label style="font-size:11.5px; font-weight:750; color:#181512; display:flex; justify-content:space-between; margin-bottom:4px;">
                         <span>AWB / Tracking Number</span>
-                        <a href="javascript:void(0)" onclick="window.DT_ORDER_STATUS.autoGenerateAWB()" style="color:#8A681F; font-weight:700; font-size:10.5px; text-decoration:none; display:inline-flex; align-items:center; gap:3px;">
-                            <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="#8A681F" stroke-width="2.3"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
-                            <span>Generate</span>
-                        </a>
+                        <span style="color:#64748B;font-size:10.5px;">Carrier-issued value only</span>
                     </label>
-                    <input type="text" id="modalTrackingInput" placeholder="e.g. VRL-99821" value="VRL-99821" class="dt-order-search-input" style="height:38px; border-radius:6px; border:1px solid #D4AF37; font-weight:750; padding:0 10px; width:100%; box-sizing:border-box;">
+                    <input type="text" id="modalTrackingInput" maxlength="100" placeholder="Enter carrier-issued AWB / tracking number" value="" class="dt-order-search-input" style="height:38px; border-radius:6px; border:1px solid #D4AF37; font-weight:750; padding:0 10px; width:100%; box-sizing:border-box;">
                 </div>
             </div>
 
-            <!-- WhatsApp Instant Notification Toggle -->
-            <div style="background:#F0FDF4; border:1px solid #86EFAC; border-radius:8px; padding:10px 12px; display:flex; align-items:center; gap:10px;">
-                <input type="checkbox" id="modalNotifyWhatsApp" checked style="width:16px; height:16px; accent-color:#15803D; cursor:pointer;">
-                <label for="modalNotifyWhatsApp" style="cursor:pointer; font-size:11.5px; color:#15803D; font-weight:700; display:flex; align-items:center; gap:6px;">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
-                    <span>Send 1-Click WhatsApp Live Tracking Alert to Consignee</span>
-                </label>
-            </div>
+            <div role="note" style="background:#FFFBEB;border:1px solid #FDE68A;border-radius:8px;padding:9px 12px;color:#713F12;font-size:11px;">Saving a status does not send a WhatsApp message or change payment status.</div>
 
             <!-- Status Transition Reason / Notes -->
             <div>
                 <label style="font-size:11.5px; font-weight:750; color:#181512; display:block; margin-bottom:4px;">Status Transition Reason (Optional)</label>
-                <input type="text" id="modalStatusReason" placeholder="e.g. Manifest verified and passed to courier dock" value="Manifest verified and passed to courier dock" class="dt-order-search-input" style="height:38px; border-radius:6px; border:1px solid #D4AF37; font-weight:600; padding:0 10px; width:100%; box-sizing:border-box;">
-                <div style="margin-top:5px; display:flex; gap:6px; flex-wrap:wrap;">
-                    <span onclick="document.getElementById('modalStatusReason').value=this.textContent" style="font-size:10px; background:#FAF5E8; color:#8A681F; padding:2px 8px; border-radius:4px; cursor:pointer; border:1px solid #D4AF37; font-weight:700;">QC Passed &amp; Manifest Verified</span>
-                    <span onclick="document.getElementById('modalStatusReason').value=this.textContent" style="font-size:10px; background:#FAF5E8; color:#8A681F; padding:2px 8px; border-radius:4px; cursor:pointer; border:1px solid #D4AF37; font-weight:700;">Loaded on Truck #14 (Surat Hub)</span>
-                    <span onclick="document.getElementById('modalStatusReason').value=this.textContent" style="font-size:10px; background:#FAF5E8; color:#8A681F; padding:2px 8px; border-radius:4px; cursor:pointer; border:1px solid #D4AF37; font-weight:700;">Consignee E-Sign Delivered</span>
-                </div>
+                <input type="text" id="modalStatusReason" maxlength="500" placeholder="Add a verified reason for this status change (optional)" value="" class="dt-order-search-input" style="height:38px; border-radius:6px; border:1px solid #D4AF37; font-weight:600; padding:0 10px; width:100%; box-sizing:border-box;">
             </div>
         </div>
 
         <!-- Modal Footer -->
         <div style="padding:12px 20px; background:#FAF8F4; border-top:1.5px solid #E2DFD7; display:flex; justify-content:space-between; align-items:center; flex-shrink:0;">
-            <div style="font-size:11px; color:#64748B;">Surat Wholesale Central Depot</div>
+            <div style="font-size:11px; color:#64748B;">Shipment stages require the carrier and tracking reference issued for that booking.</div>
             <div style="display:flex; gap:8px;">
                 <button type="button" class="dt-btn dt-btn-pale" onclick="window.DT_ORDER_STATUS.closeStatusModal()" style="height:34px; padding:0 14px; font-size:11.5px; display:inline-flex; align-items:center; gap:5px;">
                     <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.3"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
@@ -194,7 +178,7 @@
                 </div>
                 <div>
                     <h3 style="margin:0; font-size:14px; font-weight:800; color:#991B1B;">Permanently Delete Order</h3>
-                    <p style="margin:2px 0 0 0; font-size:11px; color:#64748B;">Surat Central Depot • Order <strong id="deleteModalOrderIdText" style="color:#DC2626; font-weight:800;">—</strong></p>
+                    <p style="margin:2px 0 0 0; font-size:11px; color:#64748B;">Order <strong id="deleteModalOrderIdText" style="color:#DC2626; font-weight:800;">—</strong></p>
                 </div>
             </div>
             <button type="button" class="dt-btn dt-btn-pale dt-modal-close-btn" onclick="window.DT_ORDER_STATUS.closeDeleteModal()" style="width:28px; height:28px; border-radius:6px; padding:0; display:flex; align-items:center; justify-content:center; cursor:pointer;" title="Close Modal">
@@ -204,10 +188,10 @@
         <div style="padding:18px 20px; display:flex; flex-direction:column; gap:12px; font-size:12.5px; color:#181512;">
             <div style="background:#FFF1F2; border:1px solid #FDA4AF; border-radius:8px; padding:12px 14px; color:#9F1239; font-size:12px; line-height:1.5;">
                 <strong>Warning: Irreversible Database Action</strong><br>
-                This will completely and permanently remove order <strong id="deleteModalOrderIdWarning" style="font-weight:800; color:#991B1B;">—</strong>, all associated line items, status logs, and payment records from the live MySQL database.
+                This permanently removes order <strong id="deleteModalOrderIdWarning" style="font-weight:800; color:#991B1B;">—</strong>, its line items, and status history. Paid orders, orders with any payment attempt, or orders with unreleased stock reservations cannot be deleted.
             </div>
             <p style="margin:0; font-size:11.5px; color:#64748B;">
-                Are you sure you want to proceed with permanent deletion? This action cannot be rolled back.
+                Only eligible unpaid orders can be deleted. This action cannot be rolled back.
             </p>
         </div>
         <div style="padding:12px 20px; background:#FAF8F4; border-top:1.5px solid #E2DFD7; display:flex; justify-content:flex-end; gap:8px;">
@@ -230,7 +214,7 @@
                 </div>
                 <div>
                     <h3 style="margin:0; font-size:14px; font-weight:800; color:#991B1B;">Bulk Delete Orders Confirmation</h3>
-                    <p style="margin:2px 0 0 0; font-size:11px; color:#64748B;">Surat Central Depot • Multi-Select Purge</p>
+                    <p style="margin:2px 0 0 0; font-size:11px; color:#64748B;">Multi-select • Up to 100 orders per request</p>
                 </div>
             </div>
             <button type="button" class="dt-btn dt-btn-pale dt-modal-close-btn" onclick="window.DT_BULK_ACTIONS.closeBulkDeleteModal()" style="width:28px; height:28px; border-radius:6px; padding:0; display:flex; align-items:center; justify-content:center; cursor:pointer;" title="Close Modal">
@@ -240,10 +224,10 @@
         <div style="padding:18px 20px; display:flex; flex-direction:column; gap:12px; font-size:12.5px; color:#181512;">
             <div style="background:#FFF1F2; border:1px solid #FDA4AF; border-radius:8px; padding:12px 14px; color:#9F1239; font-size:12px; line-height:1.5;">
                 <strong>Warning: Permanent Database Purge</strong><br>
-                You are about to permanently delete <strong id="bulkDeleteCountText" style="font-weight:800; color:#991B1B;">0 orders</strong> from the live MySQL database. All corresponding items, inventory allocations, and timeline histories will be completely purged.
+                You are about to attempt deletion of <strong id="bulkDeleteCountText" style="font-weight:800; color:#991B1B;">0 orders</strong>. Eligible orders and their line items and status history will be permanently removed. Paid orders, orders with any payment attempt, or orders with unreleased stock reservations will be rejected.
             </div>
             <p style="margin:0; font-size:11.5px; color:#64748B;">
-                This operation is irreversible. Are you sure you want to proceed?
+                The result may be partial if some selected orders are not eligible. Deleted records cannot be restored.
             </p>
         </div>
         <div style="padding:12px 20px; background:#FAF8F4; border-top:1.5px solid #E2DFD7; display:flex; justify-content:flex-end; gap:8px;">
@@ -256,14 +240,14 @@
     </div>
 </div>
 
-<!-- ══ GST Tax Invoice Preview Modal ══ -->
+<!-- Order summary preview modal. This is not a statutory tax invoice. -->
 <div id="orderInvoiceModal" style="display:none; position:fixed; top:0; left:0; right:0; bottom:0; background:rgba(0,0,0,0.65); z-index:999999; backdrop-filter:blur(4px); align-items:center; justify-content:center;" onclick="if(event.target===this)window.DT_ORDER_VIEW.closeInvoiceModal()">
     <div style="background:#FFFFFF; border:1.5px solid #D4AF37; border-radius:12px; width:95%; max-width:700px; max-height:90vh; box-shadow:0 12px 40px rgba(0,0,0,0.3); display:flex; flex-direction:column; overflow:hidden; font-family:'Plus Jakarta Sans', sans-serif; position:relative;">
         <span id="invoiceModalOrderId" style="display:none;">—</span>
         
         <!-- Top Action Controls (Fixed Luxury Full Page Box) -->
         <div style="position:absolute; top:16px; right:18px; z-index:20;">
-            <a id="invoiceModalFullPageLink" href="#" target="_blank" style="display:inline-flex; align-items:center; gap:5px; height:28px; padding:0 10px; font-size:11px; font-weight:700; color:#8A681F; background:#FAF5E8; border:1px solid #D4AF37; border-radius:6px; text-decoration:none; box-shadow:0 1px 4px rgba(212,175,55,0.18); transition:all 0.15s ease;" title="Open Tax Invoice in Full Tab">
+            <a id="invoiceModalFullPageLink" href="#" target="_blank" rel="noopener noreferrer" style="display:inline-flex; align-items:center; gap:5px; height:28px; padding:0 10px; font-size:11px; font-weight:700; color:#8A681F; background:#FAF5E8; border:1px solid #D4AF37; border-radius:6px; text-decoration:none; box-shadow:0 1px 4px rgba(212,175,55,0.18); transition:all 0.15s ease;" title="Open Order Summary in Full Tab">
                 <svg viewBox="0 0 24 24" width="11.5" height="11.5" fill="none" stroke="#8A681F" stroke-width="2.3"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
                 <span>Full Page</span>
             </a>
@@ -276,12 +260,12 @@
 
         <!-- Modal Footer -->
         <div style="padding:10px 18px; background:#FAF8F4; border-top:1px solid #E2DFD7; display:flex; justify-content:space-between; align-items:center; flex-shrink:0; flex-wrap:wrap; gap:8px;">
-            <div style="font-size:11px; color:#64748B;">Surat Central Depot • GSTIN: 24AAECJ1928K1Z5</div>
+            <div style="font-size:11px; color:#64748B;">Seller address and GSTIN are not configured in this document.</div>
             <div style="display:flex; gap:8px; align-items:center;">
                 <button type="button" class="dt-btn dt-btn-pale" onclick="window.DT_ORDER_VIEW.closeInvoiceModal()" style="height:32px; padding:0 12px; font-size:11.5px; display:inline-flex; align-items:center; gap:5px;"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg><span>Close</span></button>
-                <button type="button" class="dt-btn dt-btn-gold" onclick="window.DT_ORDER_VIEW.downloadInvoicePDF()" style="height:32px; padding:0 14px; font-size:11.5px;" title="Download PDF Tax Invoice">
+                <button type="button" class="dt-btn dt-btn-gold" onclick="window.DT_ORDER_VIEW.downloadInvoicePDF()" style="height:32px; padding:0 14px; font-size:11.5px;" title="Print Order Summary">
                     <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="#181512" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-                    <span>Download PDF</span>
+                    <span>Print / Save as PDF</span>
                 </button>
             </div>
         </div>
@@ -295,7 +279,7 @@
         
         <!-- Top Action Controls (Fixed Luxury Full Page Box) -->
         <div style="position:absolute; top:16px; right:18px; z-index:20;">
-            <a id="packingModalFullPageLink" href="#" target="_blank" style="display:inline-flex; align-items:center; gap:5px; height:28px; padding:0 10px; font-size:11px; font-weight:700; color:#8A681F; background:#FAF5E8; border:1px solid #D4AF37; border-radius:6px; text-decoration:none; box-shadow:0 1px 4px rgba(212,175,55,0.18); transition:all 0.15s ease;" title="Open Packing Manifest in Full Tab">
+            <a id="packingModalFullPageLink" href="#" target="_blank" rel="noopener noreferrer" style="display:inline-flex; align-items:center; gap:5px; height:28px; padding:0 10px; font-size:11px; font-weight:700; color:#8A681F; background:#FAF5E8; border:1px solid #D4AF37; border-radius:6px; text-decoration:none; box-shadow:0 1px 4px rgba(212,175,55,0.18); transition:all 0.15s ease;" title="Open Packing Manifest in Full Tab">
                 <svg viewBox="0 0 24 24" width="11.5" height="11.5" fill="none" stroke="#8A681F" stroke-width="2.3"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
                 <span>Full Page</span>
             </a>
@@ -308,7 +292,7 @@
 
         <!-- Modal Footer -->
         <div style="padding:10px 18px; background:#FAF8F4; border-top:1px solid #E2DFD7; display:flex; justify-content:space-between; align-items:center; flex-shrink:0; flex-wrap:wrap; gap:8px;">
-            <div style="font-size:11px; color:#64748B;">Internal Depot Manifest • QC Pass Verified</div>
+            <div style="font-size:11px; color:#64748B;">Internal packing document • QC results are shown only when recorded</div>
             <div style="display:flex; gap:8px; align-items:center;">
                 <button type="button" class="dt-btn dt-btn-pale" onclick="window.DT_ORDER_VIEW.closePackingSlipModal()" style="height:32px; padding:0 12px; font-size:11.5px; display:inline-flex; align-items:center; gap:5px;"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg><span>Close</span></button>
                 <button type="button" class="dt-btn dt-btn-gold" onclick="window.DT_ORDER_VIEW.downloadPackingSlipPDF()" style="height:32px; padding:0 14px; font-size:11.5px;" title="Download PDF Manifest">
@@ -327,7 +311,7 @@
         
         <!-- Top Action Controls -->
         <div style="position:absolute; top:14px; right:16px; z-index:20;">
-            <a id="shippingLabelModalFullPageLink" href="#" target="_blank" style="display:inline-flex; align-items:center; gap:5px; height:28px; padding:0 10px; font-size:11px; font-weight:700; color:#8A681F; background:#FAF5E8; border:1px solid #D4AF37; border-radius:6px; text-decoration:none; box-shadow:0 1px 4px rgba(212,175,55,0.18); transition:all 0.15s ease;" title="Open Label in Full Tab">
+            <a id="shippingLabelModalFullPageLink" href="#" target="_blank" rel="noopener noreferrer" style="display:inline-flex; align-items:center; gap:5px; height:28px; padding:0 10px; font-size:11px; font-weight:700; color:#8A681F; background:#FAF5E8; border:1px solid #D4AF37; border-radius:6px; text-decoration:none; box-shadow:0 1px 4px rgba(212,175,55,0.18); transition:all 0.15s ease;" title="Open Label in Full Tab">
                 <svg viewBox="0 0 24 24" width="11.5" height="11.5" fill="none" stroke="#8A681F" stroke-width="2.3"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
                 <span>Full Page</span>
             </a>
@@ -346,11 +330,11 @@
             </div>
         </div>
 
-        <!-- Mode Switcher Tabs (Shipping Barcode vs Warehouse Manifest) -->
+        <!-- Mode Switcher Tabs (Internal Address Sheet vs Packing Slip) -->
         <div style="display:flex; gap:6px; padding:0 18px; background:#FAF8F4; border-bottom:1.5px solid #E2DFD7;">
             <button type="button" id="tabBtnShippingLabel" class="dt-btn dt-tab-btn" onclick="window.DT_ORDER_VIEW.switchDocTab('shipping')" style="flex:1; height:30px; font-size:11px; font-weight:800; border-radius:6px 6px 0 0; border:1px solid #D4AF37; border-bottom:none; cursor:pointer; background:#FFFFFF; color:#8A681F; display:flex; align-items:center; justify-content:center; gap:5px;">
                 <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path><line x1="7" y1="7" x2="7.01" y2="7"></line></svg>
-                <span>4×6 Courier Shipping Label</span>
+                <span>Shipment Address Sheet</span>
             </button>
             <button type="button" id="tabBtnPackingSlip" class="dt-btn dt-tab-btn" onclick="window.DT_ORDER_VIEW.switchDocTab('packing')" style="flex:1; height:30px; font-size:11px; font-weight:700; border-radius:6px 6px 0 0; border:1px solid #CBD5E1; border-bottom:none; cursor:pointer; background:#F1F5F9; color:#64748B; display:flex; align-items:center; justify-content:center; gap:5px;">
                 <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
@@ -365,12 +349,12 @@
 
         <!-- Modal Footer -->
         <div style="padding:12px 18px; background:#FAF8F4; border-top:1.5px solid #E2DFD7; display:flex; justify-content:space-between; align-items:center; flex-shrink:0; flex-wrap:wrap; gap:8px;">
-            <div id="shippingLabelFooterNote" style="font-size:11px; color:#64748B;">Official Courier AWB Barcode • 4×6 Standard Label</div>
+            <div id="shippingLabelFooterNote" style="font-size:11px; color:#64748B;">Carrier label and barcode are not generated by this page</div>
             <div style="display:flex; gap:8px; align-items:center;">
                 <button type="button" class="dt-btn dt-btn-pale" onclick="window.DT_ORDER_VIEW.closeShippingLabelModal()" style="height:34px; padding:0 12px; font-size:11.5px; display:inline-flex; align-items:center; gap:5px;"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg><span>Close</span></button>
                 <button type="button" id="shippingLabelDirectPrintBtn" class="dt-btn dt-btn-gold" onclick="window.DT_ORDER_VIEW.printShippingLabelDirect()" style="height:34px; padding:0 16px; font-size:11.5px; font-weight:800;" title="Direct Print Label">
                     <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="#181512" stroke-width="2.3"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg>
-                    <span id="shippingLabelDirectPrintBtnText">Print 4×6 Label</span>
+                    <span id="shippingLabelDirectPrintBtnText">Print Address Sheet</span>
                 </button>
             </div>
         </div>
@@ -388,7 +372,7 @@
                 </div>
                 <div>
                     <h3 style="margin:0; font-size:14px; font-weight:800; color:#181512;">Edit Shipping &amp; Billing Addresses</h3>
-                    <p style="margin:2px 0 0 0; font-size:11px; color:#64748B;">Consignment Destination • Order <strong id="editAddressModalOrderIdText" style="color:#8A681F; font-weight:800;">—</strong></p>
+            <p style="margin:2px 0 0 0; font-size:11px; color:#64748B;">Saved order shipping and billing snapshot • Order <strong id="editAddressModalOrderIdText" style="color:#8A681F; font-weight:800;">—</strong></p>
                 </div>
             </div>
             <button type="button" class="dt-btn dt-btn-pale dt-modal-close-btn" onclick="window.DT_ORDER_VIEW.closeAddressEditModal()" style="width:28px; height:28px; border-radius:6px; padding:0; display:flex; align-items:center; justify-content:center; cursor:pointer;" title="Close Modal"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
@@ -442,7 +426,7 @@
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
                     <div style="display:flex; align-items:center; gap:6px;">
                         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#8A681F" stroke-width="2.3"><path d="M3 21h18"></path><path d="M5 21V7l8-4v18"></path><path d="M19 21V11l-6-4"></path><path d="M9 9h1"></path><path d="M9 13h1"></path><path d="M9 17h1"></path></svg>
-                        <span style="font-size:11.5px; font-weight:800; color:#8A681F; text-transform:uppercase; letter-spacing:0.4px;">2. GST Invoicing Billing Address</span>
+                        <span style="font-size:11.5px; font-weight:800; color:#8A681F; text-transform:uppercase; letter-spacing:0.4px;">2. Billing Address and Optional GSTIN</span>
                     </div>
                     <label style="display:flex; align-items:center; gap:6px; font-size:11px; font-weight:700; color:#8A681F; cursor:pointer; user-select:none;">
                         <input type="checkbox" id="sameAsShippingCheckbox" onchange="window.DT_ORDER_VIEW.copyShippingToBilling()" style="cursor:pointer; accent-color:#8A681F;">
@@ -457,7 +441,7 @@
                     </div>
                     <div>
                         <label style="display:block; font-size:11px; font-weight:700; color:#334155; margin-bottom:4px;">GSTIN (Tax ID)</label>
-                        <input type="text" id="editBillingGstin" class="dt-input" style="width:100%; height:36px; padding:0 10px; border:1.5px solid #CBD5E1; border-radius:6px; font-size:12px; font-weight:700; font-family:monospace; box-sizing:border-box; background:#FFFFFF; outline:none;" placeholder="24AAECJ1928K1Z5">
+                        <input type="text" id="editBillingGstin" class="dt-input" style="width:100%; height:36px; padding:0 10px; border:1.5px solid #CBD5E1; border-radius:6px; font-size:12px; font-weight:700; font-family:monospace; box-sizing:border-box; background:#FFFFFF; outline:none;" placeholder="Enter registered GSTIN">
                     </div>
                 </div>
 
@@ -485,7 +469,7 @@
 
         <!-- Fixed Modal Footer -->
         <div style="padding:12px 20px; background:#FAF8F4; border-top:1.5px solid #E2DFD7; display:flex; justify-content:space-between; align-items:center; flex-shrink:0; flex-wrap:wrap; gap:8px;">
-            <div style="font-size:11px; color:#64748B;">Surat Central Depot • Auto-syncs to Invoice &amp; Manifest</div>
+            <div style="font-size:11px; color:#64748B;">Saved order snapshot • Changes apply after server confirmation</div>
             <div style="display:flex; gap:8px; align-items:center;">
                 <button type="button" class="dt-btn dt-btn-pale" onclick="window.DT_ORDER_VIEW.closeAddressEditModal()" style="height:34px; padding:0 14px; font-size:12px;">Cancel</button>
                 <button type="button" class="dt-btn dt-btn-gold" onclick="window.DT_ORDER_VIEW.saveAddressChanges()" style="height:34px; padding:0 18px; font-size:12px; font-weight:800;">

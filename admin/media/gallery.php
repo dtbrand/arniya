@@ -1,7 +1,13 @@
 <?php
 declare(strict_types=1);
 
-/* DT admin access guard */ $__dtg = ($_SERVER['DOCUMENT_ROOT'] ?? '') . '/admin/includes/adminguard.php'; if (is_file($__dtg)) { require_once $__dtg; } elseif (is_file(__DIR__ . '/../includes/adminguard.php')) { require_once __DIR__ . '/../includes/adminguard.php'; }
+/* Require the admin guard before handling media requests. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * gallery.php - Folder-aware media gallery for the admin console.
@@ -34,54 +40,70 @@ $assets = [];
 $folders = [];
 $totalBytes = 0;
 $deletableCount = 0;
+$galleryScanError = null;
 
 if ($mediaRoot !== false && is_dir($mediaRoot)) {
-    $iterator = new RecursiveIteratorIterator(
-        new RecursiveDirectoryIterator($mediaRoot, FilesystemIterator::SKIP_DOTS)
-    );
+    try {
+        $iterator = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($mediaRoot, FilesystemIterator::SKIP_DOTS)
+        );
 
-    foreach ($iterator as $file) {
-        if (!$file->isFile()) {
-            continue;
-        }
+        foreach ($iterator as $file) {
+            if ($file->isLink() || !$file->isFile()) {
+                continue;
+            }
 
-        $filename = $file->getFilename();
-        $extension = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
-        if ($filename === '.htaccess' || !in_array($extension, $allowedExtensions, true)) {
-            continue;
-        }
+            $filename = $file->getFilename();
+            $extension = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
+            if ($filename === '.htaccess' || !in_array($extension, $allowedExtensions, true)) {
+                continue;
+            }
 
-        $path = $file->getPathname();
-        $relative = str_replace('\\', '/', substr($path, strlen($mediaRoot) + 1));
-        $folder = dirname($relative);
-        $folderKey = $folder === '.' ? 'Root Gallery' : $folder;
-        $size = (int)$file->getSize();
-        $isDeletableUpload = strpos($relative, 'uploads/') === 0 && substr_count($relative, '/') === 1;
+            $path = $file->getPathname();
+            $relative = str_replace('\\', '/', substr($path, strlen($mediaRoot) + 1));
+            $folder = dirname($relative);
+            $folderKey = $folder === '.' ? 'Root Gallery' : $folder;
+            $rawSize = $file->getSize();
+            if (!is_int($rawSize) || $rawSize < 0) {
+                throw new RuntimeException('A media file could not be statted.');
+            }
+            $size = $rawSize;
+            $isDeletableUpload = strpos($relative, 'uploads/') === 0 && substr_count($relative, '/') === 1;
 
-        $assets[] = [
-            'name' => $filename,
-            'relative' => $relative,
-            'folder' => $folderKey,
-            'url' => dt_gallery_public_url($relative),
-            'size' => $size,
-            'extension' => strtoupper($extension),
-            'is_video' => $extension === 'mp4',
-            'deletable' => $isDeletableUpload,
-        ];
-
-        $totalBytes += $size;
-        $deletableCount += $isDeletableUpload ? 1 : 0;
-
-        if (!isset($folders[$folderKey])) {
-            $folders[$folderKey] = [
-                'name' => $folderKey,
-                'count' => 0,
-                'bytes' => 0,
+            $assets[] = [
+                'name' => $filename,
+                'relative' => $relative,
+                'folder' => $folderKey,
+                'url' => dt_gallery_public_url($relative),
+                'size' => $size,
+                'extension' => strtoupper($extension),
+                'is_video' => $extension === 'mp4',
+                'deletable' => $isDeletableUpload,
             ];
+
+            $totalBytes += $size;
+            $deletableCount += $isDeletableUpload ? 1 : 0;
+
+            if (!isset($folders[$folderKey])) {
+                $folders[$folderKey] = [
+                    'name' => $folderKey,
+                    'count' => 0,
+                    'bytes' => 0,
+                ];
+            }
+            $folders[$folderKey]['count']++;
+            $folders[$folderKey]['bytes'] += $size;
         }
-        $folders[$folderKey]['count']++;
-        $folders[$folderKey]['bytes'] += $size;
+    } catch (Throwable $e) {
+        error_log('Gallery media scan failed: ' . $e->getMessage());
+        $galleryScanError = 'Media files could not be scanned. Check the assets/images folder and file permissions, then reload.';
+        $assets = [];
+        $folders = [];
+        $totalBytes = 0;
+        $deletableCount = 0;
     }
+} else {
+    $galleryScanError = 'The assets/images media folder is unavailable. Check the server folder configuration and reload.';
 }
 
 usort($assets, static function (array $a, array $b): int {
@@ -146,6 +168,7 @@ $totalFolders = count($folders);
             gap: 14px;
             min-width: 0;
         }
+        .dt-gallery-grid[hidden] { display: none; }
         .dt-asset-card {
             min-width: 0;
             overflow: hidden;
@@ -262,7 +285,7 @@ $totalFolders = count($folders);
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title">
                         <span>Gallery Folders</span>
-                        <span class="adm-badge gold"><?php echo $totalFolders; ?> Folders</span>
+                        <span id="dtGalleryFolderBadge" class="adm-badge gold"><?php echo $galleryScanError !== null ? 'Unavailable' : $totalFolders . ' Folders'; ?></span>
                     </h1>
                     <p class="adm-page-subtitle">Folder-level view of catalog photos, upload assets, and web image formats.</p>
                 </div>
@@ -286,8 +309,8 @@ $totalFolders = count($folders);
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val"><?php echo $totalAssets; ?> Files</div>
-                    <div class="adm-kpi-bottom"><span class="adm-kpi-delta up">Catalog image library</span></div>
+                    <div class="adm-kpi-val" id="dtGalleryAssetsValue"><?php echo $galleryScanError !== null ? 'Unavailable' : $totalAssets . ' Files'; ?></div>
+                    <div class="adm-kpi-bottom"><span class="adm-kpi-delta up"><?php echo $galleryScanError !== null ? 'Scan unavailable' : 'Catalog image library'; ?></span></div>
                 </div>
                 <div class="adm-kpi-card">
                     <div class="adm-kpi-top">
@@ -296,7 +319,7 @@ $totalFolders = count($folders);
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val"><?php echo $totalFolders; ?></div>
+                    <div class="adm-kpi-val" id="dtGalleryFoldersValue"><?php echo $galleryScanError !== null ? 'Unavailable' : $totalFolders; ?></div>
                     <div class="adm-kpi-bottom"><span class="adm-kpi-delta up">Root and nested groups</span></div>
                 </div>
                 <div class="adm-kpi-card">
@@ -306,7 +329,7 @@ $totalFolders = count($folders);
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><line x1="22" y1="12" x2="2" y2="12"></line><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"></path></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val"><?php echo dt_gallery_format_bytes($totalBytes); ?></div>
+                    <div class="adm-kpi-val" id="dtGalleryStorageValue" data-bytes="<?php echo (int)$totalBytes; ?>"><?php echo $galleryScanError !== null ? 'Unavailable' : dt_gallery_format_bytes($totalBytes); ?></div>
                     <div class="adm-kpi-bottom"><span class="adm-kpi-delta up">Image assets scanned</span></div>
                 </div>
                 <div class="adm-kpi-card">
@@ -316,32 +339,37 @@ $totalFolders = count($folders);
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M3 6h18"></path><path d="M8 6V4h8v2"></path><path d="M19 6l-1 14H6L5 6"></path></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val"><?php echo $deletableCount; ?> Files</div>
+                    <div class="adm-kpi-val" id="dtGalleryDeletableValue"><?php echo $galleryScanError !== null ? 'Unavailable' : $deletableCount . ' Files'; ?></div>
                     <div class="adm-kpi-bottom"><span class="adm-kpi-delta up">Guarded upload cleanup</span></div>
                 </div>
             </div>
 
             <div class="dt-gallery-toolbar">
                 <div class="dt-gallery-tabs" role="tablist" aria-label="Media folders">
-                    <button type="button" class="dt-filter-chip active" data-filter="__all">
+                    <button type="button" class="dt-filter-chip active" role="tab" aria-selected="true" data-filter="__all">
                         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
                         <span>All Folders</span>
                     </button>
                     <?php foreach ($folders as $folder): ?>
-                        <button type="button" class="dt-filter-chip" data-filter="<?php echo htmlspecialchars($folder['name'], ENT_QUOTES, 'UTF-8'); ?>">
+                        <button type="button" class="dt-filter-chip" role="tab" aria-selected="false" data-filter="<?php echo htmlspecialchars($folder['name'], ENT_QUOTES, 'UTF-8'); ?>" data-folder-count="<?php echo (int)$folder['count']; ?>">
                             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
-                            <span><?php echo htmlspecialchars($folder['name'], ENT_QUOTES, 'UTF-8'); ?> (<?php echo (int)$folder['count']; ?>)</span>
+                            <span><?php echo htmlspecialchars($folder['name'], ENT_QUOTES, 'UTF-8'); ?></span>
+                            <span class="dt-folder-count"><?php echo (int)$folder['count']; ?></span>
                         </button>
                     <?php endforeach; ?>
                 </div>
             </div>
 
-            <?php if ($totalAssets === 0): ?>
-                <div class="dt-gallery-empty">No media assets were found in assets/images.</div>
+            <?php if ($galleryScanError !== null): ?>
+                <div class="dt-gallery-empty" id="dtGalleryEmpty" role="alert" style="border-color:#F59E0B;background:#FFFBEB;color:#92400E;">
+                    <?php echo htmlspecialchars($galleryScanError, ENT_QUOTES, 'UTF-8'); ?>
+                </div>
+            <?php elseif ($totalAssets === 0): ?>
+                <div class="dt-gallery-empty" id="dtGalleryEmpty" role="status">No media assets were found in assets/images.</div>
             <?php else: ?>
                 <div class="dt-gallery-grid" id="dtGalleryGrid">
                     <?php foreach ($assets as $asset): ?>
-                        <article class="dt-asset-card" data-folder="<?php echo htmlspecialchars($asset['folder'], ENT_QUOTES, 'UTF-8'); ?>">
+                        <article class="dt-asset-card" data-folder="<?php echo htmlspecialchars($asset['folder'], ENT_QUOTES, 'UTF-8'); ?>" data-bytes="<?php echo (int)$asset['size']; ?>" data-deletable="<?php echo $asset['deletable'] ? '1' : '0'; ?>">
                             <div class="dt-asset-preview">
                                 <?php if (!empty($asset['is_video'])): ?>
                                     <video src="<?php echo htmlspecialchars($asset['url'], ENT_QUOTES, 'UTF-8'); ?>" muted preload="metadata"></video>
@@ -354,11 +382,11 @@ $totalFolders = count($folders);
                                 <div class="dt-asset-name" title="<?php echo htmlspecialchars($asset['name'], ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($asset['name'], ENT_QUOTES, 'UTF-8'); ?></div>
                                 <div class="dt-asset-meta"><?php echo htmlspecialchars($asset['folder'], ENT_QUOTES, 'UTF-8'); ?> · <?php echo dt_gallery_format_bytes((int)$asset['size']); ?></div>
                                 <div class="dt-asset-actions">
-                                    <button type="button" class="dt-btn dt-btn-pale dt-mini-action" onclick="dtGalleryCopy('<?php echo htmlspecialchars($asset['url'], ENT_QUOTES, 'UTF-8'); ?>')">
+                                    <button type="button" class="dt-btn dt-btn-pale dt-mini-action" onclick="dtGalleryCopy(<?php echo htmlspecialchars(json_encode((string)($asset['url'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">
                                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
                                         <span>Copy</span>
                                     </button>
-                                    <a class="dt-btn dt-btn-dark dt-mini-action" href="<?php echo htmlspecialchars($asset['url'], ENT_QUOTES, 'UTF-8'); ?>" target="_blank" rel="noopener">
+                                    <a class="dt-btn dt-btn-dark dt-mini-action" href="<?php echo htmlspecialchars($asset['url'], ENT_QUOTES, 'UTF-8'); ?>" target="_blank" rel="noopener noreferrer">
                                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"></path><circle cx="12" cy="12" r="3"></circle></svg>
                                         <span>View</span>
                                     </a>
@@ -393,56 +421,145 @@ function dtGalleryToast(message, isError) {
 }
 
 function dtGalleryCopy(url) {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(url).then(function () {
-            dtGalleryToast('Media URL copied.', false);
-        }).catch(function () {
-            dtGalleryToast('Unable to copy the media URL.', true);
-        });
+    var absoluteUrl;
+    try {
+        absoluteUrl = new URL(url, window.location.origin);
+        if (absoluteUrl.origin !== window.location.origin) throw new Error('Invalid media URL.');
+    } catch (error) {
+        dtGalleryToast('The media URL is invalid and could not be copied.', true);
         return;
     }
 
-    var input = document.createElement('input');
-    input.value = url;
-    document.body.appendChild(input);
-    input.select();
-    document.execCommand('copy');
-    document.body.removeChild(input);
-    dtGalleryToast('Media URL copied.', false);
+    var copyPromise;
+    if (navigator.clipboard && navigator.clipboard.writeText && window.isSecureContext) {
+        copyPromise = navigator.clipboard.writeText(absoluteUrl.href);
+    } else {
+        copyPromise = Promise.resolve().then(function () {
+            var input = document.createElement('textarea');
+            input.value = absoluteUrl.href;
+            input.setAttribute('readonly', '');
+            input.style.position = 'fixed';
+            input.style.opacity = '0';
+            document.body.appendChild(input);
+            input.select();
+            var copied = document.execCommand('copy');
+            input.remove();
+            if (!copied) throw new Error('Clipboard access is unavailable.');
+        });
+    }
+    copyPromise.then(function () {
+        dtGalleryToast('Media URL copied.', false);
+    }).catch(function () {
+        dtGalleryToast('Unable to copy the media URL. Open the file and copy its address manually.', true);
+    });
 }
 
 function dtGalleryDelete(button) {
     var filename = button.getAttribute('data-filename') || '';
-    if (!filename || !confirm('Delete this uploaded media file?')) {
+    if (!filename) {
         return;
     }
 
-    button.disabled = true;
-    fetch('/api/media/delete.php', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: {
-            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-            'X-Requested-With': 'XMLHttpRequest'
-        },
-        body: new URLSearchParams({ filename: filename })
-    }).then(function (response) {
-        return response.json().then(function (payload) {
-            if (!response.ok || !payload.success) {
-                throw new Error(payload.message || 'The media file could not be deleted.');
-            }
-            return payload;
-        });
-    }).then(function () {
-        var card = button.closest('.dt-asset-card');
-        if (card) {
-            card.remove();
+    if (typeof window.dtShowConfirmModal !== 'function') {
+        dtGalleryToast('The confirmation dialog is unavailable. Reload this page before deleting media.', true);
+        return;
+    }
+
+    window.dtShowConfirmModal('Permanently delete "' + filename + '" from the uploads folder?', function () {
+        if (button.disabled) return;
+        button.disabled = true;
+        if (typeof window.dtAdminFetch !== 'function') {
+            button.disabled = false;
+            dtGalleryToast('The secure request helper is unavailable. Reload this page before deleting media.', true);
+            return;
         }
-        dtGalleryToast('Uploaded media file deleted.', false);
-    }).catch(function (error) {
-        button.disabled = false;
-        dtGalleryToast(error.message || 'The media file could not be deleted.', true);
+
+        window.dtAdminFetch('/api/media/delete.php', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+                'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                'X-Requested-With': 'XMLHttpRequest'
+            },
+            body: new URLSearchParams({ filename: filename })
+        }).then(function (response) {
+            return response.json().catch(function () { return null; }).then(function (payload) {
+                if (!response.ok || !payload || payload.success !== true) {
+                    throw new Error((payload && payload.message) || 'The media file could not be deleted.');
+                }
+                return payload;
+            });
+        }).then(function () {
+            var card = button.closest('.dt-asset-card');
+            if (card) card.remove();
+            dtGalleryRefreshStats();
+            dtGalleryToast('Uploaded media file deleted.', false);
+        }).catch(function (error) {
+            button.disabled = false;
+            dtGalleryToast(error.message || 'The media file could not be deleted.', true);
+        });
     });
+}
+
+function dtGalleryFormatBytes(bytes) {
+    if (bytes >= 1073741824) return (bytes / 1073741824).toFixed(2) + ' GB';
+    if (bytes >= 1048576) return (bytes / 1048576).toFixed(2) + ' MB';
+    return (Math.max(bytes, 0) / 1024).toFixed(1) + ' KB';
+}
+
+function dtGalleryRefreshStats() {
+    var grid = document.getElementById('dtGalleryGrid');
+    var cards = Array.from(document.querySelectorAll('.dt-asset-card'));
+    var folders = new Set(cards.map(function (card) { return card.getAttribute('data-folder') || ''; }));
+    var bytes = cards.reduce(function (sum, card) { return sum + (Number(card.dataset.bytes) || 0); }, 0);
+    var deletable = cards.filter(function (card) { return card.dataset.deletable === '1'; }).length;
+    var assetMetric = document.getElementById('dtGalleryAssetsValue');
+    var folderMetric = document.getElementById('dtGalleryFoldersValue');
+    var folderBadge = document.getElementById('dtGalleryFolderBadge');
+    var storageMetric = document.getElementById('dtGalleryStorageValue');
+    var deletableMetric = document.getElementById('dtGalleryDeletableValue');
+
+    if (assetMetric) assetMetric.textContent = cards.length + ' Files';
+    if (folderMetric) folderMetric.textContent = String(folders.size);
+    if (folderBadge) folderBadge.textContent = folders.size + ' Folders';
+    if (storageMetric) {
+        storageMetric.textContent = dtGalleryFormatBytes(bytes);
+        storageMetric.dataset.bytes = String(bytes);
+    }
+    if (deletableMetric) deletableMetric.textContent = deletable + ' Files';
+
+    document.querySelectorAll('.dt-filter-chip[data-folder-count]').forEach(function (chip) {
+        var folder = chip.getAttribute('data-filter') || '';
+        var count = cards.filter(function (card) { return card.getAttribute('data-folder') === folder; }).length;
+        if (count === 0) {
+            var wasActive = chip.classList.contains('active');
+            chip.remove();
+            if (wasActive) {
+                var allChip = document.querySelector('.dt-filter-chip[data-filter="__all"]');
+                if (allChip) allChip.click();
+            }
+        } else {
+            chip.dataset.folderCount = String(count);
+            var countLabel = chip.querySelector('.dt-folder-count');
+            if (countLabel) countLabel.textContent = String(count);
+        }
+    });
+
+    var emptyState = document.getElementById('dtGalleryEmpty');
+    if (cards.length === 0) {
+        if (!emptyState) {
+            emptyState = document.createElement('div');
+            emptyState.id = 'dtGalleryEmpty';
+            emptyState.className = 'dt-gallery-empty';
+            emptyState.setAttribute('role', 'status');
+            emptyState.textContent = 'No media assets were found in assets/images.';
+            if (grid && grid.parentNode) grid.parentNode.insertBefore(emptyState, grid);
+        }
+        if (grid) grid.hidden = true;
+    } else if (emptyState) {
+        emptyState.remove();
+        if (grid) grid.hidden = false;
+    }
 }
 
 document.querySelectorAll('.dt-filter-chip').forEach(function (chip) {
@@ -450,6 +567,7 @@ document.querySelectorAll('.dt-filter-chip').forEach(function (chip) {
         var filter = chip.getAttribute('data-filter') || '__all';
         document.querySelectorAll('.dt-filter-chip').forEach(function (item) {
             item.classList.toggle('active', item === chip);
+                item.setAttribute('aria-selected', item === chip ? 'true' : 'false');
         });
         document.querySelectorAll('.dt-asset-card').forEach(function (card) {
             card.hidden = filter !== '__all' && card.getAttribute('data-folder') !== filter;

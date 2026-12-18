@@ -42,7 +42,7 @@ Audited via `php scripts/benchmark.php` connecting to live production edge:
    - `mod_deflate` enabled for text/html, application/json, text/css, application/javascript.
    - Long-lived caching headers (`max-age=31536000, public, immutable`) for static images, SVGs, and fonts.
 2. **Database-First Optimization**:
-   - Indexed queries on `sku`, `id`, `slug`, `category`, and `is_active` in MySQL `u602484543_demodt121`.
+   - Indexed queries on `sku`, `id`, `slug`, `category`, and `is_active` in MySQL `[REDACTED_DATABASE]`.
    - PDO prepared statement pooling with immediate failover to in-memory catalog structures.
 3. **Clean URL Rewrite Acceleration**:
    - Apache `mod_rewrite` passes query parameters transparently without secondary HTTP 301 roundtrips.

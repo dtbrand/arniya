@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling catalogue data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * categories/bulk-actions.php — Category Bulk Actions Manager
@@ -33,7 +39,7 @@ $active_subnav = "categories";
             <div class="wp-heading-wrap" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
                 <div>
                     <h1 class="wp-heading-inline" style="font-size:20px; font-weight:800; color:#181512; margin:0;">Category Bulk Operations</h1>
-                    <p style="font-size:12px; color:#64748b; margin:2px 0 0 0;">Perform mass status updates, feature highlights, and exports across selected categories.</p>
+                    <p style="font-size:12px; color:#64748b; margin:2px 0 0 0;">Activate, deactivate, or delete multiple selected categories.</p>
                 </div>
             </div>
 

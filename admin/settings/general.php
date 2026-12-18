@@ -1,6 +1,12 @@
 <?php
 require_once __DIR__ . '/_shared.php';
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before reading or saving settings. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * general.php — General Store Settings
@@ -74,7 +80,7 @@ echo dt_set_save_button(); ?>
                     </div>
                     <div class="adm-form-group">
                         <label class="adm-form-label">Support Email</label>
-                        <input type="email" class="adm-form-input" id="dtSet-support_email" value="<?= htmlspecialchars(dt_set('support_email', 'admin@jaihanumantex.in')) ?>">
+                        <input type="email" class="adm-form-input" id="dtSet-support_email" placeholder="Not recorded" value="<?= htmlspecialchars(dt_set('support_email', '')) ?>">
                     </div>
                     <div class="adm-form-group">
                         <label class="adm-form-label">Order Number Prefix</label>

@@ -18,6 +18,12 @@ $_GET = [];
 $_POST = [];
 
 ob_start();
+$phpErrors = [];
+set_error_handler(static function (int $severity, string $message, string $file, int $line) use (&$phpErrors): bool {
+    if (!(error_reporting() & $severity)) return false;
+    $phpErrors[] = basename($file) . ':' . $line . ' ' . $message;
+    return true;
+});
 try {
     include $page;
 } catch (Throwable $e) {
@@ -26,6 +32,12 @@ try {
     exit(1);
 }
 $html = ob_get_clean();
+restore_error_handler();
+if ($phpErrors !== []) {
+    fwrite(STDERR, 'PHP runtime diagnostics: ' . implode(' | ', array_slice($phpErrors, 0, 5)));
+    if (count($phpErrors) > 5) fwrite(STDERR, ' | +' . (count($phpErrors) - 5) . ' more');
+    exit(4);
+}
 if (strlen($html) < 50) {
     fwrite(STDERR, 'EMPTY OUTPUT (' . strlen($html) . ' bytes)');
     exit(2);

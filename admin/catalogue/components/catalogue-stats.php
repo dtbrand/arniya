@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling catalogue data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * catalogue-stats.php — Catalogue KPI Statistics Ribbon
@@ -11,8 +17,23 @@ require_once __DIR__ . '/../../../src/Database.php';
 use DTBrand\ProductCatalog;
 use DTBrand\Database;
 
-$allCats = ProductCatalog::getCategories();
+$allCats = ProductCatalog::getCategoriesWithDetails(false);
 $totalCats = count($allCats);
+$activeCats = count(array_filter($allCats, static fn(array $category): bool => strtolower((string)($category['status'] ?? '')) === 'active'));
+$allSubcategories = ProductCatalog::getSubcategories(0, false);
+$totalSubcategories = count($allSubcategories);
+$totalCollections = null;
+$activeCollections = null;
+$statsDb = Database::getConnection();
+if ($statsDb !== null && !Database::isMockMode()) {
+    try {
+        $totalCollections = (int)$statsDb->query('SELECT COUNT(*) FROM curated_collections')->fetchColumn();
+        $activeCollections = (int)$statsDb->query('SELECT COUNT(*) FROM curated_collections WHERE is_active = 1')->fetchColumn();
+    } catch (\Throwable $e) {
+        $totalCollections = null;
+        $activeCollections = null;
+    }
+}
 $allProducts = ProductCatalog::getAll(true);
 $totalProducts = count($allProducts);
 
@@ -35,8 +56,8 @@ $valFormatted = $catalogVal >= 100000
         </div>
         <div class="dt-cat-kpi-meta">
             <div class="dt-cat-kpi-label">TOTAL CATEGORIES</div>
-            <div class="dt-cat-kpi-val"><?= $totalCats ?> <span style="font-size:12px; color:#64748b; font-weight:600;">(<?= $totalCats ?> Active)</span></div>
-            <div class="dt-cat-kpi-sub" style="color:#15803D;">▲ 100% Live in Shop</div>
+            <div class="dt-cat-kpi-val"><?= $totalCats ?> <span style="font-size:12px; color:#64748b; font-weight:600;">(<?= $activeCats ?> active)</span></div>
+            <div class="dt-cat-kpi-sub" style="color:#15803D;"><?= max(0, $totalCats - $activeCats) ?> inactive</div>
         </div>
     </a>
 
@@ -47,8 +68,8 @@ $valFormatted = $catalogVal >= 100000
         </div>
         <div class="dt-cat-kpi-meta">
             <div class="dt-cat-kpi-label">SUBCATEGORIES</div>
-            <div class="dt-cat-kpi-val"><?= $totalCats * 2 ?> Items</div>
-            <div class="dt-cat-kpi-sub" style="color:#1D4ED8;">Across <?= $totalCats ?> Root Nodes</div>
+            <div class="dt-cat-kpi-val"><?= $totalSubcategories ?> Items</div>
+            <div class="dt-cat-kpi-sub" style="color:#1D4ED8;">Across saved categories</div>
         </div>
     </a>
 
@@ -59,8 +80,8 @@ $valFormatted = $catalogVal >= 100000
         </div>
         <div class="dt-cat-kpi-meta">
             <div class="dt-cat-kpi-label">COLLECTIONS</div>
-            <div class="dt-cat-kpi-val"><?= $totalCats ?> Curated</div>
-            <div class="dt-cat-kpi-sub" style="color:#15803D;"><?= $totalCats ?> Featured Live</div>
+            <div class="dt-cat-kpi-val"><?= $totalCollections === null ? 'Unavailable' : $totalCollections ?></div>
+            <div class="dt-cat-kpi-sub" style="color:#15803D;"><?= $activeCollections === null ? 'Collection data unavailable' : $activeCollections . ' active' ?></div>
         </div>
     </a>
 

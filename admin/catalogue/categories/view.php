@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling catalogue data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * categories/view.php — Category Deep Details, Analytics & Linked Products
@@ -20,42 +26,43 @@ use DTBrand\ProductCatalog;
 $page_title = "Category Details";
 $active_nav = "catalogue";
 $active_subnav = "categories";
-$cat_id = isset($_GET['id']) ? intval($_GET['id']) : 0;
+$rawCategoryId = $_GET['id'] ?? null;
+$cat_id = is_string($rawCategoryId) && preg_match('/^[1-9][0-9]{0,9}$/D', $rawCategoryId) ? (int)$rawCategoryId : 0;
 
 $cat = null;
+$catLoadError = false;
 $pdoCat = Database::getConnection();
-if ($pdoCat !== null && !Database::isMockMode() && $cat_id > 0) {
+if ($cat_id <= 0) {
+    http_response_code(400);
+} elseif ($pdoCat === null || Database::isMockMode()) {
+    http_response_code(503);
+    $catLoadError = true;
+} else {
     try {
         $rows = Database::query('SELECT * FROM categories WHERE id = ? LIMIT 1', [$cat_id]);
         if (!empty($rows)) {
             $cat = $rows[0];
+        } else {
+            http_response_code(404);
         }
     } catch (\Throwable $e) {
-        $cat = null;
+        http_response_code(503);
+        $catLoadError = true;
     }
-}
-
-if ($cat === null) {
-    $cat = [
-        'id' => $cat_id,
-        'name' => 'Unknown category',
-        'slug' => '',
-        'description' => '',
-        'image' => '',
-        'status' => 'inactive',
-        'display_order' => 0,
-    ];
 }
 
 // Live product counts for this category — computed, never fabricated.
 $catSkuCount = 0;
 $catValuation = 0.0;
 $catStockUnits = 0;
-if ($pdoCat !== null && !Database::isMockMode() && $cat_id > 0) {
+if ($cat !== null) {
     try {
         $agg = Database::fetchOne(
             'SELECT COUNT(*) AS c, COALESCE(SUM(stock_qty * wholesale_price),0) AS v, COALESCE(SUM(stock_qty),0) AS u
-             FROM products WHERE category_id = ?',
+             FROM products p WHERE COALESCE(
+                (SELECT MIN(named.id) FROM categories named WHERE LOWER(TRIM(named.name)) = LOWER(TRIM(p.category_name))),
+                p.category_id
+             ) = ?',
             [$cat_id]
         );
         $catSkuCount = (int)($agg['c'] ?? 0);
@@ -66,7 +73,7 @@ if ($pdoCat !== null && !Database::isMockMode() && $cat_id > 0) {
     }
 }
 $catSubcatCount = 0;
-if ($pdoCat !== null && !Database::isMockMode() && $cat_id > 0) {
+if ($cat !== null) {
     try {
         $sc = Database::fetchOne('SELECT COUNT(*) AS c FROM subcategories WHERE category_id = ?', [$cat_id]);
         $catSubcatCount = (int)($sc['c'] ?? 0);
@@ -104,13 +111,20 @@ if ($catImageUrl === '') {
     <div class="adm-main">
         <?php include_once __DIR__ . '/../../includes/adminheader.php'; ?>
         <main class="adm-content" style="padding: 14px 18px; width: 100%; max-width: 100%; box-sizing: border-box;">
+            <?php if ($cat === null): ?>
+            <section class="dt-cat-card" style="padding:20px;">
+                <h1 style="font-size:20px; color:#181512;"><?= $catLoadError ? 'Category data unavailable' : 'Category not found' ?></h1>
+                <p style="color:#64748b;"><?= $catLoadError ? 'The category could not be loaded. Check the database connection.' : ($cat_id <= 0 ? 'A valid category ID is required.' : 'No saved category matches this ID.') ?></p>
+                <a href="/admin/catalogue/categories/" class="dt-btn-action-sm pale-gold">Back to Categories</a>
+            </section>
+            <?php else: ?>
 
             <div class="wp-heading-wrap" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
                 <div style="display:flex; align-items:center; gap:12px;">
                     <img src="<?php echo htmlspecialchars($catImageUrl); ?>" onerror="this.onerror=null; this.src='/assets/images/no-image.svg';" style="width:48px; height:48px; border-radius:6px; object-fit:cover; border:1px solid #D4AF37;">
                     <div>
                         <h1 class="wp-heading-inline" style="font-size:20px; font-weight:800; color:#181512; margin:0;"><?php echo htmlspecialchars((string)$cat['name']); ?></h1>
-                        <div style="font-size:11.5px; color:#64748b; margin-top:2px;">Slug: <code>/shop/<?php echo htmlspecialchars((string)$cat['slug']); ?></code> • <?php echo (int)$catSkuCount ?> Active SKUs</div>
+                        <div style="font-size:11.5px; color:#64748b; margin-top:2px;">Slug: <code>/shop/<?php echo htmlspecialchars((string)$cat['slug'], ENT_QUOTES, 'UTF-8'); ?></code> • <?php echo (int)$catSkuCount ?> linked products</div>
                     </div>
                 </div>
                 <div style="display:flex; gap:6px;">
@@ -160,6 +174,7 @@ if ($catImageUrl === '') {
             <!-- SEO Preview Section -->
             <?php include_once __DIR__ . '/../components/seo-panel.php'; ?>
 
+            <?php endif; ?>
         </main>
         <?php include_once __DIR__ . '/../../includes/adminfooter.php'; ?>
     </div>

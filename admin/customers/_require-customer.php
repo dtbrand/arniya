@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = __DIR__ . '/../includes/adminguard.php'; if (!is_file($__dtg)) $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling customer data. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * _require-customer.php — Shared guard for the standalone per-customer panes.
@@ -21,6 +27,7 @@ require_once __DIR__ . '/../../src/CustomerManager.php';
 $dtPaneIdRaw = isset($_GET['id']) ? trim((string)$_GET['id']) : '';
 $dtPaneId    = (int)preg_replace('/[^0-9]/', '', $dtPaneIdRaw);
 $dtPaneCustomer = $dtPaneId > 0 ? \DTBrand\CustomerManager::getById($dtPaneId) : null;
+$dtPaneLookupStatus = $dtPaneId > 0 ? \DTBrand\CustomerManager::getLookupStatus() : 'not_found';
 
 if ($dtPaneCustomer !== null) {
     return true;
@@ -33,12 +40,14 @@ if ($dtPaneCustomer !== null) {
         </svg>
     </div>
     <h4 class="dt-cust-empty-title">
-        <?php echo $dtPaneIdRaw === '' ? 'Choose a Customer' : 'Customer Not Found'; ?>
+        <?php echo $dtPaneIdRaw === '' ? 'Choose a Customer' : (in_array($dtPaneLookupStatus, ['unavailable', 'query_error'], true) ? 'Customer Data Unavailable' : 'Customer Not Found'); ?>
     </h4>
     <p class="dt-cust-empty-sub">
         <?php if ($dtPaneIdRaw === ''): ?>
             This view shows one customer at a time. Open it from a customer's record, or add
             <code>?id=&lt;customer id&gt;</code> to the address.
+        <?php elseif (in_array($dtPaneLookupStatus, ['unavailable', 'query_error'], true)): ?>
+            Customer data could not be confirmed because the database is unavailable or returned an error. Try again later.
         <?php else: ?>
             No account matches <strong><?php echo htmlspecialchars($dtPaneIdRaw); ?></strong>.
         <?php endif; ?>

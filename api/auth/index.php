@@ -4,32 +4,59 @@
  * DT Brand's & Jai Hanuman Tex
  */
 
-$allowedOrigin = 'https://jaihanumantex.in';
-$origin = $_SERVER['HTTP_ORIGIN'] ?? '';
-if ($origin === $allowedOrigin) {
-    header('Access-Control-Allow-Origin: ' . $allowedOrigin);
-} else {
-    header('Access-Control-Allow-Origin: ' . $allowedOrigin);
-}
-header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
-header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With');
-header('Access-Control-Allow-Credentials: true');
-header('Vary: Origin');
-header('Content-Type: application/json; charset=utf-8');
-
-if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
-    http_response_code(200);
-    exit;
-}
+require_once __DIR__ . '/../cors.php';
+cors_json();
 
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/Auth.php';
 require_once __DIR__ . '/../../src/RateLimiter.php';
+require_once __DIR__ . '/../_guard.php';
 
 use DTBrand\Auth;
-use DTBrand\RateLimiter;
 
-$action = $_POST['action'] ?? $_GET['action'] ?? '';
+$method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+Auth::initSession();
+$rawInput = file_get_contents('php://input');
+$decodedData = json_decode($rawInput, true);
+$data = is_array($decodedData) ? $decodedData : $_POST;
+$rawAction = $data['action'] ?? ($_POST['action'] ?? ($_GET['action'] ?? ''));
+if (!is_string($rawAction)) {
+    http_response_code(400);
+    echo json_encode(['success' => false, 'error' => 'invalid_action', 'message' => 'Action must be plain text.']);
+    exit;
+}
+$action = trim($rawAction);
+$textFieldsByAction = [
+    'register' => ['name', 'phone', 'email', 'password', 'type', 'city', 'state', 'business_name', 'company_name', 'gstin', 'pan'],
+    'login' => ['identity', 'phone', 'email', 'password'],
+    'admin_login' => ['email', 'password'],
+    'update_profile' => ['name', 'phone', 'email', 'city', 'state', 'gstin', 'pan'],
+    'change_password' => ['current_password', 'new_password'],
+    'forgot_password' => ['identity', 'phone', 'email'],
+    'reset_password' => ['token', 'new_password'],
+];
+foreach (array_merge(['csrf_token', '_csrf'], $textFieldsByAction[$action] ?? []) as $field) {
+    if (array_key_exists($field, $data) && !is_string($data[$field])) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => 'invalid_field', 'message' => 'Authentication fields must be plain text.']);
+        exit;
+    }
+}
+$writeActions = ['register', 'login', 'admin_login', 'logout', 'admin_logout', 'update_profile', 'change_password', 'forgot_password', 'reset_password'];
+if (in_array($action, $writeActions, true)) {
+    if ($method !== 'POST') {
+        http_response_code(405);
+        header('Allow: POST');
+        echo json_encode(['success' => false, 'error' => 'method_not_allowed', 'message' => 'Authentication changes require POST.']);
+        exit;
+    }
+    dt_api_require_csrf($data['csrf_token'] ?? null, $data);
+} elseif ($method !== 'GET') {
+    http_response_code(405);
+    header('Allow: GET, POST');
+    echo json_encode(['success' => false, 'error' => 'method_not_allowed', 'message' => 'Use GET to read authentication state.']);
+    exit;
+}
 $clientIp = $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
 
 // Apply rate limiting based on action
@@ -43,13 +70,14 @@ if (in_array($action, ['login', 'register', 'forgot_password', 'reset_password',
     ];
     
     if (isset($limits[$action])) {
-        RateLimiter::enforce($action, $clientIp, $limits[$action][0], $limits[$action][1]);
+        // RateLimiter is intentionally in the global namespace, unlike Auth.
+        \RateLimiter::enforce($action, $clientIp, $limits[$action][0], $limits[$action][1]);
     }
 }
 
 switch ($action) {
     case 'register':
-        $res = Auth::register($_POST);
+        $res = Auth::register($data);
         if (!$res['success']) {
             http_response_code(400);
         }
@@ -57,8 +85,8 @@ switch ($action) {
         break;
 
     case 'login':
-        $identity = $_POST['identity'] ?? $_POST['phone'] ?? $_POST['email'] ?? '';
-        $password = $_POST['password'] ?? '';
+        $identity = $data['identity'] ?? $data['phone'] ?? $data['email'] ?? '';
+        $password = $data['password'] ?? '';
         $res = Auth::login($identity, $password);
         if (!$res['success']) {
             http_response_code(401);
@@ -67,8 +95,8 @@ switch ($action) {
         break;
 
     case 'admin_login':
-        $email = $_POST['email'] ?? '';
-        $password = $_POST['password'] ?? '';
+        $email = $data['email'] ?? '';
+        $password = $data['password'] ?? '';
         $res = Auth::adminLogin($email, $password);
         if (!$res['success']) {
             http_response_code(401);
@@ -88,6 +116,12 @@ switch ($action) {
 
     case 'me':
         $user = Auth::getCurrentUser();
+        if ($user !== null) {
+            $user = dt_api_get_active_customer($user);
+            if ($user === null) {
+                Auth::logout();
+            }
+        }
         if ($user) {
             echo json_encode(['success' => true, 'user' => $user]);
         } else {
@@ -98,24 +132,32 @@ switch ($action) {
 
     case 'update_profile':
         $user = Auth::getCurrentUser();
+        if ($user !== null) {
+            $user = dt_api_get_active_customer($user);
+            if ($user === null) Auth::logout();
+        }
         if (!$user) {
             http_response_code(401);
             echo json_encode(['success' => false, 'message' => 'Authentication required']);
             break;
         }
-        $res = Auth::updateProfile($user['id'], $_POST);
+        $res = Auth::updateProfile($user['id'], $data);
         echo json_encode($res);
         break;
 
     case 'change_password':
         $user = Auth::getCurrentUser();
+        if ($user !== null) {
+            $user = dt_api_get_active_customer($user);
+            if ($user === null) Auth::logout();
+        }
         if (!$user) {
             http_response_code(401);
             echo json_encode(['success' => false, 'message' => 'Authentication required']);
             break;
         }
-        $current = $_POST['current_password'] ?? '';
-        $new = $_POST['new_password'] ?? '';
+        $current = $data['current_password'] ?? '';
+        $new = $data['new_password'] ?? '';
         $res = Auth::changePassword($user['id'], $current, $new);
         if (!$res['success']) {
             http_response_code(400);
@@ -124,24 +166,21 @@ switch ($action) {
         break;
 
     case 'forgot_password':
-        $identity = $_POST['identity'] ?? $_POST['phone'] ?? $_POST['email'] ?? '';
+        $identity = $data['identity'] ?? $data['phone'] ?? $data['email'] ?? '';
         $res = Auth::requestPasswordReset($identity);
+        if (!$res['success']) {
+            http_response_code(($res['error'] ?? '') === 'password_reset_delivery_unavailable' ? 503 : 400);
+        }
         echo json_encode($res);
         break;
 
     case 'reset_password':
-        $token = trim($_POST['token'] ?? '');
-        $newPassword = $_POST['new_password'] ?? '';
+        $token = trim($data['token'] ?? '');
+        $newPassword = $data['new_password'] ?? '';
         
         if (empty($token) || empty($newPassword)) {
             http_response_code(400);
             echo json_encode(['success' => false, 'message' => 'Token and new password are required.']);
-            break;
-        }
-        
-        if (strlen($newPassword) < 6) {
-            http_response_code(400);
-            echo json_encode(['success' => false, 'message' => 'New password must be at least 6 characters.']);
             break;
         }
         
@@ -153,11 +192,16 @@ switch ($action) {
         break;
 
     default:
+        $currentUser = Auth::getCurrentUser();
+        if ($currentUser !== null) {
+            $currentUser = dt_api_get_active_customer($currentUser);
+            if ($currentUser === null) Auth::logout();
+        }
         echo json_encode([
             'success' => true,
             'message' => 'Auth API ready',
-            'logged_in' => Auth::isLoggedIn(),
-            'current_user' => Auth::getCurrentUser()
+            'logged_in' => ($currentUser !== null),
+            'current_user' => $currentUser
         ]);
         break;
 }

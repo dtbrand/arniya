@@ -12,7 +12,7 @@
  */
 ?>
 <!-- Include JSZip for optional Archive Packaging -->
-<script src="/assets/js/jszip.min.js"></script>
+<script src="/assets/js/jszip.min.js" defer></script>
 
 <style>
 /* ── Floating Smart Share Quick Notification ── */
@@ -714,8 +714,10 @@
         return new Promise(function(resolve) {
             ensureJSZip(function(JSZip) {
                 if (!JSZip) {
-                    window.location.href = '/api/download_product_media.php?id=' + (item.id || 0);
-                    return resolve({ success: true, total: total, type: 'server_zip' });
+                    return downloadServerProductMediaZip(item).then(resolve).catch(function(error) {
+                        showShareToast(error.message || 'The complete media ZIP could not be prepared.');
+                        resolve({ success: false, total: total, error: error });
+                    });
                 }
 
                 var zip = new JSZip();
@@ -728,11 +730,13 @@
                     var ext = getFileExtension(imgUrl, 'jpg');
                     var entryName = media.slug + '-' + (idx + 1) + '.' + ext;
                     var p = fetch(imgUrl)
-                        .then(function(r) { return r.ok ? r.blob() : null; })
-                        .then(function(blob) {
-                            if (blob) zip.file(entryName, blob);
+                        .then(function(r) {
+                            if (!r.ok) throw new Error('A product image could not be loaded.');
+                            return r.blob();
                         })
-                        .catch(function() {});
+                        .then(function(blob) {
+                            zip.file(entryName, blob);
+                        });
                     fetchPromises.push(p);
                 });
 
@@ -740,11 +744,13 @@
                     var ext = getFileExtension(vidUrl, 'mp4');
                     var entryName = media.slug + '-video-' + (idx + 1) + '.' + ext;
                     var p = fetch(vidUrl)
-                        .then(function(r) { return r.ok ? r.blob() : null; })
-                        .then(function(blob) {
-                            if (blob) zip.file(entryName, blob);
+                        .then(function(r) {
+                            if (!r.ok) throw new Error('A product video could not be loaded.');
+                            return r.blob();
                         })
-                        .catch(function() {});
+                        .then(function(blob) {
+                            zip.file(entryName, blob);
+                        });
                     fetchPromises.push(p);
                 });
 
@@ -763,15 +769,47 @@
 
                         showShareToast('All ' + media.images.length + ' Photos & ' + media.videos.length + ' Videos Downloaded in 1 ZIP!');
                         resolve({ success: true, total: total, type: 'client_zip' });
-                    }).catch(function(err) {
-                        if (item.id) {
-                            window.location.href = '/api/download_product_media.php?id=' + item.id;
-                        }
-                        resolve({ success: false, error: err });
+                    });
+                }).catch(function(err) {
+                    showShareToast('A media file could not be loaded; trying to prepare the complete archive on the server.');
+                    downloadServerProductMediaZip(item).then(resolve).catch(function(serverError) {
+                        showShareToast(serverError.message || err.message || 'The complete media ZIP could not be prepared.');
+                        resolve({ success: false, error: serverError });
                     });
                 });
             });
         });
+    }
+
+    function downloadServerProductMediaZip(item) {
+        if (!item || !item.id) return Promise.reject(new Error('A saved product ID is required for server ZIP export.'));
+        var media = collectAllProductMedia(item);
+        var url = '/api/download_product_media.php?id=' + encodeURIComponent(item.id);
+        return fetch(url, { credentials: 'same-origin', headers: { 'Accept': 'application/zip, application/json' } })
+            .then(function(response) {
+                var contentType = (response.headers.get('Content-Type') || '').toLowerCase();
+                if (!response.ok || contentType.indexOf('application/zip') === -1) {
+                    return response.text().then(function(body) {
+                        var payload = {};
+                        try { payload = JSON.parse(body); } catch (ignore) {}
+                        throw new Error(payload.message || payload.error || String(body || '').trim().slice(0, 240) || 'The complete media ZIP could not be prepared.');
+                    });
+                }
+                return response.blob();
+            })
+            .then(function(blob) {
+                var objectUrl = URL.createObjectURL(blob);
+                var link = document.createElement('a');
+                link.href = objectUrl;
+                link.download = media.slug + '-Catalog-Media.zip';
+                link.style.display = 'none';
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                window.setTimeout(function() { URL.revokeObjectURL(objectUrl); }, 1200);
+                showShareToast('Complete product media ZIP downloaded.');
+                return { success: true, total: media.total, type: 'server_zip' };
+            });
     }
 
     /* Show floating banner toast */
@@ -897,6 +935,11 @@
             overlay.removeAttribute('inert');
             overlay.setAttribute('aria-hidden', 'false');
             overlay.classList.add('active');
+            if (typeof window.dtSyncBodyScrollLock === 'function') {
+                window.dtSyncBodyScrollLock();
+            } else {
+                document.body.style.overflow = 'hidden';
+            }
         }
     };
 
@@ -909,6 +952,11 @@
             overlay.classList.remove('active');
             overlay.setAttribute('aria-hidden', 'true');
             overlay.setAttribute('inert', '');
+            if (typeof window.dtSyncBodyScrollLock === 'function') {
+                window.dtSyncBodyScrollLock();
+            } else {
+                document.body.style.overflow = '';
+            }
         }
     };
 

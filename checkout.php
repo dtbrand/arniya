@@ -13,7 +13,8 @@ use DTBrand\ProductCatalog;
 use DTBrand\Auth;
 
 Auth::initSession();
-$currentUser = Auth::getCurrentUser();
+$currentUser = Auth::getVerifiedCurrentUser();
+$csrfToken = Auth::generateCsrfToken();
 $userRole = 'guest';
 if (Auth::isAdminLoggedIn()) {
     $userRole = 'admin';
@@ -29,17 +30,22 @@ $dbProductsForCheckout = ProductCatalog::getForRole($userRole);
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title><?= $page_title ?> — DT Brand's Luxury Couture</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
+    <title><?= htmlspecialchars($page_title, ENT_QUOTES, 'UTF-8') ?> — DT Brand's Luxury Couture</title>
     <link rel="manifest" href="/manifest.json">
     <meta name="theme-color" content="#8A681F">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
     <link rel="stylesheet" href="/assets/css/shop.css?v=<?= @filemtime(__DIR__ . '/assets/css/shop.css') ?: '3.2.1' ?>">
     <link rel="stylesheet" href="/assets/css/header.css?v=<?= @filemtime(__DIR__ . '/assets/css/header.css') ?: '3.2.1' ?>">
     <script>
-    window.allProducts = <?php echo json_encode($dbProductsForCheckout); ?>;
+    <?php $safeJsonFlags = JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE; ?>
+    window.DT_CSRF_TOKEN = <?php echo json_encode($csrfToken, $safeJsonFlags); ?>;
+    window.DT_CURRENT_USER = <?php echo json_encode($currentUser ? ['id' => (int)$currentUser['id'], 'name' => (string)($currentUser['name'] ?? ''), 'type' => $userRole] : null, $safeJsonFlags | JSON_UNESCAPED_UNICODE); ?>;
+    window.allProducts = <?php echo json_encode($dbProductsForCheckout, $safeJsonFlags); ?>;
+    <?php $GLOBALS['dt_all_products_bootstrapped'] = true; ?>
     </script>
 </head>
 <body style="background: #14100C; margin: 0; padding: 0; color: #24211C; min-height: 100vh; display: flex; align-items: center; justify-content: center;">
@@ -70,14 +76,16 @@ document.addEventListener('DOMContentLoaded', function() {
             if (!exists) {
                 cart.push({
                     id: pMatch.id,
+                    product_id: pMatch.id,
                     name: pMatch.name || pMatch.title,
-                    price: pMatch.price || pMatch.retail_price || 1149,
-                    qty: parseInt(urlParams.get('qty') || '1', 10),
-                    image: pMatch.image || (pMatch.images && pMatch.images[0]) || '/assets/images/product1.png',
-                    color: urlParams.get('color') || 'Navy Blue',
-                    size: urlParams.get('size') || 'L'
+                    price: parseFloat(pMatch.price || pMatch.retail_price || 0) || 0,
+                    qty: Math.max(1, parseInt(urlParams.get('qty') || '1', 10) || 1),
+                    image: pMatch.image || (pMatch.images && pMatch.images[0]) || '/assets/images/no-image.svg',
+                    color: urlParams.get('color') || pMatch.color || (Array.isArray(pMatch.colors) && pMatch.colors[0]) || '',
+                    size: urlParams.get('size') || (Array.isArray(pMatch.size) && pMatch.size[0]) || (Array.isArray(pMatch.sizes) && pMatch.sizes[0]) || ''
                 });
                 localStorage.setItem('dtbrands_cart', JSON.stringify(cart));
+                window.cartState = cart;
             }
         }
     }
@@ -110,6 +118,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
 <?php include_once __DIR__ . '/Shared/cart.php'; ?>
 <?php include_once __DIR__ . '/Shared/wishlist.php'; ?>
+<script src="/assets/js/dt-cart-sync.js?v=<?= @filemtime(__DIR__ . '/assets/js/dt-cart-sync.js') ?: '1' ?>"></script>
 
 </body>
 </html>

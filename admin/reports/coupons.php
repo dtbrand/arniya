@@ -1,22 +1,23 @@
 <?php
 /**
- * coupons.php — DT Brand's & Jai Hanuman Tex Coupons & Discount Efficiency
+ * coupons.php — DT Brand's & Jai Hanuman Tex Recorded Coupon Summary
  * Section 33: Reports / Analytics & Export Suite
  */
 
 /* DT admin access guard */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) {
-    require_once $__dtg;
-}
+require_once $__dtg;
 
 require_once __DIR__ . '/../../src/ReportManager.php';
 use DTBrand\ReportManager;
 
 $coupData = ReportManager::getCouponsReport();
+$couponUnavailable = in_array($coupData['data_status'] ?? 'unavailable', ['unavailable', 'query_error'], true);
+$couponDemo = ($coupData['data_status'] ?? '') === 'demo';
 
 $page_title = "Coupons & Discount Efficiency";
 $active_nav = "reports";
@@ -49,9 +50,9 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title">
                         <span>Coupons &amp; Discount Efficiency</span>
-                        <span class="dt-badge gold">Campaign ROI</span>
+                        <span class="dt-badge gold">Recorded Ledger</span>
                     </h1>
-                    <p class="adm-page-subtitle">Evaluate voucher and promo campaign effectiveness, customer redemptions, discount expenditure, and incremental gross revenue.</p>
+                    <p class="adm-page-subtitle">Review saved coupon definitions and recorded redemption ledger amounts.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:10px; align-items:center;">
                     <a href="/admin/reports/" class="dt-btn dt-btn-pale">
@@ -65,6 +66,12 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                 </div>
             </div>
 
+            <?php if ($couponUnavailable): ?>
+                <div class="dt-report-alert" role="alert">Coupon data could not be loaded. Check the coupon and redemption tables, then refresh.</div>
+            <?php elseif ($couponDemo): ?>
+                <div class="dt-report-alert" role="status">Demo data is shown. Live coupon and redemption records are not represented.</div>
+            <?php endif; ?>
+
             <!-- Summary KPI Ribbon -->
             <div class="dt-report-kpi-grid">
                 <div class="dt-report-kpi-card">
@@ -74,35 +81,35 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path><line x1="7" y1="7" x2="7.01" y2="7"></line></svg>
                         </div>
                     </div>
-                    <div class="dt-report-kpi-val"><?= number_format($coupData['total_redemptions']) ?> Uses</div>
+                    <div class="dt-report-kpi-val"><?= $couponUnavailable ? 'N/A' : number_format($coupData['total_redemptions']) . ' Uses' ?></div>
                     <div class="dt-report-kpi-sub">
-                        <span class="dt-badge emerald"><?= count($coupData['coupons']) ?> Campaigns Tracked</span>
+                        <span class="dt-badge emerald"><?= $couponUnavailable ? 'Source unavailable' : count($coupData['coupons']) . ' Coupons Tracked' ?></span>
                     </div>
                 </div>
 
                 <div class="dt-report-kpi-card">
                     <div class="dt-report-kpi-top">
-                        <span class="dt-report-kpi-label">Discount Disbursed</span>
+                        <span class="dt-report-kpi-label">Recorded Coupon Discount</span>
                         <div class="dt-report-kpi-icon">
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="19" y1="5" x2="5" y2="19"></line><circle cx="6.5" cy="6.5" r="2.5"></circle><circle cx="17.5" cy="17.5" r="2.5"></circle></svg>
                         </div>
                     </div>
-                    <div class="dt-report-kpi-val"><?= $rupeeSvg ?> <?= number_format($coupData['total_discount_disbursed']) ?></div>
+                    <div class="dt-report-kpi-val"><?= $couponUnavailable || $coupData['total_discount_recorded'] === null ? 'N/A' : $rupeeSvg . ' ' . number_format($coupData['total_discount_recorded']) ?></div>
                     <div class="dt-report-kpi-sub">
-                        <span class="dt-badge amber"><?= $coupData['effective_discount_pct'] ?>% Effective Discount</span>
+                        <span class="dt-badge amber"><?= $couponUnavailable || $coupData['effective_discount_pct'] === null ? 'Rate unavailable' : $coupData['effective_discount_pct'] . '% of recorded subtotal' ?></span>
                     </div>
                 </div>
 
                 <div class="dt-report-kpi-card">
                     <div class="dt-report-kpi-top">
-                        <span class="dt-report-kpi-label">GMV Generated</span>
+                        <span class="dt-report-kpi-label">Attributed Order Subtotal</span>
                         <div class="dt-report-kpi-icon">
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
                         </div>
                     </div>
-                    <div class="dt-report-kpi-val"><?= $rupeeSvg ?> <?= number_format($coupData['total_gmv_generated']) ?></div>
+                    <div class="dt-report-kpi-val"><?= $couponUnavailable ? 'N/A' : $rupeeSvg . ' ' . number_format($coupData['total_gmv_generated']) ?></div>
                     <div class="dt-report-kpi-sub">
-                        <span class="dt-badge gold">Avg ROI: 13.1x GMV Multiple</span>
+                        <span class="dt-badge gold">From recorded coupon usages</span>
                     </div>
                 </div>
             </div>
@@ -112,7 +119,7 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                 <div class="dt-report-table-header">
                     <div class="dt-report-table-title">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path><line x1="7" y1="7" x2="7.01" y2="7"></line></svg>
-                        <span>Campaign Efficiency &amp; Discount ROI Matrix</span>
+                        <span>Coupon Definitions &amp; Recorded Redemptions</span>
                     </div>
                 </div>
                 <div class="adm-table-responsive" style="overflow-x:auto;">
@@ -122,13 +129,18 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                 <th>Coupon Code &amp; Campaign</th>
                                 <th>Benefit Structure</th>
                                 <th style="text-align:center;">Redemptions</th>
-                                <th style="text-align:right;">Disbursed Discount</th>
-                                <th style="text-align:right;">Invoiced GMV Generated</th>
-                                <th style="text-align:center;">Campaign ROI</th>
+                                <th style="text-align:right;">Recorded Discount</th>
+                                <th style="text-align:right;">Recorded Order Subtotal</th>
+                                <th style="text-align:center;">Attributed Subtotal / Recorded Discount</th>
                                 <th style="text-align:center;">Status</th>
                             </tr>
                         </thead>
                         <tbody>
+                            <?php if ($couponUnavailable): ?>
+                            <tr><td colspan="7">Coupon and redemption records are unavailable.</td></tr>
+                            <?php elseif (empty($coupData['coupons'])): ?>
+                            <tr><td colspan="7">No coupons or redemption records found.</td></tr>
+                            <?php endif; ?>
                             <?php foreach ($coupData['coupons'] as $c): ?>
                             <tr>
                                 <td>
@@ -144,7 +156,7 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                 <td style="text-align:right; font-weight:700; color:#B45309;"><?= $rupeeSvg ?> <?= number_format($c['total_discount']) ?></td>
                                 <td style="text-align:right; font-weight:800; color:#15803D;"><?= $rupeeSvg ?> <?= number_format($c['gmv_generated']) ?></td>
                                 <td style="text-align:center;">
-                                    <span class="dt-badge emerald" style="font-weight:800;"><?= $c['roi_ratio'] ?>x Return</span>
+                                    <span class="dt-badge emerald" style="font-weight:800;"><?= $c['subtotal_discount_ratio'] === null ? 'N/A' : htmlspecialchars((string)$c['subtotal_discount_ratio']) . 'x' ?></span>
                                 </td>
                                 <td style="text-align:center;">
                                     <span class="dt-badge <?= $c['status'] === 'active' ? 'emerald' : 'amber' ?>"><?= ucfirst(htmlspecialchars($c['status'])) ?></span>

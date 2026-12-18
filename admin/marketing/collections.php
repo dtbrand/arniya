@@ -5,16 +5,17 @@
  * DT Brand's & Jai Hanuman Tex
  */
 
-/* DT admin access guard (hardened fallback) */
-$__dtg1 = __DIR__ . '/../includes/adminguard.php';
-$__dtg2 = __DIR__ . '/../../admin/includes/adminguard.php';
-$__dtg3 = (isset($_SERVER['DOCUMENT_ROOT']) && $_SERVER['DOCUMENT_ROOT']) ? $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php' : '';
-if (is_file($__dtg1)) { require_once $__dtg1; }
-elseif (is_file($__dtg2)) { require_once $__dtg2; }
-elseif ($__dtg3 && is_file($__dtg3)) { require_once $__dtg3; }
+/* Require the admin guard before handling any marketing request. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/ContentManager.php';
+require_once __DIR__ . '/_require_live_content_storage.php';
 
 use DTBrand\Database;
 use DTBrand\ContentManager;
@@ -63,22 +64,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         ];
 
         if ($id > 0 && $data['title'] !== '') {
-            ContentManager::updateCuratedCollection($id, $data);
-            $message = "Collection #{$id} updated successfully!";
+            if (ContentManager::updateCuratedCollection($id, $data)) $message = "Collection #{$id} updated successfully!";
+            else $error = "Collection #{$id} could not be updated.";
         }
     } elseif ($action === 'delete_collection') {
         $id = (int)($_POST['id'] ?? 0);
         if ($id > 0) {
-            ContentManager::deleteCuratedCollection($id);
-            $message = "Collection #{$id} deleted.";
+            if (ContentManager::deleteCuratedCollection($id)) $message = "Collection #{$id} deleted.";
+            else $error = "Collection #{$id} could not be deleted.";
         }
     } elseif ($action === 'toggle_status') {
         $id = (int)($_POST['id'] ?? 0);
         $current = trim((string)($_POST['current_status'] ?? 'active'));
         $newStatus = ($current === 'active') ? 'inactive' : 'active';
         if ($id > 0) {
-            ContentManager::updateCuratedCollection($id, ['status' => $newStatus]);
-            $message = "Collection #{$id} status changed to {$newStatus}.";
+            if (ContentManager::updateCuratedCollection($id, ['status' => $newStatus])) $message = "Collection #{$id} status changed to {$newStatus}.";
+            else $error = "Collection #{$id} status could not be changed.";
         }
     }
 }
@@ -221,10 +222,10 @@ $activeCollections = count(array_filter($collections, fn($c) => ($c['status'] ??
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
                         <span>Product Curation</span>
                     </a>
-                    <button type="button" class="dt-btn-gold" onclick="openAddCollectionModal()">
+                    <a href="/admin/catalogue/collections/add.php" class="dt-btn-gold" style="text-decoration:none;">
                         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#111827" stroke-width="2.8"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-                        <span>+ Add Collection</span>
-                    </button>
+                        <span>Add Collection</span>
+                    </a>
                 </div>
             </div>
 
@@ -293,14 +294,16 @@ $activeCollections = count(array_filter($collections, fn($c) => ($c['status'] ??
                                 <tr style="border-bottom:1px solid #F1F5F9; font-size:12.5px;">
                                     <td style="padding:10px 14px; font-weight:800; color:#8A681F;">#<?php echo $cOrder; ?></td>
                                     <td style="padding:10px 14px;">
-                                        <div style="width:60px; height:42px; border-radius:6px; background-size:cover; background-position:center; border:1px solid #CBD5E1; background-image:url('<?php echo $cImg; ?>');"></div>
+                                        <div style="width:60px; height:42px; border-radius:6px; overflow:hidden; border:1px solid #CBD5E1;">
+                                            <img src="<?php echo $cImg; ?>" alt="" loading="lazy" onerror="this.src='/assets/images/no-image.svg';" style="display:block; width:100%; height:100%; object-fit:cover;">
+                                        </div>
                                     </td>
                                     <td style="padding:10px 14px;">
                                         <div style="font-weight:800; color:#1E293B;"><?php echo $cTitle; ?></div>
                                         <div style="font-size:11px; color:#64748B;"><?php echo $cDesc; ?></div>
                                     </td>
                                     <td style="padding:10px 14px;">
-                                        <code style="font-size:11px; background:#F8FAFC; padding:2px 6px; border-radius:4px;">/collections/<?php echo $cSlug; ?></code>
+                                        <code style="font-size:11px; background:#F8FAFC; padding:2px 6px; border-radius:4px;">/collection/<?php echo $cSlug; ?></code>
                                     </td>
                                     <td style="padding:10px 14px; font-weight:700;">
                                         <span class="adm-badge gold"><?php echo $cItems; ?> SKUs</span>
@@ -314,14 +317,16 @@ $activeCollections = count(array_filter($collections, fn($c) => ($c['status'] ??
                                     </td>
                                     <td style="padding:10px 14px; text-align:right;">
                                         <div style="display:inline-flex; gap:6px;">
-                                            <button type="button" class="dt-btn-pale" style="font-size:11px;" onclick='openEditCollectionModal(<?php echo json_encode($col); ?>)'>Edit</button>
+                                            <a href="/admin/catalogue/collections/edit.php?id=<?php echo $cId; ?>" class="dt-btn-pale" style="font-size:11px; text-decoration:none;">Edit &amp; Assign Products</a>
                                             <form method="POST" style="margin:0;">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                                                 <input type="hidden" name="action" value="toggle_status">
                                                 <input type="hidden" name="id" value="<?php echo $cId; ?>">
                                                 <input type="hidden" name="current_status" value="<?php echo $cStatus; ?>">
                                                 <button type="submit" class="dt-btn-pale" style="font-size:11px;"><?php echo $cStatus === 'active' ? 'Disable' : 'Enable'; ?></button>
                                             </form>
                                             <form method="POST" style="margin:0;" onsubmit="return confirm('Delete this collection?');">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                                                 <input type="hidden" name="action" value="delete_collection">
                                                 <input type="hidden" name="id" value="<?php echo $cId; ?>">
                                                 <button type="submit" class="dt-btn-danger" style="font-size:11px;">Delete</button>
@@ -344,6 +349,7 @@ $activeCollections = count(array_filter($collections, fn($c) => ($c['status'] ??
     <div style="background:#FFFFFF; border-radius:12px; width:95%; max-width:500px; padding:22px; border:1.5px solid var(--dt-gold);">
         <h3 id="colModalHeading" style="margin:0 0 14px 0; font-size:1.15rem; font-weight:800; color:#181512;">Add Curated Collection</h3>
         <form method="POST" id="colForm">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
             <input type="hidden" name="action" id="colFormAction" value="create_collection">
             <input type="hidden" name="id" id="colId" value="">
             <div style="display:flex; flex-direction:column; gap:12px;">

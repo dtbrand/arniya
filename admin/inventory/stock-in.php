@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) { require_once $__dtg; } elseif (is_file(__DIR__ . '/../includes/adminguard.php')) { require_once __DIR__ . '/../includes/adminguard.php'; }
+/* Require the admin guard before handling inventory requests. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * stock-in.php - DT Brand's Admin Stock Inward Consignment Entry
@@ -7,6 +13,7 @@
  */
 require_once __DIR__ . '/../../src/ProductCatalog.php';
 require_once __DIR__ . '/../../src/Database.php';
+require_once __DIR__ . '/components/variant-data.php';
 
 use DTBrand\ProductCatalog;
 
@@ -14,6 +21,11 @@ $page_title = "Stock Inward Consignment Entry";
 $active_nav = "inventory";
 $active_subnav = "stock-in";
 $products = ProductCatalog::getAll(true);
+$requestedProductId = filter_var($_GET['product_id'] ?? 0, FILTER_VALIDATE_INT);
+$requestedProductId = ($requestedProductId !== false && $requestedProductId > 0) ? $requestedProductId : 0;
+$rawRequestedVariantId = $_GET['variant_id'] ?? '';
+$requestedVariantId = is_string($rawRequestedVariantId) && preg_match('/^[1-9][0-9]{0,9}$/D', $rawRequestedVariantId)
+    ? $rawRequestedVariantId : '';
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -48,9 +60,9 @@ $products = ProductCatalog::getAll(true);
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title" style="display:flex; align-items:center; gap:8px; margin:0;">
                         <span>Stock Inward Consignment Entry</span>
-                        <span class="adm-badge gold" style="font-size:0.68rem;">Surat Mill Inward</span>
+                        <span class="adm-badge gold" style="font-size:0.68rem;">Manual Stock Receipt</span>
                     </h1>
-                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Record fresh handloom saree consignments from Surat powerlooms directly into central warehouse stock.</p>
+                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Record received stock against a sellable variant or product-level balance, with a supplier or receipt note. Warehouse-level balances are not tracked.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:8px;">
                     <a href="/admin/inventory/" class="dt-btn dt-btn-pale" style="text-decoration:none; height:32px; font-size:12px; font-weight:700; display:inline-flex; align-items:center; gap:6px;">
@@ -67,7 +79,7 @@ $products = ProductCatalog::getAll(true);
             <div class="adm-card" style="max-width:800px;">
                 <div class="adm-card-head" style="display:flex; justify-content:space-between; align-items:center;">
                     <h3 class="adm-card-title"><span style="display:inline-flex; align-items:center; gap:6px;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>Consignment Entry Form</span></h3>
-                    <span class="adm-badge" style="background:#DCFCE7; color:#15803D; font-weight:700; font-size:11.5px;"><span class="dt-pulse-dot" style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#15803D; margin-right:4px;"></span>Direct Factory Inward</span>
+                    <span class="adm-badge" style="background:#DCFCE7; color:#15803D; font-weight:700; font-size:11.5px;">Ledger Recorded On Success</span>
                 </div>
                 <form id="stockInwardForm" onsubmit="handleStockInward(event)" style="padding:18px 20px;">
                     <div class="dt-stock-grid">
@@ -75,27 +87,28 @@ $products = ProductCatalog::getAll(true);
                             <label class="adm-form-label" style="font-weight:700; font-size:0.75rem; color:#181512; margin-bottom:4px; display:block;">Select Saree SKU / Product *</label>
                             <select id="inwardProductSelect" class="adm-form-select" required style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; font-weight:600; padding:0 10px;">
                                 <?php foreach ($products as $p): ?>
-                                    <option value="<?= $p['id'] ?>" data-sku="<?= htmlspecialchars($p['sku'] ?? '') ?>" data-title="<?= htmlspecialchars($p['title'] ?? '') ?>">
-                                        <?= htmlspecialchars($p['sku'] ?? 'SKU') ?> — <?= htmlspecialchars($p['title'] ?? 'Product') ?> (Cur: <?= $p['stock_qty'] ?? 0 ?>)
+                                    <option value="<?= (int)$p['id'] ?>" <?= (int)$p['id'] === $requestedProductId ? 'selected' : '' ?> data-sku="<?= htmlspecialchars((string)($p['sku'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" data-title="<?= htmlspecialchars((string)($p['title'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" data-variants="<?= dt_inventory_variants_attribute($p['variants'] ?? []) ?>">
+                                        <?= htmlspecialchars((string)($p['sku'] ?? 'SKU'), ENT_QUOTES, 'UTF-8') ?> — <?= htmlspecialchars((string)($p['title'] ?? 'Product'), ENT_QUOTES, 'UTF-8') ?> (Cur: <?= (int)($p['stock_qty'] ?? 0) ?>)
                                     </option>
                                 <?php endforeach; ?>
                             </select>
                         </div>
                         <div class="adm-form-group">
+                            <label class="adm-form-label" for="inwardVariantSelect" style="font-weight:700; font-size:0.75rem; color:#181512; margin-bottom:4px; display:block;">Stock destination *</label>
+                            <select id="inwardVariantSelect" class="adm-form-select" style="width:100%; min-height:38px; border:1.5px solid #EAE5D9; border-radius:8px; font-weight:600; padding:6px 10px;"></select>
+                            <small id="inwardVariantNote" style="display:block; margin-top:5px; color:#64748B;"></small>
+                        </div>
+                        <div class="adm-form-group">
                             <label class="adm-form-label" style="font-weight:700; font-size:0.75rem; color:#181512; margin-bottom:4px; display:block;">Received Quantity (Pcs) *</label>
-                            <input type="number" id="inwardQty" class="adm-form-input" min="1" max="1000" value="50" required style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; font-weight:700; padding:0 12px; box-sizing:border-box;">
+                            <input type="number" id="inwardQty" class="adm-form-input" min="1" max="1000" required style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; font-weight:700; padding:0 12px; box-sizing:border-box;">
                         </div>
                         <div class="adm-form-group">
-                            <label class="adm-form-label" style="font-weight:700; font-size:0.75rem; color:#181512; margin-bottom:4px; display:block;">Receiving Warehouse Depot</label>
-                            <select id="inwardDepotSelect" class="adm-form-select" style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; font-weight:600; padding:0 10px;">
-                                <option value="Surat Central Handloom Depot (Ring Road)">Surat Central Handloom Depot (Ring Road)</option>
-                                <option value="Varanasi Silk Sourcing Warehouse">Varanasi Silk Sourcing Warehouse</option>
-                                <option value="Bhiwandi Western Hub">Bhiwandi Western Hub</option>
-                            </select>
+                            <label class="adm-form-label" style="font-weight:700; font-size:0.75rem; color:#181512; margin-bottom:4px; display:block;">Receipt Location Note (optional)</label>
+                            <input type="text" id="inwardDepotSelect" class="adm-form-input" maxlength="90" placeholder="Optional reference only; no warehouse balance is tracked" style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; font-weight:600; padding:0 12px; box-sizing:border-box;">
                         </div>
                         <div class="adm-form-group">
-                            <label class="adm-form-label" style="font-weight:700; font-size:0.75rem; color:#181512; margin-bottom:4px; display:block;">Weaving Mill / Consignor Partner</label>
-                            <input type="text" id="inwardMillInput" class="adm-form-input" value="Jai Hanuman Tex Mills — Loom #4" style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; font-weight:600; padding:0 12px; box-sizing:border-box;">
+                            <label class="adm-form-label" style="font-weight:700; font-size:0.75rem; color:#181512; margin-bottom:4px; display:block;">Supplier / Consignor (optional)</label>
+                            <input type="text" id="inwardMillInput" class="adm-form-input" maxlength="90" placeholder="Enter the actual supplier or receipt reference" style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; font-weight:600; padding:0 12px; box-sizing:border-box;">
                         </div>
                     </div>
                     
@@ -120,10 +133,24 @@ function handleStockInward(e) {
     const id = select.value;
     const selectedOpt = select.options[select.selectedIndex];
     const title = selectedOpt.getAttribute('data-title') || 'Product';
-    const qty = parseInt(document.getElementById('inwardQty').value) || 50;
-    const mill = document.getElementById('inwardMillInput').value || 'Surat Looms';
-    const depot = document.getElementById('inwardDepotSelect').value || 'Surat Central Depot';
-    const reason = `Mill consignment from ${mill} received at ${depot}`;
+    const variantSelect = document.getElementById('inwardVariantSelect');
+    const variantId = variantSelect && /^[1-9][0-9]{0,9}$/.test(variantSelect.value) ? variantSelect.value : '';
+    if (variantSelect?.required && !variantSelect.value) {
+        if (typeof window.showToast === 'function') window.showToast('Select the received variant or product-level stock destination.', 'error');
+        return;
+    }
+    const qty = Number(document.getElementById('inwardQty').value);
+    const supplier = document.getElementById('inwardMillInput').value.trim();
+    const location = document.getElementById('inwardDepotSelect').value.trim();
+    const notes = [supplier && `Supplier: ${supplier}`, location && `Location note: ${location}`].filter(Boolean).join(' | ');
+    const reason = notes ? `Received stock — ${notes}` : 'Received stock';
+    const button = e.submitter;
+    const originalButton = button ? button.innerHTML : '';
+    if (!Number.isInteger(qty) || qty < 1 || qty > 1000) {
+        if (typeof window.showToast === 'function') window.showToast('Enter a whole-number inward quantity from 1 to 1,000.', 'error');
+        return;
+    }
+    if (button) { button.disabled = true; button.textContent = 'Saving inward stock...'; }
 
     const params = new URLSearchParams();
     params.append('action', 'adjust_stock');
@@ -131,27 +158,23 @@ function handleStockInward(e) {
     params.append('adjustment', qty);
     params.append('reason', reason);
     params.append('movement_type', 'inward');
+    if (variantId) params.append('variant_id', variantId);
 
-    fetch('/api/products.php', { method: 'POST', body: params })
-        .then(res => res.json())
-        .then(data => {
-            if (typeof window.showToast === 'function') {
-                window.showToast(`Successfully recorded +${qty} pcs for "${title}" into MySQL ledger!`);
-            }
-            setTimeout(() => {
-                window.location.href = '/admin/inventory/ledger.php';
-            }, 600);
+    window.dtAdminFetch('/api/products.php', { method: 'POST', body: params })
+        .then(async res => ({ res, data: await res.json() }))
+        .then(({ res, data }) => {
+            if (!res.ok || !data.success) throw new Error(data.message || 'Inward stock was not saved.');
+            if (typeof window.showToast === 'function') window.showToast(data.message || `Recorded +${qty} pcs for "${title}".`, 'success');
+            setTimeout(() => { window.location.href = '/admin/inventory/ledger.php'; }, 600);
         })
-        .catch(() => {
-            if (typeof window.showToast === 'function') {
-                window.showToast(`Recorded +${qty} pcs inward consignment!`);
-            }
-            setTimeout(() => {
-                window.location.href = '/admin/inventory/ledger.php';
-            }, 600);
+        .catch(error => {
+            if (button) { button.disabled = false; button.innerHTML = originalButton; }
+            if (typeof window.showToast === 'function') window.showToast(error.message || 'Inward stock failed. No success was confirmed.', 'error');
         });
 }
 </script>
+<script src="/admin/inventory/assets/variant-stock-picker.js?v=1"></script>
+<script>window.dtInventoryVariantStockPicker({ productSelectId: 'inwardProductSelect', variantSelectId: 'inwardVariantSelect', noteId: 'inwardVariantNote', initialVariantId: <?= json_encode($requestedVariantId) ?> });</script>
 <script src="/admin/assets/js/admin.js?v=<?php echo time(); ?>"></script>
 </body>
 </html>

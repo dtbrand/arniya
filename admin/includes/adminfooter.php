@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require authentication before rendering protected admin chrome. */
+$__dtg = __DIR__ . '/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * adminfooter.php — Luxury Admin Dashboard Bottom Status Bar & Mobile Bottom Dock
@@ -22,7 +28,7 @@ $curr_nav = isset($active_nav) ? $active_nav : 'dashboard';
 
     <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
         <span>© <?php echo date('Y'); ?> <strong>DT Brand's & Jai Hanuman Tex</strong>. All Rights Reserved.</span>
-        <a href="https://jaihanumantex.in/" target="_blank" style="color:#8A681F; font-weight:700; text-decoration:none;">jaihanumantex.in <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-left:3px; vertical-align:middle;"><line x1="7" y1="17" x2="17" y2="7"></line><polyline points="7 7 17 7 17 17"></polyline></svg></a>
+        <a href="https://jaihanumantex.in/" target="_blank" rel="noopener noreferrer" style="color:#8A681F; font-weight:700; text-decoration:none;">jaihanumantex.in <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-left:3px; vertical-align:middle;"><line x1="7" y1="17" x2="17" y2="7"></line><polyline points="7 7 17 7 17 17"></polyline></svg></a>
     </div>
 </footer>
 

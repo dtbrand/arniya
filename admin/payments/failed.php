@@ -1,13 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted with dual relative fallback) */
-$__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+/* Require the admin guard before handling payment records. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = __DIR__ . '/../includes/adminguard.php';
-    if (!is_file($__dtg)) {
-        $__dtg = dirname(__DIR__, 2) . '/admin/includes/adminguard.php';
-    }
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) require_once $__dtg;
+require_once $__dtg;
 
 /**
  * failed.php — Failed Payments & Dropped Checkouts Recovery Hub
@@ -30,6 +28,7 @@ $failedTransactions = [];
 $totalValueAtRisk = 0.0;
 $totalFailedCount = 0;
 $recoveredCount = 0;
+$failedDataAvailable = $pdo !== null && !Database::isMockMode();
 
 $filterGateway = trim((string)($_GET['gateway'] ?? ''));
 $searchQuery = trim((string)($_GET['q'] ?? ''));
@@ -67,9 +66,11 @@ if ($pdo !== null && !Database::isMockMode()) {
         $stmt = $pdo->prepare("SELECT * FROM `payment_transactions` {$whereClause} ORDER BY `id` DESC LIMIT 100");
         $stmt->execute($params);
         $failedTransactions = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $failedDataAvailable = true;
 
     } catch (\Throwable $e) {
         error_log("Failed payments query error: " . $e->getMessage());
+        $failedDataAvailable = false;
     }
 }
 
@@ -120,7 +121,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title">
                         <span>Failed Payments &amp; Recovery Hub</span>
-                        <span class="adm-badge danger"><?= $totalFailedCount ?> Incidents</span>
+                        <span class="adm-badge <?= $failedDataAvailable ? 'danger' : 'amber' ?>"><?= $failedDataAvailable ? $totalFailedCount . ' Incidents' : 'DATA UNAVAILABLE' ?></span>
                     </h1>
                     <p class="adm-page-subtitle">Track dropped gateways, bank timeouts, and re-engage customers via 1-Click WhatsApp payment links.</p>
                 </div>
@@ -132,6 +133,12 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                 </div>
             </div>
 
+            <?php if (!$failedDataAvailable): ?>
+                <div role="status" style="margin:0 0 16px; padding:14px 16px; border:1px solid #F59E0B; border-radius:10px; background:#FFFBEB; color:#78350F;">
+                    <strong>Failed-payment data unavailable.</strong> The live payment database could not be read. Risk and recovery totals are not verified.
+                </div>
+            <?php endif; ?>
+
             <!-- KPI Metric Ribbon -->
             <div class="adm-kpi-grid">
                 <div class="adm-kpi-card">
@@ -141,7 +148,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#DC2626" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val" style="color:#DC2626;"><?= $rupeeSvg ?> <?= number_format($totalValueAtRisk, 2) ?></div>
+                    <div class="adm-kpi-val" style="color:#DC2626;"><?= $failedDataAvailable ? $rupeeSvg . ' ' . number_format($totalValueAtRisk, 2) : '—' ?></div>
                     <div class="adm-kpi-bottom">
                         <span class="adm-kpi-delta down">Total Interrupted Cart Value</span>
                     </div>
@@ -154,7 +161,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#B45309" stroke-width="2.2"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val"><?= $totalFailedCount ?></div>
+                    <div class="adm-kpi-val"><?= $failedDataAvailable ? $totalFailedCount : '—' ?></div>
                     <div class="adm-kpi-bottom">
                         <span class="adm-kpi-delta down">Card Declines, UPI &amp; Bank Drops</span>
                     </div>
@@ -167,7 +174,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="2.2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val" style="color:#15803D;"><?= $recoveredCount ?></div>
+                    <div class="adm-kpi-val" style="color:#15803D;"><?= $failedDataAvailable ? $recoveredCount : '—' ?></div>
                     <div class="adm-kpi-bottom">
                         <span class="adm-kpi-delta up">Customer Re-engaged Orders</span>
                     </div>
@@ -255,9 +262,9 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                                 <?php endforeach; ?>
                             <?php else: ?>
                                 <tr>
-                                    <td colspan="8" style="text-align:center; padding:35px; color:#15803D;">
+                                    <td colspan="8" style="text-align:center; padding:35px; color:<?= $failedDataAvailable ? '#15803D' : '#64748B' ?>;">
                                         <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="2" style="margin-bottom:8px;"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
-                                        <p style="margin:0; font-weight:700;">Zero failed payments recorded. All checkouts successfully captured!</p>
+                                        <p style="margin:0; font-weight:700;"><?= $failedDataAvailable ? 'No failed transactions match the selected filters.' : 'Failed-payment results are unavailable until the live payment database can be read.' ?></p>
                                     </td>
                                 </tr>
                             <?php endif; ?>

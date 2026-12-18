@@ -5,16 +5,17 @@
  * DT Brand's & Jai Hanuman Tex
  */
 
-/* DT admin access guard (hardened fallback) */
-$__dtg1 = __DIR__ . '/../includes/adminguard.php';
-$__dtg2 = __DIR__ . '/../../admin/includes/adminguard.php';
-$__dtg3 = (isset($_SERVER['DOCUMENT_ROOT']) && $_SERVER['DOCUMENT_ROOT']) ? $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php' : '';
-if (is_file($__dtg1)) { require_once $__dtg1; }
-elseif (is_file($__dtg2)) { require_once $__dtg2; }
-elseif ($__dtg3 && is_file($__dtg3)) { require_once $__dtg3; }
+/* Require the admin guard before handling any marketing request. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/ContentManager.php';
+require_once __DIR__ . '/_require_live_content_storage.php';
 require_once __DIR__ . '/../../src/ProductCatalog.php';
 
 use DTBrand\Database;
@@ -32,19 +33,23 @@ if (!in_array($currentType, ['featured', 'bestseller', 'new_arrival', 'trending'
 
 $message = '';
 $error = '';
+$allProducts = ProductCatalog::getAll(true);
+$allProductIds = array_fill_keys(array_map(static fn($product) => (int)($product['id'] ?? 0), $allProducts), true);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = trim((string)($_POST['action'] ?? ''));
 
     if ($action === 'add_product') {
         $pId = (int)($_POST['product_id'] ?? 0);
-        if ($pId > 0) {
-            $existing = ContentManager::getCuratedProducts($currentType, false);
+        if ($pId > 0 && !isset($allProductIds[$pId])) {
+            $error = "Product #{$pId} does not exist in the catalogue.";
+        } elseif ($pId > 0) {
+            $existing = ContentManager::getCuratedProducts($currentType, false, 'admin');
             $ids = array_map(fn($p) => (int)$p['id'], $existing);
             if (!in_array($pId, $ids, true)) {
                 $ids[] = $pId;
-                ContentManager::setCuratedProducts($currentType, $ids);
-                $message = "Product #{$pId} pinned to " . ucfirst($currentType) . " reel!";
+                if (ContentManager::setCuratedProducts($currentType, $ids)) $message = "Product #{$pId} pinned to " . ucfirst($currentType) . " reel!";
+                else $error = "Product #{$pId} could not be pinned. Check the database connection.";
             } else {
                 $error = "Product #{$pId} is already in this reel.";
             }
@@ -52,16 +57,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($action === 'remove_product') {
         $pId = (int)($_POST['product_id'] ?? 0);
         if ($pId > 0) {
-            $existing = ContentManager::getCuratedProducts($currentType, false);
+            $existing = ContentManager::getCuratedProducts($currentType, false, 'admin');
             $ids = array_filter(array_map(fn($p) => (int)$p['id'], $existing), fn($id) => $id !== $pId);
-            ContentManager::setCuratedProducts($currentType, array_values($ids));
-            $message = "Product #{$pId} removed from " . ucfirst($currentType) . " reel.";
+            if (!in_array($pId, array_map(fn($p) => (int)$p['id'], $existing), true)) {
+                $error = "Product #{$pId} is not in this reel.";
+            } elseif (ContentManager::setCuratedProducts($currentType, array_values($ids))) {
+                $message = "Product #{$pId} removed from " . ucfirst($currentType) . " reel.";
+            } else {
+                $error = "Product #{$pId} could not be removed. Check the database connection.";
+            }
         }
     }
 }
 
-$curatedList = ContentManager::getCuratedProducts($currentType, false);
-$allProducts = ProductCatalog::getAll(true);
+$curatedList = ContentManager::getCuratedProducts($currentType, false, 'admin');
 
 $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1.5px; display:inline-block;"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>';
 ?>
@@ -134,8 +143,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
             width: 58px;
             height: 58px;
             border-radius: 8px;
-            background-size: cover;
-            background-position: center;
+            object-fit: cover;
             border: 1px solid #E2E8F0;
             flex-shrink: 0;
         }
@@ -233,6 +241,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
             <!-- Quick Add Product Card -->
             <div class="adm-card" style="margin-bottom:20px; padding:16px 20px;">
                 <form method="POST" style="display:flex; gap:12px; align-items:flex-end; flex-wrap:wrap; margin:0;">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                     <input type="hidden" name="action" value="add_product">
                     <div style="flex:1; min-width:240px;">
                         <label style="font-size:0.75rem; font-weight:700; color:#181512; display:block; margin-bottom:4px;">Pin Product to <?php echo ucfirst($currentType); ?> Reel</label>
@@ -273,7 +282,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                         ?>
                         <div class="dt-prod-card">
                             <div style="font-weight:900; color:#8A681F; font-size:13px; width:22px;">#<?php echo $pos++; ?></div>
-                            <div class="dt-prod-thumb" style="background-image:url('<?php echo $pImg; ?>');"></div>
+                            <img class="dt-prod-thumb" src="<?php echo $pImg; ?>" alt="" loading="lazy" onerror="this.src='/assets/images/no-image.svg';">
                             <div style="flex:1; min-width:0;">
                                 <div style="font-weight:700; font-size:13px; color:#1E293B; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"><?php echo $pTitle; ?></div>
                                 <div style="font-size:11px; color:#64748B;">SKU: <?php echo $pSku; ?></div>
@@ -283,6 +292,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                             </div>
                             <div>
                                 <form method="POST" style="margin:0;">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                                     <input type="hidden" name="action" value="remove_product">
                                     <input type="hidden" name="product_id" value="<?php echo $pId; ?>">
                                     <button type="submit" class="dt-btn-danger" title="Unpin from reel">&times;</button>

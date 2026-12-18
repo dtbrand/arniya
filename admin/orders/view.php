@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) { require_once $__dtg; } elseif (is_file(__DIR__ . '/../includes/adminguard.php')) { require_once __DIR__ . '/../includes/adminguard.php'; }
+/* Require the admin guard before handling order data. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * view.php — Premium Single Order Details Page
@@ -38,12 +44,14 @@ if ($order_id !== '' && $dt_order_error === '') {
             // order — however large — displayed one invented line,
             // "Royal Heritage Silk Saree / DT-SR-001", priced at the order total.
             $itemRows = [];
+            $itemsReadAvailable = true;
             try {
                 $iStmt = $pdo->prepare("SELECT * FROM order_items WHERE order_id = ? ORDER BY id ASC");
                 $iStmt->execute([(int)$dbOrder['id']]);
                 $itemRows = $iStmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
-            } catch (\Exception $ie) {
+            } catch (\Throwable $ie) {
                 $itemRows = [];
+                $itemsReadAvailable = false;
             }
 
             // DT_MARK_ORDER_ITEMS
@@ -63,6 +71,7 @@ if ($order_id !== '' && $dt_order_error === '') {
                     'qty'     => (int)($ir['quantity'] ?? 0),
                     'price'   => (float)($ir['unit_price'] ?? 0),
                     'total'   => (float)($ir['total_price'] ?? 0),
+                    'selling_type' => (string)($ir['selling_type'] ?? 'single_piece'),
                     'product_id' => (int)($ir['product_id'] ?? 0),
                     'img'     => '',
                 ];
@@ -110,31 +119,65 @@ if ($order_id !== '' && $dt_order_error === '') {
                 'channel' => (string)($dbOrder['channel'] ?? ''),
                 'phone' => (string)($dbOrder['customer_phone'] ?? ''),
                 'email' => $custEmail,
-                'status' => strtolower((string)($dbOrder['fulfillment_status'] ?? 'processing')),
-                'amount' => (float)($dbOrder['total_amount'] ?? 0),
-                'subtotal' => (float)($dbOrder['subtotal'] ?? 0),
-                'discount' => (float)($dbOrder['discount'] ?? 0),
-                'gst_rate' => (float)($dbOrder['gst_rate'] ?? 0),
-                'gst_amount' => (float)($dbOrder['gst_amount'] ?? 0),
-                'shipping_fee' => (float)($dbOrder['shipping_fee'] ?? 0),
+                'status' => strtolower(trim((string)($dbOrder['fulfillment_status'] ?? ''))) ?: strtolower(trim((string)($dbOrder['order_status'] ?? 'processing'))),
+                'amount' => isset($dbOrder['total_amount']) && is_numeric($dbOrder['total_amount']) ? (float)$dbOrder['total_amount'] : null,
+                'subtotal' => isset($dbOrder['subtotal']) && is_numeric($dbOrder['subtotal']) ? (float)$dbOrder['subtotal'] : null,
+                'discount' => isset($dbOrder['discount']) && is_numeric($dbOrder['discount']) ? (float)$dbOrder['discount'] : null,
+                'gst_rate' => isset($dbOrder['gst_rate']) && is_numeric($dbOrder['gst_rate']) ? (float)$dbOrder['gst_rate'] : null,
+                'gst_amount' => isset($dbOrder['gst_amount']) && is_numeric($dbOrder['gst_amount']) ? (float)$dbOrder['gst_amount'] : null,
+                'shipping_fee' => isset($dbOrder['shipping_fee']) && is_numeric($dbOrder['shipping_fee']) ? (float)$dbOrder['shipping_fee'] : null,
+                'payment_fee' => isset($dbOrder['payment_fee']) && is_numeric($dbOrder['payment_fee']) ? (float)$dbOrder['payment_fee'] : null,
                 'payment_method' => strtoupper((string)($dbOrder['payment_method'] ?? '')),
                 'payment_status' => strtolower((string)($dbOrder['payment_status'] ?? '')),
-                'payment_ref' => '',
+                'payment_ref' => (string)($dbOrder['gateway_payment_id'] ?? ''),
+                'payment_gateway' => (string)($dbOrder['payment_gateway'] ?? ''),
                 'shipping_method' => '',
                 'carrier' => (string)($dbOrder['courier_name'] ?? ''),
                 'tracking_id' => (string)($dbOrder['tracking_number'] ?? ''),
-                'notes' => '',
+                'notes' => (string)($dbOrder['notes'] ?? ''),
                 'items_count' => count($parsedItems),
+                'shipping_city' => (string)($dbOrder['shipping_city'] ?? ''),
+                'shipping_state' => (string)($dbOrder['shipping_state'] ?? ''),
+                'shipping_pincode' => (string)($dbOrder['shipping_pincode'] ?? ''),
+                'billing_name' => (string)($dbOrder['billing_name'] ?? ''),
+                'gstin' => (string)($dbOrder['billing_gstin'] ?? ''),
+                'billing_city' => (string)($dbOrder['billing_city'] ?? ''),
+                'billing_state' => (string)($dbOrder['billing_state'] ?? ''),
+                'billing_pincode' => (string)($dbOrder['billing_pincode'] ?? ''),
                 'address' => [
-                    'billing' => (string)($dbOrder['shipping_address'] ?? ''),
-                    'shipping' => (string)($dbOrder['shipping_address'] ?? ''),
+                    'billing' => trim(implode(', ', array_filter([
+                        (string)($dbOrder['billing_address'] ?? ''),
+                        trim(implode(' ', array_filter([(string)($dbOrder['billing_city'] ?? ''), (string)($dbOrder['billing_state'] ?? '')]))),
+                        (string)($dbOrder['billing_pincode'] ?? ''),
+                    ]))),
+                    'shipping' => trim(implode(', ', array_filter([
+                        (string)($dbOrder['shipping_address'] ?? ''),
+                        trim(implode(' ', array_filter([(string)($dbOrder['shipping_city'] ?? ''), (string)($dbOrder['shipping_state'] ?? '')]))),
+                        (string)($dbOrder['shipping_pincode'] ?? ''),
+                    ]))),
                 ],
                 'items' => $parsedItems,
+                'items_read_available' => $itemsReadAvailable,
             ];
+
+            $order['history'] = [];
+            try {
+                $historyStmt = $pdo->prepare('SELECT previous_status, new_status, comment, updated_by, created_at FROM order_status_history WHERE order_id = ? ORDER BY id ASC');
+                $historyStmt->execute([(int)$dbOrder['id']]);
+                $order['history'] = $historyStmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+            } catch (\Throwable $historyError) {
+                // Older installations may not have the optional status history table.
+                $order['history_unavailable'] = true;
+                error_log('Order status history unavailable for order #' . (int)$dbOrder['id'] . ': ' . $historyError->getMessage());
+            }
         }
     } catch (\Exception $e) {
         $dt_order_error = 'This order could not be read: ' . $e->getMessage();
     }
+}
+
+if (is_array($order) && in_array($order['status'], ['', 'new'], true)) {
+    $order['status'] = 'pending';
 }
 
 // A missing order says so. It used to fall through to a fabricated 15-piece
@@ -153,7 +196,11 @@ if (!$order) {
     exit;
 }
 
-$page_title = "Order " . $order['id'];
+$viewOrderId = (int)($order['db_id'] ?? 0);
+$viewOrderReference = (string)($order['id'] ?? $viewOrderId);
+$viewOrderStatus = (string)($order['status'] ?? 'processing');
+$viewOrderStatusClass = preg_replace('/[^a-z0-9_-]/', '-', strtolower($viewOrderStatus));
+$page_title = "Order " . $viewOrderId;
 $active_nav = "orders";
 $active_subnav = "";
 ?>
@@ -188,26 +235,26 @@ $active_subnav = "";
                             <a href="/admin/orders/index.php" style="color:#64748B; text-decoration:none; font-size:12px; font-weight:700;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-right:4px;"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>Orders</a>
                             <span style="color:#CBD5E1;">/</span>
                             <h1 class="dt-orders-title" style="margin:0; font-size:18px;">
-                                <span>Order #<?php echo htmlspecialchars($order['id']); ?></span>
+                                <span>Order #<?= htmlspecialchars($viewOrderReference, ENT_QUOTES, 'UTF-8') ?></span>
                             </h1>
-                            <span id="viewPageStatusBadge" data-order-id="<?php echo $order['id']; ?>" class="dt-status-badge <?php echo $order['status']; ?>">
+                            <span id="viewPageStatusBadge" data-order-id="<?= $viewOrderId ?>" class="dt-status-badge <?= htmlspecialchars($viewOrderStatusClass, ENT_QUOTES, 'UTF-8') ?>">
                                 <span class="dt-status-dot"></span>
-                                <span><?php echo str_replace('_', ' ', $order['status']); ?></span>
+                                <span><?= htmlspecialchars(str_replace('_', ' ', $viewOrderStatus), ENT_QUOTES, 'UTF-8') ?></span>
                             </span>
                         </div>
-                        <p class="dt-orders-subtitle">Placed on <?php echo $order['date']; ?> • B2B Wholesale Consignment</p>
+                        <p class="dt-orders-subtitle">Placed on <?= htmlspecialchars((string)($order['date'] ?? 'Not recorded'), ENT_QUOTES, 'UTF-8') ?> • <?= htmlspecialchars(trim((string)($order['channel'] ?? '')) !== '' ? ucfirst((string)$order['channel']) . ' channel' : 'Channel not recorded', ENT_QUOTES, 'UTF-8') ?></p>
                     </div>
 
                     <div class="dt-orders-actions">
-                        <a href="/admin/orders/invoice.php?id=<?php echo $order['id']; ?>" class="dt-btn dt-btn-pale">
+                        <a href="/admin/orders/invoice.php?id=<?= $viewOrderId ?>" class="dt-btn dt-btn-pale">
                             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg>
-                            <span>Tax Invoice</span>
+                            <span>Order Summary</span>
                         </a>
-                        <a href="/admin/orders/packing-slip.php?id=<?php echo $order['id']; ?>" class="dt-btn dt-btn-pale">
+                        <a href="/admin/orders/packing-slip.php?id=<?= $viewOrderId ?>" class="dt-btn dt-btn-pale">
                             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
                             <span>Packing Slip</span>
                         </a>
-                        <button type="button" class="dt-btn dt-btn-gold" onclick="window.DT_ORDER_STATUS.openStatusModal('<?php echo $order['id']; ?>', '<?php echo $order['status']; ?>')">
+                        <button type="button" class="dt-btn dt-btn-gold" onclick="window.DT_ORDER_STATUS.openStatusModal(<?php echo htmlspecialchars(json_encode((string)($order['id']), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($order['status']), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">
                             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
                             <span>Update Status</span>
                         </button>
@@ -247,6 +294,7 @@ $active_subnav = "";
     </div>
 </div>
 
+<script>window.currentOrder = <?php echo json_encode($order, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE); ?>;</script>
 <script src="/admin/assets/js/admin.js?v=<?= @filemtime(__DIR__ . '/../assets/js/admin.js') ?: '3.2.1' ?>"></script>
 <script src="/admin/orders/assets/js/orders.js?v=<?= @filemtime(__DIR__ . '/assets/js/orders.js') ?: '3.2.1' ?>"></script>
 <script src="/admin/orders/assets/js/order-view.js?v=<?= @filemtime(__DIR__ . '/assets/js/order-view.js') ?: '3.2.1' ?>"></script>

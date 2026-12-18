@@ -1,16 +1,37 @@
 <?php
-/* DT admin access guard */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) { require_once $__dtg; } elseif (is_file(__DIR__ . '/../../includes/adminguard.php')) { require_once __DIR__ . '/../../includes/adminguard.php'; }
+/* Require the admin guard before handling order data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * order-activity.php — Audit Trail & Activity History Component
  * DT Brand's & Jai Hanuman Tex
  */
-$activities = [
-    ['title' => 'Depot Dispatch Manifest Generated', 'meta' => 'Today, 11:45 AM • By Gautam Sethi (Admin)', 'dot' => '#15803D'],
-    ['title' => 'Packed in Master Carton #12', 'meta' => 'Today, 11:40 AM • Warehouse Floor Surat', 'dot' => '#8A681F'],
-    ['title' => 'Payment Verified via Bank Wire', 'meta' => 'Today, 11:25 AM • Automatic ICICI Gateway Webhook', 'dot' => '#15803D'],
-    ['title' => 'Order Created by Customer', 'meta' => 'Today, 11:20 AM • B2B Wholesale Portal', 'dot' => '#64748B']
-];
+$activities = [];
+foreach (($order['history'] ?? []) as $historyRow) {
+    $newStatus = trim((string)($historyRow['new_status'] ?? ''));
+    $previousStatus = trim((string)($historyRow['previous_status'] ?? ''));
+    $title = $newStatus !== '' ? ($previousStatus !== ''
+        ? 'Status changed from ' . ucfirst(str_replace('_', ' ', $previousStatus)) . ' to ' . ucfirst(str_replace('_', ' ', $newStatus))
+        : 'Status updated to ' . ucfirst(str_replace('_', ' ', $newStatus))) : 'Order status updated';
+    $metaParts = [];
+    $createdAt = trim((string)($historyRow['created_at'] ?? ''));
+    $createdAtTimestamp = $createdAt !== '' ? strtotime($createdAt) : false;
+    $metaParts[] = $createdAtTimestamp !== false ? date('d M Y, h:i A', $createdAtTimestamp) : 'Time not recorded';
+    $updatedBy = trim((string)($historyRow['updated_by'] ?? ''));
+    if ($updatedBy !== '') $metaParts[] = 'By ' . $updatedBy;
+    $comment = trim((string)($historyRow['comment'] ?? ''));
+    if ($comment !== '') $metaParts[] = $comment;
+    $activities[] = [
+        'title' => $title,
+        'meta' => implode(' • ', $metaParts),
+        'dot' => in_array($newStatus, ['cancelled', 'returned'], true) ? '#B91C1C' : '#15803D'
+    ];
+}
 ?>
 <div class="dt-detail-card">
     <div class="dt-detail-card-head">
@@ -21,13 +42,17 @@ $activities = [
     </div>
     <div class="dt-detail-card-body">
         <div class="dt-activity-timeline">
-            <?php foreach ($activities as $a): ?>
+            <?php if (!empty($order['history_unavailable'])): ?>
+            <div class="dt-activity-item"><span class="dt-activity-title">Status history unavailable</span><span class="dt-activity-meta">The saved audit history could not be read.</span></div>
+            <?php elseif (empty($activities)): ?>
+            <div class="dt-activity-item"><span class="dt-activity-title">No status history recorded</span><span class="dt-activity-meta">No saved status transition events were found for this order.</span></div>
+            <?php else: foreach ($activities as $a): ?>
             <div class="dt-activity-item">
                 <div class="dt-activity-dot" style="background:<?php echo $a['dot']; ?>;"></div>
                 <span class="dt-activity-title"><?php echo htmlspecialchars($a['title']); ?></span>
                 <span class="dt-activity-meta"><?php echo htmlspecialchars($a['meta']); ?></span>
             </div>
-            <?php endforeach; ?>
+            <?php endforeach; endif; ?>
         </div>
     </div>
 </div>

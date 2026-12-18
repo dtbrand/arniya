@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before exposing developer diagnostics. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * admin/developer/api-registry.php — API Catalog & Playground
@@ -151,15 +157,15 @@ $page_title = 'API Registry & Catalog — DT Brand\'s Developer Studio';
                                     </td>
                                     <td style="text-align:right;">
                                         <div style="display:inline-flex; gap:6px;">
-                                            <button class="dt-btn-pale" title="Copy cURL Command" onclick="DevStudio.copyCurl('<?= htmlspecialchars($key) ?>')">
+                                            <button class="dt-btn-pale" title="Copy cURL Command" onclick="DevStudio.copyCurl(<?php echo htmlspecialchars(json_encode((string)($key), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">
                                                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
                                                 cURL
                                             </button>
-                                            <button class="dt-btn-pale" title="Ping Endpoint" onclick="DevStudio.pingEndpoint('<?= htmlspecialchars($api['endpoint']) ?>', '<?= htmlspecialchars($primaryMethod) ?>', '<?= $targetId ?>')">
+                                            <button class="dt-btn-pale" title="Ping Endpoint" onclick="DevStudio.pingEndpoint(<?php echo htmlspecialchars(json_encode((string)($api['endpoint']), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($primaryMethod), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($targetId), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">
                                                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
                                                 Ping
                                             </button>
-                                            <button class="dt-btn-pale" title="View Schema &amp; Params" onclick="DevStudio.showPayloadModal('<?= htmlspecialchars($api['name']) ?> Specification', <?= htmlspecialchars(json_encode($api)) ?>)">
+                                            <button class="dt-btn-pale" title="View Schema &amp; Params" onclick="DevStudio.showPayloadModal(<?= htmlspecialchars(json_encode((string)$api['name'] . ' Specification', JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode($api, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE)) ?>)">
                                                 Spec
                                             </button>
                                         </div>

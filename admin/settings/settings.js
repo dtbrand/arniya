@@ -41,7 +41,7 @@
         }
 
         document.getElementById('dtConfirmModalTitle').innerText = opts.title || 'Confirm Action';
-        document.getElementById('dtConfirmModalBody').innerHTML = opts.message || 'Are you sure you want to proceed?';
+        document.getElementById('dtConfirmModalBody').textContent = opts.message || 'Are you sure you want to proceed?';
         var btn = document.getElementById('dtConfirmModalBtn');
         btn.innerText = opts.confirmText || 'Confirm';
 

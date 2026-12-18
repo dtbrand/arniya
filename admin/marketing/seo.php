@@ -5,16 +5,17 @@
  * DT Brand's & Jai Hanuman Tex
  */
 
-/* DT admin access guard (hardened fallback) */
-$__dtg1 = __DIR__ . '/../includes/adminguard.php';
-$__dtg2 = __DIR__ . '/../../admin/includes/adminguard.php';
-$__dtg3 = (isset($_SERVER['DOCUMENT_ROOT']) && $_SERVER['DOCUMENT_ROOT']) ? $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php' : '';
-if (is_file($__dtg1)) { require_once $__dtg1; }
-elseif (is_file($__dtg2)) { require_once $__dtg2; }
-elseif ($__dtg3 && is_file($__dtg3)) { require_once $__dtg3; }
+/* Require the admin guard before handling any marketing request. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/ContentManager.php';
+require_once __DIR__ . '/_require_live_content_storage.php';
 
 use DTBrand\Database;
 use DTBrand\ContentManager;
@@ -25,9 +26,7 @@ $active_subnav = "seo";
 
 $routes = [
     '/' => 'Homepage (/)',
-    '/shop' => 'Saree Catalog (/shop)',
-    '/wholesale' => 'B2B Wholesale Portal (/wholesale)',
-    '/reseller' => 'VIP Reseller Hub (/reseller)'
+    '/shop.php' => 'Shop Catalog (/shop.php)'
 ];
 
 $currentRoute = trim((string)($_GET['route'] ?? '/'));
@@ -52,9 +51,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'og_description' => trim((string)($_POST['og_description'] ?? '')),
             'og_image_url' => trim((string)($_POST['og_image_url'] ?? '')),
         ];
-
-        ContentManager::setSeoMetadata($route, $data);
-        $message = "SEO metadata for '{$route}' saved successfully!";
+        $lengthOf = static fn(string $value): int => function_exists('mb_strlen') ? mb_strlen($value, 'UTF-8') : strlen($value);
+        $invalidLength = $lengthOf($data['meta_title']) > 255 || $lengthOf($data['meta_description']) > 5000
+            || $lengthOf($data['meta_keywords']) > 1000 || $lengthOf($data['og_title']) > 255
+            || $lengthOf($data['og_description']) > 5000 || $lengthOf($data['og_image_url']) > 255
+            || $lengthOf($data['canonical_url']) > 255;
+        if (!isset($routes[$route])) {
+            $error = 'Choose a supported storefront route before saving SEO metadata.';
+        } elseif ($data['meta_title'] === '' || $data['meta_description'] === '') {
+            $error = 'Meta title and description are required.';
+        } elseif ($invalidLength) {
+            $error = 'One or more SEO fields exceed the supported length.';
+        } elseif ($data['canonical_url'] !== '' && (!filter_var($data['canonical_url'], FILTER_VALIDATE_URL) || !in_array(strtolower((string)parse_url($data['canonical_url'], PHP_URL_SCHEME)), ['http', 'https'], true))) {
+            $error = 'Enter a valid HTTP or HTTPS canonical URL.';
+        } elseif (!ContentManager::setSeoMetadata($route, $data)) {
+            $error = 'SEO metadata could not be saved. Check the database connection and schema.';
+        } else {
+            $message = "SEO metadata for '{$route}' saved successfully!";
+        }
     }
 }
 
@@ -216,6 +230,7 @@ $ogImage = $seo['og_image_url'] ?? '/assets/images/hero-banner.png';
             <!-- SEO Editor Form -->
             <div class="adm-card" style="padding:22px;">
                 <form method="POST">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                     <input type="hidden" name="action" value="save_seo">
                     <input type="hidden" name="page_route" value="<?php echo htmlspecialchars($currentRoute); ?>">
 

@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling product data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * edit.php — Edit Category
@@ -95,7 +101,9 @@ $catBanner = $ceClean($category['banner_image'] ?? '');
 
 // The real number, counted from products. categories.products_count is seeded
 // with numbers like 840 and no write path maintains it.
-$catCount = ProductCatalog::categoryProductCount($cat_id);
+$catCount = ProductCatalog::categoryProductCountStrict($cat_id);
+$catCountAvailable = $catCount !== null;
+$catCount = $catCount ?? 0;
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -133,7 +141,7 @@ $catCount = ProductCatalog::categoryProductCount($cat_id);
                     <h1 class="wp-heading-inline" style="font-size:22px; font-weight:800; color:#181512; margin:0;">Edit Category</h1>
                     <span class="adm-badge gold" style="font-weight:700; font-size:11px;">ID: #<?php echo (int)$cat_id; ?></span>
                     <span class="adm-badge" style="background:#FAF5E8; border:1px solid #D4AF37; color:#8A681F; font-weight:700; font-size:11px;"><?php echo htmlspecialchars($catName); ?></span>
-                    <span class="adm-badge" style="background:<?php echo $catCount > 0 ? '#DCFCE7' : '#F3F4F6'; ?>; color:<?php echo $catCount > 0 ? '#15803D' : '#646970'; ?>; font-weight:700; font-size:11px;"><?php echo $catCount . ' product' . ($catCount === 1 ? '' : 's'); ?></span>
+                    <span class="adm-badge" style="background:<?php echo !$catCountAvailable ? '#FEF3C7' : ($catCount > 0 ? '#DCFCE7' : '#F3F4F6'); ?>; color:<?php echo !$catCountAvailable ? '#92400E' : ($catCount > 0 ? '#15803D' : '#646970'); ?>; font-weight:700; font-size:11px;"><?php echo $catCountAvailable ? ($catCount . ' product' . ($catCount === 1 ? '' : 's')) : 'Count unavailable'; ?></span>
                 </div>
                 <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                     <a href="/admin/products/categories/" class="wp-button" style="height:32px; padding:0 12px; display:inline-flex; align-items:center; font-size:12px; font-weight:600; text-decoration:none;">Product Categories</a>
@@ -155,7 +163,7 @@ $catCount = ProductCatalog::categoryProductCount($cat_id);
                             <div class="dt-form-group">
                                 <label for="catName">Category Name <span style="color:#b32d2e;">*</span></label>
                                 <input type="text" id="catName" class="dt-form-input" value="<?php echo htmlspecialchars($catName); ?>" autocomplete="off">
-                                <small class="dt-hint">Renaming also re-labels the <?php echo $catCount; ?> product(s) filed under this category.</small>
+                                <small class="dt-hint"><?php echo $catCountAvailable ? ('Renaming also re-labels the ' . $catCount . ' product(s) filed under this category.') : 'Product references could not be checked. The category will not be deleted until storage is available.'; ?></small>
                             </div>
                             <div class="dt-form-group">
                                 <label for="catSlug">URL Slug</label>
@@ -219,7 +227,7 @@ $catCount = ProductCatalog::categoryProductCount($cat_id);
                         <div class="dt-card-body" style="padding:12px 16px;">
                             <div class="dt-kpi-item">
                                 <span style="color:#646970;">Products filed here</span>
-                                <strong style="color:#181512; font-size:13px;"><?php echo $catCount; ?></strong>
+                                <strong style="color:#181512; font-size:13px;"><?php echo $catCountAvailable ? $catCount : 'Unavailable'; ?></strong>
                             </div>
                             <div class="dt-kpi-item">
                                 <span style="color:#646970;">Status</span>
@@ -245,7 +253,9 @@ $catCount = ProductCatalog::categoryProductCount($cat_id);
                             <button type="button" class="wp-button primary" data-dt-cat-save onclick="saveCategory()" style="width:100%; height:36px; background:linear-gradient(135deg,#B8860B 0%,#D4AF37 50%,#E6CA65 100%); color:#111827; font-weight:800; border:1px solid #8A681F; margin-bottom:8px;">Save Changes</button>
                             <a href="/admin/products/" class="wp-button" style="width:100%; height:32px; display:inline-flex; align-items:center; justify-content:center; text-decoration:none; margin-bottom:8px; font-size:12px;">Open the product list</a>
                             <button type="button" class="wp-button" style="width:100%; height:30px; justify-content:center; color:#b32d2e; border-color:#fca5a5; font-size:11.5px;" onclick="dtCatDelete(<?php echo (int)$cat_id; ?>)">Delete Category</button>
-                            <?php if ($catCount > 0): ?>
+                            <?php if (!$catCountAvailable): ?>
+                                <small class="dt-hint">Product references could not be checked. Deletion stays blocked until the database is available.</small>
+                            <?php elseif ($catCount > 0): ?>
                                 <small class="dt-hint">Deletion is refused while <?php echo $catCount; ?> product(s) are still filed here. Move them to another category first.</small>
                             <?php else: ?>
                                 <small class="dt-hint">No products are filed here, so this category can be deleted.</small>

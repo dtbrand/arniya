@@ -10,19 +10,24 @@
     const dtAdminFetch = window.dtAdminFetch || fetch;
 
     window.DT_ORDER_STATUS = {
+        deleteInFlight: false,
         openStatusModal: function(orderId, currentStatus) {
             const modal = document.getElementById('updateStatusModal');
             if (!modal) return;
+            if (modal.dataset.saving === '1') return;
 
             orderId = orderId || '';
             currentStatus = currentStatus || 'pending';
 
-            const orders = (window.DT_ORDERS && window.DT_ORDERS.orders) ? window.DT_ORDERS.orders : [];
-            const order = orders.find(o => o.id === orderId) || {
+            const targetId = String(orderId);
+            const currentOrder = window.currentOrder && String(window.currentOrder.id ?? window.currentOrder.order_number ?? '') === targetId
+                ? window.currentOrder : null;
+            const orders = (window.DT_ORDERS && Array.isArray(window.DT_ORDERS.orders)) ? window.DT_ORDERS.orders : [];
+            const order = currentOrder || orders.find(o => String(o.id ?? o.order_number ?? '') === targetId) || {
                 id: orderId,
                 status: currentStatus,
-                shipping: 'Delhivery Express',
-                tracking: '—'
+                shipping: '',
+                tracking: ''
             };
 
             const orderIdEl = document.getElementById('modalOrderIdText');
@@ -37,27 +42,42 @@
             if (badgeTextEl) {
                 badgeTextEl.textContent = st.replace(/_/g, ' ').toUpperCase();
             } else if (badgeEl) {
-                badgeEl.innerHTML = `<span class="dt-status-dot"></span><span>${st.replace(/_/g, ' ').toUpperCase()}</span>`;
+                const dotEl = document.createElement('span');
+                dotEl.className = 'dt-status-dot';
+                const labelEl = document.createElement('span');
+                labelEl.textContent = st.replace(/_/g, ' ').toUpperCase();
+                badgeEl.replaceChildren(dotEl, labelEl);
             }
 
             const newStatusEl = document.getElementById('modalNewStatus');
             if (newStatusEl) newStatusEl.value = st;
 
             const carrierEl = document.getElementById('modalCarrierSelect');
-            if (carrierEl && order.shipping) carrierEl.value = order.shipping;
+            const savedCarrier = String(order.shipping || order.carrier || '').trim();
+            const hasSavedCarrier = !['', '—', '-', 'not assigned', 'not recorded', 'n/a', 'standard logistics'].includes(savedCarrier.toLowerCase());
+            if (carrierEl) carrierEl.value = hasSavedCarrier ? savedCarrier : '';
 
             const trackingEl = document.getElementById('modalTrackingInput');
-            if (trackingEl) trackingEl.value = order.tracking || '—';
+            const savedTracking = String(order.tracking || order.tracking_id || '').trim();
+            const hasSavedTracking = !['', '—', '-', 'not assigned', 'not recorded', 'n/a'].includes(savedTracking.toLowerCase());
+            if (trackingEl) trackingEl.value = hasSavedTracking ? savedTracking : '';
+
+            const reasonEl = document.getElementById('modalStatusReason');
+            if (reasonEl) reasonEl.value = '';
+
+            const submitButton = modal.querySelector('button[onclick*="confirmStatusUpdate"]');
+            if (submitButton) submitButton.disabled = false;
 
             modal.style.display = 'flex';
         },
 
         closeStatusModal: function() {
             const modal = document.getElementById('updateStatusModal');
+            if (modal?.dataset.saving === '1') return;
             if (modal) modal.style.display = 'none';
         },
 
-        selectPreset: function(status, reason) {
+        selectPreset: function(status, reason = '') {
             const newStatusEl = document.getElementById('modalNewStatus');
             if (newStatusEl) newStatusEl.value = status;
 
@@ -65,154 +85,171 @@
             if (reasonEl) reasonEl.value = reason;
 
             if (window.DT_ORDERS) {
-                window.DT_ORDERS.showToast(`Selected preset: ${status.replace('_', ' ').toUpperCase()}`);
+                window.DT_ORDERS.showToast(`Selected preset: ${status.replace(/_/g, ' ').toUpperCase()}`);
             }
         },
 
-        autoGenerateAWB: function() {
-            const carrier = document.getElementById('modalCarrierSelect')?.value || 'VRL';
-            let prefix = 'VRL';
-            if (carrier.includes('BlueDart')) prefix = 'BLU';
-            else if (carrier.includes('Delhivery')) prefix = 'DEL';
-            else if (carrier.includes('TCI')) prefix = 'TCI';
-            else if (carrier.includes('DTDC')) prefix = 'DTC';
-            else if (carrier.includes('Safexpress')) prefix = 'SFX';
-
-            const num = Math.floor(100000 + Math.random() * 900000);
-            const awb = `${prefix}-${num}`;
-            const trackingEl = document.getElementById('modalTrackingInput');
-            if (trackingEl) trackingEl.value = awb;
-
-            if (window.DT_ORDERS) {
-                window.DT_ORDERS.showToast(`Generated AWB Number: ${awb}`);
+        confirmStatusUpdate: async function() {
+            const modal = document.getElementById('updateStatusModal');
+            const submitButton = modal?.querySelector('button[onclick*="confirmStatusUpdate"]');
+            if (!modal || modal.dataset.saving === '1' || submitButton?.disabled) return;
+            const orderId = document.getElementById('modalOrderIdText')?.textContent?.trim() || '';
+            const newStatus = document.getElementById('modalNewStatus')?.value || '';
+            const carrier = document.getElementById('modalCarrierSelect')?.value?.trim() || '';
+            const tracking = document.getElementById('modalTrackingInput')?.value?.trim() || '';
+            const reason = document.getElementById('modalStatusReason')?.value?.trim() || '';
+            const invalidValues = ['', '—', '-', 'not assigned', 'not recorded', 'n/a', 'standard logistics'];
+            const validCarrier = !invalidValues.includes(carrier.toLowerCase());
+            const validTracking = !invalidValues.includes(tracking.toLowerCase());
+            if (!orderId || !newStatus) {
+                if (window.DT_ORDERS) window.DT_ORDERS.showToast('Choose a saved order and a fulfillment status.', 'warning');
+                return;
             }
-        },
+            if (['shipped', 'dispatched', 'out_for_delivery'].includes(newStatus) && (!validCarrier || !validTracking)) {
+                if (window.DT_ORDERS) window.DT_ORDERS.showToast('Select the actual carrier and enter its issued AWB / tracking number.', 'warning');
+                return;
+            }
 
-        confirmStatusUpdate: function() {
-            const orderId = document.getElementById('modalOrderIdText')?.textContent || '';
-            const newStatus = document.getElementById('modalNewStatus')?.value || 'shipped';
-            const carrier = document.getElementById('modalCarrierSelect')?.value || 'Delhivery Express';
-            const tracking = document.getElementById('modalTrackingInput')?.value || '—';
-            const notifyWA = document.getElementById('modalNotifyWhatsApp')?.checked;
-
-            // Live API persistence to database
-            const payload = {
-                action: 'update_status',
-                order_id: orderId,
-                status: newStatus,
-                tracking_number: tracking,
-                courier_name: carrier
-            };
-
-            dtAdminFetch('/api/orders.php', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
-            }).then(r => r.json()).then(res => {
-                if (res && res.success) {
-                    console.log('Order status updated live in database:', res);
-                } else {
-                    console.warn('Order status update warning:', res);
+            const buttonLabel = submitButton?.querySelector('span');
+            modal.dataset.saving = '1';
+            if (submitButton) submitButton.disabled = true;
+            if (buttonLabel) buttonLabel.textContent = 'Saving…';
+            try {
+                const response = await dtAdminFetch('/api/orders.php', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        action: 'update_status',
+                        order_id: orderId,
+                        status: newStatus,
+                        tracking_number: tracking,
+                        courier_name: carrier,
+                        reason
+                    })
+                });
+                const result = await response.json();
+                if (!result || !result.success) {
+                    delete modal.dataset.saving;
+                    if (submitButton) submitButton.disabled = false;
+                    if (buttonLabel) buttonLabel.textContent = 'Confirm & Sync Status';
+                    if (window.DT_ORDERS) window.DT_ORDERS.showToast(result?.message || 'Order status was not changed.');
+                    return;
                 }
-            }).catch(err => console.log('Order status network sync:', err));
 
-            // Update badge in table row or view page header
-            const allBadges = document.querySelectorAll(`#statusBadge_${orderId}, #viewPageStatusBadge, .dt-status-badge[data-order-id="${orderId}"]`);
-            allBadges.forEach(b => {
-                b.className = `dt-status-badge ${newStatus}`;
-                b.innerHTML = `<span class="dt-status-dot"></span><span>${newStatus.replace(/_/g, ' ')}</span>`;
-            });
+                const badges = Array.from(document.querySelectorAll('.dt-status-badge')).filter(badge =>
+                    badge.id === 'viewPageStatusBadge'
+                    || badge.id === `statusBadge_${orderId}`
+                    || String(badge.dataset.orderId || '') === orderId
+                );
+                badges.forEach(badge => {
+                    badge.className = `dt-status-badge ${newStatus}`;
+                    const label = badge.querySelector('span:last-child');
+                    if (label) label.textContent = newStatus.replace(/_/g, ' ');
+                });
 
-            // Update Stepper Progression Timeline if on view.php
-            const statusOrderMap = {'pending': 1, 'confirmed': 2, 'processing': 3, 'packed': 4, 'shipped': 5, 'out_for_delivery': 5, 'delivered': 6};
-            const targetRank = statusOrderMap[newStatus] || 1;
-            const stepNodes = document.querySelectorAll('.dt-status-stepper .dt-step-node');
-            stepNodes.forEach((node, idx) => {
-                const nodeRank = idx + 1;
-                node.classList.remove('completed', 'current');
-                if (targetRank > nodeRank) {
-                    node.classList.add('completed');
-                    const iconEl = node.querySelector('.dt-step-icon');
-                    if (iconEl) iconEl.innerHTML = '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="#FFFFFF" stroke-width="3" style="margin:auto;"><polyline points="20 6 9 17 4 12"></polyline></svg>';
-                } else if (targetRank === nodeRank) {
-                    node.classList.add('current');
-                    const iconEl = node.querySelector('.dt-step-icon');
-                    if (iconEl) iconEl.textContent = nodeRank;
-                } else {
-                    const iconEl = node.querySelector('.dt-step-icon');
-                    if (iconEl) iconEl.textContent = nodeRank;
-                }
-            });
-
-            // Synchronize in-memory order object
-            if (window.DT_ORDERS && window.DT_ORDERS.orders) {
-                const targetOrder = window.DT_ORDERS.orders.find(o => o.id === orderId);
+                const targetOrder = window.currentOrder && String(window.currentOrder.id ?? '') === orderId
+                    ? window.currentOrder
+                    : ((window.DT_ORDERS?.orders || []).find(order => String(order.id ?? order.order_number ?? '') === orderId));
                 if (targetOrder) {
                     targetOrder.status = newStatus;
-                    targetOrder.shipping = carrier;
-                    targetOrder.tracking = tracking;
+                    targetOrder.shipping = carrier || targetOrder.shipping || '';
+                    targetOrder.carrier = carrier || targetOrder.carrier || '';
+                    targetOrder.tracking = tracking || targetOrder.tracking || targetOrder.tracking_id || '';
+                    targetOrder.tracking_id = targetOrder.tracking;
                 }
-            }
 
-            this.closeStatusModal();
-
-            if (window.DT_ORDERS) {
-                const waMsg = notifyWA ? ' (WhatsApp alert dispatched to consignee)' : '';
-                window.DT_ORDERS.showToast(`Order ${orderId} updated to ${newStatus.toUpperCase()}${waMsg}`);
+                delete modal.dataset.saving;
+                this.closeStatusModal();
+                if (window.DT_ORDERS) window.DT_ORDERS.showToast(`Order ${orderId} fulfillment status saved. Payment status was not changed.`);
+                // Timeline, counters and filters reload from the confirmed server snapshot.
+                window.setTimeout(() => window.location.reload(), 600);
+            } catch (error) {
+                delete modal.dataset.saving;
+                if (submitButton) submitButton.disabled = false;
+                if (buttonLabel) buttonLabel.textContent = 'Confirm & Sync Status';
+                if (window.DT_ORDERS) window.DT_ORDERS.showToast('Network error: order status was not changed.');
             }
         },
 
         openCancelModal: function(orderId) {
             const modal = document.getElementById('cancelOrderModal');
             if (modal) {
+                if (modal.dataset.saving === '1') return;
                 document.getElementById('cancelModalOrderIdText').textContent = orderId || '';
+                const submitButton = modal.querySelector('button[onclick*="confirmCancelOrder"]');
+                if (submitButton) submitButton.disabled = false;
                 modal.style.display = 'flex';
             }
         },
 
         closeCancelModal: function() {
             const modal = document.getElementById('cancelOrderModal');
+            if (modal?.dataset.saving === '1') return;
             if (modal) modal.style.display = 'none';
         },
 
-        confirmCancelOrder: function() {
-            const orderId = document.getElementById('cancelModalOrderIdText').textContent;
+        confirmCancelOrder: async function() {
+            const modal = document.getElementById('cancelOrderModal');
+            const submitButton = modal?.querySelector('button[onclick*="confirmCancelOrder"]');
+            if (!modal || modal.dataset.saving === '1' || submitButton?.disabled) return;
+            const orderId = document.getElementById('cancelModalOrderIdText')?.textContent?.trim() || '';
             const reason = document.getElementById('cancelReasonSelect')?.value || 'Customer Request';
-
-            // Live API call
-            const payload = {
-                action: 'update_status',
-                order_id: orderId,
-                status: 'cancelled',
-                reason: reason
-            };
-
-            dtAdminFetch('/api/orders.php', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
-            }).then(r => r.json()).catch(err => console.log('Order cancel network sync:', err));
-
-            const badge = document.getElementById(`statusBadge_${orderId}`);
-            if (badge) {
-                badge.className = 'dt-status-badge cancelled';
-                badge.innerHTML = `<span class="dt-status-dot"></span><span>Cancelled</span>`;
+            if (!orderId) {
+                if (window.DT_ORDERS) window.DT_ORDERS.showToast('Choose a saved order before cancelling.', 'warning');
+                return;
             }
-
-            if (window.DT_ORDERS && window.DT_ORDERS.orders) {
-                const targetOrder = window.DT_ORDERS.orders.find(o => o.id === orderId);
+            const buttonLabel = submitButton?.querySelector('span');
+            modal.dataset.saving = '1';
+            if (submitButton) submitButton.disabled = true;
+            if (buttonLabel) buttonLabel.textContent = 'Saving…';
+            try {
+                const response = await dtAdminFetch('/api/orders.php', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        action: 'update_status',
+                        order_id: orderId,
+                        status: 'cancelled',
+                        reason
+                    })
+                });
+                const result = await response.json();
+                if (!result || !result.success) {
+                    delete modal.dataset.saving;
+                    if (submitButton) submitButton.disabled = false;
+                    if (buttonLabel) buttonLabel.textContent = 'Confirm Cancellation';
+                    if (window.DT_ORDERS) window.DT_ORDERS.showToast(result?.message || 'Order cancellation was not saved.');
+                    return;
+                }
+                const badges = Array.from(document.querySelectorAll('.dt-status-badge')).filter(badge =>
+                    badge.id === 'viewPageStatusBadge'
+                    || badge.id === `statusBadge_${orderId}`
+                    || String(badge.dataset.orderId || '') === orderId
+                );
+                badges.forEach(badge => {
+                    badge.className = 'dt-status-badge cancelled';
+                    const label = badge.querySelector('span:last-child');
+                    if (label) label.textContent = 'Cancelled';
+                });
+                const targetOrder = window.currentOrder && String(window.currentOrder.id ?? '') === orderId
+                    ? window.currentOrder
+                    : ((window.DT_ORDERS?.orders || []).find(order => String(order.id ?? order.order_number ?? '') === orderId));
                 if (targetOrder) targetOrder.status = 'cancelled';
-            }
-
-            this.closeCancelModal();
-            if (window.DT_ORDERS) {
-                window.DT_ORDERS.showToast(`Order ${orderId} cancelled (${reason})`);
+                delete modal.dataset.saving;
+                this.closeCancelModal();
+                if (window.DT_ORDERS) window.DT_ORDERS.showToast(`Order ${orderId} cancellation saved.`);
+                window.setTimeout(() => window.location.reload(), 600);
+            } catch (error) {
+                delete modal.dataset.saving;
+                if (submitButton) submitButton.disabled = false;
+                if (buttonLabel) buttonLabel.textContent = 'Confirm Cancellation';
+                if (window.DT_ORDERS) window.DT_ORDERS.showToast('Network error: order cancellation was not saved.');
             }
         },
 
         openDeleteModal: function(orderId) {
             const modal = document.getElementById('deleteOrderModal');
-            if (modal) {
+            if (modal && !this.deleteInFlight) {
                 orderId = (orderId || '').trim();
                 const idTextEl = document.getElementById('deleteModalOrderIdText');
                 if (idTextEl) idTextEl.textContent = orderId;
@@ -224,13 +261,15 @@
 
         closeDeleteModal: function() {
             const modal = document.getElementById('deleteOrderModal');
-            if (modal) modal.style.display = 'none';
+            if (modal && !this.deleteInFlight) modal.style.display = 'none';
         },
 
         confirmDeleteOrder: function() {
+            if (this.deleteInFlight) return;
             const orderId = document.getElementById('deleteModalOrderIdText')?.textContent?.trim();
             if (!orderId) return;
 
+            this.deleteInFlight = true;
             const modal = document.getElementById('deleteOrderModal');
             const submitBtn = modal?.querySelector('.dt-btn[onclick*="confirmDeleteOrder"]');
             if (submitBtn) {
@@ -251,6 +290,7 @@
             })
             .then(r => r.json())
             .then(res => {
+                this.deleteInFlight = false;
                 if (submitBtn) {
                     submitBtn.disabled = false;
                     submitBtn.style.opacity = '1';
@@ -259,8 +299,10 @@
 
                 if (res && res.success) {
                     // 1. Immediately animate and remove the row from DOM
-                    const row = document.querySelector(`tr.dt-order-row[data-id="${orderId}"]`);
-                    const detailsRow = document.getElementById(`detailsRow_${orderId}`);
+                    const row = Array.from(document.querySelectorAll('tr.dt-order-row'))
+                        .find(candidate => candidate.getAttribute('data-id') === String(orderId));
+                    const rowDbId = row?.getAttribute('data-db-id') || '';
+                    const detailsRow = rowDbId ? document.getElementById(`detailsRow_${rowDbId}`) : null;
 
                     if (row) {
                         row.setAttribute('data-deleted', 'true');
@@ -284,7 +326,7 @@
                     // 3. Close modal & display luxury feedback toast
                     this.closeDeleteModal();
                     if (window.DT_ORDERS) {
-                        window.DT_ORDERS.showToast(`Order ${orderId} permanently deleted from live database.`);
+                        window.DT_ORDERS.showToast(`Order ${orderId} permanently deleted.`);
                     }
                 } else {
                     const msg = (res && res.message) ? res.message : 'Failed to delete order.';
@@ -294,6 +336,7 @@
                 }
             })
             .catch(err => {
+                this.deleteInFlight = false;
                 console.error('Delete order error:', err);
                 if (submitBtn) {
                     submitBtn.disabled = false;

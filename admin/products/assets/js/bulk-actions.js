@@ -37,7 +37,7 @@
                 payload = { action: 'bulk_delete', ids: ids };
             }
 
-            fetch('/api/products.php', {
+            window.dtAdminFetch('/api/products.php', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(payload)
@@ -106,31 +106,41 @@
             }
             return;
         }
-
-        let csv = 'ID,SKU,Title,Category,Wholesale Price,Retail Price,Stock,Status\n';
-        rows.forEach(r => {
-            if (r.style.display !== 'none') {
-                const cols = r.querySelectorAll('td');
-                if (cols.length >= 6) {
-                    const id = r.dataset.productId || '';
-                    const title = cols[1]?.innerText.replace(/[\n,]/g, ' ').trim() || '';
-                    const sku = cols[2]?.innerText.replace(/[\n,]/g, ' ').trim() || '';
-                    const cat = cols[3]?.innerText.replace(/[\n,]/g, ' ').trim() || '';
-                    const price = cols[4]?.innerText.replace(/[₹\n,]/g, '').trim() || '';
-                    const stock = cols[5]?.innerText.replace(/[\n,]/g, '').trim() || '';
-                    csv += `"${id}","${sku}","${title}","${cat}","${price}","${price}","${stock}","in_stock"\n`;
-                }
-            }
-        });
-
-        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-        const link = document.createElement('a');
-        link.href = URL.createObjectURL(blob);
-        link.download = (filename || 'dt_products_export') + '_' + new Date().toISOString().slice(0,10) + '.csv';
-        link.click();
-        if (typeof window.showToast === 'function') {
-            window.showToast('Products exported to CSV successfully!');
+        const ids = Array.from(rows)
+            .filter(row => row.style.display !== 'none')
+            .map(row => Number(row.dataset.productId || 0))
+            .filter(id => Number.isInteger(id) && id > 0);
+        if (!ids.length) {
+            if (typeof window.showToast === 'function') window.showToast('No visible products to export.', 'warning');
+            return;
         }
+        fetch('/api/products/export.php?scope=selected&ids=' + encodeURIComponent(ids.join(',')), {
+            method: 'GET',
+            credentials: 'same-origin',
+            headers: { 'Accept': 'text/csv, application/json' }
+        }).then(function(response) {
+            var contentType = (response.headers.get('Content-Type') || '').toLowerCase();
+            if (!response.ok || contentType.indexOf('text/csv') === -1) {
+                return response.json().catch(function() { return {}; }).then(function(data) {
+                    throw new Error(data.message || data.error || 'The selected product export could not be generated.');
+                });
+            }
+            return response.blob().then(function(blob) {
+                var disposition = response.headers.get('Content-Disposition') || '';
+                var match = disposition.match(/filename="?([^";]+)"?/i);
+                var link = document.createElement('a');
+                var objectUrl = URL.createObjectURL(blob);
+                link.href = objectUrl;
+                link.download = match ? match[1] : 'dtbrand-selected-products.csv';
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                window.setTimeout(function() { URL.revokeObjectURL(objectUrl); }, 1000);
+                if (typeof window.showToast === 'function') window.showToast('Selected product CSV downloaded.');
+            });
+        }).catch(function(error) {
+            if (typeof window.showToast === 'function') window.showToast(error.message || 'The selected product export could not be generated.');
+        });
     };
 })();
 

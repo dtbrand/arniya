@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) { require_once $__dtg; } elseif (is_file(__DIR__ . '/../includes/adminguard.php')) { require_once __DIR__ . '/../includes/adminguard.php'; }
+/* Require the admin guard before handling order data. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * returns.php — Return Merchandise Authorization (RMA) Management
@@ -41,16 +47,95 @@ $active_subnav = "returns";
                             <span class="dt-title-counter-badge">
                                 <span class="dt-counter-dot" style="background:#B45309; box-shadow:0 0 0 2px rgba(180,83,9,0.2);"></span>
 <?php
-require_once __DIR__ . '/../../src/OrderManager.php';
-$orders_all = \DTBrand\OrderManager::getAll();
-$matching_count = count(array_filter($orders_all, function($o) {
-    return in_array($o['status'] ?? '', ['returned', 'return_requested', 'return_in_transit', 'return_received'], true);
-}));
+require_once __DIR__ . '/../../src/Database.php';
+$returns_list = [];
+$returnCounts = ['all' => 0, 'requested' => 0, 'approved' => 0, 'received' => 0, 'completed' => 0];
+$returnAmounts = ['all' => 0.0, 'pending' => 0.0, 'approved' => 0.0, 'settled' => 0.0];
+$returnLoadError = false;
+$returnDataAvailable = false;
+$returnStatusMap = [
+    'requested' => ['pending', 'Pending Review', 'requested'],
+    'approved' => ['confirmed', 'Approved for Pickup', 'approved'],
+    'pickup_scheduled' => ['confirmed', 'Pickup Details Recorded', 'approved'],
+    'received' => ['shipped', 'Received at Depot', 'received'],
+    'inspected' => ['shipped', 'Inspection Complete', 'received'],
+    'refunded' => ['delivered', 'Marked Refunded (Payout Unverified)', 'completed'],
+    'replaced' => ['delivered', 'Replaced', 'completed'],
+    'rejected' => ['cancelled', 'Rejected', 'completed']
+];
+try {
+    $returnPdo = \DTBrand\Database::getConnection();
+    if ($returnPdo !== null && !\DTBrand\Database::isMockMode()) {
+        $returnStmt = $returnPdo->query('SELECT r.*, c.city AS customer_city FROM order_returns r LEFT JOIN customers c ON c.id = r.customer_id WHERE EXISTS (SELECT 1 FROM orders o WHERE o.id = r.order_id AND o.order_number = r.order_number) ORDER BY r.id DESC');
+        if ($returnStmt === false) {
+            throw new \RuntimeException('Return list query did not return a result.');
+        }
+        $returnRows = $returnStmt->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($returnRows as $record) {
+            $rawStatus = strtolower((string)($record['status'] ?? 'requested'));
+            $mapped = $returnStatusMap[$rawStatus] ?? ['pending', 'Needs Status Review', 'requested'];
+            $pickupStatuses = ['pickup_scheduled', 'received', 'inspected', 'refunded', 'replaced'];
+            $savedCarrier = trim((string)($record['courier_partner'] ?? ''));
+            $savedAwb = trim((string)($record['awb_number'] ?? ''));
+            $pickupEvidenceSaved = in_array($rawStatus, $pickupStatuses, true) && $savedCarrier !== '' && $savedAwb !== '';
+            $refundAmount = isset($record['refund_amount']) && is_numeric($record['refund_amount']) && (float)$record['refund_amount'] > 0
+                ? (float)$record['refund_amount']
+                : null;
+            $reasonLabels = [
+                'fabric_defect' => 'Fabric Defect', 'size_misfit' => 'Size Misfit',
+                'color_variation' => 'Color Variation', 'wrong_item' => 'Wrong Item',
+                'damaged_in_transit' => 'Damaged in Transit', 'customer_cancelled' => 'Customer Cancelled'
+            ];
+            $returns_list[] = [
+                'id' => (string)($record['return_number'] ?? $record['id']),
+                'database_id' => (int)$record['id'],
+                'order_id' => (string)($record['order_number'] ?? ''),
+                'type' => (string)($record['return_type'] ?? 'refund'),
+                'type_label' => ucfirst(str_replace('_', ' ', (string)($record['return_type'] ?? 'return'))),
+                'customer' => (string)($record['customer_name'] ?? 'Customer'),
+                'contact' => (string)($record['customer_phone'] ?? ''),
+                'city' => trim((string)($record['customer_city'] ?? '')) ?: 'Not recorded',
+                'product' => (int)($record['items_count'] ?? 0) > 0
+                    ? 'Order quantity: ' . (int)$record['items_count'] . '; affected items not individually recorded'
+                    : 'Order quantity not recorded; affected items not individually recorded',
+                'sku' => 'Not recorded',
+                'reason' => (string)($record['reason_details'] ?: ($reasonLabels[$record['reason'] ?? ''] ?? 'Return requested')),
+                'amount' => $refundAmount,
+                'status' => $mapped[0],
+                'raw_status' => $rawStatus,
+                'status_label' => $mapped[1],
+                'tab' => $mapped[2],
+                'date' => !empty($record['created_at']) ? date('d M Y', strtotime((string)$record['created_at'])) : 'Not recorded',
+                'carrier' => $pickupEvidenceSaved ? $savedCarrier : 'Not assigned',
+                'awb' => $pickupEvidenceSaved ? $savedAwb : 'Not assigned',
+                'note' => (string)($record['admin_notes'] ?: ($record['reason_details'] ?? 'No notes recorded')),
+                'video_duration' => 'No evidence stored',
+                'qc_status' => 'Not recorded'
+            ];
+            $returnCounts['all']++;
+            $returnCounts[$mapped[2]]++;
+            $returnAmounts['all'] += (float)($refundAmount ?? 0);
+            if ($mapped[2] === 'requested') $returnAmounts['pending'] += (float)($refundAmount ?? 0);
+            if ($mapped[2] === 'approved') $returnAmounts['approved'] += (float)($refundAmount ?? 0);
+            if (in_array($rawStatus, ['refunded', 'replaced'], true)) $returnAmounts['settled'] += (float)($refundAmount ?? 0);
+        }
+        $returnDataAvailable = true;
+    } else {
+        $returnLoadError = true;
+    }
+} catch (Throwable $returnLoadException) {
+    $returnLoadError = true;
+    $returnDataAvailable = false;
+    $returns_list = [];
+    $returnCounts = ['all' => 0, 'requested' => 0, 'approved' => 0, 'received' => 0, 'completed' => 0];
+    $returnAmounts = ['all' => 0.0, 'pending' => 0.0, 'approved' => 0.0, 'settled' => 0.0];
+    error_log('RMA list could not be loaded: ' . $returnLoadException->getMessage());
+}
 ?>
-                                <strong><?php echo number_format($matching_count); ?></strong> Active RMAs
+                                <strong><?php echo $returnDataAvailable ? number_format($returnCounts['all']) : '&mdash;'; ?></strong> <?php echo $returnDataAvailable ? 'Recorded RMAs' : 'Returns unavailable'; ?>
                             </span>
                         </h1>
-                        <p class="dt-orders-subtitle">Manage customer returns, defect reviews, Surat depot dock inspections, and reverse pickups.</p>
+                        <p class="dt-orders-subtitle">Review saved return requests, record inspection outcomes, and store courier references for pickups arranged outside this portal. This page does not book carrier pickups or issue refunds or replacements.</p>
                     </div>
                     <div class="dt-orders-actions">
                         <a href="/admin/orders/index.php" class="dt-btn dt-btn-pale">
@@ -60,18 +145,24 @@ $matching_count = count(array_filter($orders_all, function($o) {
                     </div>
                 </div>
 
-                <?php $current_tab = $_GET['tab'] ?? 'all'; ?>
+                <?php if (!$returnDataAvailable): ?>
+                    <div class="dt-card" role="alert" style="padding:16px 20px; border-left:3px solid #B91C1C; color:#7F1D1D;">
+                        Return records are unavailable because the database could not be confirmed. No zero counts are being reported.
+                    </div>
+                <?php else: ?>
+                <?php $current_tab = isset($_GET['tab']) && in_array($_GET['tab'], ['requested', 'approved', 'received', 'completed'], true) ? $_GET['tab'] : 'all'; ?>
                 <!-- Returns Subnav -->
                 <div class="dt-orders-subnav">
-                    <a href="/admin/orders/returns.php" class="dt-orders-subnav-pill <?php echo $current_tab === 'all' ? 'active' : ''; ?>">All Returns <small>8</small></a>
-                    <a href="/admin/orders/returns.php?tab=requested" class="dt-orders-subnav-pill <?php echo $current_tab === 'requested' ? 'active' : ''; ?>">Requested <small>2</small></a>
-                    <a href="/admin/orders/returns.php?tab=approved" class="dt-orders-subnav-pill <?php echo $current_tab === 'approved' ? 'active' : ''; ?>">Approved for Pickup <small>3</small></a>
-                    <a href="/admin/orders/returns.php?tab=received" class="dt-orders-subnav-pill <?php echo $current_tab === 'received' ? 'active' : ''; ?>">Depot Inspection <small>2</small></a>
-                    <a href="/admin/orders/returns.php?tab=completed" class="dt-orders-subnav-pill <?php echo $current_tab === 'completed' ? 'active' : ''; ?>">Completed <small>1</small></a>
+                    <a href="/admin/orders/returns.php" class="dt-orders-subnav-pill <?php echo $current_tab === 'all' ? 'active' : ''; ?>">All Returns <small><?php echo $returnCounts['all']; ?></small></a>
+                    <a href="/admin/orders/returns.php?tab=requested" class="dt-orders-subnav-pill <?php echo $current_tab === 'requested' ? 'active' : ''; ?>">Requested <small><?php echo $returnCounts['requested']; ?></small></a>
+                    <a href="/admin/orders/returns.php?tab=approved" class="dt-orders-subnav-pill <?php echo $current_tab === 'approved' ? 'active' : ''; ?>">Approved / Pickup Details <small><?php echo $returnCounts['approved']; ?></small></a>
+                    <a href="/admin/orders/returns.php?tab=received" class="dt-orders-subnav-pill <?php echo $current_tab === 'received' ? 'active' : ''; ?>">Depot Inspection <small><?php echo $returnCounts['received']; ?></small></a>
+                    <a href="/admin/orders/returns.php?tab=completed" class="dt-orders-subnav-pill <?php echo $current_tab === 'completed' ? 'active' : ''; ?>">Completed <small><?php echo $returnCounts['completed']; ?></small></a>
                 </div>
 
                 <!-- Return Table Panel -->
                 <?php include __DIR__ . '/components/return-panel.php'; ?>
+                <?php endif; ?>
             </div>
 
         </main>

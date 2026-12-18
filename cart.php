@@ -6,19 +6,29 @@
 $page_title = "My Shopping Bag";
 require_once __DIR__ . '/src/ProductCatalog.php';
 require_once __DIR__ . '/src/Database.php';
+require_once __DIR__ . '/src/Auth.php';
 
+\DTBrand\Auth::initSession();
+$cartUser = \DTBrand\Auth::getVerifiedCurrentUser();
+$cartCsrf = \DTBrand\Auth::generateCsrfToken();
 ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title><?= $page_title ?> — DT Brand's Pure Handloom Luxury</title>
+    <meta name="csrf-token" content="<?= htmlspecialchars($cartCsrf, ENT_QUOTES, 'UTF-8') ?>">
+    <script>
+        <?php $safeJsonFlags = JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE; ?>
+        window.DT_CSRF_TOKEN = <?= json_encode($cartCsrf, $safeJsonFlags) ?>;
+        window.DT_CURRENT_USER = <?= json_encode($cartUser ? ['id' => (int)$cartUser['id'], 'name' => (string)($cartUser['name'] ?? ''), 'type' => strtolower((string)($cartUser['type'] ?? 'customer'))] : null, $safeJsonFlags | JSON_UNESCAPED_UNICODE) ?>;
+    </script>
+    <title><?= htmlspecialchars($page_title, ENT_QUOTES, 'UTF-8') ?> — DT Brand's Pure Handloom Luxury</title>
     <link rel="manifest" href="/manifest.json">
     <meta name="theme-color" content="#8A681F">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
     <link rel="stylesheet" href="/assets/css/shop.css?v=<?= @filemtime(__DIR__ . '/assets/css/shop.css') ?: '3.2.1' ?>">
     <style>
         .dt-cart-page { max-width: 1200px; margin: 30px auto; padding: 0 20px; font-family: 'Plus Jakarta Sans', sans-serif; }
@@ -97,14 +107,25 @@ require_once __DIR__ . '/src/Database.php';
     function readCart() {
         try { return JSON.parse(localStorage.getItem(CART_KEY) || '[]') || []; } catch (e) { return []; }
     }
+    function escapeHtml(value) {
+        return String(value == null ? '' : value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+    }
+    function safeImageUrl(value) {
+        try {
+            var url = new URL(String(value || '/assets/images/no-image.svg'), window.location.origin);
+            return (url.protocol === 'https:' || url.protocol === 'http:') ? url.href : '/assets/images/no-image.svg';
+        } catch (e) { return '/assets/images/no-image.svg'; }
+    }
     function writeCart(cart) {
         localStorage.setItem(CART_KEY, JSON.stringify(cart));
         window.cartState = cart;
-        if (typeof window.syncBadges === 'function') window.syncBadges();
+        if (typeof window.dtSyncBadges === 'function') window.dtSyncBadges('cart_page');
+        if (typeof window.updateGlobalBadges === 'function') window.updateGlobalBadges();
         if (typeof window.renderCart === 'function') window.renderCart();
+        if (typeof window.dtSyncCartServer === 'function') window.dtSyncCartServer();
     }
     function money(n) { return '₹' + (Number(n) || 0).toLocaleString('en-IN'); }
-    function priceNum(p) { return parseInt(String(p).replace(/[^0-9]/g, ''), 10) || 0; }
+    function priceNum(p) { return parseFloat(String(p || '0').replace(/[^0-9.]/g, '')) || 0; }
 
     window.renderCartPage = function() {
         var list = document.getElementById('cartItemsList');
@@ -112,7 +133,7 @@ require_once __DIR__ . '/src/Database.php';
         var grandEl = document.getElementById('cartGrandTotal');
         if (!list) return;
 
-        var cart = readCart();
+        var cart = readCart().filter(function(item) { return item && typeof item === 'object'; });
         if (!cart.length) {
             list.innerHTML =
                 '<div style="text-align:center; padding:40px 20px;">' +
@@ -130,22 +151,22 @@ require_once __DIR__ . '/src/Database.php';
         var html = '';
         cart.forEach(function(item, idx) {
             var unit = priceNum(item.price);
-            var qty = item.qty || item.quantity || 1;
+            var qty = Math.max(1, Math.min(999, Number(item.qty || item.quantity || 1) || 1));
             var lineTotal = unit * qty;
             subtotal += lineTotal;
             // The photo used to fall back to product1.png (another product's
             // saree), and the variant line printed "Free Size" / "Standard" for
             // items added without a size or colour.
-            var itemImg = item.image || '/assets/images/no-image.svg';
+            var itemImg = escapeHtml(safeImageUrl(item.image));
             var variantBits = [];
-            if (item.size) variantBits.push('Size: <strong>' + item.size + '</strong>');
-            if (item.color) variantBits.push('Color: <strong>' + item.color + '</strong>');
+            if (item.size) variantBits.push('Size: <strong>' + escapeHtml(item.size) + '</strong>');
+            if (item.color) variantBits.push('Color: <strong>' + escapeHtml(item.color) + '</strong>');
             html +=
               '<div style="display:flex; gap:14px; border:1px solid #EAE5D9; border-radius:10px; padding:12px;">' +
-                '<img src="' + itemImg + '" alt="' + (item.name || '') + '" style="width:84px; height:100px; object-fit:cover; border-radius:8px;">' +
+                '<img src="' + itemImg + '" alt="' + escapeHtml(item.name || '') + '" style="width:84px; height:100px; object-fit:cover; border-radius:8px;">' +
                 '<div style="flex:1; display:flex; flex-direction:column;">' +
                   '<div style="display:flex; justify-content:space-between; gap:10px;">' +
-                    '<strong style="font-size:0.95rem;">' + (item.name || 'Product') + '</strong>' +
+                    '<strong style="font-size:0.95rem;">' + escapeHtml(item.name || 'Product') + '</strong>' +
                     '<button data-remove="' + idx + '" aria-label="Remove item" class="dt-btn dt-btn-pale dt-cart-remove-btn" style="width:28px; height:28px; padding:0; display:inline-flex; align-items:center; justify-content:center; border-radius:6px; color:#DC2626; border-color:#FECACA; background:#FEF2F2; cursor:pointer;"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>' +
                   '</div>' +
                   '<div style="font-size:0.78rem; color:#78716C; margin:4px 0 auto;">' + variantBits.join(' &nbsp;|&nbsp; ') + '</div>' +
@@ -198,6 +219,7 @@ require_once __DIR__ . '/src/Database.php';
     if (document.readyState !== 'loading') window.renderCartPage();
 })();
 </script>
+<script src="/assets/js/dt-cart-sync.js?v=<?= @filemtime(__DIR__ . '/assets/js/dt-cart-sync.js') ?: '1' ?>"></script>
 
 </body>
 </html>

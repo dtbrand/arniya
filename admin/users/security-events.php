@@ -5,16 +5,24 @@
  * Section 34: Admin Users / Roles / Permissions
  */
 
+/* Require the admin guard before reading or changing staff access. */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) require_once $__dtg;
+require_once $__dtg;
 
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/AdminSecurityManager.php';
 
 use DTBrand\AdminSecurityManager;
+
+$sessionRole = strtolower((string)($_SESSION['admin_user']['role'] ?? $_SESSION['admin_role'] ?? 'admin'));
+if ($sessionRole !== 'super_admin') {
+    http_response_code(403);
+    exit('Super Admin access is required to view or export security events.');
+}
 
 $secManager = AdminSecurityManager::getInstance();
 $page_title = "Security Events & Threat Intelligence";
@@ -23,18 +31,29 @@ $current_subnav = "security-events";
 
 $categoryFilter = trim((string)($_GET['category'] ?? 'all'));
 $severityFilter = trim((string)($_GET['severity'] ?? 'all'));
+$eventPage = max(1, (int)($_GET['page'] ?? 1));
+$eventPageSize = 100;
 
 $filters = [
     'category' => $categoryFilter,
     'severity' => $severityFilter,
-    'limit'    => 100
+    'limit'    => $eventPageSize,
 ];
 
+$eventTotal = $secManager->countAuditRecords('events', $filters);
+$eventPages = $eventTotal !== null ? max(1, (int)ceil($eventTotal / $eventPageSize)) : 1;
+$eventPage = min($eventPage, $eventPages);
+$filters['offset'] = ($eventPage - 1) * $eventPageSize;
 $events = $secManager->getSecurityEvents($filters);
+$eventsReadStatus = $secManager->getReadStatus('security_events');
+$eventsAreLive = ($eventsReadStatus === 'database' && $eventTotal !== null);
+$eventsExportQuery = http_build_query(['action' => 'export_logs', 'type' => 'events', 'category' => $categoryFilter, 'severity' => $severityFilter]);
 ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <meta name="csrf-token" content="<?= htmlspecialchars(function_exists('dt_csrf_token') ? dt_csrf_token() : '', ENT_QUOTES, 'UTF-8') ?>">
+
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Security Events &amp; Threat Intelligence — DT Brand's Admin</title>
@@ -57,7 +76,7 @@ $events = $secManager->getSecurityEvents($filters);
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title">
                         <span>Security Events &amp; Threat Intelligence</span>
-                        <span class="dt-badge gold"><?php echo count($events); ?> Logged Events</span>
+                        <span class="dt-badge gold"><?php echo $eventsAreLive ? number_format((int)$eventTotal) : count($events); ?> Logged Events</span>
                     </h1>
                     <p class="adm-page-subtitle">Real-time telemetry of policy alterations, credential modifications, and potential security anomalies.</p>
                 </div>
@@ -66,12 +85,18 @@ $events = $secManager->getSecurityEvents($filters);
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
                         Security Hub
                     </a>
-                    <a href="/api/admin_security.php?action=export_logs&type=events&format=csv" class="dt-btn-gold">
+                    <?php if ($eventsAreLive): ?><a href="/api/admin_security.php?<?php echo htmlspecialchars($eventsExportQuery, ENT_QUOTES, 'UTF-8'); ?>" class="dt-btn-gold"><?php else: ?><span class="dt-btn-gold" aria-disabled="true" title="Live security event storage is unavailable" style="opacity:.55;pointer-events:none;"><?php endif; ?>
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                         Export CSV
-                    </a>
+                    <?php if ($eventsAreLive): ?></a><?php else: ?></span><?php endif; ?>
                 </div>
             </div>
+
+            <?php if (!$eventsAreLive): ?>
+            <div role="status" style="margin:0 0 14px;padding:11px 14px;border:1px solid #FDE68A;border-radius:8px;background:#FFFBEB;color:#78350F;font-size:13px;font-weight:700;">
+                <?php echo $eventsReadStatus === 'demo' ? 'Sample security events are shown for demonstration. They are not live incident records.' : ($eventsReadStatus === 'query_error' ? 'Security events could not be read from the database. No event records are shown, and export is disabled.' : 'Persistent security event storage is unavailable. Live incident history cannot be confirmed.'); ?>
+            </div>
+            <?php endif; ?>
 
             <!-- Filter Toolbar Card -->
             <div class="adm-card" style="margin-bottom:20px;">
@@ -123,7 +148,9 @@ $events = $secManager->getSecurityEvents($filters);
                             </tr>
                         </thead>
                         <tbody>
-                            <?php if (empty($events)): ?>
+                            <?php if (!$eventsAreLive && $eventsReadStatus !== 'demo'): ?>
+                            <tr><td colspan="5" style="text-align:center; padding:28px; color:#64748B;">Security event records are unavailable.</td></tr>
+                            <?php elseif (empty($events)): ?>
                             <tr><td colspan="5" style="text-align:center; padding:28px; color:#64748B;">No security events found matching criteria.</td></tr>
                             <?php else: ?>
                             <?php foreach ($events as $e): ?>
@@ -172,6 +199,17 @@ $events = $secManager->getSecurityEvents($filters);
                     </table>
                 </div>
             </div>
+
+            <?php if ($eventsAreLive && $eventTotal > 0): ?>
+            <div style="text-align:center;padding:10px;color:#64748B;font-weight:600;">Showing <?= count($events) ?> of <?= number_format($eventTotal) ?> matching security events</div>
+            <?php if ($eventPages > 1): ?>
+            <nav aria-label="Security event pages" style="display:flex;justify-content:center;align-items:center;gap:12px;padding:10px 16px 18px;">
+                <?php if ($eventPage > 1): ?><a class="dt-btn-pale" href="?<?= htmlspecialchars(http_build_query(['category' => $categoryFilter, 'severity' => $severityFilter, 'page' => $eventPage - 1]), ENT_QUOTES, 'UTF-8') ?>">Previous</a><?php endif; ?>
+                <span>Page <?= $eventPage ?> of <?= $eventPages ?></span>
+                <?php if ($eventPage < $eventPages): ?><a class="dt-btn-pale" href="?<?= htmlspecialchars(http_build_query(['category' => $categoryFilter, 'severity' => $severityFilter, 'page' => $eventPage + 1]), ENT_QUOTES, 'UTF-8') ?>">Next</a><?php endif; ?>
+            </nav>
+            <?php endif; ?>
+            <?php endif; ?>
 
         </main>
         <?php include_once __DIR__ . '/../includes/adminfooter.php'; ?>

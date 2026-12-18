@@ -1,25 +1,29 @@
 <?php
 /**
- * payments.php — DT Brand's & Jai Hanuman Tex Payment Gateways & Reconciliation
+ * payments.php — DT Brand's & Jai Hanuman Tex Payment Method Summary
  * Section 33: Reports / Analytics & Export Suite
  */
 
 /* DT admin access guard */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) {
-    require_once $__dtg;
-}
+require_once $__dtg;
 
+require_once __DIR__ . '/report-filters.php';
 require_once __DIR__ . '/../../src/ReportManager.php';
 use DTBrand\ReportManager;
 
-$range = isset($_GET['range']) ? trim($_GET['range']) : 'all';
+$rangeFilter = dt_reports_normalize_filter($_GET['range'] ?? null, ['all', 'today', 'yesterday', '7d', '30d', 'mtd', 'last_month', 'ytd'], 'all');
+$range = $rangeFilter['value'];
+$invalidReportFilter = $rangeFilter['invalid'];
 $payData = ReportManager::getPaymentsReport($range);
+$reportUnavailable = in_array($payData['data_status'] ?? 'unavailable', ['unavailable', 'query_error'], true);
+$demoData = ($payData['data_status'] ?? '') === 'demo';
 
-$page_title = "Payment Gateways & Settlement";
+$page_title = "Payment Method Summary";
 $active_nav = "reports";
 $current_subnav = "payments";
 
@@ -45,14 +49,21 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php dt_reports_filter_warning($invalidReportFilter); ?>
+
+            <?php if ($reportUnavailable): ?>
+            <div role="alert" style="margin:0 0 16px;padding:14px 16px;border:1px solid #DC2626;border-radius:10px;background:#FEF2F2;color:#991B1B;">Payment report data could not be loaded. Values are unavailable, not zero.</div>
+            <?php elseif ($demoData): ?>
+            <div role="status" style="margin:0 0 16px;padding:14px 16px;border:1px solid #D97706;border-radius:10px;background:#FFFBEB;color:#92400E;">Demo figures are enabled for this test environment and are not payment records.</div>
+            <?php endif; ?>
             
             <div class="adm-page-head">
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title">
-                        <span>Payment Gateways &amp; Settlement</span>
-                        <span class="dt-badge emerald">Reconciliation</span>
+                        <span>Payment Method Summary</span>
+                        <span class="dt-badge emerald">Paid Order Records</span>
                     </h1>
-                    <p class="adm-page-subtitle">Track collections, processing fees, and bank disbursements across Instant UPI, Razorpay, Cashfree, COD, and Wire Transfers.</p>
+                    <p class="adm-page-subtitle">View paid-order totals by recorded payment method. Gateway fee and bank settlement data require a settlement import and are not stored in this report source.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:10px; align-items:center;">
                     <a href="/admin/reports/" class="dt-btn dt-btn-pale">
@@ -89,40 +100,40 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
             <div class="dt-report-kpi-grid">
                 <div class="dt-report-kpi-card">
                     <div class="dt-report-kpi-top">
-                        <span class="dt-report-kpi-label">Gross Collections</span>
+                        <span class="dt-report-kpi-label">Paid Order Amount</span>
                         <div class="dt-report-kpi-icon">
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
                         </div>
                     </div>
-                    <div class="dt-report-kpi-val"><?= $rupeeSvg ?> <?= number_format($payData['total_collected']) ?></div>
+                    <div class="dt-report-kpi-val"><?= $reportUnavailable ? 'N/A' : $rupeeSvg . ' ' . number_format($payData['total_paid_order_amount']) ?></div>
                     <div class="dt-report-kpi-sub">
-                        <span class="dt-badge emerald"><?= number_format($payData['total_transactions']) ?> Settled</span>
+                        <span class="dt-badge emerald"><?= $reportUnavailable ? 'N/A' : number_format($payData['paid_order_count']) ?> Paid Orders</span>
                     </div>
                 </div>
 
                 <div class="dt-report-kpi-card">
                     <div class="dt-report-kpi-top">
-                        <span class="dt-report-kpi-label">Gateway Processing Fees</span>
+                        <span class="dt-report-kpi-label">Gateway Fee Estimate (Demo Only)</span>
                         <div class="dt-report-kpi-icon">
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"></rect><line x1="1" y1="10" x2="23" y2="10"></line></svg>
                         </div>
                     </div>
-                    <div class="dt-report-kpi-val"><?= $rupeeSvg ?> <?= number_format($payData['total_fees']) ?></div>
+                    <div class="dt-report-kpi-val"><?= $demoData ? $rupeeSvg . ' ' . number_format($payData['demo_fee_estimate']) : 'N/A' ?></div>
                     <div class="dt-report-kpi-sub">
-                        <span class="dt-badge amber">Avg Fee: ~1.2%</span>
+                        <span class="dt-badge amber"><?= $demoData ? 'Demo fee estimate' : 'Requires settlement data' ?></span>
                     </div>
                 </div>
 
                 <div class="dt-report-kpi-card">
                     <div class="dt-report-kpi-top">
-                        <span class="dt-report-kpi-label">Net Bank Settlement</span>
+                        <span class="dt-report-kpi-label">Net Amount Estimate (Demo Only)</span>
                         <div class="dt-report-kpi-icon">
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="8" r="7"></circle><polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88"></polyline></svg>
                         </div>
                     </div>
-                    <div class="dt-report-kpi-val"><?= $rupeeSvg ?> <?= number_format($payData['net_settlement']) ?></div>
+                    <div class="dt-report-kpi-val"><?= $demoData ? $rupeeSvg . ' ' . number_format($payData['demo_net_amount_estimate']) : 'N/A' ?></div>
                     <div class="dt-report-kpi-sub">
-                        <span class="dt-badge gold">ICICI Bank Surat Hub</span>
+                        <span class="dt-badge gold"><?= $demoData ? 'Demo estimate' : 'Requires settlement data' ?></span>
                     </div>
                 </div>
             </div>
@@ -139,17 +150,18 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                     <table class="dt-report-table">
                         <thead>
                             <tr>
-                                <th>Payment Rail / Gateway</th>
-                                <th style="text-align:center;">Transactions</th>
-                                <th style="text-align:right;">Gross Volume</th>
-                                <th style="text-align:right;">Est. Gateway Fee</th>
-                                <th style="text-align:right;">Net Disbursement</th>
-                                <th style="text-align:center;">Share of GMV</th>
+                                <th>Recorded Payment Method</th>
+                                <th style="text-align:center;">Paid Orders</th>
+                                <th style="text-align:right;">Paid Order Amount</th>
+                                <th style="text-align:right;">Demo Fee Estimate</th>
+                                <th style="text-align:right;">Demo Net Amount Estimate</th>
+                                <th style="text-align:center;">Share of Paid Order Amount</th>
                             </tr>
                         </thead>
                         <tbody>
-                            <?php foreach ($payData['gateways'] as $gid => $g): 
-                                $netDisbursed = $g['amount'] - $g['fee_amount'];
+                            <?php if ($reportUnavailable): ?>
+                            <tr><td colspan="6" style="padding:18px;text-align:center;color:#991B1B;">Payment report data unavailable.</td></tr>
+                            <?php else: foreach ($payData['gateways'] as $gid => $g):
                             ?>
                             <tr>
                                 <td>
@@ -158,18 +170,18 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                 </td>
                                 <td style="text-align:center; font-weight:700;"><?= number_format($g['count']) ?></td>
                                 <td style="text-align:right; font-weight:800; color:#111827;"><?= $rupeeSvg ?> <?= number_format($g['amount']) ?></td>
-                                <td style="text-align:right; color:#DC2626; font-weight:600;">- <?= $rupeeSvg ?> <?= number_format($g['fee_amount']) ?></td>
-                                <td style="text-align:right; font-weight:800; color:#15803D;"><?= $rupeeSvg ?> <?= number_format($netDisbursed) ?></td>
+                                <td style="text-align:right; color:#DC2626; font-weight:600;"><?= $demoData ? $rupeeSvg . ' ' . number_format($g['demo_fee_estimate']) : 'N/A' ?></td>
+                                <td style="text-align:right; font-weight:800; color:#15803D;"><?= $demoData ? $rupeeSvg . ' ' . number_format($g['amount'] - $g['demo_fee_estimate']) : 'N/A' ?></td>
                                 <td style="text-align:center;">
                                     <div style="display:flex; align-items:center; gap:8px; justify-content:center;">
                                         <div class="dt-progress-bar-wrap" style="width:70px;">
-                                            <div class="dt-progress-bar-fill" style="width:<?= $g['share_pct'] ?>%; background:<?= $g['color'] ?>;"></div>
+                                            <div class="dt-progress-bar-fill" style="width:<?= $g['share_pct'] ?? 0 ?>%; background:<?= $g['color'] ?>;"></div>
                                         </div>
-                                        <span style="font-size:0.78rem; font-weight:800;"><?= $g['share_pct'] ?>%</span>
+                                        <span style="font-size:0.78rem; font-weight:800;"><?= $g['share_pct'] === null ? 'N/A' : $g['share_pct'] . '%' ?></span>
                                     </div>
                                 </td>
                             </tr>
-                            <?php endforeach; ?>
+                            <?php endforeach; endif; ?>
                         </tbody>
                     </table>
                 </div>

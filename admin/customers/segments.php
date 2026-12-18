@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = __DIR__ . '/../includes/adminguard.php'; if (!is_file($__dtg)) $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling customer data. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * segments.php - Live Cohort Builder
@@ -30,29 +36,39 @@ use DTBrand\Database;
 use DTBrand\CustomerManager;
 
 $customers = CustomerManager::getAll();
+$customerReadStatus = CustomerManager::getReadStatus();
+$customerDataAvailable = $customerReadStatus === 'database';
 
 // Dormancy needs the newest order per customer; `customers` carries no such
 // column. One grouped query rather than a lookup per row.
 $lastOrders = [];
+$orderReadStatus = 'unavailable';
 $pdo = Database::getConnection();
 if ($pdo !== null && !Database::isMockMode()) {
     try {
         $q = $pdo->query("SELECT `customer_id`, MAX(`created_at`) AS `last_order` FROM `orders` GROUP BY `customer_id`");
+        if ($q === false) {
+            throw new \RuntimeException('Order history query did not return a result.');
+        }
         foreach (($q ? $q->fetchAll(\PDO::FETCH_ASSOC) : []) as $r) {
             $lastOrders[(int)$r['customer_id']] = (string)$r['last_order'];
         }
-    } catch (\Exception $e) {
-        // Unreadable order history: every customer then counts as never having
-        // ordered, which is what "no order on record" means.
+        $orderReadStatus = 'database';
+    } catch (\Throwable $e) {
+        $orderReadStatus = 'query_error';
+        error_log('Customer segment order history read failed: ' . $e->getMessage());
     }
 }
 
 $segRows = [];
 $statesSeen = [];
 $tiersSeen  = [];
+$orderHistoryAvailable = $orderReadStatus === 'database';
+$cohortAsOf = time();
 foreach ($customers as $c) {
     $state = trim((string)($c['state'] ?? ''));
     $tier  = trim((string)($c['tier'] ?? ''));
+    $lastOrder = $orderReadStatus === 'database' ? ($lastOrders[(int)$c['id']] ?? '') : null;
     if ($state !== '') { $statesSeen[strtoupper($state)] = $state; }
     if ($tier !== '')  { $tiersSeen[strtolower($tier)] = $tier; }
 
@@ -70,7 +86,8 @@ foreach ($customers as $c) {
         'orders'  => (int)($c['total_orders'] ?? 0),
         'gstin'   => trim((string)($c['gstin'] ?? '')),
         'balance' => (float)($c['outstanding_balance'] ?? 0),
-        'last'    => $lastOrders[(int)$c['id']] ?? '',
+        'last'    => $lastOrder,
+        'last_ts' => is_string($lastOrder) && $lastOrder !== '' ? strtotime($lastOrder) : null,
     ];
 }
 ksort($statesSeen);
@@ -106,7 +123,7 @@ $active_subnav = "segments";
                     <div class="dt-cust-title-group">
                         <h1 class="dt-cust-title">
                             <span>Live Cohort Builder</span>
-                            <span class="dt-cust-badge gold"><?php echo number_format(count($segRows)); ?> Customer<?php echo count($segRows) === 1 ? '' : 's'; ?></span>
+                            <span class="dt-cust-badge gold"><?php echo $customerDataAvailable ? number_format(count($segRows)) . ' Customer' . (count($segRows) === 1 ? '' : 's') : 'Unavailable'; ?></span>
                         </h1>
                         <p class="dt-cust-subtitle">Match criteria against the live customers table, see exactly who qualifies, then export the cohort or copy its phone numbers.</p>
                     </div>
@@ -122,7 +139,14 @@ $active_subnav = "segments";
                     </div>
                 </div>
 
-                <?php include __DIR__ . '/components/customer-segments.php'; ?>
+                <?php if (!$customerDataAvailable): ?>
+                    <div class="dt-card" role="alert" style="padding:16px 20px; border-left:3px solid #B91C1C; color:#7F1D1D;">Customer records could not be confirmed (<?php echo htmlspecialchars($customerReadStatus); ?>). Cohort counts, previews and exports are unavailable; reload after the customer database is healthy.</div>
+                <?php else: ?>
+                    <?php if ($orderReadStatus !== 'database'): ?>
+                        <div class="dt-card" role="status" style="padding:12px 18px; margin-bottom:16px; border-left:3px solid #B8860B;">Order history could not be confirmed. Customer criteria still work, but last-order dates and dormancy matching are disabled.</div>
+                    <?php endif; ?>
+                    <?php include __DIR__ . '/components/customer-segments.php'; ?>
+                <?php endif; ?>
             </div>
 
         </main>
@@ -133,7 +157,9 @@ $active_subnav = "segments";
 <script>
     // The whole cohort engine runs against these rows. They come from the
     // customers table plus one grouped orders query -- nothing is generated.
-    window.dtSegmentRows = <?php echo json_encode($segRows, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE); ?>;
+    window.dtSegmentRows = <?php echo json_encode($segRows, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_UNICODE); ?>;
+    window.dtSegmentOrderHistoryAvailable = <?php echo $orderReadStatus === 'database' ? 'true' : 'false'; ?>;
+    window.dtSegmentAsOfMs = <?php echo (int)$cohortAsOf * 1000; ?>;
 </script>
 <script src="/admin/customers/assets/js/customers.js?v=<?php echo time(); ?>"></script>
 <script src="/admin/customers/assets/js/customer-segments.js?v=<?php echo time(); ?>"></script>

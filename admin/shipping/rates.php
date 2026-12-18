@@ -1,11 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */
-$__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
-if (is_file($__dtg)) {
-    require_once $__dtg;
-} else if (is_file(__DIR__ . '/../includes/adminguard.php')) {
-    require_once __DIR__ . '/../includes/adminguard.php';
+/* Require the admin guard before handling shipping requests. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
+require_once $__dtg;
 
 /**
  * rates.php - DT Brand's Admin Shipping Rates & Pincode Matrix
@@ -19,84 +19,38 @@ $page_title = "Shipping Freight Rates & Pincode Matrix";
 $active_nav = "shipping";
 $active_subnav = "rates";
 
-$defaultSlabs = [
-    [
-        'zone_code' => 'zone_a',
-        'zone_name' => 'Zone A — Gujarat & Surat Local',
-        'coverage' => 'Surat, Ahmedabad, Vadodara, Rajkot',
-        'base_rate' => 40.00,
-        'per_unit_rate' => 20.00,
-        'free_threshold' => 999.00,
-        'sla' => '24–48 Hours'
-    ],
-    [
-        'zone_code' => 'zone_b',
-        'zone_name' => 'Zone B — Tier-1 Metro Cities',
-        'coverage' => 'Mumbai, Delhi NCR, Bengaluru, Hyderabad, Chennai, Kolkata',
-        'base_rate' => 60.00,
-        'per_unit_rate' => 30.00,
-        'free_threshold' => 1499.00,
-        'sla' => '2–3 Days'
-    ],
-    [
-        'zone_code' => 'zone_c',
-        'zone_name' => 'Zone C — Rest of India (Air / Surface)',
-        'coverage' => 'All Tier-2 & Tier-3 Cities & Towns',
-        'base_rate' => 80.00,
-        'per_unit_rate' => 40.00,
-        'free_threshold' => 1999.00,
-        'sla' => '3–5 Days'
-    ],
-    [
-        'zone_code' => 'zone_d',
-        'zone_name' => 'Zone D — Special Regions (NE & J&K)',
-        'coverage' => 'Assam, Meghalaya, Manipur, Jammu & Kashmir, Ladakh',
-        'base_rate' => 120.00,
-        'per_unit_rate' => 60.00,
-        'free_threshold' => 2999.00,
-        'sla' => '5–7 Days'
-    ],
-    [
-        'zone_code' => 'wholesale_b2b',
-        'zone_name' => 'Wholesale Master B2B Bales (>20 kg)',
-        'coverage' => 'Heavy surface transport via TCI Freight / V-Trans',
-        'base_rate' => 18.00,
-        'per_unit_rate' => 18.00,
-        'free_threshold' => 25000.00,
-        'sla' => '3–6 Days Regional'
-    ]
-];
-
-$slabs = $defaultSlabs;
+$slabs = [];
+$ratesAvailable = false;
 $pdo = Database::getConnection();
 if ($pdo !== null && !Database::isMockMode()) {
     try {
         $hasZones = (int)$pdo->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='shipping_zones'")->fetchColumn();
         if ($hasZones > 0) {
             $rows = $pdo->query("SELECT * FROM `shipping_zones` WHERE is_active=1 ORDER BY id ASC")->fetchAll(\PDO::FETCH_ASSOC);
-            if (!empty($rows)) {
-                $slabs = array_map(function($r) {
-                    return [
-                        'zone_code' => $r['zone_code'],
-                        'zone_name' => $r['zone_name'],
-                        'coverage' => $r['city_names'] ?? ($r['state_names'] ?? ''),
-                        'base_rate' => (float)$r['base_rate'],
-                        'per_unit_rate' => (float)$r['per_unit_rate'],
-                        'free_threshold' => (float)$r['free_threshold'],
-                        'sla' => $r['sla'] ?? '2–4 Days'
-                    ];
-                }, $rows);
-            }
-        } else {
-            $hasRates = (int)$pdo->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='shipping_zone_rates'")->fetchColumn();
-            if ($hasRates > 0) {
-                $rows = $pdo->query("SELECT * FROM `shipping_zone_rates` ORDER BY id ASC")->fetchAll(\PDO::FETCH_ASSOC);
-                if (!empty($rows)) {
-                    $slabs = $rows;
-                }
-            }
+            $slabs = array_map(function($r) {
+                return [
+                    'zone_code' => $r['zone_code'],
+                    'zone_name' => $r['zone_name'],
+                    // Keep the editable city field separate from the coverage
+                    // summary so saving rate values cannot copy state/pincode
+                    // labels into city_names.
+                    'city_names' => (string)($r['city_names'] ?? ''),
+                    'coverage' => implode(' · ', array_filter([
+                        trim((string)($r['city_names'] ?? '')),
+                        trim((string)($r['state_names'] ?? '')),
+                        trim((string)($r['pincode_prefixes'] ?? '')) !== '' ? 'PIN ' . trim((string)$r['pincode_prefixes']) : '',
+                    ], static fn(string $value): bool => $value !== '')),
+                    'base_rate' => (float)$r['base_rate'],
+                    'per_unit_rate' => (float)$r['per_unit_rate'],
+                    'free_threshold' => (float)$r['free_threshold'],
+                    'sla' => $r['sla'] ?? ''
+                ];
+            }, $rows);
+            $ratesAvailable = true;
         }
-    } catch (\Throwable $e) {}
+    } catch (\Throwable $e) {
+        error_log('Shipping rates unavailable: ' . $e->getMessage());
+    }
 }
 
 $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px; display:inline-block;"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>';
@@ -175,7 +129,7 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                         <span>Shipping Rates &amp; Pincode Matrix</span>
                         <span class="adm-badge gold" style="font-size:0.68rem;">Zone Slabs</span>
                     </h1>
-                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Define automated parcel freight rates based on delivery zone, parcel weight slabs, and free shipping triggers.</p>
+                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Maintain internal rate rules for reference. These values are not live carrier quotes and are not applied at checkout.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:8px; flex-wrap:wrap;">
                     <a href="/admin/shipping/" class="dt-btn dt-btn-pale" style="text-decoration:none; height:32px; font-size:12px; font-weight:700; display:inline-flex; align-items:center; gap:6px;">
@@ -186,7 +140,7 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"></polygon><line x1="8" y1="2" x2="8" y2="18"></line><line x1="16" y1="6" x2="16" y2="22"></line></svg>
                         <span>Zones Hub</span>
                     </a>
-                    <button type="button" id="btnSaveRateMatrix" class="dt-btn dt-btn-gold" style="height:32px; font-size:12px; font-weight:800; display:inline-flex; align-items:center; gap:6px;" onclick="saveShippingRateMatrix()">
+                    <button type="button" id="btnSaveRateMatrix" class="dt-btn dt-btn-gold" style="height:32px; font-size:12px; font-weight:800; display:inline-flex; align-items:center; gap:6px;" onclick="saveShippingRateMatrix()" <?= (!$ratesAvailable || empty($slabs)) ? 'disabled' : '' ?>>
                         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="#111827" stroke-width="2.8"><polyline points="20 6 9 17 4 12"></polyline></svg>
                         <span>Save Rate Matrix</span>
                     </button>
@@ -197,7 +151,7 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
             <div class="adm-card">
                 <div class="adm-card-head" style="display:flex; justify-content:space-between; align-items:center;">
                     <h3 class="adm-card-title"><span style="display:inline-flex; align-items:center; gap:6px;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>Regional Shipping Rate Slabs</span></h3>
-                    <span class="adm-badge" style="background:#DCFCE7; color:#15803D; font-weight:700; font-size:11.5px;"><span class="dt-pulse-dot" style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#15803D; margin-right:4px;"></span>Active at Checkout</span>
+                    <span class="adm-badge" style="background:#FEF3C7; color:#92400E; font-weight:700; font-size:11.5px;">Admin rules only — not applied at checkout</span>
                 </div>
                 <div class="adm-table-responsive">
                     <form id="shippingRatesForm" onsubmit="event.preventDefault(); saveShippingRateMatrix();">
@@ -208,43 +162,49 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                                     <th>Standard Base (First 500g)</th>
                                     <th>Additional 500g Slab</th>
                                     <th>Free Shipping Qualifier</th>
-                                    <th style="text-align:right;">Carrier SLA</th>
+                                    <th style="text-align:right;">Internal planning note</th>
                                 </tr>
                             </thead>
                             <tbody>
+                                <?php if (!$ratesAvailable): ?>
+                                    <tr><td colspan="5">Configured rate data is unavailable. Check the database connection and shipping zone migration.</td></tr>
+                                <?php elseif (empty($slabs)): ?>
+                                    <tr><td colspan="5">No active rate rules are configured. Add a zone in the Zones Hub first.</td></tr>
+                                <?php else: ?>
                                 <?php foreach ($slabs as $s): ?>
                                     <tr data-zone="<?= htmlspecialchars($s['zone_code']) ?>">
                                         <td>
                                             <input type="hidden" class="rate-zone-code" value="<?= htmlspecialchars($s['zone_code']) ?>">
                                             <input type="hidden" class="rate-zone-name" value="<?= htmlspecialchars($s['zone_name']) ?>">
-                                            <input type="hidden" class="rate-coverage" value="<?= htmlspecialchars($s['coverage'] ?? '') ?>">
+                                            <input type="hidden" class="rate-coverage" value="<?= htmlspecialchars($s['city_names'] ?? '') ?>">
                                             <strong><?= htmlspecialchars($s['zone_name']) ?></strong>
                                             <div style="font-size:11px; color:#64748B; margin-top:2px;"><?= htmlspecialchars($s['coverage'] ?? '') ?></div>
                                         </td>
                                         <td>
                                             <div class="dt-rate-group">
                                                 <span class="dt-rate-addon"><?= $rupeeSvg ?></span>
-                                                <input type="number" step="0.5" class="dt-rate-field rate-base" style="width:75px;" value="<?= htmlspecialchars($s['base_rate']) ?>" required>
+                                                <input type="number" min="0" max="10000000" step="0.01" class="dt-rate-field rate-base" style="width:75px;" value="<?= htmlspecialchars($s['base_rate']) ?>" required>
                                             </div>
                                         </td>
                                         <td>
                                             <div class="dt-rate-group">
                                                 <span class="dt-rate-addon"><?= $rupeeSvg ?></span>
-                                                <input type="number" step="0.5" class="dt-rate-field rate-per-unit" style="width:75px;" value="<?= htmlspecialchars($s['per_unit_rate']) ?>" required>
+                                                <input type="number" min="0" max="10000000" step="0.01" class="dt-rate-field rate-per-unit" style="width:75px;" value="<?= htmlspecialchars($s['per_unit_rate']) ?>" required>
                                             </div>
                                             <span style="font-size:11px; color:#64748B; margin-left:4px;"><?= $s['zone_code'] === 'wholesale_b2b' ? '/ kg' : '/ 500g' ?></span>
                                         </td>
                                         <td>
                                             <div class="dt-rate-group">
                                                 <span class="dt-rate-addon">Orders &gt; <?= $rupeeSvg ?></span>
-                                                <input type="number" step="1" class="dt-rate-field rate-free-threshold" style="width:90px;" value="<?= htmlspecialchars($s['free_threshold']) ?>" required>
+                                                <input type="number" min="0" max="99999999.99" step="0.01" class="dt-rate-field rate-free-threshold" style="width:90px;" value="<?= htmlspecialchars($s['free_threshold']) ?>" required>
                                             </div>
                                         </td>
                                         <td style="text-align:right;">
-                                            <input type="text" class="dt-sla-field rate-sla" value="<?= htmlspecialchars($s['sla']) ?>" required>
+                                            <input type="text" class="dt-sla-field rate-sla" value="<?= htmlspecialchars($s['sla']) ?>" maxlength="100" placeholder="Optional internal note">
                                         </td>
                                     </tr>
                                 <?php endforeach; ?>
+                                <?php endif; ?>
                             </tbody>
                         </table>
                     </form>
@@ -281,7 +241,7 @@ function saveShippingRateMatrix() {
         });
     });
 
-    fetch('/api/shipping.php?action=update_rates', {
+    window.dtAdminFetch('/api/shipping.php?action=update_rates', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ rates: rates })

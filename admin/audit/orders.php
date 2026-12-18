@@ -5,13 +5,13 @@
  * Section 35: Central Enterprise Audit Log Admin
  */
 
+/* Require the admin guard before displaying audit records. */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) {
-    require_once $__dtg;
-}
+require_once $__dtg;
 
 require_once __DIR__ . '/../../src/AuditManager.php';
 
@@ -27,23 +27,30 @@ $search = trim((string)($_GET['search'] ?? ''));
 $domain = trim((string)($_GET['domain'] ?? ''));
 $page   = max(1, (int)($_GET['page'] ?? 1));
 $limit  = 25;
+$commerceDomains = ['order', 'payment', 'export', 'import'];
+if (!in_array($domain, $commerceDomains, true)) $domain = '';
 
 $res = $auditManager->getLogs([
     'search' => $search,
-    'limit'  => 500,
+    'entity_types' => $domain !== '' ? [$domain] : $commerceDomains,
+    'limit'  => $limit,
+    'page'   => $page,
 ]);
-
-$all = $res['items'];
-$orderLogs = array_values(array_filter($all, function ($item) use ($domain) {
-    $isOrder = in_array($item['entity_type'] ?? '', ['order', 'payment', 'export', 'import'], true);
-    if (!$isOrder) return false;
-    if ($domain !== '' && ($item['entity_type'] ?? '') !== $domain) return false;
-    return true;
-}));
-
-$total = count($orderLogs);
-$pages = (int)ceil($total / $limit);
-$logs = array_slice($orderLogs, ($page - 1) * $limit, $limit);
+$logs = $res['items'] ?? [];
+$total = (int)($res['total'] ?? 0);
+$pages = max(1, (int)($res['pages'] ?? 1));
+$logsUnavailable = empty($res['available']);
+if (!$logsUnavailable && $page > $pages) {
+    $page = $pages;
+    $res = $auditManager->getLogs([
+        'search' => $search,
+        'entity_types' => $domain !== '' ? [$domain] : $commerceDomains,
+        'limit' => $limit,
+        'page' => $page,
+    ]);
+    $logs = $res['items'] ?? [];
+}
+$queryBase = ['search' => $search, 'domain' => $domain];
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -79,6 +86,12 @@ $logs = array_slice($orderLogs, ($page - 1) * $limit, $limit);
                     </a>
                 </div>
             </div>
+
+            <?php if ($logsUnavailable): ?>
+            <div role="status" style="margin:0 0 16px;padding:12px 14px;border:1px solid #FDE68A;border-radius:8px;background:#FFFBEB;color:#713F12;font-weight:600;">
+                Commerce audit storage could not be read. No records are shown as confirmed empty.
+            </div>
+            <?php endif; ?>
 
             <!-- Filter Toolbar -->
             <div class="audit-filter-bar">
@@ -125,7 +138,9 @@ $logs = array_slice($orderLogs, ($page - 1) * $limit, $limit);
                             </tr>
                         </thead>
                         <tbody>
-                            <?php if (empty($logs)): ?>
+                            <?php if ($logsUnavailable): ?>
+                                <tr><td colspan="9" style="text-align:center; padding:40px; color:#64748B;">Audit records are unavailable.</td></tr>
+                            <?php elseif (empty($logs)): ?>
                                 <tr>
                                     <td colspan="9" style="text-align:center; padding: 40px; color: #64748B;">No commerce or payment audit logs found.</td>
                                 </tr>
@@ -178,6 +193,14 @@ $logs = array_slice($orderLogs, ($page - 1) * $limit, $limit);
                     </table>
                 </div>
             </div>
+
+            <?php if (!$logsUnavailable && $pages > 1): ?>
+            <nav aria-label="Audit log pages" style="display:flex;justify-content:center;align-items:center;gap:12px;padding:16px;">
+                <?php if ($page > 1): ?><a class="dt-btn-pale" href="?<?= htmlspecialchars(http_build_query($queryBase + ['page' => $page - 1]), ENT_QUOTES, 'UTF-8') ?>">Previous</a><?php endif; ?>
+                <span style="color:#64748B;font-weight:600;">Page <?= $page ?> of <?= $pages ?></span>
+                <?php if ($page < $pages): ?><a class="dt-btn-pale" href="?<?= htmlspecialchars(http_build_query($queryBase + ['page' => $page + 1]), ENT_QUOTES, 'UTF-8') ?>">Next</a><?php endif; ?>
+            </nav>
+            <?php endif; ?>
 
         </main>
     </div>

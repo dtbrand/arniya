@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
-/* DT admin access guard */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling system requests. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * admin/system/health.php — Full System Health Monitor
@@ -23,6 +29,7 @@ $overallClass = match($overall) { 'pass' => 'pass', 'warn' => 'warn', 'fail' => 
 $passCount    = count(array_filter($pillars, fn($p) => ($p['status'] ?? '') === 'pass'));
 $warnCount    = count(array_filter($pillars, fn($p) => ($p['status'] ?? '') === 'warn'));
 $failCount    = count(array_filter($pillars, fn($p) => ($p['status'] ?? '') === 'fail'));
+$unknownCount = count(array_filter($pillars, fn($p) => ($p['status'] ?? '') === 'unknown'));
 
 $iconMap = [
     'database' => '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>',
@@ -49,6 +56,7 @@ $iconMap = [
     .sys-overall-banner.pass { background:linear-gradient(135deg,#DCFCE7,#BBF7D0);border:1.5px solid #86EFAC; }
     .sys-overall-banner.warn { background:linear-gradient(135deg,#FEF3C7,#FDE68A);border:1.5px solid #FCD34D; }
     .sys-overall-banner.fail { background:linear-gradient(135deg,#FEF2F2,#FECACA);border:1.5px solid #FCA5A5; }
+    .sys-overall-banner.unknown { background:linear-gradient(135deg,#F8FAFC,#E2E8F0);border:1.5px solid #CBD5E1; }
     .sys-latency-bar-outer { height:6px;background:#E2E8F0;border-radius:99px;overflow:hidden;margin-top:6px; }
     .sys-latency-bar-inner { height:100%;border-radius:99px;transition:width .6s ease; }
     </style>
@@ -59,6 +67,7 @@ $iconMap = [
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php include __DIR__ . '/_availability_notice.php'; ?>
 
             <div class="adm-page-head" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:18px;">
                 <div>
@@ -66,12 +75,12 @@ $iconMap = [
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
                         System Health Monitor
                     </h1>
-                    <p class="adm-page-subtitle" style="margin:4px 0 0;color:#64748B;font-size:.82rem;">Full 8-pillar infrastructure health check with latency benchmarks.</p>
+                    <p class="adm-page-subtitle" style="margin:4px 0 0;color:#64748B;font-size:.82rem;">Infrastructure status snapshot. Only the database check reports measured response time.</p>
                 </div>
                 <div style="display:flex;gap:8px;">
-                    <button class="sys-btn-gold" onclick="sysRefreshHealth()">
+                    <button class="sys-btn-gold" onclick="window.location.reload()">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-                        Refresh Now
+                        Run Check Again
                     </button>
                     <a href="/admin/system/" class="sys-btn-pale">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="15 18 9 12 15 6"/></svg>
@@ -87,8 +96,10 @@ $iconMap = [
                     <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="2.4"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
                     <?php elseif ($overall === 'warn'): ?>
                     <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#B45309" stroke-width="2.4"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-                    <?php else: ?>
+                    <?php elseif ($overall === 'fail'): ?>
                     <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#DC2626" stroke-width="2.4"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
+                    <?php else: ?>
+                    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#64748B" stroke-width="2.4"><circle cx="12" cy="12" r="10"/><line x1="12" y1="11" x2="12" y2="16"/><circle cx="12" cy="7" r=".8"/></svg>
                     <?php endif; ?>
                 </div>
                 <div style="flex:1;">
@@ -106,18 +117,19 @@ $iconMap = [
                         <span style="color:#15803D;font-weight:700;"><?= $passCount ?> Passed</span>
                         <?php if ($warnCount > 0): ?>&nbsp;|&nbsp;<span style="color:#B45309;font-weight:700;"><?= $warnCount ?> Warning</span><?php endif; ?>
                         <?php if ($failCount > 0): ?>&nbsp;|&nbsp;<span style="color:#DC2626;font-weight:700;"><?= $failCount ?> Failed</span><?php endif; ?>
+                        <?php if ($unknownCount > 0): ?>&nbsp;|&nbsp;<span style="color:#64748B;font-weight:700;"><?= $unknownCount ?> Unknown</span><?php endif; ?>
                     </div>
                 </div>
-                <div id="healthLastRefresh" style="font-size:10.5px;color:#94A3B8;font-weight:600;white-space:nowrap;">Auto-refresh: 30s</div>
+                <div style="font-size:10.5px;color:#64748B;font-weight:600;white-space:nowrap;">Snapshot on page load</div>
             </div>
 
             <!-- Detailed Pillar Cards -->
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin-bottom:20px;" id="sysHealthGrid">
                 <?php foreach ($pillars as $p):
                     $cls      = $p['status'] ?? 'unknown';
-                    $latency  = (int)($p['latency'] ?? 0);
-                    $latPct   = min(100, round(($latency / 500) * 100));
-                    $latColor = $latency < 50 ? '#15803D' : ($latency < 200 ? '#D4AF37' : '#DC2626');
+                    $latency  = is_numeric($p['latency'] ?? null) ? (float)$p['latency'] : null;
+                    $latPct   = $latency === null ? 0 : min(100, round(($latency / 500) * 100));
+                    $latColor = $latency === null ? '#94A3B8' : ($latency < 50 ? '#15803D' : ($latency < 200 ? '#D4AF37' : '#DC2626'));
                     $icon     = $iconMap[$p['name']] ?? '<circle cx="12" cy="12" r="10"/>';
                     $bdColor  = match($cls) { 'pass'=>'#86EFAC', 'warn'=>'#FCD34D', 'fail'=>'#FCA5A5', default=>'#E2E8F0' };
                     $bgColor  = match($cls) { 'pass'=>'#F0FDF4', 'warn'=>'#FFFBEB', 'fail'=>'#FFF5F5', default=>'#F8FAFC' };
@@ -141,13 +153,13 @@ $iconMap = [
                     <div style="font-size:11px;color:#64748B;margin-bottom:4px;">Threshold: <?= htmlspecialchars((string)$p['threshold']) ?></div>
                     <?php endif; ?>
 
-                    <div style="display:flex;align-items:center;justify-content:space-between;margin-top:8px;">
+                    <?php if ($latency !== null): ?><div style="display:flex;align-items:center;justify-content:space-between;margin-top:8px;">
                         <div style="font-size:10.5px;color:#94A3B8;font-weight:600;">Response time</div>
-                        <div style="font-size:11px;font-weight:800;color:<?= $latColor ?>;"><?= $latency ?> ms</div>
+                        <div style="font-size:11px;font-weight:800;color:<?= $latColor ?>;"><?= number_format($latency, 1) ?> ms</div>
                     </div>
                     <div class="sys-latency-bar-outer">
                         <div class="sys-latency-bar-inner" style="width:<?= $latPct ?>%;background:<?= $latColor ?>;"></div>
-                    </div>
+                    </div><?php else: ?><div style="margin-top:8px;font-size:10.5px;color:#64748B;">Probe duration not measured</div><?php endif; ?>
 
                     <?php if (!empty($p['error'])): ?>
                     <div style="margin-top:10px;padding:8px 10px;background:#FEF2F2;border:1px solid #FECACA;border-radius:7px;font-size:11px;color:#DC2626;font-weight:600;">
@@ -161,14 +173,13 @@ $iconMap = [
                 <?php endif; ?>
             </div>
 
-            <!-- History placeholder -->
+            <!-- History status -->
             <div class="sys-card">
                 <div class="sys-card-head">
                     <h3 class="sys-card-title">Health History Tracking</h3>
                 </div>
                 <div class="sys-card-body" style="padding:28px;text-align:center;color:#94A3B8;font-size:12.5px;">
-                    History tracking requires the <code>system_health_log</code> table from migration v36.<br>
-                    Once available, 24-hour sparklines will appear here.
+                    Health history and sparklines are not implemented. This page only displays the current request snapshot.
                 </div>
             </div>
 
@@ -178,17 +189,5 @@ $iconMap = [
 </div>
 <script src="/admin/assets/js/admin.js?v=<?= time() ?>"></script>
 <script src="/admin/system/system.js?v=<?= time() ?>"></script>
-<script>
-document.addEventListener('DOMContentLoaded', function() {
-    setInterval(async function() {
-        try {
-            const data = await sysGet('/api/system.php?action=health');
-            if (data && data.pillars) {
-                document.getElementById('healthLastRefresh').textContent = 'Refreshed: ' + new Date().toLocaleTimeString();
-            }
-        } catch(e) {}
-    }, 30000);
-});
-</script>
 </body>
 </html>

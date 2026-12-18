@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling product data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * reviews/index.php — DT Brand's Product Reviews & Customer Moderation Suite
@@ -227,9 +233,9 @@ if ($statusFilter !== '' && in_array(strtolower($statusFilter), ['approved', 'pe
                             $initials = strtoupper(substr(preg_replace('/\s+/', '', (string)($rev['customer_name'] ?? 'C')), 0, 2));
                             $status = strtolower((string)($rev['status'] ?? 'pending'));
                         ?>
-                        <tr id="review-row-<?= $rid ?>" data-status="<?= htmlspecialchars($status) ?>" style="border-bottom:1px solid #f0f0f1;">
+                        <tr id="review-row-<?= (int)$rid ?>" data-status="<?= htmlspecialchars($status) ?>" style="border-bottom:1px solid #f0f0f1;">
                             <td style="text-align:center; padding:12px 8px; vertical-align:top;">
-                                <input type="checkbox" class="review-row-check" value="<?= $rid ?>" style="cursor:pointer;">
+                                <input type="checkbox" class="review-row-check" value="<?= (int)$rid ?>" style="cursor:pointer;">
                             </td>
                             <td style="padding:12px 12px; vertical-align:top;">
                                 <div style="display:flex; align-items:center; gap:8px;">
@@ -274,14 +280,14 @@ if ($statusFilter !== '' && in_array(strtolower($statusFilter), ['approved', 'pe
                             <td style="padding:12px 12px; vertical-align:top; text-align:right;">
                                 <div style="display:flex; flex-direction:column; gap:5px; align-items:flex-end;">
                                     <?php if ($status !== 'approved'): ?>
-                                    <button type="button" class="dt-action-pill" style="background:#DCFCE7; border-color:#86EFAC; color:#15803D;" onclick="moderateReview(<?= $rid ?>, 'approve')">
+                                    <button type="button" class="dt-action-pill" style="background:#DCFCE7; border-color:#86EFAC; color:#15803D;" onclick="moderateReview(<?= (int)$rid ?>, 'approve')">
                                         <span>Approve</span>
                                     </button>
                                     <?php endif; ?>
-                                    <button type="button" class="dt-action-pill" style="background:#EFF6FF; border-color:#93C5FD; color:#1D4ED8;" onclick="openReplyModal(<?= $rid ?>, '<?= htmlspecialchars(addslashes((string)($rev['customer_name'] ?? ''))) ?>')">
+                                    <button type="button" class="dt-action-pill" style="background:#EFF6FF; border-color:#93C5FD; color:#1D4ED8;" onclick="openReplyModal(<?= (int)$rid ?>, <?= htmlspecialchars(json_encode((string)(string)($rev['customer_name'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>)">
                                         <span>Reply</span>
                                     </button>
-                                    <button type="button" class="dt-action-pill" style="background:#FEF2F2; border-color:#FECACA; color:#DC2626;" onclick="moderateReview(<?= $rid ?>, 'delete')">
+                                    <button type="button" class="dt-action-pill" style="background:#FEF2F2; border-color:#FECACA; color:#DC2626;" onclick="moderateReview(<?= (int)$rid ?>, 'delete')">
                                         <span>Trash</span>
                                     </button>
                                 </div>

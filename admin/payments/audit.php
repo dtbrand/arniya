@@ -1,13 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted with dual relative fallback) */
-$__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+/* Require the admin guard before handling payment records. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = __DIR__ . '/../includes/adminguard.php';
-    if (!is_file($__dtg)) {
-        $__dtg = dirname(__DIR__, 2) . '/admin/includes/adminguard.php';
-    }
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) require_once $__dtg;
+require_once $__dtg;
 
 /**
  * audit.php — Payment Security, Idempotency & Financial Health Audit
@@ -29,6 +27,7 @@ $pdo = Database::getConnection();
 $auditLogs = [];
 $totalTransactions = 0;
 $totalCapturedAmount = 0.0;
+$paymentDataAvailable = $pdo !== null && !Database::isMockMode();
 
 if ($pdo !== null && !Database::isMockMode()) {
     try {
@@ -39,7 +38,10 @@ if ($pdo !== null && !Database::isMockMode()) {
         $agg = $aggStmt->fetch(PDO::FETCH_ASSOC) ?: [];
         $totalTransactions = (int)($agg['cnt'] ?? 0);
         $totalCapturedAmount = (float)($agg['tot'] ?? 0.0);
-    } catch (\Throwable $e) {}
+    } catch (\Throwable $e) {
+        error_log('Payment audit ledger query failed: ' . $e->getMessage());
+        $paymentDataAvailable = false;
+    }
 }
 
 $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1.5px; display:inline-block;"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>';
@@ -113,7 +115,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title">
                         <span>Payment Security &amp; Audit Console</span>
-                        <span class="adm-badge success">7/7 SECTION 28 GATES VERIFIED</span>
+                        <span class="adm-badge <?= $paymentDataAvailable ? 'gold' : 'amber' ?>"><?= $paymentDataAvailable ? 'CODE CHECKLIST' : 'DATA UNAVAILABLE' ?></span>
                     </h1>
                     <p class="adm-page-subtitle">Idempotency verification, webhook replay protection, zero secret exposure, and single stock decrement assurance.</p>
                 </div>
@@ -129,6 +131,16 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                 </div>
             </div>
 
+            <?php if (!$paymentDataAvailable): ?>
+                <div role="status" style="margin:0 0 16px; padding:14px 16px; border:1px solid #F59E0B; border-radius:10px; background:#FFFBEB; color:#78350F;">
+                    <strong>Payment ledger data unavailable.</strong> Live transaction totals cannot be verified. The checklist below describes configured code controls; it is not a live security test.
+                </div>
+            <?php else: ?>
+                <div role="status" style="margin:0 0 16px; padding:14px 16px; border:1px solid #CBD5E1; border-radius:10px; background:#F8FAFC; color:#334155;">
+                    The checklist below describes code controls and does not run a live security test.
+                </div>
+            <?php endif; ?>
+
             <!-- KPI Ribbon -->
             <div class="adm-kpi-grid">
                 <div class="adm-kpi-card">
@@ -138,9 +150,9 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val" style="color:#15803D;">100%</div>
+                    <div class="adm-kpi-val" style="color:#8A681F;">Code checklist</div>
                     <div class="adm-kpi-bottom">
-                        <span class="adm-kpi-delta up">All 7 Gates Validated</span>
+                        <span class="adm-kpi-delta up">Not a runtime test</span>
                     </div>
                 </div>
 
@@ -164,9 +176,9 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val"><?= $rupeeSvg ?> <?= number_format($totalCapturedAmount, 2) ?></div>
+                    <div class="adm-kpi-val"><?= $paymentDataAvailable ? $rupeeSvg . ' ' . number_format($totalCapturedAmount, 2) : '—' ?></div>
                     <div class="adm-kpi-bottom">
-                        <span class="adm-kpi-delta up"><?= $totalTransactions ?> Captured Orders</span>
+                        <span class="adm-kpi-delta up"><?= $paymentDataAvailable ? $totalTransactions . ' Captured Transactions' : 'Unavailable' ?></span>
                     </div>
                 </div>
 
@@ -177,7 +189,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="2.2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val" style="color:#15803D;">100%</div>
+                    <div class="adm-kpi-val" style="color:#8A681F;">Configured</div>
                     <div class="adm-kpi-bottom">
                         <span class="adm-kpi-delta up">Zero Plain Secrets Exposed</span>
                     </div>
@@ -191,7 +203,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                 <div class="dt-audit-card">
                     <h3>
                         <span>Section 28 Quality Checklist</span>
-                        <span class="adm-badge success">7/7 PASSED</span>
+                        <span class="adm-badge gold">Code checklist</span>
                     </h3>
 
                     <div class="dt-check-item">

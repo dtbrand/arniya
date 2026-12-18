@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = __DIR__ . '/../../includes/adminguard.php'; if (!is_file($__dtg)) $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling customer data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * customer-summary.php — Financial Summary Metrics Card for Customer 360 View
@@ -20,6 +26,7 @@ if ($sumCust === null) {
     $sumCust = $sid > 0 ? CustomerManager::getById($sid) : null;
 }
 $sumOrders = (isset($dossierOrders) && is_array($dossierOrders)) ? $dossierOrders : [];
+$ordersAvailable = !isset($dossierOrdersStatus) || $dossierOrdersStatus === 'database';
 
 // Prefer the orders actually on file. The customers table also carries running
 // totals (total_orders / lifetime_spend) which the storefront maintains, so
@@ -38,7 +45,7 @@ foreach ($sumOrders as $o) {
     if ($fs === 'cancelled') $cancelled++;
 }
 
-if ($orderCount === 0 && $sumCust !== null) {
+if ($ordersAvailable && $orderCount === 0 && $sumCust !== null) {
     $orderCount = (int)($sumCust['total_orders'] ?? 0);
     $spend = (float)($sumCust['lifetime_spend'] ?? 0);
 }
@@ -55,15 +62,17 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
 <div class="dt-cust-fin-strip">
     <div class="dt-cust-fin-box">
         <span class="dt-cust-fin-label">LIFETIME SPEND</span>
-        <span class="dt-cust-fin-val" style="color:#8A681F;"><?php echo $rupeeSvg; ?><?php echo number_format($spend); ?></span>
-        <span style="font-size:0.65rem; color:#78716C; font-weight:600;">Paid &amp; credit orders</span>
+        <span class="dt-cust-fin-val" style="color:#8A681F;"> <?php if ($ordersAvailable): ?><?php echo $rupeeSvg; ?><?php echo number_format($spend); ?><?php else: ?>Unavailable<?php endif; ?></span>
+        <span style="font-size:0.65rem; color:#78716C; font-weight:600;"><?php echo $ordersAvailable ? 'Paid &amp; credit orders' : 'Order data could not be confirmed'; ?></span>
     </div>
 
     <div class="dt-cust-fin-box">
         <span class="dt-cust-fin-label">TOTAL ORDERS</span>
-        <span class="dt-cust-fin-val"><?php echo number_format($orderCount); ?> <?php echo $orderCount === 1 ? 'Order' : 'Orders'; ?></span>
+        <span class="dt-cust-fin-val"><?php if ($ordersAvailable): ?><?php echo number_format($orderCount); ?> <?php echo $orderCount === 1 ? 'Order' : 'Orders'; ?><?php else: ?>Unavailable<?php endif; ?></span>
         <span style="font-size:0.65rem; color:#78716C; font-weight:600;">
-            <?php if ($deliveredPct !== null): ?>
+            <?php if (!$ordersAvailable): ?>
+                Order data could not be confirmed
+            <?php elseif ($deliveredPct !== null): ?>
                 <?php echo $deliveredPct; ?>% delivered
             <?php else: ?>
                 No order rows on file
@@ -73,9 +82,9 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
 
     <div class="dt-cust-fin-box">
         <span class="dt-cust-fin-label">AVG ORDER VALUE</span>
-        <span class="dt-cust-fin-val"><?php echo $rupeeSvg; ?><?php echo number_format($aov); ?></span>
+        <span class="dt-cust-fin-val"><?php if ($ordersAvailable): ?><?php echo $rupeeSvg; ?><?php echo number_format($aov); ?><?php else: ?>Unavailable<?php endif; ?></span>
         <span style="font-size:0.65rem; color:#78716C; font-weight:600;">
-            <?php echo $orderCount > 0 ? 'Across ' . number_format($orderCount) . ' orders' : 'No orders yet'; ?>
+            <?php echo !$ordersAvailable ? 'Order data could not be confirmed' : ($orderCount > 0 ? 'Across ' . number_format($orderCount) . ' orders' : 'No orders yet'); ?>
         </span>
     </div>
 

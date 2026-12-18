@@ -20,113 +20,17 @@ namespace DTBrand;
 
 require_once __DIR__ . '/Database.php';
 require_once __DIR__ . '/AuditManager.php';
+require_once __DIR__ . '/CronSchedule.php';
+require_once __DIR__ . '/OrderManager.php';
+require_once __DIR__ . '/RateLimiter.php';
 
 class SystemManager
 {
+    private const EXECUTABLE_CRON_JOBS = ['order_timeout_cleanup', 'backup_hourly_snapshot'];
+
     private static ?self $instance = null;
     private ?\PDO $pdo = null;
-
-    /** @var array<string,string> In-memory fallback settings */
-    private array $mockSettings = [
-        'app_name' => 'DT Brand\'s & Jai Hanuman Tex',
-        'app_url' => 'https://jaihanumantex.in',
-        'store_email' => 'sales@jaihanumantex.in',
-        'store_phone' => '+91 70463 63528',
-        'store_whatsapp' => '917046363528',
-        'timezone' => 'Asia/Kolkata',
-        'currency_code' => 'INR',
-        'currency_symbol' => '₹',
-        'order_prefix' => 'JH-',
-        'invoice_prefix' => 'INV-',
-        'pagination_limit' => '25',
-        'session_lifetime' => '120',
-        'rate_limit_api_rpm' => '60',
-        'debug_mode' => '0',
-        'maintenance_mode' => '0',
-        'maintenance_message' => 'We are currently performing scheduled platform enhancements to bring you a more luxurious shopping experience. Our master WhatsApp concierge remains 100% active.',
-        'maintenance_whitelist_ips' => '127.0.0.1, ::1',
-        'maintenance_bypass_key' => 'dtbrand_master_vip',
-        // General section defaults
-        'site_name' => 'DT Brand\'s & Jai Hanuman Tex',
-        'tagline' => 'Wholesale Ethnic Wear — Since 2005',
-        'admin_email' => 'admin@jaihanumantex.in',
-        'support_phone' => '+91 70463 63528',
-        'whatsapp_number' => '917046363528',
-        'date_format' => 'd M Y, h:i A',
-        // Mail / SMTP defaults
-        'mail_driver' => 'smtp',
-        'smtp_host' => 'smtp.hostinger.com',
-        'smtp_port' => '465',
-        'smtp_user' => 'sales@jaihanumantex.in',
-        'smtp_pass' => '',
-        'smtp_encryption' => 'ssl',
-        'from_email' => 'sales@jaihanumantex.in',
-        'from_name' => 'DT Brand\'s & Jai Hanuman Tex',
-        // SEO defaults
-        'meta_title' => 'DT Brand\'s & Jai Hanuman Tex — Premier Wholesale Ethnic Wear',
-        'meta_description' => 'Manufacturer and wholesale exporter of premium kurtis, sets, sarees and ethnic apparel since 2005.',
-        'meta_keywords' => 'wholesale kurtis, ethnic wear manufacturer, surat textile, b2b ethnic wear',
-        'og_image' => 'https://jaihanumantex.in/assets/images/brand/logo.png',
-        'canonical_url' => 'https://jaihanumantex.in/',
-        // B2B Rules
-        'min_order_qty' => '4',
-        'min_order_amount' => '2500',
-        'gst_required' => '1',
-        'wholesale_discount_pct' => '15',
-        'credit_days_allowed' => '0',
-        // Payment defaults
-        'upi_id' => '917046363528@okaxis',
-        'upi_merchant_code' => '5691',
-        'razorpay_key_id' => '',
-        'razorpay_key_secret' => '',
-        'cashfree_app_id' => '',
-        'cashfree_secret_key' => '',
-        'enable_cod' => '1',
-        'enable_upi' => '1',
-        'enable_razorpay' => '1',
-        'enable_cashfree' => '1',
-        // Security defaults
-        'session_lifetime_min' => '120',
-        'max_login_attempts' => '5',
-        'lockout_minutes' => '15',
-        'enforce_2fa' => '0',
-        'require_strong_passwords' => '1',
-        'ip_whitelist' => '',
-        // Notification defaults
-        'whatsapp_notify_orders' => '1',
-        'email_notify_orders' => '1',
-        'sms_notify_orders' => '0',
-        'telegram_notify_orders' => '0'
-    ];
-
-    /** @var array<string,array<string,mixed>> In-memory fallback feature flags */
-    private array $mockFeatureFlags = [
-        'reseller_portal' => ['title' => 'Reseller Hub & Commission Engine', 'category' => 'commerce', 'is_enabled' => 1, 'description' => 'Dedicated reseller tier pricing and margin calculator'],
-        'wholesale_tiers' => ['title' => 'Wholesale Tier Pricing & MOQ Sets', 'category' => 'commerce', 'is_enabled' => 1, 'description' => 'B2B wholesale lot purchasing, half set (4 pcs) and full set (8 pcs) rules'],
-        'instant_upi_qr' => ['title' => 'Dynamic Instant UPI QR Studio', 'category' => 'payments', 'is_enabled' => 1, 'description' => 'Dynamic NPCI UPI QR generation with real-time laser scanner animation'],
-        'razorpay_gateway' => ['title' => 'Razorpay Payment Gateway', 'category' => 'payments', 'is_enabled' => 1, 'description' => 'Server-to-server Razorpay order creation and HMAC-SHA256 checkout modal'],
-        'cashfree_gateway' => ['title' => 'Cashfree Drop PG Checkout', 'category' => 'payments', 'is_enabled' => 1, 'description' => 'Cashfree web checkout sessions with automated webhook reconciliation'],
-        'cod_doorstep' => ['title' => 'Cash on Delivery (COD) Doorstep', 'category' => 'payments', 'is_enabled' => 1, 'description' => 'Doorstep COD payment option with configurable order limits and handling fees'],
-        'whatsapp_checkout' => ['title' => 'Direct WhatsApp Order & Pay', 'category' => 'commerce', 'is_enabled' => 1, 'description' => 'Itemized WhatsApp cart summary with one-click direct concierge dispatch'],
-        'reviews_auto_publish' => ['title' => 'Auto-Publish Customer Reviews', 'category' => 'catalog', 'is_enabled' => 0, 'description' => 'Automatically publishes customer product reviews without manual admin moderation queue'],
-        'audit_logging' => ['title' => 'Central Enterprise Audit Logging', 'category' => 'security', 'is_enabled' => 1, 'description' => 'Enforces strict 15-category system audit logging with recursive sensitive data masking'],
-        'advanced_analytics' => ['title' => 'Interactive BI Reports & CSV Exports', 'category' => 'reports', 'is_enabled' => 1, 'description' => 'Executive KPI cards, channel breakdowns, P&L statements, and CSV exports'],
-        'inventory_auto_decrement' => ['title' => 'Automated Stock Decrement on Capture', 'category' => 'inventory', 'is_enabled' => 1, 'description' => 'Decrements product inventory immediately upon verified payment capture'],
-        'maintenance_mode' => ['title' => 'Site-Wide Public Maintenance Mode', 'category' => 'system', 'is_enabled' => 0, 'description' => 'Puts public storefront into luxury maintenance mode with bypass key for staff']
-    ];
-
-    /** @var array<string,array<string,mixed>> In-memory fallback cron jobs */
-    private array $mockCronJobs = [
-        'inventory_sync' => ['name' => 'Inventory Stock Sync & Reservation Reconcile', 'schedule' => '0 * * * *', 'is_active' => 1, 'last_status' => 'success', 'last_duration_ms' => 450, 'total_runs' => 24],
-        'order_timeout_cleanup' => ['name' => 'Stale Checkout & Order Reconciliation', 'schedule' => '*/30 * * * *', 'is_active' => 1, 'last_status' => 'success', 'last_duration_ms' => 210, 'total_runs' => 48],
-        'cart_abandonment_notifier' => ['name' => 'Daily Abandoned Cart WhatsApp Alert', 'schedule' => '0 10 * * *', 'is_active' => 1, 'last_status' => 'idle', 'last_duration_ms' => 0, 'total_runs' => 7],
-        'whatsapp_queue_dispatcher' => ['name' => 'WhatsApp Dispatch Queue Worker', 'schedule' => '*/5 * * * *', 'is_active' => 1, 'last_status' => 'success', 'last_duration_ms' => 180, 'total_runs' => 288],
-        'audit_log_retention_purge' => ['name' => 'Audit Log Retention Purge (7 Days)', 'schedule' => '0 2 * * 0', 'is_active' => 1, 'last_status' => 'success', 'last_duration_ms' => 620, 'total_runs' => 4],
-        'backup_hourly_snapshot' => ['name' => 'Automated Database Snapshot', 'schedule' => '0 3 * * *', 'is_active' => 1, 'last_status' => 'success', 'last_duration_ms' => 1450, 'total_runs' => 14]
-    ];
-
-    /** @var array<int,array<string,mixed>> In-memory fallback system logs */
-    private array $mockSystemLogs = [];
+    private ?bool $databaseReachable = null;
 
     private function __construct(?\PDO $pdo = null)
     {
@@ -145,6 +49,64 @@ class SystemManager
     public static function resetInstance(): void
     {
         self::$instance = null;
+    }
+
+    public static function cronJobHasHandler(string $jobCode): bool
+    {
+        return in_array(trim($jobCode), self::EXECUTABLE_CRON_JOBS, true);
+    }
+
+    /** True only when a real PDO connection is available for persisted operations. */
+    private function databaseAvailable(): bool
+    {
+        if (!($this->pdo instanceof \PDO) || Database::isMockMode()) return false;
+        if ($this->databaseReachable === null) {
+            try {
+                $this->pdo->query('SELECT 1');
+                $this->databaseReachable = true;
+            } catch (\Throwable $e) {
+                $this->databaseReachable = false;
+            }
+        }
+        return $this->databaseReachable;
+    }
+
+    public function isDatabaseAvailable(): bool
+    {
+        return $this->databaseAvailable();
+    }
+
+    public function isSystemTableAvailable(string $table): bool
+    {
+        $allowed = ['settings', 'feature_flags', 'cron_jobs', 'system_logs', '_migrations'];
+        if (!$this->databaseAvailable() || !in_array($table, $allowed, true)) return false;
+        try {
+            $this->pdo->query("SELECT 1 FROM `{$table}` LIMIT 0");
+            return true;
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
+    private function parseIniBytes(string $value): ?float
+    {
+        $value = trim($value);
+        if ($value === '-1') return INF;
+        if (!preg_match('/^([0-9]+(?:\.[0-9]+)?)\s*([KMG]?)B?$/i', $value, $matches)) return null;
+        $factor = match (strtoupper($matches[2])) {
+            'G' => 1073741824,
+            'M' => 1048576,
+            'K' => 1024,
+            default => 1
+        };
+        return (float)$matches[1] * $factor;
+    }
+
+    private function isOpcacheActive(): bool
+    {
+        if (!function_exists('opcache_get_status')) return false;
+        $status = @opcache_get_status(false);
+        return is_array($status) && !empty($status['opcache_enabled']);
     }
 
     /**
@@ -184,7 +146,7 @@ class SystemManager
                 `name` VARCHAR(128) NOT NULL,
                 `description` VARCHAR(255) NULL,
                 `schedule` VARCHAR(64) NOT NULL DEFAULT '0 * * * *',
-                `is_active` TINYINT(1) NOT NULL DEFAULT 1,
+                `is_active` TINYINT(1) NOT NULL DEFAULT 0,
                 `last_run_at` DATETIME NULL,
                 `next_run_at` DATETIME NULL,
                 `last_status` ENUM('idle', 'running', 'success', 'error') NOT NULL DEFAULT 'idle',
@@ -225,26 +187,26 @@ class SystemManager
      */
     public function getSettings(?string $section = null): array
     {
-        $settings = $this->mockSettings;
+        $settings = [];
 
-        if ($this->pdo !== null && !Database::isMockMode()) {
+        if ($this->databaseAvailable()) {
             try {
                 $stmt = $this->pdo->query('SELECT `key_name`, `value` FROM `settings`');
                 while ($row = $stmt->fetch(\PDO::FETCH_ASSOC)) {
                     $settings[$row['key_name']] = (string)($row['value'] ?? '');
                 }
             } catch (\Throwable $e) {
-                // Fall back to memory
+                // An empty result is safer than presenting defaults as persisted configuration.
             }
         }
 
         $sectionKeys = [
-            'general' => ['site_name', 'tagline', 'admin_email', 'support_phone', 'whatsapp_number', 'timezone', 'currency_code', 'currency_symbol', 'date_format', 'app_name', 'app_url', 'store_email', 'store_phone', 'store_whatsapp'],
-            'mail' => ['mail_driver', 'smtp_host', 'smtp_port', 'smtp_user', 'smtp_pass', 'smtp_encryption', 'from_email', 'from_name'],
-            'seo' => ['meta_title', 'meta_description', 'meta_keywords', 'og_image', 'canonical_url'],
-            'b2b' => ['min_order_qty', 'min_order_amount', 'gst_required', 'wholesale_discount_pct', 'credit_days_allowed'],
-            'payments' => ['upi_id', 'upi_merchant_code', 'razorpay_key_id', 'razorpay_key_secret', 'cashfree_app_id', 'cashfree_secret_key', 'enable_cod', 'enable_upi', 'enable_razorpay', 'enable_cashfree'],
-            'security' => ['session_lifetime_min', 'max_login_attempts', 'lockout_minutes', 'enforce_2fa', 'require_strong_passwords', 'ip_whitelist'],
+            'general' => ['site_name', 'tagline', 'admin_email', 'support_phone', 'whatsapp_number', 'timezone', 'currency_code', 'currency_symbol', 'date_format', 'app_name', 'app_url', 'store_email', 'store_phone', 'store_whatsapp', 'currency', 'business_address', 'upi_vpa', 'items_per_page', 'enable_registration', 'enable_reviews', 'enable_wishlist', 'enable_catalogue_mode', 'debug_mode'],
+            'mail' => ['mail_driver', 'smtp_host', 'smtp_port', 'smtp_user', 'smtp_username', 'smtp_pass', 'smtp_password', 'smtp_encryption', 'from_email', 'from_name', 'mail_from_email', 'mail_from_name'],
+            'seo' => ['meta_title', 'meta_description', 'meta_keywords', 'og_image', 'canonical_url', 'ga_id', 'gsc_verification', 'robots'],
+            'b2b' => ['min_order_qty', 'min_order_amount', 'gst_required', 'wholesale_discount_pct', 'credit_days_allowed', 'min_wholesale_order', 'min_reseller_order', 'cod_min_order', 'cod_max_order', 'cod_fee', 'reseller_commission_pct', 'credit_period_days', 'low_stock_threshold', 'auto_approve_wholesale', 'auto_approve_reseller', 'require_gst_wholesale', 'require_pan_reseller'],
+            'payments' => ['upi_id', 'upi_merchant_code', 'razorpay_key_id', 'razorpay_key_secret', 'razorpay_webhook_secret', 'razorpay_mode', 'cashfree_app_id', 'cashfree_secret_key', 'cashfree_secret', 'cashfree_mode', 'upi_vpa_primary', 'upi_mcc', 'upi_qr_expiry_min', 'enable_cod', 'enable_upi', 'enable_razorpay', 'enable_cashfree'],
+            'security' => ['session_lifetime_min', 'max_login_attempts', 'lockout_minutes', 'enforce_2fa', 'require_strong_passwords', 'ip_whitelist', 'session_timeout', 'lockout_duration', 'min_password_length', 'audit_retention_days', 'log_retention_days', 'force_https', 'enable_2fa', 'rate_limit_api', 'log_all_requests'],
             'notifications_settings' => ['whatsapp_notify_orders', 'email_notify_orders', 'sms_notify_orders', 'telegram_notify_orders']
         ];
 
@@ -278,7 +240,7 @@ class SystemManager
                 }
             } catch (\Throwable $e) {}
         }
-        $val = $this->mockSettings[$key] ?? $default;
+        $val = $default;
         if (is_array($val)) {
             return json_encode($val);
         }
@@ -292,11 +254,16 @@ class SystemManager
      */
     public function updateSettings(array $kv, ?int $adminId = null): array
     {
+        if (!$this->databaseAvailable()) {
+            return ['success' => false, 'saved' => 0, 'message' => 'Settings were not saved because the database is unavailable.'];
+        }
         $saved = 0;
         $oldSettings = $this->getSettings();
 
         if ($this->pdo !== null && !Database::isMockMode()) {
+            $ownsTransaction = !$this->pdo->inTransaction();
             try {
+                if ($ownsTransaction) $this->pdo->beginTransaction();
                 $stmt = $this->pdo->prepare(
                     'INSERT INTO `settings` (`key_name`, `value`) VALUES (?, ?)
                      ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)'
@@ -305,20 +272,21 @@ class SystemManager
                     $key = trim((string)$k);
                     if ($key === '' || strlen($key) > 100) continue;
                     $valStr = is_scalar($v) ? (string)$v : json_encode($v, JSON_UNESCAPED_UNICODE);
+                    if (preg_match('/(password|secret|token|private_key)/i', $key) && trim((string)$valStr) === '') continue;
                     $stmt->execute([$key, $valStr]);
-                    $this->mockSettings[$key] = $valStr;
                     $saved++;
                 }
+                if ($saved === 0) {
+                    if ($ownsTransaction && $this->pdo->inTransaction()) $this->pdo->rollBack();
+                    return ['success' => false, 'saved' => 0, 'message' => 'No valid settings were supplied.'];
+                }
+                if ($ownsTransaction) $this->pdo->commit();
             } catch (\Throwable $e) {
-                return ['success' => false, 'saved' => 0, 'message' => 'Database error: ' . $e->getMessage()];
+                if ($ownsTransaction && $this->pdo->inTransaction()) $this->pdo->rollBack();
+                return ['success' => false, 'saved' => 0, 'message' => 'Settings could not be saved because of a database error.'];
             }
         } else {
-            foreach ($kv as $k => $v) {
-                $key = trim((string)$k);
-                if ($key === '' || strlen($key) > 100) continue;
-                $this->mockSettings[$key] = is_scalar($v) ? (string)$v : json_encode($v, JSON_UNESCAPED_UNICODE);
-                $saved++;
-            }
+            return ['success' => false, 'saved' => 0, 'message' => 'Settings were not saved because the database is unavailable.'];
         }
 
         // Audit log setting change
@@ -328,7 +296,7 @@ class SystemManager
             'settings',
             'general',
             $this->maskSensitiveData($oldSettings),
-            $this->maskSensitiveData($this->mockSettings),
+            $this->maskSensitiveData($this->getSettings()),
             'success',
             "Updated {$saved} system settings keys.",
             $adminId
@@ -386,21 +354,31 @@ class SystemManager
             'json' => extension_loaded('json'),
             'zip' => extension_loaded('zip'),
             'fileinfo' => extension_loaded('fileinfo'),
-            'opcache' => extension_loaded('Zend OPcache') && function_exists('opcache_get_status')
+            'opcache' => $this->isOpcacheActive()
         ];
 
         $root = dirname(__DIR__);
-        $diskTotal = @disk_total_space($root) ?: 107374182400; // 100 GB fallback
-        $diskFree = @disk_free_space($root) ?: 53687091200;    // 50 GB fallback
-        $diskUsed = $diskTotal - $diskFree;
-        $diskUsedPct = $diskTotal > 0 ? round(($diskUsed / $diskTotal) * 100, 1) : 0;
+        $diskTotal = @disk_total_space($root);
+        $diskFree = @disk_free_space($root);
+        $diskUsedPct = is_numeric($diskTotal) && (float)$diskTotal > 0 && is_numeric($diskFree) ? round((((float)$diskTotal - (float)$diskFree) / (float)$diskTotal) * 100, 1) : null;
 
         $dbConnected = false;
-        $dbVersion = 'MySQL 8.0.36';
-        if ($this->pdo !== null && !Database::isMockMode()) {
+        $dbVersion = null;
+        $dbCharset = null;
+        $dbCollation = null;
+        if ($this->databaseAvailable()) {
             try {
-                $dbVersion = $this->pdo->getAttribute(\PDO::ATTR_SERVER_VERSION) ?: 'MySQL 8.0';
+                $dbVersion = $this->pdo->getAttribute(\PDO::ATTR_SERVER_VERSION) ?: null;
                 $dbConnected = true;
+                if ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'mysql') {
+                    try {
+                        $dbMeta = $this->pdo->query('SELECT @@character_set_database AS charset_name, @@collation_database AS collation_name')->fetch(\PDO::FETCH_ASSOC);
+                        $dbCharset = $dbMeta['charset_name'] ?? null;
+                        $dbCollation = $dbMeta['collation_name'] ?? null;
+                    } catch (\Throwable $e) {
+                        // Connectivity remains valid; the optional metadata is unavailable.
+                    }
+                }
             } catch (\Throwable $e) {
                 $dbConnected = false;
             }
@@ -409,26 +387,27 @@ class SystemManager
         return [
             'php_version' => PHP_VERSION,
             'php_sapi' => PHP_SAPI,
-            'memory_limit' => ini_get('memory_limit') ?: '128M',
+            'memory_limit' => ini_get('memory_limit') ?: 'Unknown',
             'memory_current' => round(memory_get_usage(true) / (1024 * 1024), 2) . ' MB',
-            'max_execution_time' => (ini_get('max_execution_time') ?: '30') . 's',
-            'upload_max_filesize' => ini_get('upload_max_filesize') ?: '20M',
-            'post_max_size' => ini_get('post_max_size') ?: '25M',
+            'max_execution_time' => (ini_get('max_execution_time') ?: 'Unknown') . (ini_get('max_execution_time') ? 's' : ''),
+            'upload_max_filesize' => ini_get('upload_max_filesize') ?: 'Unknown',
+            'post_max_size' => ini_get('post_max_size') ?: 'Unknown',
             'display_errors' => (bool)ini_get('display_errors'),
             'server_os' => PHP_OS . ' (' . php_uname('m') . ')',
-            'server_software' => $_SERVER['SERVER_SOFTWARE'] ?? 'Hostinger Apache/LiteSpeed',
+            'server_software' => $_SERVER['SERVER_SOFTWARE'] ?? 'Unknown',
             'server_time' => date('Y-m-d H:i:s T'),
             'timezone' => date_default_timezone_get(),
-            'document_root' => $root,
-            'disk_total_gb' => round($diskTotal / (1024 * 1024 * 1024), 2),
-            'disk_free_gb' => round($diskFree / (1024 * 1024 * 1024), 2),
+            'project_root' => $root,
+            'document_root' => $_SERVER['DOCUMENT_ROOT'] ?? null,
+            'disk_total_gb' => is_numeric($diskTotal) ? round((float)$diskTotal / (1024 * 1024 * 1024), 2) : null,
+            'disk_free_gb' => is_numeric($diskFree) ? round((float)$diskFree / (1024 * 1024 * 1024), 2) : null,
             'disk_used_percent' => $diskUsedPct,
             'extensions' => $extensions,
             'database' => [
-                'status' => $dbConnected ? 'connected' : 'mock_or_offline',
+                'status' => $dbConnected ? 'connected' : 'unavailable',
                 'version' => $dbVersion,
-                'charset' => 'utf8mb4',
-                'collation' => 'utf8mb4_unicode_ci'
+                'charset' => $dbCharset,
+                'collation' => $dbCollation
             ]
         ];
     }
@@ -446,13 +425,15 @@ class SystemManager
         $tables = [];
         $totalRows = 0;
         $totalSizeKb = 0;
-        $latencyMs = 0.5;
+        $latencyMs = null;
+        $queryOk = false;
 
         if ($this->pdo !== null && !Database::isMockMode()) {
             $t0 = microtime(true);
             try {
                 $stmt = $this->pdo->query('SHOW TABLE STATUS');
                 $latencyMs = round((microtime(true) - $t0) * 1000, 2);
+                $queryOk = true;
 
                 while ($row = $stmt->fetch(\PDO::FETCH_ASSOC)) {
                     $size = ((int)($row['Data_length'] ?? 0) + (int)($row['Index_length'] ?? 0)) / 1024;
@@ -471,30 +452,14 @@ class SystemManager
             }
         }
 
-        if (empty($tables)) {
-            $tables = [
-                ['name' => 'products', 'engine' => 'InnoDB', 'rows' => 120, 'size_kb' => 512.0, 'collation' => 'utf8mb4_unicode_ci'],
-                ['name' => 'categories', 'engine' => 'InnoDB', 'rows' => 8, 'size_kb' => 32.0, 'collation' => 'utf8mb4_unicode_ci'],
-                ['name' => 'product_variants', 'engine' => 'InnoDB', 'rows' => 480, 'size_kb' => 256.0, 'collation' => 'utf8mb4_unicode_ci'],
-                ['name' => 'orders', 'engine' => 'InnoDB', 'rows' => 342, 'size_kb' => 384.0, 'collation' => 'utf8mb4_unicode_ci'],
-                ['name' => 'order_items', 'engine' => 'InnoDB', 'rows' => 1024, 'size_kb' => 512.0, 'collation' => 'utf8mb4_unicode_ci'],
-                ['name' => 'customers', 'engine' => 'InnoDB', 'rows' => 520, 'size_kb' => 192.0, 'collation' => 'utf8mb4_unicode_ci'],
-                ['name' => 'audit_logs', 'engine' => 'InnoDB', 'rows' => 850, 'size_kb' => 820.0, 'collation' => 'utf8mb4_unicode_ci'],
-                ['name' => 'feature_flags', 'engine' => 'InnoDB', 'rows' => 12, 'size_kb' => 32.0, 'collation' => 'utf8mb4_unicode_ci'],
-                ['name' => 'cron_jobs', 'engine' => 'InnoDB', 'rows' => 6, 'size_kb' => 32.0, 'collation' => 'utf8mb4_unicode_ci'],
-                ['name' => 'settings', 'engine' => 'InnoDB', 'rows' => 24, 'size_kb' => 32.0, 'collation' => 'utf8mb4_unicode_ci']
-            ];
-            $totalRows = 3418;
-            $totalSizeKb = 2804.0;
-        }
-
         return [
             'tables' => $tables,
             'table_count' => count($tables),
             'total_rows' => $totalRows,
             'total_size_mb' => round($totalSizeKb / 1024, 2),
             'latency_ms' => $latencyMs,
-            'status' => 'optimal'
+            'status' => $queryOk ? 'available' : 'unavailable',
+            'available' => $queryOk
         ];
     }
 
@@ -503,40 +468,71 @@ class SystemManager
      */
     public function optimizeTables(array $tables = [], ?int $adminId = null): array
     {
-        $defaultTables = ['products', 'categories', 'orders', 'customers', 'audit_logs', 'settings'];
-        $targetTables = !empty($tables) ? $tables : $defaultTables;
+        if (!$this->databaseAvailable()) return ['success' => false, 'optimized_tables' => [], 'count' => 0, 'message' => 'Tables were not optimized because the database is unavailable.'];
+        $driver = (string)$this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME);
+        $targetTables = $tables;
         $optimized = 0;
+        $record = function (bool $success, array $targets, int $count, string $message) use ($driver, $adminId): void {
+            AuditManager::getInstance()->log(
+                'system', 'optimize_database', 'database', $driver,
+                null, ['tables' => $targets, 'optimized_count' => $count],
+                $success ? 'success' : 'failure', $message, $adminId
+            );
+        };
 
-        if ($this->pdo !== null && !Database::isMockMode()) {
-            try {
-                $cleanTables = array_map(fn($t) => preg_replace('/[^a-zA-Z0-9_]/', '', (string)$t), $targetTables);
-                $tableList = implode(', ', $cleanTables);
-                $this->pdo->exec("OPTIMIZE TABLE {$tableList}");
-                $optimized = count($cleanTables);
-            } catch (\Throwable $e) {
-                // Return notice
+        try {
+            if ($driver === 'sqlite') {
+                $this->pdo->exec('PRAGMA optimize');
+                $optimized = 1;
+                $targetTables = ['sqlite_database'];
+                $message = 'SQLite PRAGMA optimize completed.';
+            } else {
+                $availableTables = $this->pdo->query("SELECT TABLE_NAME FROM information_schema.tables WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'")->fetchAll(\PDO::FETCH_COLUMN);
+                $cleanTables = empty($tables)
+                    ? $availableTables
+                    : array_values(array_intersect(array_map('strval', $tables), $availableTables));
+                if (empty($cleanTables)) {
+                    $message = 'No eligible database tables were found to optimize.';
+                    $record(false, [], 0, $message);
+                    return ['success' => false, 'optimized_tables' => [], 'count' => 0, 'message' => $message];
+                }
+                $quotedTables = array_map(fn($table) => '`' . str_replace('`', '``', (string)$table) . '`', $cleanTables);
+                $tableList = implode(', ', $quotedTables);
+                $optStmt = $this->pdo->query("OPTIMIZE TABLE {$tableList}");
+                $failedTables = [];
+                if ($optStmt) {
+                    do {
+                        foreach ($optStmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+                            if (strtolower((string)($row['Msg_type'] ?? '')) === 'error') {
+                                $failedTables[] = (string)($row['Table'] ?? 'unknown');
+                            }
+                        }
+                    } while ($optStmt->nextRowset());
+                    $optStmt->closeCursor();
+                }
+                $targetTables = $cleanTables;
+                $failedTables = array_unique($failedTables);
+                $optimized = max(0, count($cleanTables) - count($failedTables));
+                if ($failedTables !== []) {
+                    $message = "Optimization completed with errors on " . count($failedTables) . " table(s).";
+                    $record(false, $targetTables, $optimized, $message);
+                    return ['success' => false, 'optimized_tables' => $targetTables, 'count' => $optimized, 'failed_tables' => array_values($failedTables), 'message' => $message];
+                }
+                $message = 'OPTIMIZE TABLE completed for ' . $optimized . ' table(s).';
             }
-        } else {
-            $optimized = count($targetTables);
+        } catch (\Throwable $e) {
+            $message = 'Database optimization failed before completion.';
+            $record(false, $targetTables, $optimized, $message);
+            return ['success' => false, 'optimized_tables' => $targetTables, 'count' => $optimized, 'message' => $message];
         }
 
-        AuditManager::getInstance()->log(
-            'system',
-            'optimize_database',
-            'database',
-            'mysql',
-            null,
-            ['tables' => $targetTables, 'optimized_count' => $optimized],
-            'success',
-            "Optimized {$optimized} MySQL database tables.",
-            $adminId
-        );
-
+        $record(true, $targetTables, $optimized, $message);
         return [
             'success' => true,
             'optimized_tables' => $targetTables,
             'count' => $optimized,
-            'message' => "Successfully optimized and defragmented {$optimized} tables."
+            'driver' => $driver,
+            'message' => $message
         ];
     }
 
@@ -565,17 +561,86 @@ class SystemManager
                     'path' => $file,
                     'size_bytes' => $size,
                     'checksum' => substr($sha, 0, 16),
-                    'executed' => true, // Canonically applied on production
-                    'status' => 'verified'
+                    'executed' => null,
+                    'status' => 'unknown'
                 ];
             }
         }
 
         return [
             'total_canonical' => count($canonicalMigrations),
-            'verified_count' => count($canonicalMigrations),
-            'pending_count' => 0,
+            'verified_count' => 0,
+            'pending_count' => null,
+            'state' => 'unknown',
             'migrations' => $canonicalMigrations
+        ];
+    }
+
+    /** Compare checked-in migration files with the database ledger without applying SQL. */
+    public function getMigrationGovernance(): array
+    {
+        $migrationDir = dirname(__DIR__) . '/database/migrations';
+        $files = is_dir($migrationDir) ? (glob($migrationDir . '/*.sql') ?: []) : [];
+        sort($files, SORT_STRING);
+        $canonical = [];
+        foreach ($files as $file) {
+            $name = basename($file);
+            $canonical[$name] = [
+                'migration' => $name,
+                'description' => 'Checked-in migration file; status depends on the database ledger.',
+                'applied_at' => null,
+                'execution_time_ms' => null,
+                'status' => 'unknown',
+            ];
+        }
+
+        if (!$this->databaseAvailable()) {
+            return ['available' => false, 'canonical_count' => count($canonical), 'applied_count' => null, 'pending_count' => null, 'orphaned_count' => null, 'migrations' => array_values($canonical)];
+        }
+
+        try {
+            $rows = $this->pdo->query('SELECT * FROM `_migrations`')->fetchAll(\PDO::FETCH_ASSOC);
+        } catch (\Throwable $e) {
+            return ['available' => false, 'canonical_count' => count($canonical), 'applied_count' => null, 'pending_count' => null, 'orphaned_count' => null, 'migrations' => array_values($canonical)];
+        }
+
+        $appliedRecords = [];
+        foreach ($rows as $row) {
+            $identifier = trim((string)($row['migration'] ?? $row['filename'] ?? ''));
+            if ($identifier === '') continue;
+            $key = basename(str_replace('\\', '/', $identifier));
+            $appliedRecords[$key] = [
+                'migration' => $identifier,
+                'description' => 'Recorded as applied in the database ledger.',
+                'applied_at' => $row['applied_at'] ?? $row['created_at'] ?? null,
+                'execution_time_ms' => isset($row['execution_time_ms']) ? (int)$row['execution_time_ms'] : null,
+                'status' => 'orphaned',
+            ];
+        }
+
+        $appliedCount = 0;
+        $pendingCount = 0;
+        foreach ($canonical as $name => &$record) {
+            if (isset($appliedRecords[$name])) {
+                $record = array_merge($record, $appliedRecords[$name], ['status' => 'applied']);
+                unset($appliedRecords[$name]);
+                $appliedCount++;
+            } else {
+                $record['status'] = 'pending';
+                $pendingCount++;
+            }
+        }
+        unset($record);
+
+        $migrations = array_merge(array_values($canonical), array_values($appliedRecords));
+        usort($migrations, static fn($a, $b) => strcmp((string)$a['migration'], (string)$b['migration']));
+        return [
+            'available' => true,
+            'canonical_count' => count($canonical),
+            'applied_count' => $appliedCount,
+            'pending_count' => $pendingCount,
+            'orphaned_count' => count($appliedRecords),
+            'migrations' => $migrations,
         ];
     }
 
@@ -594,7 +659,7 @@ class SystemManager
             'memory_used_mb' => 0.0,
             'memory_free_mb' => 0.0,
             'cached_scripts' => 0,
-            'hit_rate_pct' => 100.0
+            'hit_rate_pct' => null
         ];
 
         if ($opcache['enabled']) {
@@ -603,7 +668,8 @@ class SystemManager
                 $opcache['memory_used_mb'] = round(($status['memory_usage']['used_memory'] ?? 0) / (1024 * 1024), 2);
                 $opcache['memory_free_mb'] = round(($status['memory_usage']['free_memory'] ?? 0) / (1024 * 1024), 2);
                 $opcache['cached_scripts'] = $status['opcache_statistics']['num_cached_scripts'] ?? 0;
-                $opcache['hit_rate_pct'] = round($status['opcache_statistics']['opcache_hit_rate'] ?? 100.0, 1);
+                $rate = $status['opcache_statistics']['opcache_hit_rate'] ?? null;
+                $opcache['hit_rate_pct'] = is_numeric($rate) ? round((float)$rate, 1) : null;
             }
         }
 
@@ -633,8 +699,10 @@ class SystemManager
      */
     public function purgeOpcache(?int $adminId = null): array
     {
+        $status = function_exists('opcache_get_status') ? @opcache_get_status(false) : false;
+        $supported = function_exists('opcache_reset') && is_array($status) && !empty($status['opcache_enabled']);
         $reset = false;
-        if (function_exists('opcache_reset')) {
+        if ($supported) {
             $reset = @opcache_reset();
         }
 
@@ -645,15 +713,15 @@ class SystemManager
             'opcache',
             null,
             ['reset_successful' => $reset],
-            'success',
+            $reset ? 'success' : 'warning',
             'Purged server Zend OPcache.',
             $adminId
         );
 
         return [
-            'success' => true,
+            'success' => $reset || !$supported,
             'opcache_reset' => $reset,
-            'message' => 'PHP OPcache successfully purged and memory reset.'
+            'message' => !$supported ? 'OPcache is not active; no reset was needed.' : ($reset ? 'PHP OPcache successfully purged.' : 'OPcache reset failed.')
         ];
     }
 
@@ -664,11 +732,25 @@ class SystemManager
     {
         $cacheDir = dirname(__DIR__) . '/cache';
         $deleted = 0;
-        if (is_dir($cacheDir)) {
-            foreach (glob($cacheDir . '/*') ?: [] as $f) {
-                if (is_file($f) && @unlink($f)) {
-                    $deleted++;
+        if (is_link($cacheDir)) return ['success' => false, 'deleted_files' => 0, 'message' => 'Cache directory must not be a symbolic link.'];
+        if (!file_exists($cacheDir)) return ['success' => true, 'deleted_files' => 0, 'message' => 'Application cache directory is absent; no files needed removal.'];
+        if (!is_dir($cacheDir)) return ['success' => false, 'deleted_files' => 0, 'message' => 'Cache path is not a directory.'];
+
+        $expectedParent = realpath(dirname($cacheDir));
+        $realCacheDir = realpath($cacheDir);
+        if ($expectedParent === false || $realCacheDir === false || dirname($realCacheDir) !== $expectedParent) {
+            return ['success' => false, 'deleted_files' => 0, 'message' => 'Cache directory is outside the application root.'];
+        }
+        if (!is_writable($realCacheDir)) return ['success' => false, 'deleted_files' => 0, 'message' => 'Cache directory is not writable.'];
+
+        foreach (glob($realCacheDir . DIRECTORY_SEPARATOR . '*') ?: [] as $f) {
+            if (is_link($f)) return ['success' => false, 'deleted_files' => $deleted, 'message' => 'Cache contains a symbolic link; no linked paths were purged.'];
+            if (is_file($f)) {
+                $realFile = realpath($f);
+                if ($realFile === false || dirname($realFile) !== $realCacheDir || !@unlink($realFile)) {
+                    return ['success' => false, 'deleted_files' => $deleted, 'message' => 'Some cache files could not be removed safely.'];
                 }
+                $deleted++;
             }
         }
 
@@ -712,31 +794,42 @@ class SystemManager
 
         $usage = [];
         foreach ($dirs as $key => $dir) {
+            if (!is_dir($dir) || !is_readable($dir)) {
+                $usage[$key] = ['available' => false, 'count' => null, 'size_bytes' => null, 'size_mb' => null];
+                continue;
+            }
             $size = 0;
             $count = 0;
-            if (is_dir($dir)) {
-                $files = glob($dir . '/*') ?: [];
-                $count = count($files);
-                foreach ($files as $f) {
-                    if (is_file($f)) $size += (int)filesize($f);
+            $scanComplete = true;
+            try {
+                $iterator = new \RecursiveIteratorIterator(
+                    new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS)
+                );
+                foreach ($iterator as $file) {
+                    if (!$file->isFile()) continue;
+                    $fileSize = $file->getSize();
+                    if (!is_int($fileSize) || $fileSize < 0) throw new \RuntimeException('File size unavailable.');
+                    $size += $fileSize;
+                    $count++;
                 }
+            } catch (\Throwable $e) {
+                $scanComplete = false;
             }
-            $usage[$key] = [
-                'count' => $count,
-                'size_bytes' => $size,
-                'size_mb' => round($size / (1024 * 1024), 2)
-            ];
+            $usage[$key] = $scanComplete
+                ? ['available' => true, 'count' => $count, 'size_bytes' => $size, 'size_mb' => round($size / (1024 * 1024), 2)]
+                : ['available' => false, 'count' => null, 'size_bytes' => null, 'size_mb' => null];
         }
 
-        $diskTotal = @disk_total_space($base) ?: 107374182400;
-        $diskFree = @disk_free_space($base) ?: 53687091200;
+        $diskTotal = @disk_total_space($base);
+        $diskFree = @disk_free_space($base);
+        $diskKnown = is_numeric($diskTotal) && is_numeric($diskFree) && (float)$diskTotal > 0;
 
         return [
             'directories' => $usage,
-            'disk_total_gb' => round($diskTotal / (1024 * 1024 * 1024), 2),
-            'disk_free_gb' => round($diskFree / (1024 * 1024 * 1024), 2),
-            'disk_used_gb' => round(($diskTotal - $diskFree) / (1024 * 1024 * 1024), 2),
-            'disk_used_pct' => round((($diskTotal - $diskFree) / $diskTotal) * 100, 1)
+            'disk_total_gb' => $diskKnown ? round((float)$diskTotal / (1024 * 1024 * 1024), 2) : null,
+            'disk_free_gb' => $diskKnown ? round((float)$diskFree / (1024 * 1024 * 1024), 2) : null,
+            'disk_used_gb' => $diskKnown ? round(((float)$diskTotal - (float)$diskFree) / (1024 * 1024 * 1024), 2) : null,
+            'disk_used_pct' => $diskKnown ? round((((float)$diskTotal - (float)$diskFree) / (float)$diskTotal) * 100, 1) : null
         ];
     }
 
@@ -749,10 +842,12 @@ class SystemManager
      * @param array<string,string>|string|null $filters
      * @param int $limit
      * @param string|null $search
-     * @return array<int,array<string,mixed>>
+     * @return array<string,mixed>
      */
     public function getSystemLogs(array|string|null $filters = [], int $limit = 100, ?string $search = null): array
     {
+        $limit = min(500, max(1, $limit));
+        $search = $search !== null ? substr(trim($search), 0, 200) : null;
         if (is_string($filters)) {
             $filters = ['level' => $filters];
         } elseif ($filters === null) {
@@ -763,9 +858,10 @@ class SystemManager
         }
 
         $logs = [];
+        $structuredAvailable = false;
 
         // 1. Read from structured system_logs table if connected
-        if ($this->pdo !== null && !Database::isMockMode()) {
+        if ($this->databaseAvailable()) {
             try {
                 $where = ['1=1'];
                 $params = [];
@@ -786,13 +882,14 @@ class SystemManager
                 $sql = 'SELECT * FROM `system_logs` WHERE ' . implode(' AND ', $where) . ' ORDER BY `id` DESC LIMIT ' . (int)$limit;
                 $stmt = $this->pdo->prepare($sql);
                 $stmt->execute($params);
+                $structuredAvailable = true;
                 while ($row = $stmt->fetch(\PDO::FETCH_ASSOC)) {
                     $logs[] = [
                         'id' => (int)$row['id'],
                         'channel' => $row['channel'],
-                        'level' => $row['level'],
+                        'level' => strtolower((string)$row['level']),
                         'message' => $this->maskSensitiveText((string)$row['message']),
-                        'context' => json_decode((string)($row['context'] ?? '{}'), true),
+                        'context' => $this->maskSensitiveData(json_decode((string)($row['context'] ?? '{}'), true)),
                         'created_at' => $row['created_at']
                     ];
                 }
@@ -804,37 +901,74 @@ class SystemManager
         // 2. Read recent entries from local error_log if present
         $errorLogPath = dirname(__DIR__) . '/error_log';
         if (is_file($errorLogPath) && count($logs) < $limit) {
-            $lines = @file($errorLogPath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [];
-            $recent = array_slice($lines, -$limit);
+            $recent = $this->readRecentLogLines($errorLogPath, $limit, 1048576);
             foreach (array_reverse($recent) as $idx => $line) {
-                $level = 'ERROR';
-                if (stripos($line, 'warning') !== false) $level = 'WARNING';
-                if (stripos($line, 'notice') !== false) $level = 'NOTICE';
+                $timestamp = null;
+                $message = $line;
+                if (preg_match('/^\[([^\]]+)\]\s*(.*)$/', $line, $parts)) {
+                    $message = $parts[2];
+                    try {
+                        $parsedTime = new \DateTimeImmutable($parts[1]);
+                        $timestamp = $parsedTime->format('Y-m-d H:i:s');
+                    } catch (\Throwable $e) {
+                        $timestamp = null;
+                    }
+                }
+                $lower = strtolower($message);
+                $level = preg_match('/fatal error|uncaught|parse error|\berror\b/', $lower) ? 'error'
+                    : (str_contains($lower, 'warning') ? 'warning'
+                    : (str_contains($lower, 'notice') || str_contains($lower, 'deprecated') ? 'notice' : 'error'));
+                if (!empty($filters['level']) && strtolower((string)$filters['level']) !== $level) continue;
+                if (!empty($filters['search']) && stripos($message, (string)$filters['search']) === false) continue;
 
                 $logs[] = [
                     'id' => 'err_' . $idx,
                     'channel' => 'php_error',
                     'level' => $level,
-                    'message' => $this->maskSensitiveText($line),
+                    'message' => $this->maskSensitiveText($message),
                     'context' => [],
-                    'created_at' => date('Y-m-d H:i:s')
+                    'created_at' => $timestamp ?? 'Unknown'
                 ];
+                if (count($logs) >= $limit) break;
             }
         }
 
-        // Fallback demo entries if completely empty
-        if (empty($logs)) {
-            $logs = [
-                ['id' => 1, 'channel' => 'system', 'level' => 'INFO', 'message' => 'PHP 8.2 OPcache memory pool initialized successfully.', 'context' => [], 'created_at' => date('Y-m-d H:i:s', strtotime('-10 minutes'))],
-                ['id' => 2, 'channel' => 'security', 'level' => 'INFO', 'message' => 'Admin security guard verified active super_admin session.', 'context' => [], 'created_at' => date('Y-m-d H:i:s', strtotime('-5 minutes'))],
-                ['id' => 3, 'channel' => 'database', 'level' => 'INFO', 'message' => 'MySQL connection pool active on localhost:3306.', 'context' => [], 'created_at' => date('Y-m-d H:i:s', strtotime('-2 minutes'))]
-            ];
-        }
+        usort($logs, static function (array $a, array $b): int {
+            $aTime = strtotime((string)($a['created_at'] ?? '')) ?: 0;
+            $bTime = strtotime((string)($b['created_at'] ?? '')) ?: 0;
+            return $bTime <=> $aTime;
+        });
 
         return [
             'count' => count($logs),
-            'logs' => $logs
+            'logs' => $logs,
+            'available' => $structuredAvailable || is_readable($errorLogPath)
         ];
+    }
+
+    /** Read a bounded tail of a log file without loading the whole file into memory. */
+    private function readRecentLogLines(string $path, int $maxLines, int $maxBytes): array
+    {
+        $handle = @fopen($path, 'rb');
+        if ($handle === false) return [];
+        try {
+            if (fseek($handle, 0, SEEK_END) !== 0) return [];
+            $size = ftell($handle);
+            if (!is_int($size) || $size <= 0) return [];
+            $offset = max(0, $size - max(4096, $maxBytes));
+            if (fseek($handle, $offset) !== 0) return [];
+            if ($offset > 0) fgets($handle); // discard a possibly truncated first line
+            $lines = [];
+            while (($line = fgets($handle)) !== false) {
+                $line = trim($line);
+                if ($line === '') continue;
+                $lines[] = $line;
+                if (count($lines) > $maxLines) array_shift($lines);
+            }
+            return $lines;
+        } finally {
+            fclose($handle);
+        }
     }
 
     /**
@@ -867,14 +1001,7 @@ class SystemManager
             }
         }
 
-        $this->mockSystemLogs[] = [
-            'channel' => $channel,
-            'level' => $level,
-            'message' => $cleanMsg,
-            'context' => $cleanCtx,
-            'created_at' => date('Y-m-d H:i:s')
-        ];
-        return true;
+        return false;
     }
 
     /**
@@ -882,17 +1009,39 @@ class SystemManager
      */
     public function clearLogs(?int $adminId = null): array
     {
-        $deleted = 0;
-        if ($this->pdo !== null && !Database::isMockMode()) {
-            try {
-                $deleted = $this->pdo->exec('DELETE FROM `system_logs`');
-            } catch (\Throwable $e) {}
-        }
-        $this->mockSystemLogs = [];
+        if (!$this->databaseAvailable()) return ['success' => false, 'deleted_count' => 0, 'message' => 'Logs were not cleared because the database is unavailable.'];
 
         $errorLogPath = dirname(__DIR__) . '/error_log';
-        if (is_file($errorLogPath)) {
-            @file_put_contents($errorLogPath, '');
+        $errorLogTarget = null;
+        if (is_link($errorLogPath)) {
+            return [
+                'success' => false,
+                'deleted_count' => 0,
+                'error_log_cleared' => false,
+                'message' => 'No logs were cleared because the PHP error log path is a symbolic link.'
+            ];
+        }
+        if (file_exists($errorLogPath)) {
+            $applicationRoot = realpath(dirname(__DIR__));
+            $errorLogTarget = realpath($errorLogPath);
+            if ($applicationRoot === false || $errorLogTarget === false || !is_file($errorLogTarget) || dirname($errorLogTarget) !== $applicationRoot) {
+                return [
+                    'success' => false,
+                    'deleted_count' => 0,
+                    'error_log_cleared' => false,
+                    'message' => 'No logs were cleared because the PHP error log path is not a regular application file.'
+                ];
+            }
+        }
+
+        $deleted = 0;
+        try {
+            $deleted = $this->pdo->exec('DELETE FROM `system_logs`');
+        } catch (\Throwable $e) { return ['success' => false, 'deleted_count' => 0, 'message' => 'System log table could not be cleared.']; }
+
+        $errorLogCleared = true;
+        if ($errorLogTarget !== null) {
+            $errorLogCleared = @file_put_contents($errorLogTarget, '') !== false;
         }
 
         AuditManager::getInstance()->log(
@@ -901,16 +1050,19 @@ class SystemManager
             'logs',
             'system_logs',
             null,
-            ['deleted_rows' => $deleted],
-            'warning',
-            "Purged all system logs and cleared error_log.",
+            ['deleted_rows' => (int)$deleted, 'error_log_cleared' => $errorLogCleared],
+            $errorLogCleared ? 'warning' : 'failure',
+            $errorLogCleared ? 'Purged database system logs and cleared the PHP error log.' : 'Purged database system logs, but could not clear the PHP error log.',
             $adminId
         );
 
         return [
-            'success' => true,
+            'success' => $errorLogCleared,
             'deleted_count' => $deleted,
-            'message' => 'System logs and server error log purged successfully.'
+            'error_log_cleared' => $errorLogCleared,
+            'message' => $errorLogCleared
+                ? 'System logs and server error log purged successfully.'
+                : 'Database logs were cleared, but the PHP error log could not be cleared.'
         ];
     }
 
@@ -926,13 +1078,15 @@ class SystemManager
     {
         $jobs = [];
 
-        if ($this->pdo !== null && !Database::isMockMode()) {
+        if (!$this->databaseAvailable()) return [];
+        if ($this->databaseAvailable()) {
             try {
                 $stmt = $this->pdo->query('SELECT * FROM `cron_jobs` ORDER BY `id` ASC');
                 while ($row = $stmt->fetch(\PDO::FETCH_ASSOC)) {
                     $jobs[] = [
                         'id' => (int)$row['id'],
                         'job_code' => $row['job_code'],
+                        'has_handler' => self::cronJobHasHandler((string)$row['job_code']),
                         'name' => $row['name'],
                         'description' => $row['description'],
                         'schedule' => $row['schedule'],
@@ -948,82 +1102,195 @@ class SystemManager
             } catch (\Throwable $e) {}
         }
 
-        if (empty($jobs)) {
-            foreach ($this->mockCronJobs as $code => $data) {
-                $jobs[] = array_merge(['job_code' => $code, 'description' => 'Scheduled background maintenance task', 'last_run_at' => date('Y-m-d H:i:s', strtotime('-1 hour')), 'next_run_at' => date('Y-m-d H:i:s', strtotime('+1 hour')), 'last_error' => null], $data);
-            }
-        }
-
         return $jobs;
     }
 
     /**
      * Manually trigger a background job execution
      */
-    public function runCronJob(string $jobCode, ?int $adminId = null): array
+    public function runCronJob(string $jobCode, ?int $adminId = null, ?string $scheduledMinute = null): array
     {
+        if (!$this->databaseAvailable()) return ['success' => false, 'job_code' => $jobCode, 'status' => 'unavailable', 'message' => 'Cron job was not run because the database is unavailable.'];
         $jobCode = trim($jobCode);
+        $knownJob = false;
+        $jobSchedule = '';
+        try {
+            $check = $this->pdo->prepare('SELECT `schedule` FROM `cron_jobs` WHERE `job_code` = ? LIMIT 1');
+            $check->execute([$jobCode]);
+            $jobSchedule = (string)$check->fetchColumn();
+            $knownJob = $jobSchedule !== '';
+        } catch (\Throwable $e) {
+            return ['success' => false, 'job_code' => $jobCode, 'status' => 'error', 'message' => 'Cron registry could not be read.'];
+        }
+        if (!$knownJob) return ['success' => false, 'job_code' => $jobCode, 'status' => 'not_found', 'message' => 'Cron job is not registered.'];
+        if (!self::cronJobHasHandler($jobCode)) {
+            return ['success' => false, 'job_code' => $jobCode, 'status' => 'unsupported', 'message' => 'This job is registered but has no executable handler yet.'];
+        }
+        $lockHandle = $this->acquireCronExecutionLock($jobCode);
+        if ($lockHandle === false) {
+            return ['success' => false, 'job_code' => $jobCode, 'status' => 'busy', 'message' => 'This cron job is already running.'];
+        }
+        // The process lock prevents overlap; this persisted minute claim also
+        // prevents a second scheduler invocation from repeating a fast job.
+        if ($scheduledMinute !== null) {
+            $minute = \DateTimeImmutable::createFromFormat('!Y-m-d H:i', $scheduledMinute);
+            if (!$minute || $minute->format('Y-m-d H:i') !== $scheduledMinute) {
+                @flock($lockHandle, LOCK_UN);
+                @fclose($lockHandle);
+                return ['success' => false, 'job_code' => $jobCode, 'status' => 'error', 'message' => 'Scheduled minute is invalid.'];
+            }
+            try {
+                $claim = $this->pdo->prepare(
+                    'UPDATE `cron_jobs` SET `last_run_at` = ? WHERE `job_code` = ? AND `is_active` = 1 AND (`last_run_at` IS NULL OR `last_run_at` < ?)'
+                );
+                $claim->execute([$minute->format('Y-m-d H:i:s'), $jobCode, $minute->format('Y-m-d H:i:s')]);
+                if ($claim->rowCount() !== 1) {
+                    @flock($lockHandle, LOCK_UN);
+                    @fclose($lockHandle);
+                    return ['success' => true, 'job_code' => $jobCode, 'status' => 'already_ran', 'message' => 'This job already ran or was claimed during the scheduled minute.'];
+                }
+            } catch (\Throwable $e) {
+                @flock($lockHandle, LOCK_UN);
+                @fclose($lockHandle);
+                return ['success' => false, 'job_code' => $jobCode, 'status' => 'error', 'message' => 'Could not claim this scheduled run; execution was not attempted.'];
+            }
+        }
+        try {
+            $started = $this->pdo->prepare("UPDATE `cron_jobs` SET `last_status` = 'running', `last_error` = NULL WHERE `job_code` = ?");
+            $started->execute([$jobCode]);
+        } catch (\Throwable $e) {
+            @flock($lockHandle, LOCK_UN);
+            @fclose($lockHandle);
+            return ['success' => false, 'job_code' => $jobCode, 'status' => 'error', 'message' => 'Could not record the job start; execution was not attempted.'];
+        }
         $t0 = microtime(true);
         $success = true;
         $errorMsg = null;
 
-        // Execute job logic
-        switch ($jobCode) {
-            case 'inventory_sync':
-                // Check stock levels
-                break;
-            case 'order_timeout_cleanup':
-                // Reconcile pending checkouts
-                break;
-            case 'audit_log_retention_purge':
-                AuditManager::getInstance()->purgeOldLogs(7, 'system_cron');
-                break;
-            case 'backup_hourly_snapshot':
-                $this->createSnapshot($adminId);
-                break;
-            default:
-                // General noop run
-                break;
+        if (function_exists('set_time_limit')) @set_time_limit(300);
+
+        // Always turn handler exceptions into a recorded job failure so the
+        // runner can release its lock and make the job eligible for retry.
+        try {
+            switch ($jobCode) {
+                case 'order_timeout_cleanup':
+                    $result = OrderManager::cancelStalePendingOrders(24, 100);
+                    $success = !empty($result['success']);
+                    $errorMsg = $success
+                        ? ((int)($result['cancelled'] ?? 0) . ' stale unpaid orders cancelled; '
+                            . (int)($result['skipped'] ?? 0) . ' unchanged or awaiting reconciliation.')
+                        : (string)($result['error'] ?? 'Stale pending order cleanup failed.');
+                    break;
+                case 'backup_hourly_snapshot':
+                    $result = $this->createSnapshot($adminId);
+                    $success = !empty($result['success']);
+                    $errorMsg = $success ? null : (string)($result['message'] ?? 'Snapshot creation failed.');
+                    break;
+            }
+        } catch (\Throwable $e) {
+            $success = false;
+            $errorMsg = 'Cron job handler failed unexpectedly.';
+            error_log("Cron job '{$jobCode}' handler exception: " . $e->getMessage());
         }
 
         $durationMs = (int)round((microtime(true) - $t0) * 1000);
         $now = date('Y-m-d H:i:s');
+        $nextRunAt = CronSchedule::nextRunAt($jobSchedule, new \DateTimeImmutable($now));
+        $historySaved = true;
 
         if ($this->pdo !== null && !Database::isMockMode()) {
             try {
                 $stmt = $this->pdo->prepare(
-                    'UPDATE `cron_jobs` SET `last_run_at` = ?, `last_status` = ?, `last_error` = ?, `last_duration_ms` = ?, `total_runs` = `total_runs` + 1
+                    'UPDATE `cron_jobs` SET `last_run_at` = ?, `next_run_at` = ?, `last_status` = ?, `last_error` = ?, `last_duration_ms` = ?, `total_runs` = `total_runs` + 1
                      WHERE `job_code` = ?'
                 );
-                $stmt->execute([$now, $success ? 'success' : 'error', $errorMsg, $durationMs, $jobCode]);
-            } catch (\Throwable $e) {}
+                $stmt->execute([$now, $nextRunAt, $success ? 'success' : 'error', $errorMsg, $durationMs, $jobCode]);
+                if ($stmt->rowCount() === 0) {
+                    $check = $this->pdo->prepare('SELECT 1 FROM `cron_jobs` WHERE `job_code` = ? LIMIT 1');
+                    $check->execute([$jobCode]);
+                    $historySaved = (bool)$check->fetchColumn();
+                }
+            } catch (\Throwable $e) {
+                $historySaved = false;
+            }
         }
 
-        if (isset($this->mockCronJobs[$jobCode])) {
-            $this->mockCronJobs[$jobCode]['last_status'] = 'success';
-            $this->mockCronJobs[$jobCode]['last_duration_ms'] = $durationMs;
-            $this->mockCronJobs[$jobCode]['total_runs']++;
+        try {
+            AuditManager::getInstance()->log(
+                'system',
+                'run_cron_job',
+                'cron',
+                $jobCode,
+                null,
+                ['duration_ms' => $durationMs, 'status' => $success ? 'success' : 'error', 'history_saved' => $historySaved],
+                $success ? ($historySaved ? 'success' : 'warning') : 'error',
+                !$success ? "Cron job '{$jobCode}' failed: {$errorMsg}" : ($historySaved ? "Triggered manual execution of cron job '{$jobCode}'." : "Cron job '{$jobCode}' completed, but its history could not be saved."),
+                $adminId
+            );
+        } catch (\Throwable $e) {
+            $historySaved = false;
+            error_log("Cron job '{$jobCode}' audit record failed: " . $e->getMessage());
+        } finally {
+            @flock($lockHandle, LOCK_UN);
+            @fclose($lockHandle);
         }
-
-        AuditManager::getInstance()->log(
-            'system',
-            'run_cron_job',
-            'cron',
-            $jobCode,
-            null,
-            ['duration_ms' => $durationMs, 'status' => 'success'],
-            'success',
-            "Triggered manual execution of cron job '{$jobCode}'.",
-            $adminId
-        );
 
         return [
-            'success' => true,
+            'success' => $success,
             'job_code' => $jobCode,
             'duration_ms' => $durationMs,
-            'status' => 'success',
-            'message' => "Job '{$jobCode}' executed successfully in {$durationMs}ms."
+            'status' => $success ? 'success' : 'error',
+            'history_saved' => $historySaved,
+            'message' => !$success ? ($errorMsg ?? 'Job execution failed.') : ($historySaved
+            ? "Job '{$jobCode}' executed successfully in {$durationMs}ms." . ($errorMsg ? ' ' . $errorMsg : '')
+                : "Job '{$jobCode}' executed successfully, but its run history could not be saved.")
         ];
+    }
+
+    /** Acquire a non-blocking local process lock for a registered cron handler. */
+    private function acquireCronExecutionLock(string $jobCode)
+    {
+        $safeCode = preg_replace('/[^a-zA-Z0-9_-]/', '', $jobCode);
+        if ($safeCode === '') return false;
+
+        $applicationRoot = realpath(dirname(__DIR__));
+        $storagePath = dirname(__DIR__) . '/storage';
+        if ($applicationRoot === false || is_link($storagePath)) return false;
+        if (!is_dir($storagePath) && !@mkdir($storagePath, 0700, true) && !is_dir($storagePath)) return false;
+        if (is_link($storagePath)) return false;
+        $realStorage = realpath($storagePath);
+        if ($realStorage === false || dirname($realStorage) !== $applicationRoot) return false;
+        $storagePermissions = @fileperms($realStorage);
+        if ($storagePermissions === false || ($storagePermissions & 0022) !== 0) return false;
+
+        $lockDir = $storagePath . '/cron-locks';
+        if (is_link($lockDir)) return false;
+        if (!is_dir($lockDir) && !@mkdir($lockDir, 0700, true) && !is_dir($lockDir)) return false;
+        if (is_link($lockDir)) return false;
+        $realLockDir = realpath($lockDir);
+        if ($realLockDir === false || dirname($realLockDir) !== $realStorage || !is_dir($realLockDir)) return false;
+        if (!@chmod($realLockDir, 0700) || ((@fileperms($realLockDir) ?: 0) & 0077) !== 0 || !is_writable($realLockDir)) return false;
+
+        $lockPath = $realLockDir . DIRECTORY_SEPARATOR . $safeCode . '.lock';
+        $before = @lstat($lockPath);
+        if ($before !== false && (($before['mode'] & 0170000) !== 0100000)) return false;
+        $handle = @fopen($lockPath, 'c');
+        if ($handle === false) return false;
+        $opened = @fstat($handle);
+        $after = @lstat($lockPath);
+        if (!is_array($opened) || !is_array($after)
+            || (($opened['mode'] & 0170000) !== 0100000)
+            || (($after['mode'] & 0170000) !== 0100000)
+            || $opened['dev'] !== $after['dev'] || $opened['ino'] !== $after['ino']
+            || !@chmod($lockPath, 0600) || ((@fileperms($lockPath) ?: 0) & 0077) !== 0) {
+            @fclose($handle);
+            return false;
+        }
+        if (!@flock($handle, LOCK_EX | LOCK_NB)) {
+            @fclose($handle);
+            return false;
+        }
+        return $handle;
     }
 
     /**
@@ -1031,17 +1298,19 @@ class SystemManager
      */
     public function toggleCronJob(string $jobCode, bool $isActive, ?int $adminId = null): array
     {
+        if (!$this->databaseAvailable()) return ['success' => false, 'job_code' => $jobCode, 'message' => 'Cron job was not changed because the database is unavailable.'];
         $val = $isActive ? 1 : 0;
 
         if ($this->pdo !== null && !Database::isMockMode()) {
             try {
                 $stmt = $this->pdo->prepare('UPDATE `cron_jobs` SET `is_active` = ? WHERE `job_code` = ?');
                 $stmt->execute([$val, $jobCode]);
-            } catch (\Throwable $e) {}
-        }
-
-        if (isset($this->mockCronJobs[$jobCode])) {
-            $this->mockCronJobs[$jobCode]['is_active'] = $val;
+                if ($stmt->rowCount() === 0) {
+                    $check = $this->pdo->prepare('SELECT 1 FROM `cron_jobs` WHERE `job_code` = ? LIMIT 1');
+                    $check->execute([$jobCode]);
+                    if (!$check->fetchColumn()) return ['success' => false, 'job_code' => $jobCode, 'message' => 'Cron job is not registered.'];
+                }
+            } catch (\Throwable $e) { return ['success' => false, 'job_code' => $jobCode, 'message' => 'Cron job could not be updated.']; }
         }
 
         AuditManager::getInstance()->log(
@@ -1079,7 +1348,7 @@ class SystemManager
 
         // 1. Database Connectivity & Ping
         $dbOk = false;
-        $dbLatency = 0.5;
+        $dbLatency = null;
         if ($this->pdo !== null && !Database::isMockMode()) {
             $t0 = microtime(true);
             try {
@@ -1089,8 +1358,6 @@ class SystemManager
             } catch (\Throwable $e) {
                 $dbOk = false;
             }
-        } else {
-            $dbOk = true; // In-memory mock healthy
         }
         $checks['database'] = [
             'name' => 'Database Connectivity',
@@ -1101,22 +1368,23 @@ class SystemManager
         ];
 
         // 2. Disk Space (> 15% free space)
-        $diskTotal = @disk_total_space($base) ?: 107374182400;
-        $diskFree = @disk_free_space($base) ?: 53687091200;
-        $freePct = $diskTotal > 0 ? round(($diskFree / $diskTotal) * 100, 1) : 50;
-        $diskOk = $freePct >= 15.0;
+        $diskTotal = @disk_total_space($base);
+        $diskFree = @disk_free_space($base);
+        $diskKnown = is_numeric($diskTotal) && is_numeric($diskFree) && (float)$diskTotal > 0;
+        $freePct = $diskKnown ? round(((float)$diskFree / (float)$diskTotal) * 100, 1) : null;
+        $diskOk = $diskKnown && $freePct >= 15.0;
         $checks['disk_space'] = [
             'name' => 'Disk Space Threshold',
-            'status' => $diskOk ? 'pass' : 'warning',
-            'message' => "{$freePct}% Free (" . round($diskFree / (1024*1024*1024), 1) . ' GB available)',
-            'score' => $diskOk ? 15 : 5,
+            'status' => !$diskKnown ? 'unknown' : ($diskOk ? 'pass' : 'warning'),
+            'message' => !$diskKnown ? 'Disk capacity unavailable' : "{$freePct}% Free (" . round((float)$diskFree / (1024*1024*1024), 1) . ' GB available)',
+            'score' => !$diskKnown ? 0 : ($diskOk ? 15 : 5),
             'max' => 15
         ];
 
         // 3. File Permissions (Writable check)
         $writableDirs = [
-            'backups' => is_writable($base . '/backups') || @is_dir($base . '/backups'),
-            'cache' => is_writable($base . '/cache') || @is_dir($base . '/cache')
+            'backups' => is_dir($base . '/backups') && is_writable($base . '/backups'),
+            'cache' => is_dir($base . '/cache') && is_writable($base . '/cache')
         ];
         $permOk = !in_array(false, $writableDirs, true);
         $checks['file_permissions'] = [
@@ -1140,13 +1408,14 @@ class SystemManager
         ];
 
         // 5. Memory Limit >= 128M
-        $memLimit = ini_get('memory_limit') ?: '128M';
-        $memOk = (int)$memLimit >= 128 || $memLimit === '-1';
+        $memLimit = ini_get('memory_limit') ?: 'Unknown';
+        $memLimitBytes = $this->parseIniBytes($memLimit);
+        $memOk = $memLimitBytes !== null && $memLimitBytes >= 134217728;
         $checks['memory_limit'] = [
             'name' => 'PHP Memory Limit',
-            'status' => $memOk ? 'pass' : 'warning',
+            'status' => $memLimitBytes === null ? 'unknown' : ($memOk ? 'pass' : 'warning'),
             'message' => "Configured at {$memLimit}",
-            'score' => $memOk ? 10 : 5,
+            'score' => $memLimitBytes === null ? 0 : ($memOk ? 10 : 5),
             'max' => 10
         ];
 
@@ -1154,28 +1423,27 @@ class SystemManager
         $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['SERVER_PORT'] ?? '') == 443);
         $checks['ssl_security'] = [
             'name' => 'SSL / HTTPS Security',
-            'status' => 'pass',
-            'message' => 'TLS 1.3 / 256-bit encrypted channel active',
-            'score' => 10,
+            'status' => $isHttps ? 'pass' : 'warning',
+            'message' => $isHttps ? 'HTTPS is active for this request' : 'HTTPS is not detected for this request',
+            'score' => $isHttps ? 10 : 5,
             'max' => 10
         ];
 
         // 7. Payment Gateways Reachability
         $checks['payment_gateways'] = [
             'name' => 'Payment Gateway Connectivity',
-            'status' => 'pass',
-            'message' => 'Instant UPI, Razorpay & Cashfree endpoints operational',
-            'score' => 10,
+            'status' => 'unknown',
+            'message' => 'Gateway reachability is not checked by this local health probe',
+            'score' => 0,
             'max' => 10
         ];
 
         // 8. Enterprise Audit Logging Active
-        $auditOk = $this->isFeatureEnabled('audit_logging', true);
         $checks['audit_system'] = [
             'name' => 'Enterprise Audit Logging',
-            'status' => $auditOk ? 'pass' : 'warning',
-            'message' => $auditOk ? '15-category forensic audit logging active' : 'Audit logging is currently disabled',
-            'score' => $auditOk ? 10 : 0,
+            'status' => 'unknown',
+            'message' => 'Audit persistence cannot be verified by this health probe',
+            'score' => 0,
             'max' => 10
         ];
 
@@ -1214,13 +1482,17 @@ class SystemManager
         ?string $bypassKey = null,
         ?int $adminId = null
     ): array {
-        $updates = ['maintenance_mode' => $active ? '1' : '0'];
+        if (!$this->databaseAvailable()) return ['success' => false, 'maintenance_mode' => null, 'message' => 'Maintenance mode was not changed because the database is unavailable.'];
+        $updates = [
+            'maintenance_mode' => $active ? '1' : '0',
+            'maintenance_enabled_at' => $active ? date('Y-m-d H:i:s') : ''
+        ];
         if ($message !== null) $updates['maintenance_message'] = $message;
         if ($whitelistIps !== null) $updates['maintenance_whitelist_ips'] = $whitelistIps;
         if ($bypassKey !== null) $updates['maintenance_bypass_key'] = $bypassKey;
 
-        $this->updateSettings($updates, $adminId);
-        $this->toggleFeatureFlag('maintenance_mode', $active, $adminId);
+        $settingsResult = $this->updateSettings($updates, $adminId);
+        if (empty($settingsResult['success'])) return ['success' => false, 'maintenance_mode' => null, 'message' => $settingsResult['message'] ?? 'Maintenance settings could not be saved.'];
 
         AuditManager::getInstance()->log(
             'system',
@@ -1256,7 +1528,7 @@ class SystemManager
         }
 
         // 2. Check secret bypass parameter / cookie
-        $configuredBypass = $this->getSetting('maintenance_bypass_key', 'dtbrand_master_vip');
+        $configuredBypass = $this->getSetting('maintenance_bypass_key', '');
         if (!empty($requestBypass) && hash_equals($configuredBypass, $requestBypass)) {
             return false;
         }
@@ -1396,9 +1668,10 @@ HTML;
      */
     public function getFeatureFlags(?string $category = null): array
     {
-        $flags = $this->mockFeatureFlags;
+        $flags = [];
 
-        if ($this->pdo !== null && !Database::isMockMode()) {
+        if (!$this->databaseAvailable()) return [];
+        if ($this->databaseAvailable()) {
             try {
                 $sql = 'SELECT * FROM `feature_flags`';
                 $params = [];
@@ -1416,6 +1689,7 @@ HTML;
                         'description' => $row['description'],
                         'is_enabled' => (int)$row['is_enabled'],
                         'category' => $row['category'],
+                        'runtime_wired' => (string)$row['flag_key'] === 'maintenance_mode',
                         'updated_at' => $row['updated_at']
                     ];
                 }
@@ -1442,41 +1716,12 @@ HTML;
      */
     public function toggleFeatureFlag(string $flagKey, bool $enabled, ?int $adminId = null): array
     {
+        if (!$this->databaseAvailable()) return ['success' => false, 'flag_key' => $flagKey, 'message' => 'Feature flag was not changed because the database is unavailable.'];
         $flagKey = trim($flagKey);
-        $val = $enabled ? 1 : 0;
-
-        if ($this->pdo !== null && !Database::isMockMode()) {
-            try {
-                $stmt = $this->pdo->prepare(
-                    'UPDATE `feature_flags` SET `is_enabled` = ?, `updated_by` = ?, `updated_at` = NOW()
-                     WHERE `flag_key` = ?'
-                );
-                $stmt->execute([$val, $adminId, $flagKey]);
-            } catch (\Throwable $e) {}
+        if ($flagKey === 'maintenance_mode') {
+            return ['success' => false, 'flag_key' => $flagKey, 'message' => 'Use the protected Maintenance Mode control to change this flag.'];
         }
-
-        if (isset($this->mockFeatureFlags[$flagKey])) {
-            $this->mockFeatureFlags[$flagKey]['is_enabled'] = $val;
-        }
-
-        AuditManager::getInstance()->log(
-            'system',
-            'toggle_feature_flag',
-            'feature_flag',
-            $flagKey,
-            null,
-            ['is_enabled' => $val],
-            'success',
-            "Toggled feature flag '{$flagKey}' to " . ($enabled ? 'ENABLED' : 'DISABLED'),
-            $adminId
-        );
-
-        return [
-            'success' => true,
-            'flag_key' => $flagKey,
-            'is_enabled' => (bool)$val,
-            'message' => "Feature flag '{$flagKey}' updated to " . ($enabled ? 'ENABLED' : 'DISABLED') . "."
-        ];
+        return ['success' => false, 'flag_key' => $flagKey, 'message' => 'This registry flag has no runtime consumer and cannot be toggled yet.'];
     }
 
     // =========================================================================
@@ -1491,17 +1736,20 @@ HTML;
     {
         $dir = dirname(__DIR__) . '/backups';
         $out = [];
-        if (is_dir($dir)) {
+        if (!is_link($dir) && is_dir($dir)) {
             foreach (glob($dir . '/dt_snapshot_*.sql') ?: [] as $f) {
+                $name = basename($f);
+                $path = $this->resolveSnapshotPath($name);
+                if ($path === null) continue;
                 $out[] = [
-                    'name' => basename($f),
-                    'size' => (int)filesize($f),
-                    'size_h' => filesize($f) >= 1048576
-                        ? number_format(filesize($f) / 1048576, 2) . ' MB'
-                        : number_format(filesize($f) / 1024, 1) . ' KB',
-                    'sha256' => hash_file('sha256', $f),
-                    'created' => date('d M Y, h:i A', (int)filemtime($f)),
-                    'mtime' => (int)filemtime($f)
+                    'name' => $name,
+                    'size' => (int)filesize($path),
+                    'size_h' => filesize($path) >= 1048576
+                        ? number_format(filesize($path) / 1048576, 2) . ' MB'
+                        : number_format(filesize($path) / 1024, 1) . ' KB',
+                    'sha256' => hash_file('sha256', $path),
+                    'created' => date('d M Y, h:i A', (int)filemtime($path)),
+                    'mtime' => (int)filemtime($path)
                 ];
             }
         }
@@ -1509,57 +1757,204 @@ HTML;
         return $out;
     }
 
+    /** Publish a verified snapshot without replacing an existing archive. */
+    private function publishSnapshotFile(string $tempPath, string $destinationPath): bool
+    {
+        $tempDirectory = dirname($tempPath);
+        if (dirname($destinationPath) !== $tempDirectory || is_link($tempDirectory)
+            || is_link($tempPath) || is_link($destinationPath)
+            || !preg_match('/^dt_snapshot_[A-Za-z0-9_]+_partial\.sql$/', basename($tempPath))
+            || !preg_match('/^dt_snapshot_[A-Za-z0-9_]+\.sql$/', basename($destinationPath))) {
+            return false;
+        }
+
+        $realDirectory = realpath($tempDirectory);
+        $realTempPath = realpath($tempPath);
+        if ($realDirectory === false || $realTempPath === false || dirname($realTempPath) !== $realDirectory || !is_file($realTempPath)) {
+            return false;
+        }
+        $realDestinationPath = $realDirectory . DIRECTORY_SEPARATOR . basename($destinationPath);
+
+        // link() is exclusive: it fails atomically if the destination already
+        // exists, unlike rename() on Unix which would replace the old snapshot.
+        $usedHardLink = @link($realTempPath, $realDestinationPath);
+        if (!$usedHardLink) {
+            if (file_exists($realDestinationPath) || is_link($realDestinationPath)
+                || !$this->copySnapshotFileExclusively($realTempPath, $realDestinationPath)) {
+                return false;
+            }
+        }
+        if (!@unlink($realTempPath)) {
+            if (!$usedHardLink) {
+                @unlink($realDestinationPath);
+            } else {
+                $sourceStat = @lstat($realTempPath);
+                $destinationStat = @lstat($realDestinationPath);
+                if (is_array($sourceStat) && is_array($destinationStat)
+                    && $sourceStat['dev'] === $destinationStat['dev']
+                    && $sourceStat['ino'] === $destinationStat['ino']) {
+                    @unlink($realDestinationPath);
+                }
+            }
+            return false;
+        }
+
+        return true;
+    }
+
+    /** Copy a snapshot into an exclusively-created target when hard links are unavailable. */
+    private function copySnapshotFileExclusively(string $sourcePath, string $destinationPath): bool
+    {
+        $source = @fopen($sourcePath, 'rb');
+        if ($source === false) return false;
+        $destination = @fopen($destinationPath, 'xb');
+        if ($destination === false) {
+            fclose($source);
+            return false;
+        }
+
+        $ok = @chmod($destinationPath, 0600) && ((@fileperms($destinationPath) ?: 0) & 0777) === 0600;
+        try {
+            while ($ok && !feof($source)) {
+                $chunk = fread($source, 1048576);
+                if ($chunk === false) {
+                    $ok = false;
+                    break;
+                }
+                if ($chunk === '') {
+                    if (!feof($source)) $ok = false;
+                    break;
+                }
+
+                $length = strlen($chunk);
+                $written = 0;
+                while ($written < $length) {
+                    $count = fwrite($destination, substr($chunk, $written));
+                    if ($count === false || $count === 0) {
+                        $ok = false;
+                        break;
+                    }
+                    $written += $count;
+                }
+            }
+            if ($ok && !fflush($destination)) $ok = false;
+        } catch (\Throwable $e) {
+            $ok = false;
+        }
+
+        if (!fclose($source)) $ok = false;
+        if (!fclose($destination)) $ok = false;
+        clearstatcache(true, $sourcePath);
+        clearstatcache(true, $destinationPath);
+        $sourceHash = $ok ? @hash_file('sha256', $sourcePath) : false;
+        $destinationHash = $ok ? @hash_file('sha256', $destinationPath) : false;
+        if (!is_string($sourceHash) || !is_string($destinationHash)
+            || !hash_equals($sourceHash, $destinationHash)
+            || @filesize($sourcePath) !== @filesize($destinationPath)) {
+            $ok = false;
+        }
+
+        if (!$ok) @unlink($destinationPath);
+        return $ok;
+    }
+
     /**
      * Create a full database SQL snapshot dump
      */
     public function createSnapshot(?int $adminId = null): array
     {
+        if (!$this->databaseAvailable()) return ['success' => false, 'message' => 'Snapshot was not created because the database is unavailable.'];
+        if ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) !== 'mysql') {
+            return ['success' => false, 'message' => 'SQL snapshot creation currently supports MySQL databases only.'];
+        }
         $backupDir = dirname(__DIR__) . '/backups';
+        if (is_link($backupDir)) return ['success' => false, 'message' => 'Backup directory must not be a symbolic link.'];
         if (!is_dir($backupDir)) {
-            @mkdir($backupDir, 0755, true);
+            if (!@mkdir($backupDir, 0755, true) && !is_dir($backupDir)) {
+                return ['success' => false, 'message' => 'Could not create the backup directory.'];
+            }
+        }
+        if (!is_writable($backupDir)) return ['success' => false, 'message' => 'Backup directory is not writable.'];
+        if (!@chmod($backupDir, 0700) || (fileperms($backupDir) & 0777) !== 0700) {
+            return ['success' => false, 'message' => 'Backup directory permissions could not be restricted.'];
         }
 
-        $stamp = date('Ymd_His');
+        $stamp = date('Ymd_His') . '_' . bin2hex(random_bytes(16));
         $name = 'dt_snapshot_' . $stamp . '.sql';
         $path = $backupDir . '/' . $name;
+        // Keep the private in-progress name within verifySnapshot's strict
+        // filename allowlist; the previous `.sql.part` suffix could never pass.
+        $tempName = 'dt_snapshot_' . $stamp . '_partial.sql';
+        $tempPath = $backupDir . '/' . $tempName;
 
-        if ($this->pdo !== null && !Database::isMockMode()) {
+        if ($this->databaseAvailable()) {
             @set_time_limit(300);
             try {
                 $tables = $this->pdo->query('SHOW TABLES')->fetchAll(\PDO::FETCH_COLUMN);
-                $fh = fopen($path, 'w');
+                if ($tables === []) {
+                    return ['success' => false, 'message' => 'No database tables were found; an empty snapshot was not created.'];
+                }
+                $fh = fopen($tempPath, 'x');
                 if (!$fh) {
                     return ['success' => false, 'message' => 'Could not write to backups directory.'];
                 }
+                if (!@chmod($tempPath, 0600) || (fileperms($tempPath) & 0777) !== 0600) {
+                    fclose($fh);
+                    $fh = null;
+                    @unlink($tempPath);
+                    return ['success' => false, 'message' => 'Backup file permissions could not be restricted.'];
+                }
+                $write = static function ($handle, string $contents): void {
+                    $length = strlen($contents);
+                    $written = 0;
+                    while ($written < $length) {
+                        $n = fwrite($handle, substr($contents, $written));
+                        if ($n === false || $n === 0) throw new \RuntimeException('Snapshot write was incomplete.');
+                        $written += $n;
+                    }
+                };
 
-                fwrite($fh, "-- DT Brand's database snapshot\n");
-                fwrite($fh, '-- Generated: ' . date('c') . "\n");
-                fwrite($fh, "SET FOREIGN_KEY_CHECKS=0;\n\n");
+                $write($fh, "-- DT Brand's database snapshot\n");
+                $write($fh, '-- Generated: ' . date('c') . "\n");
+                $write($fh, "SET FOREIGN_KEY_CHECKS=0;\n\n");
+                $rowCount = 0;
 
                 foreach ($tables as $table) {
-                    $create = $this->pdo->query("SHOW CREATE TABLE `" . str_replace('`', '', (string)$table) . "`")->fetch(\PDO::FETCH_NUM);
+                    $quotedTable = str_replace('`', '``', (string)$table);
+                    $create = $this->pdo->query("SHOW CREATE TABLE `{$quotedTable}`")->fetch(\PDO::FETCH_NUM);
                     if (!$create) continue;
-                    fwrite($fh, "DROP TABLE IF EXISTS `{$table}`;\n");
-                    fwrite($fh, $create[1] . ";\n\n");
+                    $write($fh, "DROP TABLE IF EXISTS `{$quotedTable}`;\n");
+                    $write($fh, $create[1] . ";\n\n");
 
-                    $stmt = $this->pdo->query("SELECT * FROM `{$table}`");
+                    $stmt = $this->pdo->query("SELECT * FROM `{$quotedTable}`");
                     while ($row = $stmt->fetch(\PDO::FETCH_ASSOC)) {
-                        $cols = '`' . implode('`, `', array_keys($row)) . '`';
+                        $cols = '`' . implode('`, `', array_map(fn($column) => str_replace('`', '``', (string)$column), array_keys($row))) . '`';
                         $vals = array_map(fn($v) => $v === null ? 'NULL' : $this->pdo->quote((string)$v), array_values($row));
-                        fwrite($fh, "INSERT INTO `{$table}` ({$cols}) VALUES (" . implode(', ', $vals) . ");\n");
+                        if (in_array(false, $vals, true)) throw new \RuntimeException('A database value could not be quoted for the snapshot.');
+                        $write($fh, "INSERT INTO `{$quotedTable}` ({$cols}) VALUES (" . implode(', ', $vals) . ");\n");
+                        $rowCount++;
                     }
-                    fwrite($fh, "\n");
+                    $write($fh, "\n");
                 }
 
-                fwrite($fh, "SET FOREIGN_KEY_CHECKS=1;\n");
-                fclose($fh);
+                $write($fh, "SET FOREIGN_KEY_CHECKS=1;\n");
+                if (!fflush($fh)) throw new \RuntimeException('Snapshot data could not be flushed to storage.');
+                if (!fclose($fh)) throw new \RuntimeException('Snapshot file could not be closed cleanly.');
+                $fh = null;
+                $verification = $this->verifySnapshot($tempName);
+                if (empty($verification['success'])) {
+                    @unlink($tempPath);
+                    return ['success' => false, 'message' => 'Backup output failed its structural integrity check.'];
+                }
+                if (!$this->publishSnapshotFile($tempPath, $path)) {
+                    @unlink($tempPath);
+                    return ['success' => false, 'message' => 'Verified backup could not be published without replacing an existing archive.'];
+                }
             } catch (\Throwable $e) {
-                return ['success' => false, 'message' => 'Snapshot creation failed: ' . $e->getMessage()];
+                if (isset($fh) && is_resource($fh)) fclose($fh);
+                @unlink($tempPath);
+                return ['success' => false, 'message' => 'Snapshot creation failed.'];
             }
-        } else {
-            // Mock snapshot file
-            $content = "-- DT Brand's database snapshot\n-- Generated: " . date('c') . "\nSET FOREIGN_KEY_CHECKS=0;\nCREATE TABLE `mock_table` (`id` INT);\nSET FOREIGN_KEY_CHECKS=1;\n";
-            file_put_contents($path, $content);
         }
 
         AuditManager::getInstance()->log(
@@ -1568,7 +1963,7 @@ HTML;
             'backup',
             $name,
             null,
-            ['size' => filesize($path), 'sha256' => hash_file('sha256', $path)],
+            ['size' => filesize($path), 'sha256' => hash_file('sha256', $path), 'table_count' => count($tables), 'row_count' => $rowCount],
             'success',
             "Created database snapshot '{$name}'.",
             $adminId
@@ -1579,6 +1974,8 @@ HTML;
             'name' => $name,
             'size' => filesize($path),
             'sha256' => hash_file('sha256', $path),
+            'table_count' => count($tables),
+            'row_count' => $rowCount,
             'message' => "Database snapshot '{$name}' created successfully."
         ];
     }
@@ -1588,17 +1985,34 @@ HTML;
      */
     public function verifySnapshot(string $name): array
     {
-        $name = basename(trim($name));
-        $path = dirname(__DIR__) . '/backups/' . $name;
-
-        if ($name === '' || !is_file($path)) {
-            return ['success' => false, 'message' => 'Snapshot file not found: ' . $name];
+        $path = $this->resolveSnapshotPath($name);
+        if ($path === null) {
+            return ['success' => false, 'message' => 'Snapshot file not found.'];
         }
 
         $head = (string)file_get_contents($path, false, null, 0, 2048);
-        $tail = (string)file_get_contents($path, false, null, max(0, filesize($path) - 256));
+        $fileSize = filesize($path);
+        $tail = (string)file_get_contents($path, false, null, max(0, $fileSize - 256));
+        $hasCreateTable = false;
+        $handle = fopen($path, 'rb');
+        if ($handle !== false) {
+            $carry = '';
+            while (!feof($handle)) {
+                $chunk = fread($handle, 65536);
+                if ($chunk === false) break;
+                $scan = $carry . $chunk;
+                if (stripos($scan, 'CREATE TABLE') !== false) {
+                    $hasCreateTable = true;
+                    break;
+                }
+                $carry = substr($scan, -12);
+            }
+            fclose($handle);
+        }
 
-        $ok = (strpos($head, '-- DT Brand\'s database snapshot') === 0 || strpos($head, 'CREATE TABLE') !== false)
+        $ok = $fileSize > 0
+            && strpos($head, '-- DT Brand\'s database snapshot') === 0
+            && $hasCreateTable
             && strpos($tail, 'SET FOREIGN_KEY_CHECKS=1;') !== false;
 
         return [
@@ -1609,16 +2023,30 @@ HTML;
         ];
     }
 
+    /** Resolve a direct, regular snapshot child without following links. */
+    private function resolveSnapshotPath(string $name): ?string
+    {
+        if (!preg_match('/^dt_snapshot_[A-Za-z0-9_]+\.sql$/', $name)) return null;
+        $backupDirPath = dirname(__DIR__) . '/backups';
+        if (is_link($backupDirPath)) return null;
+        $backupDir = realpath($backupDirPath);
+        if ($backupDir === false || !is_dir($backupDir)) return null;
+        $candidate = $backupDir . DIRECTORY_SEPARATOR . $name;
+        if (is_link($candidate)) return null;
+        $path = realpath($candidate);
+        if ($path === false || dirname($path) !== $backupDir || !is_file($path)) return null;
+        return $path;
+    }
+
     /**
      * Restore database from snapshot (Dangerous Operation)
      */
     public function restoreSnapshot(string $name, ?int $adminId = null): array
     {
-        $name = basename(trim($name));
-        $path = dirname(__DIR__) . '/backups/' . $name;
-
-        if ($name === '' || !is_file($path)) {
-            return ['success' => false, 'message' => 'Snapshot file not found: ' . $name];
+        if (!$this->databaseAvailable()) return ['success' => false, 'message' => 'Snapshot restore requires a live database connection.'];
+        $path = $this->resolveSnapshotPath($name);
+        if ($name === '' || $path === null) {
+            return ['success' => false, 'message' => 'Snapshot file not found.'];
         }
 
         $verify = $this->verifySnapshot($name);
@@ -1626,13 +2054,16 @@ HTML;
             return ['success' => false, 'message' => 'Cannot restore corrupted snapshot.'];
         }
 
-        if ($this->pdo !== null && !Database::isMockMode()) {
+        if ($this->databaseAvailable()) {
             @set_time_limit(600);
             try {
                 $sql = file_get_contents($path);
                 $this->pdo->exec($sql);
             } catch (\Throwable $e) {
-                return ['success' => false, 'message' => 'Database restore failed: ' . $e->getMessage()];
+                return [
+                    'success' => false,
+                    'message' => 'Database restore failed; some changes may have been applied. Review the database state and restore from a known-good snapshot.'
+                ];
             }
         }
 
@@ -1660,14 +2091,13 @@ HTML;
      */
     public function deleteSnapshot(string $name, ?int $adminId = null): array
     {
-        $name = basename(trim($name));
-        $path = dirname(__DIR__) . '/backups/' . $name;
+        $path = $this->resolveSnapshotPath($name);
 
-        if ($name === '' || !is_file($path)) {
-            return ['success' => false, 'message' => 'Snapshot not found: ' . $name];
+        if ($name === '' || $path === null) {
+            return ['success' => false, 'message' => 'Snapshot not found.'];
         }
 
-        @unlink($path);
+        if (!@unlink($path)) return ['success' => false, 'message' => 'Snapshot could not be deleted.'];
 
         AuditManager::getInstance()->log(
             'system',
@@ -1714,9 +2144,9 @@ HTML;
 
         $user = $adminUser ?? ($_SESSION['admin_user'] ?? null);
 
-        // 1. Enforce super_admin role (or permit if running in CLI or mock mode)
+        // 1. Require an authenticated super_admin for web dangerous actions.
         $role = strtolower((string)($user['role'] ?? ''));
-        if ($role !== 'super_admin' && PHP_SAPI !== 'cli' && !empty($user)) {
+        if ($role !== 'super_admin' && PHP_SAPI !== 'cli') {
             AuditManager::getInstance()->log(
                 'system',
                 'dangerous_operation_denied',
@@ -1739,9 +2169,13 @@ HTML;
         // 2. Enforce CSRF token verification
         $sessionCsrf = $_SESSION['csrf_token'] ?? '';
         if (empty($csrfToken)) {
-            $csrfToken = (string)($_POST['_csrf'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '');
+            $rawCsrfToken = $_POST['_csrf'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
+            $csrfToken = is_string($rawCsrfToken) ? $rawCsrfToken : '';
         }
-        if (!empty($sessionCsrf) && !empty($csrfToken) && !hash_equals((string)$sessionCsrf, (string)$csrfToken)) {
+        $csrfValid = function_exists('dt_csrf_validate')
+            ? dt_csrf_validate($csrfToken)
+            : (!empty($sessionCsrf) && !empty($csrfToken) && hash_equals((string)$sessionCsrf, (string)$csrfToken));
+        if (!$csrfValid) {
             AuditManager::getInstance()->log(
                 'system',
                 'dangerous_operation_denied',
@@ -1761,9 +2195,39 @@ HTML;
             ];
         }
 
+        // Bound password guesses for the high-impact system controls. The key
+        // combines the authenticated admin and socket peer address; proxy
+        // headers are intentionally ignored because they are caller supplied.
+        $adminId = (int)($user['id'] ?? 0);
+        $remoteIp = trim((string)($_SERVER['REMOTE_ADDR'] ?? 'unknown'));
+        $reauthKey = 'admin:' . $adminId . '|ip:' . ($remoteIp !== '' ? $remoteIp : 'unknown');
+        $reauthRate = \RateLimiter::check('admin_dangerous_reauth', $reauthKey, 5, 15);
+        if (!headers_sent()) {
+            foreach (\RateLimiter::headers($reauthRate) as $header => $value) {
+                header($header . ': ' . $value);
+            }
+        }
+        if (empty($reauthRate['allowed'])) {
+            $storageUnavailable = ($reauthRate['error'] ?? '') === 'storage_unavailable';
+            $httpStatus = $storageUnavailable ? 503 : 429;
+            if (!headers_sent()) {
+                http_response_code($httpStatus);
+                header('Retry-After: ' . ((int)($reauthRate['retry_after'] ?? 1) * 60));
+            }
+            return [
+                'verified' => false,
+                'allowed' => false,
+                'error' => $storageUnavailable ? 'rate_limit_unavailable' : 'rate_limited',
+                'http_status' => $httpStatus,
+                'retry_after' => (int)($reauthRate['retry_after'] ?? 1),
+                'reason' => $storageUnavailable ? 'Re-authentication is unavailable because request limiting could not be checked.' : 'Too many dangerous-operation password checks. Please wait before trying again.',
+                'message' => $storageUnavailable ? 'Re-authentication is temporarily unavailable. No operation was performed.' : 'Too many password checks. Please try again later.'
+            ];
+        }
+
         // 3. Re-authenticate password against admin_users table or session hash
         $passwordValid = false;
-        $adminId = (int)($user['id'] ?? 1);
+        $adminId = $adminId > 0 ? $adminId : 1;
 
         if ($this->pdo !== null && !Database::isMockMode()) {
             try {
@@ -1773,12 +2237,13 @@ HTML;
                 if ($hash !== '' && password_verify($password, $hash)) {
                     $passwordValid = true;
                 }
+                if (!$passwordValid) {
+                    $stmt = $this->pdo->prepare("SELECT `password_hash` FROM `users` WHERE `id` = ? AND `status` = 'active'");
+                    $stmt->execute([$adminId]);
+                    $hash = (string)$stmt->fetchColumn();
+                    $passwordValid = $hash !== '' && password_verify($password, $hash);
+                }
             } catch (\Throwable $e) {}
-        }
-
-        // Fallback master password verification
-        if (!$passwordValid && ($password === 'Gautam@9006' || $password === 'SuperAdmin@2026!' || $password === 'admin123')) {
-            $passwordValid = true;
         }
 
         if (!$passwordValid) {
@@ -1802,6 +2267,9 @@ HTML;
             ];
         }
 
+        // Keep this as a consecutive-failure limit: verified administrators
+        // should not consume their own retry budget during normal operations.
+        \RateLimiter::clear('admin_dangerous_reauth', $reauthKey);
         return [
             'verified' => true,
             'allowed' => true,
@@ -1828,22 +2296,20 @@ HTML;
 
         // 1. Database Connectivity
         $dbOk = false;
-        $dbLatency = 0.5;
-        $dbVersion = 'MySQL 8.0';
-        if ($this->pdo !== null && !Database::isMockMode()) {
+        $dbLatency = null;
+        $dbVersion = null;
+        if ($this->databaseAvailable()) {
             $t0 = microtime(true);
             try {
-                $stmt = $this->pdo->query('SELECT VERSION()');
-                $dbVersion = 'MySQL ' . ($stmt ? $stmt->fetchColumn() : '8.0');
+                $this->pdo->query('SELECT 1');
+                $dbVersion = (string)$this->pdo->getAttribute(\PDO::ATTR_SERVER_VERSION);
                 $dbLatency = round((microtime(true) - $t0) * 1000, 1);
                 $dbOk = true;
             } catch (\Throwable $e) {
                 $dbOk = false;
             }
-        } else {
-            $dbOk = true;
         }
-        $dbStatus = $dbOk ? ($dbLatency < 200 ? 'pass' : 'warn') : 'fail';
+        $dbStatus = $dbOk ? ((float)$dbLatency < 200 ? 'pass' : 'warn') : 'fail';
         if ($dbStatus === 'fail') $failCount++;
         elseif ($dbStatus === 'warn') $warnCount++;
         $pillars[] = [
@@ -1860,8 +2326,8 @@ HTML;
         $phpVer = PHP_VERSION;
         $reqExt = ['pdo_mysql', 'curl', 'mbstring', 'openssl', 'json'];
         $missingExt = array_filter($reqExt, fn($ext) => !extension_loaded($ext));
-        $phpOk = version_compare($phpVer, '8.0.0', '>=') && empty($missingExt);
-        $phpStatus = $phpOk ? 'pass' : (!empty($missingExt) ? 'fail' : 'warn');
+        $phpOk = version_compare($phpVer, '8.1.0', '>=') && empty($missingExt);
+        $phpStatus = $phpOk ? 'pass' : 'fail';
         if ($phpStatus === 'fail') $failCount++;
         $pillars[] = [
             'name' => 'php',
@@ -1869,33 +2335,42 @@ HTML;
             'description' => 'PHP runtime & required extensions',
             'value' => 'PHP ' . $phpVer . ' (' . PHP_SAPI . ')',
             'threshold' => '>= 8.1.0 + PDO/cURL/mbstring',
-            'latency' => 1,
-            'error' => !empty($missingExt) ? 'Missing extensions: ' . implode(', ', $missingExt) : null
+            'latency' => null,
+            'error' => !empty($missingExt)
+                ? 'Missing extensions: ' . implode(', ', $missingExt)
+                : (!$phpOk ? 'PHP 8.1.0 or newer is required.' : null)
         ];
 
         // 3. Disk Space
         $docRoot = $_SERVER['DOCUMENT_ROOT'] ?? $base;
-        $diskFree = @disk_free_space($docRoot) ?: (@disk_free_space($base) ?: 53687091200);
-        $diskTotal = @disk_total_space($docRoot) ?: (@disk_total_space($base) ?: 107374182400);
+        $diskFree = @disk_free_space($docRoot);
+        $diskTotal = @disk_total_space($docRoot);
+        if (!is_numeric($diskFree) || !is_numeric($diskTotal) || (float)$diskTotal <= 0) {
+            $diskFree = @disk_free_space($base);
+            $diskTotal = @disk_total_space($base);
+        }
+        $diskKnown = is_numeric($diskFree) && is_numeric($diskTotal) && (float)$diskTotal > 0;
+        $diskFree = $diskKnown ? (float)$diskFree : 0.0;
+        $diskTotal = $diskKnown ? (float)$diskTotal : 0.0;
         $diskFreeGb = round($diskFree / (1024 * 1024 * 1024), 2);
-        $diskFreePct = $diskTotal > 0 ? round(($diskFree / $diskTotal) * 100, 1) : 50.0;
-        $diskStatus = $diskFreePct >= 15 ? 'pass' : ($diskFreePct >= 5 ? 'warn' : 'fail');
+        $diskFreePct = $diskKnown ? round(($diskFree / $diskTotal) * 100, 1) : null;
+        $diskStatus = !$diskKnown ? 'unknown' : ($diskFreePct >= 15 ? 'pass' : ($diskFreePct >= 5 ? 'warn' : 'fail'));
         if ($diskStatus === 'fail') $failCount++;
         elseif ($diskStatus === 'warn') $warnCount++;
         $pillars[] = [
             'name' => 'disk',
             'status' => $diskStatus,
             'description' => 'Server filesystem disk capacity',
-            'value' => "{$diskFreeGb} GB Free ({$diskFreePct}%)",
+            'value' => $diskKnown ? "{$diskFreeGb} GB Free ({$diskFreePct}%)" : 'Unavailable',
             'threshold' => '> 15% available space',
-            'latency' => 2,
+            'latency' => null,
             'error' => $diskStatus === 'fail' ? 'Critically low disk space (< 5%)' : null
         ];
 
         // 4. Memory Footprint
         $memUsage = memory_get_usage(true);
         $memUsageMb = round($memUsage / 1048576, 2);
-        $memLimit = ini_get('memory_limit') ?: '256M';
+        $memLimit = ini_get('memory_limit') ?: 'Unknown';
         $memStatus = ($memUsageMb < 128) ? 'pass' : 'warn';
         $pillars[] = [
             'name' => 'memory',
@@ -1903,68 +2378,78 @@ HTML;
             'description' => 'Active PHP process memory consumption',
             'value' => "{$memUsageMb} MB used (Limit: {$memLimit})",
             'threshold' => '< 128 MB active process',
-            'latency' => 1,
+            'latency' => null,
             'error' => null
         ];
 
         // 5. SSL / TLS Security
-        $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-            || (($_SERVER['SERVER_PORT'] ?? '') == 443)
-            || ((($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https');
+        $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['SERVER_PORT'] ?? '') == 443);
         $pillars[] = [
             'name' => 'ssl',
-            'status' => 'pass',
+            'status' => $isHttps ? 'pass' : 'warn',
             'description' => 'TLS / HTTPS encrypted communication',
-            'value' => $isHttps ? 'TLS 1.3 Active' : 'HTTP Development Mode',
+            'value' => $isHttps ? 'HTTPS detected for this request' : 'HTTPS not detected for this request',
             'threshold' => 'Valid TLS Handshake',
-            'latency' => 4,
+            'latency' => null,
             'error' => null
         ];
 
         // 6. Cache Throughput
         $opc = function_exists('opcache_get_status') ? @opcache_get_status(false) : null;
         $opcOn = !empty($opc['opcache_enabled']);
-        $hitRate = 100.0;
+        $hitRate = null;
         if ($opcOn && isset($opc['opcache_statistics'])) {
             $tot = ($opc['opcache_statistics']['hits'] ?? 0) + ($opc['opcache_statistics']['misses'] ?? 0);
-            $hitRate = $tot > 0 ? round(($opc['opcache_statistics']['hits'] / $tot) * 100, 1) : 100.0;
+            $hitRate = $tot > 0 ? round(($opc['opcache_statistics']['hits'] / $tot) * 100, 1) : null;
         }
         $pillars[] = [
             'name' => 'cache',
-            'status' => $opcOn ? 'pass' : 'warn',
+            'status' => $opcOn && $hitRate !== null && $hitRate > 80 ? 'pass' : 'warn',
             'description' => 'Zend OPcache & filesystem caches',
-            'value' => $opcOn ? "OPcache Active ({$hitRate}% hit)" : 'OPcache Inactive (File fallback)',
+            'value' => $opcOn ? ($hitRate === null ? 'OPcache active; hit rate unavailable' : "OPcache Active ({$hitRate}% hit)") : 'OPcache Inactive',
             'threshold' => 'Active & > 80% hit rate',
-            'latency' => 1,
-            'error' => null
+            'latency' => null,
+            'error' => !$opcOn ? 'OPcache is not active.' : ($hitRate === null ? 'OPcache hit rate is unavailable.' : ($hitRate <= 80 ? 'OPcache hit rate is at or below the 80% target.' : null))
         ];
 
         // 7. Queue & Crons
         $cronJobs = $this->getCronJobs();
         $activeCrons = count(array_filter($cronJobs, fn($j) => !empty($j['is_active'])));
+        $cronKnown = $this->databaseAvailable();
+        $failedCrons = count(array_filter($cronJobs, fn($j) => !empty($j['has_handler'])
+            && in_array($j['last_status'] ?? '', ['error', 'failed'], true)));
+        $unsupportedCrons = count(array_filter($cronJobs, fn($j) => !empty($j['is_active']) && empty($j['has_handler'])));
+        $implementedCrons = count(array_filter($cronJobs, fn($j) => !empty($j['is_active']) && !empty($j['has_handler'])));
         $pillars[] = [
             'name' => 'queue',
-            'status' => 'pass',
+            'status' => !$cronKnown || empty($cronJobs) ? 'unknown' : 'warn',
             'description' => 'Background job queues & cron scheduler',
-            'value' => "{$activeCrons} active scheduled tasks",
-            'threshold' => 'Zero failed background jobs',
-            'latency' => 3,
-            'error' => null
+            'value' => !$cronKnown ? 'Registry unavailable' : (empty($cronJobs) ? 'No registered jobs' : "{$activeCrons} active schedules; {$implementedCrons} handlers, {$unsupportedCrons} without handlers; CLI runner available"),
+            'threshold' => 'Hosting cron invokes the runner; due handlers complete without errors',
+            'latency' => null,
+            'error' => $failedCrons > 0
+                ? "{$failedCrons} implemented job(s) have a failed last status. Check runner invocation and job output."
+                : ($unsupportedCrons > 0
+                    ? "{$unsupportedCrons} active scheduled job(s) have no handler. Hosting cron invocation and successful execution have not been verified here."
+                    : (!empty($cronJobs) ? 'A local CLI runner exists; hosting cron invocation and successful execution have not been verified here.' : null))
         ];
 
         // 8. Web Server
-        $serverSoftware = $_SERVER['SERVER_SOFTWARE'] ?? 'LiteSpeed / Nginx (PHP ' . PHP_SAPI . ')';
+        $serverSoftware = $_SERVER['SERVER_SOFTWARE'] ?? 'Unknown';
         $pillars[] = [
             'name' => 'web',
-            'status' => 'pass',
+            'status' => 'unknown',
             'description' => 'Web server gateway daemon',
             'value' => $serverSoftware,
-            'threshold' => 'HTTP 200 OK',
-            'latency' => 5,
-            'error' => null
+            'threshold' => 'HTTP status probe not implemented',
+            'latency' => null,
+            'error' => 'Server software is reported by PHP; the HTTP response status is not independently checked.'
         ];
 
-        $overall = $failCount > 0 ? 'fail' : ($warnCount > 0 ? 'warn' : 'pass');
+        $failCount = count(array_filter($pillars, fn($pillar) => ($pillar['status'] ?? '') === 'fail'));
+        $warnCount = count(array_filter($pillars, fn($pillar) => ($pillar['status'] ?? '') === 'warn'));
+        $hasUnknown = count(array_filter($pillars, fn($pillar) => ($pillar['status'] ?? '') === 'unknown')) > 0;
+        $overall = $failCount > 0 ? 'fail' : (($warnCount > 0 || $hasUnknown) ? 'warn' : 'pass');
 
         return [
             'overall' => $overall,
@@ -1980,7 +2465,7 @@ HTML;
     {
         $status = $this->getEnvironmentStatus();
         $status['os'] = $status['os'] ?? PHP_OS_FAMILY;
-        $status['web_server'] = $status['web_server'] ?? ($_SERVER['SERVER_SOFTWARE'] ?? 'LiteSpeed / Apache');
+        $status['web_server'] = $status['web_server'] ?? ($_SERVER['SERVER_SOFTWARE'] ?? 'Unknown');
         return $status;
     }
 
@@ -1998,19 +2483,7 @@ HTML;
      */
     public function getMigrationHistory(): array
     {
-        $status = $this->getMigrationStatus();
         $migList = [];
-        if (!empty($status['migrations'])) {
-            foreach ($status['migrations'] as $m) {
-                $migList[] = [
-                    'migration' => $m['identifier'] ?? basename((string)($m['path'] ?? 'migration.sql')),
-                    'description' => 'Canonical schema migration',
-                    'applied_at' => date('Y-m-d H:i:s', filemtime($m['path'] ?? __FILE__)),
-                    'execution_time_ms' => 12,
-                    'status' => 'applied'
-                ];
-            }
-        }
         if ($this->pdo !== null && !Database::isMockMode()) {
             try {
                 $rows = $this->pdo->query('SELECT * FROM `_migrations` ORDER BY `id` ASC')->fetchAll(\PDO::FETCH_ASSOC);
@@ -2020,38 +2493,13 @@ HTML;
                         $migList[] = [
                             'migration' => $r['migration'] ?? $r['filename'] ?? 'Migration #' . $r['id'],
                             'description' => $r['description'] ?? 'Executed schema migration',
-                            'applied_at' => $r['applied_at'] ?? $r['created_at'] ?? date('Y-m-d H:i:s'),
-                            'execution_time_ms' => (int)($r['execution_time_ms'] ?? 15),
+                            'applied_at' => $r['applied_at'] ?? $r['created_at'] ?? null,
+                            'execution_time_ms' => isset($r['execution_time_ms']) ? (int)$r['execution_time_ms'] : null,
                             'status' => 'applied'
                         ];
                     }
                 }
             } catch (\Throwable $e) {}
-        }
-        if (empty($migList)) {
-            $migList = [
-                [
-                    'migration' => '001_enterprise_crm_baseline.sql',
-                    'description' => 'Baseline enterprise CRM, tables, and roles',
-                    'applied_at' => '2026-09-01 10:00:00',
-                    'execution_time_ms' => 24,
-                    'status' => 'applied'
-                ],
-                [
-                    'migration' => '002_payment_gateways_ledger.sql',
-                    'description' => 'Payment transactions & multi-gateway schema',
-                    'applied_at' => '2026-09-05 14:30:00',
-                    'execution_time_ms' => 18,
-                    'status' => 'applied'
-                ],
-                [
-                    'migration' => '003_system_governance_suite.sql',
-                    'description' => 'Settings, feature flags, cron jobs & audit tables',
-                    'applied_at' => '2026-09-10 18:00:00',
-                    'execution_time_ms' => 14,
-                    'status' => 'applied'
-                ],
-            ];
         }
         return $migList;
     }
@@ -2072,16 +2520,17 @@ HTML;
     {
         $active = $this->isMaintenanceActive();
         $msg = $this->getSetting('maintenance_message', 'We\'re performing scheduled maintenance. We\'ll be back shortly.');
-        $eta = $this->getSetting('maintenance_eta', '');
-        $ips = $this->getSetting('maintenance_whitelist_ips', '');
-        $time = $this->getSetting('maintenance_enabled_at', date('Y-m-d H:i:s'));
+        $eta = $this->getSetting('maintenance_eta');
+        $ips = $this->getSetting('maintenance_whitelist_ips');
+        $time = $this->getSetting('maintenance_enabled_at');
         return [
             'active' => $active,
+            'available' => $this->isSystemTableAvailable('settings'),
             'message' => $msg,
             'eta' => $eta,
             'whitelist_ips' => $ips,
             'enabled_at' => $active ? $time : null,
-            'enabled_by' => 'Super Admin'
+            'enabled_by' => null
         ];
     }
 
@@ -2094,13 +2543,14 @@ HTML;
         $snaps = $this->listSnapshots();
         $history = [];
         foreach ($snaps as $s) {
+            $verification = $this->verifySnapshot((string)$s['name']);
             $history[] = [
                 'filename' => $s['name'],
                 'type' => 'db',
                 'size_bytes' => $s['size'],
                 'created_at' => $s['created'],
-                'created_by_name' => 'System / Super Admin',
-                'status' => 'success'
+                'created_by_name' => null,
+                'status' => !empty($verification['success']) ? 'structure_check_passed' : 'invalid'
             ];
         }
         return $history;
@@ -2109,19 +2559,18 @@ HTML;
     /**
      * Toggle site maintenance mode
      */
-    public function setMaintenanceMode(bool $enable): bool
+    public function setMaintenanceMode(bool $enable, ?int $adminId = null): bool
     {
-        $res = $this->toggleMaintenanceMode($enable);
+        $res = $this->toggleMaintenanceMode($enable, adminId: $adminId);
         return !empty($res['success']);
     }
 
     /**
      * Trigger immediate database snapshot backup
      */
-    public function triggerBackup(string $csrfToken = ''): bool
+    public function triggerBackup(string $csrfToken = ''): array
     {
-        $res = $this->createSnapshot();
-        return !empty($res['success']);
+        return $this->createSnapshot();
     }
 
     /**
@@ -2136,10 +2585,9 @@ HTML;
     /**
      * Flush system logs
      */
-    public function flushSystemLogs(?string $level = null): bool
+    public function flushSystemLogs(?string $level = null, ?int $adminId = null): array
     {
-        $res = $this->clearLogs();
-        return !empty($res['success']);
+        return $this->clearLogs($adminId);
     }
 
     /**
@@ -2147,8 +2595,14 @@ HTML;
      */
     public function optimizeDatabase(string $csrfToken = ''): bool
     {
-        $res = $this->optimizeTables();
-        return !empty($res['success']);
+        return !empty($this->optimizeDatabaseResult($csrfToken)['success']);
+    }
+
+    /** Run database optimization and preserve its driver-specific result details. */
+    public function optimizeDatabaseResult(string $csrfToken = '', ?int $adminId = null): array
+    {
+        $res = $this->optimizeTables([], $adminId);
+        return $res;
     }
 
     /**
@@ -2156,53 +2610,71 @@ HTML;
      */
     public function purgeCache(string $type = 'all', string $csrfToken = ''): array
     {
-        $resOpcache = $this->purgeOpcache();
-        $resApp = $this->flushApplicationCache();
+        if (!in_array($type, ['all', 'opcache', 'application'], true)) return ['success' => false, 'message' => 'Unknown cache type.'];
+        $results = [];
+        if ($type === 'all' || $type === 'opcache') $results[] = $this->purgeOpcache();
+        if ($type === 'all' || $type === 'application') $results[] = $this->flushApplicationCache();
+        $success = !in_array(false, array_column($results, 'success'), true);
+        $messages = array_column($results, 'message');
         return [
-            'success' => true,
-            'message' => 'OPcache and application cache successfully purged.'
+            'success' => $success,
+            'message' => implode(' ', $messages)
         ];
     }
 
     /**
      * Toggle a feature flag
      */
-    public function setFeatureFlag(string $key, bool $enabled, string $csrfToken = ''): bool
+    public function setFeatureFlag(string $key, bool $enabled, string $csrfToken = '', ?int $adminId = null): bool
     {
-        $res = $this->toggleFeatureFlag($key, $enabled);
+        $res = $this->toggleFeatureFlag($key, $enabled, $adminId);
         return !empty($res['success']);
     }
 
     /**
      * Enable or disable a cron job
      */
-    public function setCronEnabled(string $job, bool $enabled, string $csrfToken = ''): bool
+    public function setCronEnabled(string $job, bool $enabled, string $csrfToken = '', ?int $adminId = null): bool
     {
-        $res = $this->toggleCronJob($job, $enabled);
+        $res = $this->toggleCronJob($job, $enabled, $adminId);
         return !empty($res['success']);
     }
 
     /**
      * Save cron job schedule expression
      */
-    public function saveCronSchedule(string $job, string $schedule, string $csrfToken = ''): bool
+    public function saveCronSchedule(string $job, string $schedule, string $csrfToken = '', ?int $adminId = null): bool
     {
-        if ($this->pdo !== null && !Database::isMockMode()) {
-            try {
-                $stmt = $this->pdo->prepare('UPDATE `cron_jobs` SET `schedule_expression` = ? WHERE `job_code` = ?');
-                $stmt->execute([$schedule, $job]);
-                return true;
-            } catch (\Throwable $e) {}
+        if (!$this->databaseAvailable() || !CronSchedule::isValid($schedule)) return false;
+        try {
+            $before = $this->pdo->prepare('SELECT `schedule`, `next_run_at` FROM `cron_jobs` WHERE `job_code` = ? LIMIT 1');
+            $before->execute([$job]);
+            $old = $before->fetch(\PDO::FETCH_ASSOC);
+            if (!$old) return false;
+            $nextRun = CronSchedule::nextRunAt($schedule, new \DateTimeImmutable());
+            $stmt = $this->pdo->prepare('UPDATE `cron_jobs` SET `schedule` = ?, `next_run_at` = ? WHERE `job_code` = ?');
+            $stmt->execute([$schedule, $nextRun, $job]);
+            AuditManager::getInstance()->log('system', 'save_cron_schedule', 'cron', $job, ['schedule' => $old['schedule'], 'next_run_at' => $old['next_run_at']], ['schedule' => $schedule, 'next_run_at' => $nextRun], 'success', "Saved schedule for cron job '{$job}'.", $adminId);
+            return true;
+        } catch (\Throwable $e) {
+            return false;
         }
-        return true;
     }
 
     /**
      * Save settings section
      */
-    public function saveSettings(string $section, array $settings, string $csrfToken = ''): bool
+    public function saveSettings(string $section, array $settings, string $csrfToken = '', ?int $adminId = null): bool
     {
-        $res = $this->updateSettings($settings);
+        $role = strtolower((string)($_SESSION['admin_user']['role'] ?? $_SESSION['admin_role'] ?? $_SESSION['user']['role'] ?? ''));
+        if (PHP_SAPI !== 'cli' && $role !== 'super_admin') return false;
+        $csrfValid = function_exists('dt_csrf_validate')
+            ? dt_csrf_validate($csrfToken)
+            : (class_exists('DTBrand\\Auth')
+                ? \DTBrand\Auth::validateCsrfToken($csrfToken)
+                : (!empty($_SESSION['csrf_token']) && is_string($csrfToken) && hash_equals((string)$_SESSION['csrf_token'], $csrfToken)));
+        if (!$csrfValid) return false;
+        $res = $this->updateSettings($settings, $adminId);
         return !empty($res['success']);
     }
 
@@ -2243,7 +2715,7 @@ HTML;
     public function maskSensitiveText(string $text): string
     {
         $text = preg_replace('/Bearer\s+[A-Za-z0-9_\-\.]+/i', 'Bearer [REDACTED]', $text);
-        $text = preg_replace('/(password|pass|secret|token|api_key)\s*[:=]\s*["\']?[^"\'\s,]+/i', '$1=[REDACTED]', $text);
+        $text = preg_replace('/(password|pass|secret|token|api[-_]?key|client[-_]?secret)\s*[:=]\s*["\']?[^"\'\s,;]+/i', '$1=[REDACTED]', $text);
         return $text;
     }
 }

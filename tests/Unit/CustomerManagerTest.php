@@ -41,25 +41,26 @@ class CustomerManagerTest extends TestCase
      */
     private function createSqliteDatabase(): PDO
     {
-        $pdo = new PDO('sqlite::memory:');
+        $pdo = dt_test_sqlite_pdo();
         $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
         $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
 
         // Register MySQL compatibility functions
-        if (method_exists($pdo, 'sqliteCreateFunction')) {
-            $pdo->sqliteCreateFunction('NOW', static fn() => date('Y-m-d H:i:s'));
-            $pdo->sqliteCreateFunction('now', static fn() => date('Y-m-d H:i:s'));
-        }
+        dt_test_sqlite_create_function($pdo, 'NOW', static fn() => date('Y-m-d H:i:s'));
+        dt_test_sqlite_create_function($pdo, 'now', static fn() => date('Y-m-d H:i:s'));
 
         $pdo->exec("
             CREATE TABLE customers (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
+                business_name TEXT DEFAULT NULL,
                 phone TEXT NOT NULL UNIQUE,
                 email TEXT DEFAULT '',
                 password_hash TEXT NOT NULL,
                 gstin TEXT DEFAULT '',
+                gst_verified INTEGER DEFAULT 0,
                 pan TEXT DEFAULT '',
+                kyc_status TEXT DEFAULT 'unverified',
                 type TEXT DEFAULT 'retail',
                 tier TEXT DEFAULT '',
                 city TEXT DEFAULT '',
@@ -158,7 +159,9 @@ class CustomerManagerTest extends TestCase
             'tier' => 'Diamond Elite',
             'city' => 'Surat',
             'state' => 'Gujarat',
+            'business_name' => 'Radhika Textile House',
             'gstin' => '24AAACT1234F1Z5',
+            'pan' => 'AAACT1234F',
             'credit_limit' => 150000.0,
             'address' => 'Shop 42, Millenium Textile Market, Ring Road',
             'pincode' => '395002'
@@ -176,7 +179,13 @@ class CustomerManagerTest extends TestCase
         $this->assertEquals('Radhika Textiles', $cust['name']);
         $this->assertEquals('9876512345', $cust['phone']);
         $this->assertEquals('wholesale', $cust['type']);
+        $this->assertEquals('pending', $cust['status']);
+        $this->assertEquals('pending', $cust['kyc_status']);
         $this->assertEquals('24AAACT1234F1Z5', $cust['gstin']);
+        $this->assertEquals('Radhika Textile House', $cust['business_name']);
+        $this->assertEquals('AAACT1234F', $cust['pan']);
+        $this->assertEquals('pending', $cust['status']);
+        $this->assertEquals('pending', $cust['kyc_status']);
         $this->assertEquals(150000.0, (float)$cust['credit_limit']);
 
         // Verify address row was saved
@@ -200,6 +209,22 @@ class CustomerManagerTest extends TestCase
         $c2 = CustomerManager::create(['name' => 'User Two', 'phone' => '9800000001']);
         $this->assertFalse($c2['success']);
         $this->assertStringContainsString('already exists', $c2['message']);
+    }
+
+    public function testApplicationCustomerAliasPersistsAsRetailEnum(): void
+    {
+        $pdo = $this->createSqliteDatabase();
+
+        $created = CustomerManager::create([
+            'name' => 'Retail Alias Customer',
+            'phone' => '9800000099',
+            'type' => 'customer',
+        ]);
+
+        $this->assertTrue($created['success']);
+        $stmt = $pdo->prepare('SELECT type FROM customers WHERE id = ?');
+        $stmt->execute([$created['id']]);
+        $this->assertSame('retail', $stmt->fetchColumn());
     }
 
     public function testInMemorySqliteGetByIdAndGetAll(): void
@@ -305,6 +330,9 @@ class CustomerManagerTest extends TestCase
         $c = CustomerManager::create(['name' => 'Retail Promoted', 'phone' => '9877777777', 'type' => 'retail']);
         $id = $c['id'];
 
+        $this->assertFalse(CustomerManager::updateType($id, 'reseller'));
+        $this->assertTrue(CustomerManager::update($id, ['gstin' => '24AAACT1234F1Z5', 'pan' => 'AAACT1234F'])['success']);
+        $this->assertTrue(CustomerManager::updateKycStatus($id, 'verified'));
         $res = CustomerManager::updateType($id, 'reseller');
         $this->assertTrue($res);
 
@@ -313,6 +341,29 @@ class CustomerManagerTest extends TestCase
 
         // Invalid type returns false
         $this->assertFalse(CustomerManager::updateType($id, 'alien_type'));
+    }
+
+    public function testTradeAccountsRequireKycBeforeActivation(): void
+    {
+        $pdo = $this->createSqliteDatabase();
+        $created = CustomerManager::create([
+            'name' => 'Trade Applicant', 'phone' => '9877777701', 'type' => 'wholesale', 'status' => 'active'
+        ]);
+        $id = (int)$created['id'];
+        $row = CustomerManager::getById($id);
+        $this->assertSame('pending', $row['status']);
+        $this->assertSame('pending', $row['kyc_status']);
+        $this->assertFalse(CustomerManager::updateStatus($id, 'active'));
+        $this->assertFalse(CustomerManager::updateKycStatus($id, 'verified'));
+        $this->assertStringContainsString('Add a GSTIN or PAN', (string)CustomerManager::getKycVerificationBlockReason($id));
+
+        $this->assertTrue(CustomerManager::update($id, ['gstin' => '24AAACT1234F1Z5'])['success']);
+        $this->assertTrue(CustomerManager::updateKycStatus($id, 'verified'));
+        $this->assertTrue(CustomerManager::updateStatus($id, 'active'));
+        $this->assertSame('active', CustomerManager::getById($id)['status']);
+
+        $this->assertTrue(CustomerManager::updateKycStatus($id, 'rejected'));
+        $this->assertSame('suspended', CustomerManager::getById($id)['status']);
     }
 
     public function testInMemorySqliteUpdateCreditLimit(): void

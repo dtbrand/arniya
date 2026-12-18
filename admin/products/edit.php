@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling product data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * edit.php — Dynamic Product Edit Studio (WordPress & WooCommerce Style)
@@ -77,7 +83,7 @@ $edit_sku = $prod['sku'] ?? '';
                     </a>
                 </div>
                 <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                    <a href="/product.php?id=<?php echo (int)$prod['id']; ?>" target="_blank" class="wp-button">
+                    <a href="/product.php?id=<?php echo (int)$prod['id']; ?>" target="_blank" rel="noopener noreferrer" class="wp-button">
                         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
                         <span>Preview Storefront</span>
                     </a>
@@ -128,7 +134,7 @@ window.DT_PRODUCT = <?php echo json_encode([
     'videos'        => array_values($prod['videos'] ?? []),
     'embeds'        => array_values($prod['embed_links'] ?? []),
     'variants'      => array_values($prod['variants'] ?? []),
-], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE); ?>;
+], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE); ?>;
 document.addEventListener('DOMContentLoaded', function () {
     if (typeof window.dtPrefillMedia === 'function') { window.dtPrefillMedia(window.DT_PRODUCT); }
     if (typeof window.dtPrefillVariants === 'function') { window.dtPrefillVariants(window.DT_PRODUCT.variants); }

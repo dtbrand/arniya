@@ -5,11 +5,13 @@
  * Section 34: Admin Users / Roles / Permissions
  */
 
+/* Require the admin guard before reading or changing staff access. */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) require_once $__dtg;
+require_once $__dtg;
 
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/AdminSecurityManager.php';
@@ -22,12 +24,16 @@ $active_nav = "users";
 $current_subnav = "roles";
 
 $roles = $secManager->getRoles();
+$rolesReadStatus = $secManager->getReadStatus('roles');
+$roleCountsAreLive = ($rolesReadStatus === 'database');
 $sessionRole = strtolower((string)($_SESSION['admin_user']['role'] ?? $_SESSION['admin_role'] ?? 'admin'));
 $isSuper = ($sessionRole === 'super_admin');
 ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <meta name="csrf-token" content="<?= htmlspecialchars(function_exists('dt_csrf_token') ? dt_csrf_token() : '', ENT_QUOTES, 'UTF-8') ?>">
+
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Admin Roles &amp; Privilege Hierarchy — DT Brand's Admin</title>
@@ -52,7 +58,7 @@ $isSuper = ($sessionRole === 'super_admin');
                         <span>Admin Roles &amp; Hierarchy</span>
                         <span class="dt-badge gold"><?php echo count($roles); ?> Standard Roles</span>
                     </h1>
-                    <p class="adm-page-subtitle">Separation of administrative responsibilities, operational domains, and staff scopes.</p>
+                    <p class="adm-page-subtitle">Standard role templates and the permissions assigned to each staff tier.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:10px;">
                     <a href="/admin/users/" class="dt-btn-pale">
@@ -65,6 +71,12 @@ $isSuper = ($sessionRole === 'super_admin');
                     </a>
                 </div>
             </div>
+
+            <?php if (!$roleCountsAreLive): ?>
+            <div role="status" style="margin:0 0 14px;padding:11px 14px;border:1px solid #FDE68A;border-radius:8px;background:#FFFBEB;color:#78350F;font-size:13px;font-weight:700;">
+                <?php echo $rolesReadStatus === 'demo' ? 'Role definitions are shown with demo account counts. Counts are not live.' : ($rolesReadStatus === 'query_error' ? 'Role definitions are available, but account counts could not be read from the database.' : 'Role definitions are available, but persistent account storage is unavailable; counts are unconfirmed.'); ?>
+            </div>
+            <?php endif; ?>
 
             <!-- Role Cards Grid -->
             <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:18px; margin-bottom:24px;">
@@ -80,8 +92,10 @@ $isSuper = ($sessionRole === 'super_admin');
                                     <?php echo htmlspecialchars($r['slug']); ?>
                                 </span>
                             </div>
-                            <span class="dt-badge success" style="font-size:0.8rem; padding:4px 10px;">
-                                <?php echo (int)$r['user_count']; ?> Account<?php echo $r['user_count'] === 1 ? '' : 's'; ?>
+                            <span class="dt-badge <?php echo $roleCountsAreLive ? 'success' : 'info'; ?>" style="font-size:0.8rem; padding:4px 10px;"<?php echo $roleCountsAreLive ? '' : ' title="Live account counts are unavailable"'; ?>>
+                                <?php if ($roleCountsAreLive): ?>
+                                    <?php $userCount = (int)$r['user_count']; echo $userCount; ?> Account<?php echo $userCount === 1 ? '' : 's'; ?>
+                                <?php else: ?>Count unavailable<?php endif; ?>
                             </span>
                         </div>
 
@@ -90,7 +104,7 @@ $isSuper = ($sessionRole === 'super_admin');
                         </p>
 
                         <div style="background:#F8FAFC; border:1px solid #E2E8F0; border-radius:6px; padding:10px 12px; margin-bottom:14px;">
-                            <div style="font-size:0.72rem; font-weight:700; color:#64748B; text-transform:uppercase; letter-spacing:0.04em;">Operational Scope</div>
+                            <div style="font-size:0.72rem; font-weight:700; color:#64748B; text-transform:uppercase; letter-spacing:0.04em;">Default Scope Template</div>
                             <div style="font-size:0.85rem; font-weight:700; color:#1E293B; margin-top:2px;">
                                 <?php echo htmlspecialchars($r['scope']); ?>
                             </div>
@@ -112,13 +126,13 @@ $isSuper = ($sessionRole === 'super_admin');
             <!-- Role Governance Guidelines -->
             <div class="adm-card">
                 <div class="adm-card-head">
-                    <h3 class="adm-card-title">Enterprise Role Hierarchy &amp; Compliance Standard</h3>
+                    <h3 class="adm-card-title">How role access is enforced</h3>
                 </div>
                 <div style="padding:16px 20px; font-size:0.85rem; color:#334155; line-height:1.6;">
                     <ul style="margin:0; padding-left:20px;">
-                        <li><strong>Super Admin Explicit Bypass</strong>: The master owner credentials retain permanent global read/write access across all modules without exception.</li>
-                        <li><strong>Zero Elevation Escalation</strong>: Staff and operations logins cannot modify permissions, elevate other staff accounts, or access server integration secrets.</li>
-                        <li><strong>Separation of Duties</strong>: Wholesaler catalog management, physical stock adjustments, and accounting refunds are partitioned to maintain strict audit integrity.</li>
+                        <li><strong>Super Admin</strong>: This role has the global permission bypass and is the only role allowed to edit the permission matrix or manage staff accounts through the admin security API.</li>
+                        <li><strong>Other roles</strong>: The saved role-permission matrix controls module actions. When no custom matrix is saved, the application uses its built-in default grants.</li>
+                        <li><strong>Scope descriptions</strong>: The scope shown on each card describes the default template. A saved custom matrix can grant a different scope.</li>
                     </ul>
                 </div>
             </div>

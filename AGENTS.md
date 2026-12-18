@@ -250,8 +250,8 @@ Every button across all pages, modals, tables, and forms **MUST ALWAYS** follow 
 
 ### 🌐 Production Credentials
 
-- **FTP Host**: `147.93.99.134:21` (User: `u602484543.harmitethnic.com`, Pass: `Gautam@9006`, Remote Dir: `/public_html` (FTP root))
-- **MySQL Database**: `u602484543_demodt121` on `localhost:3306` (User: `u602484543_demodt121`, Pass: `Gautam@9006`)
+- **FTP Host**: configure `FTP_HOST`, `FTP_PORT`, `FTP_USER`, `FTP_PASS`, and `FTP_REMOTE_DIR` through the deployment secret store; never store live values here.
+- **MySQL Database**: configure `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASS` through the server secret store; never store live values here.
 - **Website Base URL**: `https://jaihanumantex.in/`
 - **Official WhatsApp**: `917046363528` (`+91 70463 63528`)
 - **Official UPI VPA**: `917046363528@okaxis` / `dtbrands@icici` (MCC: `5691`)

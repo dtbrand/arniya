@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before exposing developer diagnostics. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * admin/developer/webhooks.php — Inbound & Outbound Webhook Ledger & Sandbox
@@ -25,10 +31,12 @@ $webhooks = $dev->getWebhookEvents([
 ]);
 
 $allWebhooks = $dev->getWebhookEvents();
-$deliveredCount = count(array_filter($allWebhooks, fn($w) => ($w['status'] ?? '') === 'delivered'));
-$failedCount = count(array_filter($allWebhooks, fn($w) => ($w['status'] ?? '') === 'failed'));
+$webhookReadStatus = $dev->getWebhookReadStatus();
+$successfulCount = count(array_filter($allWebhooks, fn($w) => in_array(($w['status'] ?? ''), ['processed', 'delivered'], true)));
+$failedCount = count(array_filter($allWebhooks, fn($w) => in_array(($w['status'] ?? ''), ['failed', 'pending', 'processing'], true)));
+$gatewayCount = count(array_unique(array_filter(array_map(fn($w) => trim((string)($w['source_gateway'] ?? '')), $allWebhooks))));
 $totalCount = count($allWebhooks);
-$successRate = $totalCount > 0 ? (int)round(($deliveredCount / $totalCount) * 100) : 100;
+$successRate = $totalCount > 0 ? (int)round(($successfulCount / $totalCount) * 100) : null;
 
 $active_nav = 'developer';
 $active_subnav = 'webhooks';
@@ -41,7 +49,7 @@ $page_title = 'Webhook Events & Deliveries — DT Brand\'s Developer Studio';
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '') ?>">
     <title><?= htmlspecialchars($page_title) ?></title>
-    <meta name="description" content="DT Brand's Webhook Ledger — inbound and outbound event deliveries, payload inspector, redelivery, and HMAC testing.">
+    <meta name="description" content="DT Brand's Webhook Ledger — inbound and outbound event deliveries, payload inspection and HMAC testing.">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -54,6 +62,7 @@ $page_title = 'Webhook Events & Deliveries — DT Brand\'s Developer Studio';
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php if ($webhookReadStatus === 'demo'): ?><div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">Demo mode: webhook rows are sample records. Delivery execution and signature verification are unavailable.</div><?php elseif ($webhookReadStatus === 'query_error'): ?><div role="alert" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #DC2626;border-radius:10px;background:#FEF2F2;color:#991B1B;font-weight:600;">Webhook ledger could not be read. The empty result is not evidence that no events exist.</div><?php endif; ?>
 
             <div class="dev-container">
                 <!-- Page Header -->
@@ -65,9 +74,9 @@ $page_title = 'Webhook Events & Deliveries — DT Brand\'s Developer Studio';
                                 <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
                             </svg>
                             <span>Webhook Events &amp; Delivery Ledger</span>
-                            <span class="dev-badge-gold"><?= $totalCount ?> Total Events</span>
+                            <span class="dev-badge-gold"><?= $totalCount ?> Events (latest 100 records)</span>
                         </h1>
-                        <p>Forensic ledger of all inbound gateway callbacks (Razorpay, Cashfree, WhatsApp) and outbound dispatch integrations.</p>
+                        <p>Ledger of recorded inbound payment, messaging, and carrier callbacks, plus outbound events where available.</p>
                     </div>
                 </div>
 
@@ -87,27 +96,27 @@ $page_title = 'Webhook Events & Deliveries — DT Brand\'s Developer Studio';
                 <div class="dev-kpi-grid">
                     <div class="dev-kpi-card">
                         <div class="dev-kpi-label">
-                            <span>Delivery Success Rate</span>
+                            <span>Processed Status Share</span>
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="2.2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
                         </div>
-                        <div class="dev-kpi-value" style="color:#15803D;"><?= $successRate ?>%</div>
-                        <div class="dev-kpi-sub"><?= $deliveredCount ?> successful deliveries</div>
+                        <div class="dev-kpi-value" style="color:#15803D;"><?= $successRate === null ? 'Unavailable' : $successRate . '%' ?></div>
+                        <div class="dev-kpi-sub"><?= $totalCount === 0 ? 'No webhook events in this result' : $successfulCount . ' processed or delivered of up to 100 records' ?></div>
                     </div>
                     <div class="dev-kpi-card">
                         <div class="dev-kpi-label">
-                            <span>Failed / Retrying</span>
+                            <span>Failed / In Progress</span>
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#DC2626" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg>
                         </div>
                         <div class="dev-kpi-value" style="color:<?= $failedCount > 0 ? '#DC2626' : '#15803D' ?>;"><?= $failedCount ?></div>
-                        <div class="dev-kpi-sub">Auto-retry exponential backoff</div>
+                        <div class="dev-kpi-sub">Automatic webhook delivery retry is not implemented.</div>
                     </div>
                     <div class="dev-kpi-card">
                         <div class="dev-kpi-label">
-                            <span>Active Gateways</span>
+                            <span>Gateways in Ledger</span>
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"></rect><line x1="1" y1="10" x2="23" y2="10"></line></svg>
                         </div>
-                        <div class="dev-kpi-value">4</div>
-                        <div class="dev-kpi-sub">Razorpay, Cashfree, WhatsApp, Shiprocket</div>
+                        <div class="dev-kpi-value"><?= $gatewayCount ?></div>
+                        <div class="dev-kpi-sub">Distinct sources within the latest 100 ledger records</div>
                     </div>
                     <div class="dev-kpi-card">
                         <div class="dev-kpi-label">
@@ -115,7 +124,7 @@ $page_title = 'Webhook Events & Deliveries — DT Brand\'s Developer Studio';
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
                         </div>
                         <div class="dev-kpi-value" style="color:#15803D; font-size:1.4rem;">SHA-256</div>
-                        <div class="dev-kpi-sub">Constant-time hash_equals verified</div>
+                        <div class="dev-kpi-sub">Local digest calculation; no signature verification</div>
                     </div>
                 </div>
 
@@ -126,6 +135,9 @@ $page_title = 'Webhook Events & Deliveries — DT Brand\'s Developer Studio';
                             <select name="status" class="dev-input" style="width:auto;" onchange="this.form.submit()">
                                 <option value="all" <?= $filterStatus === 'all' ? 'selected' : '' ?>>All Statuses</option>
                                 <option value="delivered" <?= $filterStatus === 'delivered' ? 'selected' : '' ?>>Delivered</option>
+                                <option value="processed" <?= $filterStatus === 'processed' ? 'selected' : '' ?>>Processed</option>
+                                <option value="processing" <?= $filterStatus === 'processing' ? 'selected' : '' ?>>Processing</option>
+                                <option value="received" <?= $filterStatus === 'received' ? 'selected' : '' ?>>Received</option>
                                 <option value="failed" <?= $filterStatus === 'failed' ? 'selected' : '' ?>>Failed</option>
                                 <option value="pending" <?= $filterStatus === 'pending' ? 'selected' : '' ?>>Pending</option>
                             </select>
@@ -136,6 +148,9 @@ $page_title = 'Webhook Events & Deliveries — DT Brand\'s Developer Studio';
                                 <option value="cashfree" <?= $filterGateway === 'cashfree' ? 'selected' : '' ?>>Cashfree</option>
                                 <option value="whatsapp" <?= $filterGateway === 'whatsapp' ? 'selected' : '' ?>>WhatsApp</option>
                                 <option value="shiprocket" <?= $filterGateway === 'shiprocket' ? 'selected' : '' ?>>Shiprocket</option>
+                                <option value="delhivery" <?= $filterGateway === 'delhivery' ? 'selected' : '' ?>>Delhivery</option>
+                                <option value="bluedart" <?= $filterGateway === 'bluedart' ? 'selected' : '' ?>>BlueDart</option>
+                                <option value="tci" <?= $filterGateway === 'tci' ? 'selected' : '' ?>>TCI</option>
                             </select>
 
                             <select name="direction" class="dev-input" style="width:auto;" onchange="this.form.submit()">
@@ -176,7 +191,9 @@ $page_title = 'Webhook Events & Deliveries — DT Brand\'s Developer Studio';
                                 </tr>
                                 <?php else: ?>
                                     <?php foreach ($webhooks as $wh):
-                                        $isDelivered = ($wh['status'] ?? '') === 'delivered';
+                                        $eventStatus = strtolower(trim((string)($wh['status'] ?? 'unknown')));
+                                        $isSuccessful = in_array($eventStatus, ['processed', 'delivered'], true);
+                                        $statusClass = $isSuccessful ? 'dev-status-success' : (in_array($eventStatus, ['processing', 'pending', 'received'], true) ? 'dev-status-warning' : 'dev-status-danger');
                                         $isInbound = ($wh['direction'] ?? '') === 'inbound';
                                     ?>
                                     <tr id="wh-row-<?= htmlspecialchars($wh['event_id']) ?>">
@@ -193,13 +210,13 @@ $page_title = 'Webhook Events & Deliveries — DT Brand\'s Developer Studio';
                                             <span class="dev-badge-gold" style="font-size:0.72rem;"><?= htmlspecialchars(strtoupper($wh['source_gateway'])) ?></span>
                                         </td>
                                         <td>
-                                            <span style="font-weight:700; font-family:monospace; color:<?= $wh['http_status'] == 200 ? '#15803D' : '#DC2626' ?>;">
+                                            <span style="font-weight:700; font-family:monospace; color:<?= isset($wh['http_status']) && is_numeric($wh['http_status']) ? ((int)$wh['http_status'] >= 200 && (int)$wh['http_status'] < 300 ? '#15803D' : '#DC2626') : '#64748B' ?>;">
                                                 <?= htmlspecialchars((string)($wh['http_status'] ?? '—')) ?>
                                             </span>
                                         </td>
                                         <td class="wh-status-cell">
-                                            <span class="dev-status <?= $isDelivered ? 'dev-status-success' : 'dev-status-danger' ?>">
-                                                <?= htmlspecialchars($wh['status']) ?>
+                                            <span class="dev-status <?= $statusClass ?>">
+                                                <?= htmlspecialchars($eventStatus) ?>
                                             </span>
                                         </td>
                                         <td>
@@ -210,14 +227,10 @@ $page_title = 'Webhook Events & Deliveries — DT Brand\'s Developer Studio';
                                         </td>
                                         <td style="text-align:right;">
                                             <div style="display:inline-flex; gap:6px;">
-                                                <button class="dt-btn-pale" onclick="DevStudio.showPayloadModal('Webhook <?= htmlspecialchars($wh['event_id']) ?> Payload', <?= htmlspecialchars(json_encode($wh['payload_json'])) ?>)">
+                                                <button class="dt-btn-pale" onclick="DevStudio.showPayloadModal(<?= htmlspecialchars(json_encode('Webhook ' . (string)$wh['event_id'] . ' Payload', JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode($wh['payload_json'], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE)) ?>)">
                                                     Payload
                                                 </button>
-                                                <?php if (!$isDelivered): ?>
-                                                    <button class="dt-btn-gold" style="padding:4px 10px; font-size:0.75rem;" onclick="DevStudio.retryWebhook('<?= htmlspecialchars($wh['event_id']) ?>', this)">
-                                                        Retry
-                                                    </button>
-                                                <?php endif; ?>
+
                                             </div>
                                         </td>
                                     </tr>
@@ -233,9 +246,9 @@ $page_title = 'Webhook Events & Deliveries — DT Brand\'s Developer Studio';
                     <div class="dev-card-header">
                         <h2>
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
-                            <span>HMAC-SHA256 Signature Verification Simulator</span>
+                            <span>HMAC-SHA256 Signing Simulator</span>
                         </h2>
-                        <span class="dev-status dev-status-success">Real-Time Cryptographic Engine</span>
+                        <span class="dev-status dev-status-info">Local calculation only; no provider request</span>
                     </div>
                     <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:20px;">
                         <div>
@@ -250,7 +263,11 @@ $page_title = 'Webhook Events & Deliveries — DT Brand\'s Developer Studio';
                             </div>
                             <div style="margin-bottom:14px;">
                                 <label style="display:block; font-size:0.8rem; font-weight:700; color:#1F2937; margin-bottom:6px;">Webhook Secret Key</label>
-                                <input type="text" id="hmacSecret" class="dev-input" value="dtbrand_webhook_secret_key_2026" placeholder="Enter webhook signing secret">
+                                <input type="password" id="hmacSecret" class="dev-input" value="" placeholder="Enter a test signing secret" autocomplete="new-password" spellcheck="false">
+                            </div>
+                            <div style="margin-bottom:14px;">
+                                <label style="display:block; font-size:0.8rem; font-weight:700; color:#1F2937; margin-bottom:6px;">Cashfree Webhook Timestamp (Cashfree only)</label>
+                                <input type="text" id="hmacTimestamp" class="dev-input" value="<?= htmlspecialchars((string)time(), ENT_QUOTES, 'UTF-8') ?>" inputmode="numeric" autocomplete="off" placeholder="Unix timestamp from x-webhook-timestamp">
                             </div>
                             <div style="margin-bottom:14px;">
                                 <label style="display:block; font-size:0.8rem; font-weight:700; color:#1F2937; margin-bottom:6px;">Raw JSON Payload</label>
@@ -259,7 +276,7 @@ $page_title = 'Webhook Events & Deliveries — DT Brand\'s Developer Studio';
                             <button class="dt-btn-gold" onclick="calculateHmac()">Generate Signature</button>
                         </div>
                         <div>
-                            <label style="display:block; font-size:0.8rem; font-weight:700; color:#1F2937; margin-bottom:6px;">Computed Header &amp; Verification</label>
+                            <label style="display:block; font-size:0.8rem; font-weight:700; color:#1F2937; margin-bottom:6px;">Calculated Signature Header</label>
                             <div class="dev-terminal" style="min-height:200px;">
                                 <div class="dev-terminal-header">
                                     <div class="dev-terminal-dots">
@@ -288,11 +305,12 @@ async function calculateHmac() {
     const gateway = document.getElementById('hmacGateway').value;
     const secret = document.getElementById('hmacSecret').value;
     const payload = document.getElementById('hmacPayload').value;
+    const timestamp = document.getElementById('hmacTimestamp').value.trim();
     const out = document.getElementById('hmacOutput');
 
     out.textContent = 'Calculating signature...';
     try {
-        const res = await DevStudio.post('hmac_test', { gateway, secret, payload });
+        const res = await DevStudio.post('hmac_test', { gateway, secret, payload, timestamp });
         if (res.status === 'success' && res.data) {
             const d = res.data;
             out.textContent = [
@@ -300,9 +318,7 @@ async function calculateHmac() {
                 `// Algorithm: HMAC-${d.algorithm.toUpperCase()}`,
                 `Calculated Digest: ${d.calculated_signature}`,
                 `\nExpected Request Header:`,
-                `${d.headers_format}`,
-                `\nPHP Verification Logic:`,
-                `hash_equals($computed, $_SERVER['${gateway === 'razorpay' ? 'HTTP_X_RAZORPAY_SIGNATURE' : (gateway === 'cashfree' ? 'HTTP_X_WEBHOOK_SIGNATURE' : 'HTTP_X_HUB_SIGNATURE_256')}']) === true`
+                `${d.headers_format}`
             ].join('\n');
             DevStudio.toast('HMAC signature generated successfully', 'success');
         } else {

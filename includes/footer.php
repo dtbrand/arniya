@@ -21,8 +21,10 @@ if (class_exists('\DTBrand\Database')) {
     } catch (\Throwable $e) {}
 }
 $footerCleanPhone = preg_replace('/[^0-9]/', '', $footerPhone) ?: '917046363528';
+require_once __DIR__ . '/../src/BannerRenderer.php';
 ?>
-<link rel="stylesheet" href="/assets/css/footer.css?v=<?= time() ?>">
+<link rel="stylesheet" href="/assets/css/footer.css?v=<?= @filemtime(__DIR__ . '/../assets/css/footer.css') ?: '3.3.0' ?>">
+<?= \DTBrand\BannerRenderer::render('footer_ribbon', 'dt-placement-banner--strip') ?>
 <footer class="dt-master-footer" id="dtMasterFooter">
     <!-- ════ TOP LUXURY TRUST USP RIBBON (1-Line Pure CSS Seamless Marquee) ════ -->
     <div class="dt-footer-perks-ribbon">
@@ -36,8 +38,8 @@ $footerCleanPhone = preg_replace('/[^0-9]/', '', $footerPhone) ?: '917046363528'
                         </svg>
                     </div>
                     <div class="dt-perk-text">
-                        <h4 class="dt-perk-title">Direct Surat Loom Pricing</h4>
-                        <p class="dt-perk-desc">Direct mill manufacturing rates</p>
+                        <h4 class="dt-perk-title">Product Details</h4>
+                        <p class="dt-perk-desc">Review item information on each listing</p>
                     </div>
                 </div>
 
@@ -48,8 +50,8 @@ $footerCleanPhone = preg_replace('/[^0-9]/', '', $footerPhone) ?: '917046363528'
                         </svg>
                     </div>
                     <div class="dt-perk-text">
-                        <h4 class="dt-perk-title">100% Certified Handlooms</h4>
-                        <p class="dt-perk-desc">Tested gold zari &amp; pure fabrics</p>
+                        <h4 class="dt-perk-title">Account Pricing</h4>
+                        <p class="dt-perk-desc">Sign in to view applicable prices</p>
                     </div>
                 </div>
 
@@ -63,8 +65,8 @@ $footerCleanPhone = preg_replace('/[^0-9]/', '', $footerPhone) ?: '917046363528'
                         </svg>
                     </div>
                     <div class="dt-perk-text">
-                        <h4 class="dt-perk-title">Pan-India Insured Dispatch</h4>
-                        <p class="dt-perk-desc">Express courier to all pin codes</p>
+                        <h4 class="dt-perk-title">Delivery Details</h4>
+                        <p class="dt-perk-desc">Timing and charges depend on destination</p>
                     </div>
                 </div>
 
@@ -75,8 +77,8 @@ $footerCleanPhone = preg_replace('/[^0-9]/', '', $footerPhone) ?: '917046363528'
                         </svg>
                     </div>
                     <div class="dt-perk-text">
-                        <h4 class="dt-perk-title">VIP WhatsApp Concierge</h4>
-                        <p class="dt-perk-desc">Live styling advice &amp; custom quotes</p>
+                        <h4 class="dt-perk-title">Order Assistance</h4>
+                        <p class="dt-perk-desc">Use the listed contact details for help</p>
                     </div>
                 </div>
             </div>
@@ -90,8 +92,8 @@ $footerCleanPhone = preg_replace('/[^0-9]/', '', $footerPhone) ?: '917046363528'
                         </svg>
                     </div>
                     <div class="dt-perk-text">
-                        <h4 class="dt-perk-title">Direct Surat Loom Pricing</h4>
-                        <p class="dt-perk-desc">Direct mill manufacturing rates</p>
+                        <h4 class="dt-perk-title">Product Details</h4>
+                        <p class="dt-perk-desc">Review item information on each listing</p>
                     </div>
                 </div>
 
@@ -102,8 +104,8 @@ $footerCleanPhone = preg_replace('/[^0-9]/', '', $footerPhone) ?: '917046363528'
                         </svg>
                     </div>
                     <div class="dt-perk-text">
-                        <h4 class="dt-perk-title">100% Certified Handlooms</h4>
-                        <p class="dt-perk-desc">Tested gold zari &amp; pure fabrics</p>
+                        <h4 class="dt-perk-title">Account Pricing</h4>
+                        <p class="dt-perk-desc">Sign in to view applicable prices</p>
                     </div>
                 </div>
 
@@ -117,8 +119,8 @@ $footerCleanPhone = preg_replace('/[^0-9]/', '', $footerPhone) ?: '917046363528'
                         </svg>
                     </div>
                     <div class="dt-perk-text">
-                        <h4 class="dt-perk-title">Pan-India Insured Dispatch</h4>
-                        <p class="dt-perk-desc">Express courier to all pin codes</p>
+                        <h4 class="dt-perk-title">Delivery Details</h4>
+                        <p class="dt-perk-desc">Timing and charges depend on destination</p>
                     </div>
                 </div>
 
@@ -129,8 +131,8 @@ $footerCleanPhone = preg_replace('/[^0-9]/', '', $footerPhone) ?: '917046363528'
                         </svg>
                     </div>
                     <div class="dt-perk-text">
-                        <h4 class="dt-perk-title">VIP WhatsApp Concierge</h4>
-                        <p class="dt-perk-desc">Live styling advice &amp; custom quotes</p>
+                        <h4 class="dt-perk-title">Order Assistance</h4>
+                        <p class="dt-perk-desc">Use the listed contact details for help</p>
                     </div>
                 </div>
             </div>
@@ -148,34 +150,14 @@ $footerCleanPhone = preg_replace('/[^0-9]/', '', $footerPhone) ?: '917046363528'
                         <span class="dt-footer-logo-sub">JAI HANUMAN TEX &bull; SURAT</span>
                     </a>
                     <p class="dt-footer-desc">
-                        Surat's foremost ethnic manufacturing atelier. Weaving timeless royal Banarasi, Kanjivaram, and Paithani handlooms alongside contemporary designer kurti sets and bridal ensembles with authentic tested zari.
+                        Browse the product catalog for item details, available options, and account-specific pricing. Delivery service, timing, and charges depend on the destination.
                     </p>
                 </div>
                 
-                <div class="dt-footer-trust-badges">
-                    <span class="dt-trust-tag">
-                        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 2l3 7 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z"></path></svg>
-                        <span>Silk Mark Certified</span>
-                    </span>
-                    <span class="dt-trust-tag">
-                        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M3 21h18M3 7v14M21 7v14M6 7V3h12v4"></path></svg>
-                        <span>Surat Mill Direct</span>
-                    </span>
-                </div>
-
                 <!-- Social Follow Icons -->
                 <div class="dt-footer-socials">
                     <a href="https://wa.me/917046363528" target="_blank" rel="noopener noreferrer" class="dt-social-link wa" aria-label="Official WhatsApp">
                         <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12c0 1.95.56 3.77 1.53 5.31L2 22l4.82-1.5C8.32 21.46 10.1 22 12 22c5.52 0 10-4.48 10-10S17.52 2 12 2zm5.42 14.19c-.23.64-1.32 1.25-1.84 1.32-.48.06-1.1.1-3.23-.78-2.56-1.06-4.22-3.66-4.35-3.83-.13-.17-1.04-1.38-1.04-2.63 0-1.25.66-1.86.89-2.12.23-.26.51-.32.68-.32.17 0 .34 0 .49.01.16.01.37-.06.58.44.22.53.75 1.83.82 1.96.07.13.11.29.02.47-.09.18-.14.29-.27.45-.13.16-.28.36-.4.48-.13.13-.26.28-.11.54.15.26.67 1.11 1.44 1.79.99.88 1.82 1.16 2.08 1.29.26.13.41.11.56-.06.15-.17.65-.76.82-1.02.17-.26.34-.22.58-.13.24.09 1.52.72 1.78.85.26.13.43.19.49.3.06.11.06.66-.17 1.3z"/></svg>
-                    </a>
-                    <a href="https://instagram.com" target="_blank" rel="noopener noreferrer" class="dt-social-link ig" aria-label="Instagram">
-                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"></rect><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line></svg>
-                    </a>
-                    <a href="https://facebook.com" target="_blank" rel="noopener noreferrer" class="dt-social-link fb" aria-label="Facebook">
-                        <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z"></path></svg>
-                    </a>
-                    <a href="https://youtube.com" target="_blank" rel="noopener noreferrer" class="dt-social-link yt" aria-label="YouTube">
-                        <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M22.54 6.42a2.78 2.78 0 0 0-1.94-2C18.88 4 12 4 12 4s-6.88 0-8.6.46a2.78 2.78 0 0 0-1.94 2A29 29 0 0 0 1 11.75a29 29 0 0 0 .46 5.33A2.78 2.78 0 0 0 3.4 19c1.72.46 8.6.46 8.6.46s6.88 0 8.6-.46a2.78 2.78 0 0 0 1.94-2 29 29 0 0 0 .46-5.25 29 29 0 0 0-.46-5.33z"></path><polygon points="9.75 15.02 15.5 11.75 9.75 8.48 9.75 15.02" fill="#181512"></polygon></svg>
                     </a>
                 </div>
             </div>

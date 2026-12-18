@@ -48,7 +48,7 @@
         params.append('id', String(id));
         params.append('status', status);
 
-        return fetch('/api/customers.php', {
+        return window.dtAdminFetch('/api/customers.php', {
             method: 'POST',
             body: params,
             headers: { 'X-Requested-With': 'XMLHttpRequest' }
@@ -141,7 +141,7 @@
             var params = new URLSearchParams();
             params.append('action', 'delete');
             params.append('id', String(id));
-            return fetch('/api/customers.php', {
+            return window.dtAdminFetch('/api/customers.php', {
                 method: 'POST',
                 body: params,
                 headers: { 'X-Requested-With': 'XMLHttpRequest' }
@@ -157,14 +157,31 @@
     };
 
     window.bulkExportCustomers = function () {
-        // This does not export the selection — export.php builds its file from a
-        // cohort dropdown, not from checked rows. Say so rather than let a "0 of
-        // 12 selected" file land on disk.
         var ids = selectedIds();
-        if (ids && ids.length) {
-            toast('The Export Studio exports by cohort, not by selection — pick a cohort there.');
+        if (ids === null) {
+            toast('The customer list is not ready — reload the page and try again.');
+            return;
         }
-        window.location.href = '/admin/customers/export.php';
+        if (!ids.length) {
+            toast('Select at least one customer to export.');
+            return;
+        }
+        var form = document.createElement('form');
+        form.method = 'POST';
+        form.action = '/admin/customers/export.php';
+        form.style.display = 'none';
+        var fields = [['action', 'download_selected'], ['csrf_token', window.DT_ADMIN_CSRF_TOKEN || '']];
+        ids.forEach(function (id) { fields.push(['ids[]', String(id)]); });
+        fields.forEach(function (entry) {
+            var input = document.createElement('input');
+            input.type = 'hidden';
+            input.name = entry[0];
+            input.value = entry[1];
+            form.appendChild(input);
+        });
+        document.body.appendChild(form);
+        form.submit();
+        window.setTimeout(function () { form.remove(); }, 1000);
     };
 
     // There is no tags table in this database, and no column on `customers` that

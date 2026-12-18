@@ -3,6 +3,7 @@
 namespace DTBrand;
 
 require_once __DIR__ . '/Database.php';
+require_once __DIR__ . '/PhoneNumber.php';
 
 /**
  * CustomerManager — B2B Partner, Wholesale & Retail Identity Engine
@@ -15,6 +16,39 @@ class CustomerManager
     // whenever the table was empty or unreachable, which put invented names and
     // real-format phone numbers into the admin directory, the WhatsApp
     // broadcast list and the CRM stat cards.
+    private static string $customerReadStatus = 'unknown';
+    private static string $customerLookupStatus = 'unknown';
+    private static string $customerAddressLookupStatus = 'unknown';
+
+    /** Report whether the most recent customer directory read was persisted or unavailable. */
+    public static function getReadStatus(): string
+    {
+        return self::$customerReadStatus;
+    }
+
+    /** Report whether the latest targeted customer lookup found a row or failed. */
+    public static function getLookupStatus(): string
+    {
+        return self::$customerLookupStatus;
+    }
+
+    /** Report whether the most recent nested address read was confirmed or unavailable. */
+    public static function getAddressLookupStatus(): string
+    {
+        return self::$customerAddressLookupStatus;
+    }
+
+    /** Normalize application-facing role aliases to the customers.type ENUM. */
+    private static function normalizeAccountType(string $type): ?string
+    {
+        $type = strtolower(trim($type));
+        if ($type === 'customer') {
+            return 'retail';
+        }
+        return in_array($type, ['retail', 'wholesale', 'reseller', 'retailer'], true)
+            ? $type
+            : null;
+    }
 
     public static function getAll(): array
     {
@@ -24,19 +58,24 @@ class CustomerManager
             // sample people here would put invented names, cities and — worst of
             // all — real-format phone numbers in front of an admin who can click
             // "WhatsApp Connect" and message a stranger.
+            self::$customerReadStatus = 'unavailable';
             return [];
         }
 
         try {
-            $rows = Database::query("
-                SELECT `id`, `name`, `phone`, `email`, `type`, `city`, `state`, `tier`,
+            $stmt = $db->query("
+                SELECT `id`, `name`, `business_name`, `phone`, `email`, `type`, `kyc_status`, `city`, `state`, `tier`,
                        `credit_limit`, `outstanding_balance`, `total_orders`,
                        `lifetime_spend`, `commission_rate`, `gstin`, `pan`,
                        `status`, `created_at`
                 FROM `customers`
                 ORDER BY `id` ASC
             ");
-        } catch (\Exception $e) {
+            $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+            self::$customerReadStatus = 'database';
+        } catch (\Throwable $e) {
+            error_log('CustomerManager::getAll failed to read customer records: ' . $e->getMessage());
+            self::$customerReadStatus = 'query_error';
             return [];
         }
 
@@ -48,9 +87,11 @@ class CustomerManager
             $result[] = [
                 'id'                  => (int)$r['id'],
                 'name'                => (string)($r['name'] ?? ''),
+                'business_name'       => (string)($r['business_name'] ?? ''),
                 'phone'               => (string)($r['phone'] ?? ''),
                 'email'               => (string)($r['email'] ?? ''),
                 'type'                => (string)($r['type'] ?? 'retail'),
+                'kyc_status'          => (string)($r['kyc_status'] ?? 'unverified'),
                 'city'                => (string)($r['city'] ?? ''),
                 'state'               => (string)($r['state'] ?? ''),
                 'tier'                => (string)($r['tier'] ?? ''),
@@ -70,10 +111,17 @@ class CustomerManager
 
     public static function getById(int $id): ?array
     {
-        if ($id <= 0) return null;
+        self::$customerAddressLookupStatus = 'not_checked';
+        if ($id <= 0) {
+            self::$customerLookupStatus = 'not_found';
+            self::$customerAddressLookupStatus = 'not_applicable';
+            return null;
+        }
 
         $pdo = Database::getConnection();
         if ($pdo === null || Database::isMockMode()) {
+            self::$customerLookupStatus = 'unavailable';
+            self::$customerAddressLookupStatus = 'unavailable';
             return null;
         }
 
@@ -81,9 +129,9 @@ class CustomerManager
             // Targeted lookup. This used to filter getAll(), which read every
             // row in the customers table to find one.
             $stmt = $pdo->prepare("
-                SELECT `id`, `name`, `phone`, `email`, `type`, `city`, `state`, `tier`,
+                SELECT `id`, `name`, `business_name`, `phone`, `email`, `type`, `city`, `state`, `tier`,
                        `credit_limit`, `outstanding_balance`, `total_orders`,
-                       `lifetime_spend`, `commission_rate`, `gstin`, `pan`,
+                       `lifetime_spend`, `commission_rate`, `gstin`, `gst_verified`, `pan`, `kyc_status`,
                        `status`, `created_at`
                 FROM `customers`
                 WHERE `id` = ?
@@ -91,39 +139,51 @@ class CustomerManager
             ");
             $stmt->execute([$id]);
             $r = $stmt->fetch(\PDO::FETCH_ASSOC);
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
+            error_log('CustomerManager::getById failed to read customer record: ' . $e->getMessage());
+            self::$customerLookupStatus = 'query_error';
             return null;
         }
 
-        if (!$r) return null;
+        if (!$r) {
+            self::$customerLookupStatus = 'not_found';
+            return null;
+        }
+        self::$customerLookupStatus = 'found';
 
         $address = null;
+        self::$customerAddressLookupStatus = 'unknown';
         try {
             $aStmt = $pdo->prepare("SELECT * FROM addresses WHERE customer_id = ? ORDER BY is_default DESC, id ASC LIMIT 1");
             $aStmt->execute([$id]);
             $address = $aStmt->fetch(\PDO::FETCH_ASSOC);
-        } catch (\Exception $e) {
-            // Ignore if addresses table query fails
+            self::$customerAddressLookupStatus = 'database';
+        } catch (\Throwable $e) {
+            error_log('CustomerManager::getById failed to read customer address: ' . $e->getMessage());
+            self::$customerAddressLookupStatus = 'query_error';
         }
 
         return [
             'id'                  => (int)$r['id'],
             'name'                => (string)($r['name'] ?? ''),
-            'company_name'        => (string)($r['name'] ?? ''),
-            'business_name'       => (string)($r['name'] ?? ''),
+            'company_name'        => (string)($r['business_name'] ?: ($r['name'] ?? '')),
+            'business_name'       => (string)($r['business_name'] ?: ($r['name'] ?? '')),
             'phone'               => (string)($r['phone'] ?? ''),
             'email'               => (string)($r['email'] ?? ''),
             'type'                => (string)($r['type'] ?? 'retail'),
             'city'                => (string)($address['city'] ?? ($r['city'] ?? '')),
             'state'               => (string)($address['state'] ?? ($r['state'] ?? '')),
-            'pincode'             => (string)($address['pincode'] ?? '395002'),
+            'pincode'             => (string)($address['pincode'] ?? ''),
             'address'             => (string)($address['address_line1'] ?? ''),
             'address_line1'       => (string)($address['address_line1'] ?? ''),
             'address_line2'       => (string)($address['address_line2'] ?? ''),
-            'address_type'        => (string)($address['address_type'] ?? 'work'),
+            'address_type'        => (string)($address['address_type'] ?? ''),
+            'address_status'      => self::$customerAddressLookupStatus,
             'tier'                => (string)($r['tier'] ?? ''),
             'gstin'               => (string)($r['gstin'] ?? ''),
+            'gst_verified'        => (bool)($r['gst_verified'] ?? false),
             'pan'                 => (string)($r['pan'] ?? ''),
+            'kyc_status'          => (string)($r['kyc_status'] ?? 'unverified'),
             'credit_limit'        => (float)($r['credit_limit'] ?? 0),
             'outstanding_balance' => (float)($r['outstanding_balance'] ?? 0),
             'total_orders'        => (int)($r['total_orders'] ?? 0),
@@ -147,9 +207,8 @@ class CustomerManager
      */
     public static function getByPhone(string $phone): ?array
     {
-        $cleanPhone = preg_replace('/\D+/', '', $phone);
-        if (strlen($cleanPhone) < 10) return null;
-        $last10 = substr($cleanPhone, -10);
+        $phoneKey = PhoneNumber::normalizeIndianMobile($phone);
+        if ($phoneKey === null) return null;
 
         $pdo = Database::getConnection();
         if ($pdo === null || Database::isMockMode()) {
@@ -163,14 +222,15 @@ class CustomerManager
                        `lifetime_spend`, `commission_rate`, `gstin`, `pan`,
                        `status`, `created_at`
                 FROM `customers`
-                WHERE `phone` LIKE ? OR `phone` = ?
+                WHERE " . PhoneNumber::sqlDigitsExpression('phone') . " LIKE ? OR `phone` = ?
                 ORDER BY (CASE WHEN `type` != 'retail' THEN 1 ELSE 0 END) DESC, (CASE WHEN `gstin` IS NOT NULL AND `gstin` != '' THEN 1 ELSE 0 END) DESC, `id` DESC
-                LIMIT 1
             ");
-            $stmt->execute(['%' . $last10, $cleanPhone]);
-            $r = $stmt->fetch(\PDO::FETCH_ASSOC);
-            if ($r && !empty($r['id'])) {
-                return self::getById((int)$r['id']);
+            $stmt->execute(['%' . $phoneKey, $phoneKey]);
+            foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [] as $r) {
+                $storedPhoneKey = PhoneNumber::normalizeIndianMobile((string)($r['phone'] ?? ''));
+                if ($storedPhoneKey !== null && hash_equals($phoneKey, $storedPhoneKey) && !empty($r['id'])) {
+                    return self::getById((int)$r['id']);
+                }
             }
         } catch (\Exception $e) {
             return null;
@@ -190,15 +250,23 @@ class CustomerManager
         $name = trim($data['name'] ?? '');
         $phone = trim($data['phone'] ?? '');
         $email = trim($data['email'] ?? '');
-        $type = trim($data['type'] ?? 'customer');
-        $type = in_array($type, ['customer', 'retail', 'wholesale', 'reseller', 'retailer'], true) ? $type : 'customer';
+        $type = self::normalizeAccountType((string)($data['type'] ?? 'retail')) ?? 'retail';
         $tier = trim($data['tier'] ?? ($type === 'wholesale' ? 'Diamond Elite' : ($type === 'reseller' ? 'Gold VIP' : 'Silver Consumer')));
         $city = trim($data['city'] ?? '');
         $state = trim($data['state'] ?? '');
+        $businessName = trim((string)($data['business_name'] ?? $data['company_name'] ?? ''));
+        $businessNameLength = function_exists('mb_strlen') ? mb_strlen($businessName, 'UTF-8') : strlen($businessName);
+        if ($businessNameLength > 150) return ['success' => false, 'message' => 'Business name must be 150 characters or fewer.'];
         $gst = trim($data['gstin'] ?? $data['gst_number'] ?? '');
+        $pan = strtoupper(trim((string)($data['pan'] ?? '')));
         $creditLimit = (float)($data['credit_limit'] ?? 0.0);
         $status = trim($data['status'] ?? 'active');
         $status = in_array($status, ['active', 'pending', 'suspended'], true) ? $status : 'active';
+        // Retailer is a business pricing role too; all business accounts wait
+        // for the same identity review before gaining trade access.
+        $requiresTradeReview = in_array($type, ['wholesale', 'retailer', 'reseller'], true);
+        if ($requiresTradeReview) $status = 'pending';
+        $kycStatus = $requiresTradeReview ? 'pending' : 'unverified';
 
         // customers.phone is NOT NULL UNIQUE and is the login identity, so a
         // blank one cannot be stored and a blank name leaves an unidentifiable
@@ -208,6 +276,19 @@ class CustomerManager
         }
         if ($phone === '') {
             return ['success' => false, 'message' => 'A phone number is required — it is the login identity.'];
+        }
+        $phoneKey = PhoneNumber::normalizeIndianMobile($phone);
+        if ($phoneKey === null) {
+            return ['success' => false, 'message' => 'Enter a valid 10-digit Indian mobile number.'];
+        }
+        $phone = $phoneKey;
+
+        $line1 = trim((string)($data['address'] ?? $data['address_line1'] ?? ''));
+        $line2 = trim((string)($data['landmark'] ?? $data['address_line2'] ?? ''));
+        $pin = trim((string)($data['postal_code'] ?? $data['pincode'] ?? ''));
+        $hasAddressInput = $line1 !== '' || $pin !== '';
+        if ($hasAddressInput && ($line1 === '' || $city === '' || $state === '' || !preg_match('/^\d{6}$/', $pin))) {
+            return ['success' => false, 'message' => 'Provide address line 1, city, state, and a valid 6-digit PIN code, or leave the address blank.'];
         }
 
         // Never fall back to a shared literal password. Every account created
@@ -226,58 +307,51 @@ class CustomerManager
             return ['success' => false, 'message' => 'The customer database is unavailable, so this customer was not created.'];
         }
 
-        $cleanDigits = preg_replace('/\D+/', '', $phone);
-        $last10 = strlen($cleanDigits) >= 10 ? substr($cleanDigits, -10) : $cleanDigits;
-
         try {
-            $chk = $pdo->prepare("SELECT id FROM customers WHERE phone = ? OR phone LIKE ? LIMIT 1");
-            $chk->execute([$phone, '%' . $last10]);
-            if ($chk->fetch()) {
-                return ['success' => false, 'message' => 'Customer with this phone number already exists.'];
+            $chk = $pdo->prepare("SELECT phone FROM customers WHERE phone = ? OR " . PhoneNumber::sqlDigitsExpression('phone') . " LIKE ?");
+            $chk->execute([$phone, '%' . $phone]);
+            foreach ($chk->fetchAll(\PDO::FETCH_ASSOC) ?: [] as $existingPhone) {
+                $existingPhoneKey = PhoneNumber::normalizeIndianMobile((string)($existingPhone['phone'] ?? ''));
+                if ($existingPhoneKey !== null && hash_equals($phone, $existingPhoneKey)) {
+                    return ['success' => false, 'message' => 'Customer with this phone number already exists.'];
+                }
             }
+
+            $ownsTransaction = !$pdo->inTransaction();
+            if ($ownsTransaction) $pdo->beginTransaction();
 
             $stmt = $pdo->prepare("
                 INSERT INTO customers
-                (name, phone, email, password_hash, gstin, type, tier, city, state, credit_limit, status, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
+                (name, business_name, phone, email, password_hash, gstin, pan, type, tier, city, state, credit_limit, status, kyc_status, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
             ");
-            $stmt->execute([$name, $phone, $email, $passwordHash, $gst, $type, $tier, $city, $state, $creditLimit, $status]);
+            $stmt->execute([$name, ($businessName !== '' ? $businessName : null), $phone, $email, $passwordHash, ($gst !== '' ? strtoupper($gst) : null), ($pan !== '' ? $pan : null), $type, $tier, $city, $state, $creditLimit, $status, $kycStatus]);
             $newId = (int)$pdo->lastInsertId();
             if ($newId <= 0) {
-                return ['success' => false, 'message' => 'The customer could not be created.'];
+                throw new \RuntimeException('Customer insert returned no ID.');
             }
 
             // The admin create form collects a street address, but customers has
             // no address columns -- an address is a row in `addresses`. Without
             // this the address an admin typed was accepted and dropped. Optional:
             // a customer created from a phone call may not have given one yet.
-            $line1 = trim((string)($data['address'] ?? $data['address_line1'] ?? ''));
-            $line2 = trim((string)($data['landmark'] ?? $data['address_line2'] ?? ''));
-            $pin   = trim((string)($data['postal_code'] ?? $data['pincode'] ?? ''));
-            if ($line1 !== '' || $pin !== '') {
-                try {
-                    $addrType = $type === 'retail' ? 'home' : 'warehouse';
-                    $addr = $pdo->prepare("
-                        INSERT INTO addresses
-                        (customer_id, recipient_name, phone, address_line1, address_line2,
-                         city, state, pincode, address_type, is_default, created_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NOW())
-                    ");
-                    $addr->execute([$newId, $name, $phone, $line1, $line2, $city, $state, $pin, $addrType]);
-                } catch (\Exception $e) {
-                    // The customer exists and is usable; report the partial result
-                    // rather than implying the address was stored.
-                    return [
-                        'success' => true,
-                        'id' => $newId,
-                        'message' => 'Customer created, but the address could not be saved.',
-                    ];
-                }
+            if ($hasAddressInput) {
+                $addrType = $type === 'retail' ? 'home' : 'warehouse';
+                $addr = $pdo->prepare("
+                    INSERT INTO addresses
+                    (customer_id, recipient_name, phone, address_line1, address_line2,
+                     city, state, pincode, address_type, is_default, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NOW())
+                ");
+                $addr->execute([$newId, $name, $phone, $line1, $line2, $city, $state, $pin, $addrType]);
             }
 
+            if ($ownsTransaction) $pdo->commit();
             return ['success' => true, 'id' => $newId, 'message' => 'Customer created successfully!'];
-        } catch (\Exception $e) {
-            return ['success' => false, 'message' => $e->getMessage()];
+        } catch (\Throwable $e) {
+            if (isset($ownsTransaction) && $ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
+            error_log('CustomerManager::create failed: ' . $e->getMessage());
+            return ['success' => false, 'message' => 'The customer could not be created. Verify the details and try again.'];
         }
     }
 
@@ -304,13 +378,37 @@ class CustomerManager
             if (isset($data['status']) && !in_array($data['status'], ['active', 'pending', 'suspended'], true)) {
                 return ['success' => false, 'message' => 'Status must be active, pending or suspended.'];
             }
-            if (isset($data['type']) && !in_array($data['type'], ['customer', 'retail', 'wholesale', 'reseller', 'retailer'], true)) {
-                return ['success' => false, 'message' => 'Account type must be customer, retail, wholesale, retailer, or reseller.'];
+            if (isset($data['type'])) {
+                $normalizedType = self::normalizeAccountType((string)$data['type']);
+                if ($normalizedType === null) {
+                    return ['success' => false, 'message' => 'Account type must be retail, wholesale, retailer, or reseller.'];
+                }
+                $data['type'] = $normalizedType;
+            }
+            if (isset($data['business_name'])) {
+                $businessNameLength = function_exists('mb_strlen') ? mb_strlen(trim((string)$data['business_name']), 'UTF-8') : strlen(trim((string)$data['business_name']));
+                if ($businessNameLength > 150) return ['success' => false, 'message' => 'Business name must be 150 characters or fewer.'];
+                $data['business_name'] = trim((string)$data['business_name']);
+            }
+
+            if (isset($data['type']) || (($data['status'] ?? null) === 'active')) {
+                $currentStmt = $pdo->prepare("SELECT type, status, kyc_status FROM customers WHERE id = ? LIMIT 1");
+                $currentStmt->execute([$id]);
+                $current = $currentStmt->fetch(\PDO::FETCH_ASSOC);
+                if (!$current) return ['success' => false, 'message' => 'That customer no longer exists.'];
+                $nextType = (string)($data['type'] ?? $current['type'] ?? 'retail');
+                $nextStatus = (string)($data['status'] ?? $current['status'] ?? 'active');
+                $isTrade = in_array($nextType, ['wholesale', 'retailer', 'reseller'], true);
+                $typeChanged = isset($data['type']) && $nextType !== (string)($current['type'] ?? '');
+                $activating = $nextStatus === 'active' && strtolower((string)($current['status'] ?? '')) !== 'active';
+                if ($isTrade && ($typeChanged || $activating) && strtolower((string)($current['kyc_status'] ?? 'unverified')) !== 'verified') {
+                    return ['success' => false, 'message' => 'Verify trade KYC before changing this account to an active wholesale or reseller account.'];
+                }
             }
 
             $fields = [];
             $params = [];
-            foreach (['name', 'phone', 'email', 'gstin', 'pan', 'type', 'tier', 'city', 'state', 'credit_limit', 'outstanding_balance', 'commission_rate', 'status'] as $f) {
+            foreach (['name', 'business_name', 'phone', 'email', 'gstin', 'pan', 'type', 'tier', 'city', 'state', 'credit_limit', 'outstanding_balance', 'commission_rate', 'status'] as $f) {
                 if (isset($data[$f])) {
                     $fields[] = "`{$f}` = ?";
                     $params[] = $data[$f];
@@ -334,8 +432,9 @@ class CustomerManager
                 }
             }
             return ['success' => true, 'id' => $id, 'message' => 'Customer updated successfully!'];
-        } catch (\Exception $e) {
-            return ['success' => false, 'message' => $e->getMessage()];
+        } catch (\Throwable $e) {
+            error_log('CustomerManager::update failed: ' . $e->getMessage());
+            return ['success' => false, 'message' => 'The customer could not be updated. Verify the details and try again.'];
         }
     }
 
@@ -348,7 +447,9 @@ class CustomerManager
             return false;
         }
 
+        $ownsTransaction = !$pdo->inTransaction();
         try {
+            if ($ownsTransaction) $pdo->beginTransaction();
             // Delete associated addresses first to keep the foreign keys clean
             // even if CASCADE is not configured on the schema.
             $delAddr = $pdo->prepare("DELETE FROM addresses WHERE customer_id = ?");
@@ -358,8 +459,15 @@ class CustomerManager
             $stmt->execute([$id]);
             // execute() is true for a statement that matched nothing, so a
             // delete of a non-existent id would otherwise look like it worked.
-            return $stmt->rowCount() > 0;
-        } catch (\Exception $e) {
+            if ($stmt->rowCount() <= 0) {
+                if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
+                return false;
+            }
+            if ($ownsTransaction) $pdo->commit();
+            return true;
+        } catch (\Throwable $e) {
+            if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
+            error_log('CustomerManager::delete failed: ' . $e->getMessage());
             return false;
         }
     }
@@ -367,7 +475,7 @@ class CustomerManager
     /**
      * Flip a customer account between active / pending / suspended.
      *
-     * This is the switch that grants trade pricing: a wholesale or reseller
+     * This is the switch that grants trade pricing: a wholesale, retailer or reseller
      * signup is parked at 'pending' by Auth::register, and only becomes able to
      * sign in and buy at mill rates once it is 'active'. So it must not report
      * success unless a row really changed.
@@ -394,6 +502,16 @@ class CustomerManager
         }
 
         try {
+            if ($status === 'active') {
+                $review = $pdo->prepare("SELECT type, kyc_status FROM customers WHERE id = ? LIMIT 1");
+                $review->execute([$id]);
+                $row = $review->fetch(\PDO::FETCH_ASSOC);
+                if (!$row) return false;
+                if (in_array(strtolower((string)($row['type'] ?? '')), ['wholesale', 'retailer', 'reseller'], true)
+                    && strtolower((string)($row['kyc_status'] ?? 'unverified')) !== 'verified') {
+                    return false;
+                }
+            }
             $stmt = $pdo->prepare("UPDATE customers SET status = ? WHERE id = ?");
             $stmt->execute([$status, $id]);
             if ($stmt->rowCount() > 0) {
@@ -414,8 +532,8 @@ class CustomerManager
     {
         if ($id <= 0) return false;
 
-        $type = strtolower(trim($type));
-        if (!in_array($type, ['customer', 'retail', 'wholesale', 'reseller', 'retailer'], true)) {
+        $type = self::normalizeAccountType($type) ?? '';
+        if ($type === '') {
             return false;
         }
 
@@ -425,6 +543,16 @@ class CustomerManager
         }
 
         try {
+            if (in_array($type, ['wholesale', 'retailer', 'reseller'], true)) {
+                $review = $pdo->prepare("SELECT type, kyc_status FROM customers WHERE id = ? LIMIT 1");
+                $review->execute([$id]);
+                $row = $review->fetch(\PDO::FETCH_ASSOC);
+                if (!$row) return false;
+                if (strtolower((string)($row['type'] ?? '')) !== $type
+                    && strtolower((string)($row['kyc_status'] ?? 'unverified')) !== 'verified') {
+                    return false;
+                }
+            }
             $stmt = $pdo->prepare("UPDATE customers SET type = ? WHERE id = ?");
             $stmt->execute([$type, $id]);
             if ($stmt->rowCount() > 0) return true;
@@ -438,6 +566,69 @@ class CustomerManager
         }
     }
 
+    public static function updateKycStatus(int $id, string $status): bool
+    {
+        if ($id <= 0) return false;
+        $status = strtolower(trim($status));
+        if (!in_array($status, ['unverified', 'pending', 'verified', 'rejected'], true)) return false;
+
+        $pdo = Database::getConnection();
+        if ($pdo === null || Database::isMockMode()) return false;
+        try {
+            if ($status === 'verified' && self::getKycVerificationBlockReason($id) !== null) return false;
+            $lookup = $pdo->prepare("SELECT type, status FROM customers WHERE id = ? LIMIT 1");
+            $lookup->execute([$id]);
+            $customer = $lookup->fetch(\PDO::FETCH_ASSOC);
+            if (!$customer) return false;
+            $isTrade = in_array(strtolower((string)($customer['type'] ?? '')), ['wholesale', 'retailer', 'reseller'], true);
+            // A previously active trade account must not keep trade access after
+            // an administrator withdraws or rejects its KYC verification.
+            $nextAccountStatus = (string)$customer['status'];
+            if ($isTrade && $status !== 'verified' && $nextAccountStatus === 'active') {
+                $nextAccountStatus = $status === 'rejected' ? 'suspended' : 'pending';
+            }
+            $stmt = $pdo->prepare("UPDATE customers SET kyc_status = ?, status = ? WHERE id = ?");
+            $stmt->execute([$status, $nextAccountStatus, $id]);
+            if ($stmt->rowCount() > 0) return true;
+            $check = $pdo->prepare("SELECT kyc_status, status FROM customers WHERE id = ? LIMIT 1");
+            $check->execute([$id]);
+            $saved = $check->fetch(\PDO::FETCH_ASSOC);
+            return $saved && strtolower((string)$saved['kyc_status']) === $status
+                && strtolower((string)$saved['status']) === $nextAccountStatus;
+        } catch (\Throwable $e) {
+            error_log('Customer KYC status update failed: ' . $e->getMessage());
+            return false;
+        }
+    }
+
+    /** Return why a business account cannot yet be marked KYC-verified. */
+    public static function getKycVerificationBlockReason(int $id): ?string
+    {
+        if ($id <= 0) return 'Invalid customer ID.';
+        $pdo = Database::getConnection();
+        if ($pdo === null || Database::isMockMode()) return 'Customer database is unavailable.';
+        try {
+            $stmt = $pdo->prepare("SELECT type, gstin, pan FROM customers WHERE id = ? LIMIT 1");
+            $stmt->execute([$id]);
+            $customer = $stmt->fetch(\PDO::FETCH_ASSOC);
+            if (!$customer) return 'Customer not found.';
+            if (!in_array(strtolower((string)($customer['type'] ?? '')), ['wholesale', 'retailer', 'reseller'], true)) return null;
+            $gstin = strtoupper(preg_replace('/\s+/', '', (string)($customer['gstin'] ?? '')));
+            $pan = strtoupper(preg_replace('/\s+/', '', (string)($customer['pan'] ?? '')));
+            if ($gstin === '' && $pan === '') return 'Add a GSTIN or PAN before marking trade KYC verified.';
+            if ($gstin !== '' && !preg_match('/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/', $gstin)) {
+                return 'Correct the invalid GSTIN before marking trade KYC verified.';
+            }
+            if ($pan !== '' && !preg_match('/^[A-Z]{5}[0-9]{4}[A-Z]$/', $pan)) {
+                return 'Correct the invalid PAN before marking trade KYC verified.';
+            }
+            return null;
+        } catch (\Throwable $e) {
+            error_log('Trade KYC identifier check failed: ' . $e->getMessage());
+            return 'Business identity could not be checked. Please try again.';
+        }
+    }
+
     public static function updateCreditLimit(int $id, float $creditLimit): bool
     {
         if ($id <= 0) return false;
@@ -446,7 +637,7 @@ class CustomerManager
         // paying. Silently failing to store it, then reporting success, would
         // let an admin believe they had extended credit that no order check
         // will ever see.
-        if ($creditLimit < 0) return false;
+        if (!is_finite($creditLimit) || $creditLimit < 0 || $creditLimit > 9999999999.99) return false;
 
         $pdo = Database::getConnection();
         if ($pdo === null || Database::isMockMode()) {
@@ -468,9 +659,9 @@ class CustomerManager
         }
     }
 
-    public static function getStats(): array
+    public static function getStats(?array $customers = null): array
     {
-        $all = self::getAll();
+        $all = $customers ?? self::getAll();
         $totalWholesale = 0;
         $totalResellers = 0;
         $totalRetail = 0;

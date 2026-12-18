@@ -5,16 +5,17 @@
  * DT Brand's & Jai Hanuman Tex
  */
 
-/* DT admin access guard (hardened fallback) */
-$__dtg1 = __DIR__ . '/../includes/adminguard.php';
-$__dtg2 = __DIR__ . '/../../admin/includes/adminguard.php';
-$__dtg3 = (isset($_SERVER['DOCUMENT_ROOT']) && $_SERVER['DOCUMENT_ROOT']) ? $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php' : '';
-if (is_file($__dtg1)) { require_once $__dtg1; }
-elseif (is_file($__dtg2)) { require_once $__dtg2; }
-elseif ($__dtg3 && is_file($__dtg3)) { require_once $__dtg3; }
+/* Require the admin guard before handling any marketing request. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/ContentManager.php';
+require_once __DIR__ . '/_require_live_content_storage.php';
 
 use DTBrand\Database;
 use DTBrand\ContentManager;
@@ -67,22 +68,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         ];
 
         if ($id > 0 && $data['message'] !== '') {
-            ContentManager::updateAnnouncement($id, $data);
-            $message = "Announcement #{$id} updated successfully!";
+            if (ContentManager::updateAnnouncement($id, $data)) $message = "Announcement #{$id} updated successfully!";
+            else $error = "Announcement #{$id} could not be updated.";
         }
     } elseif ($action === 'delete_announcement') {
         $id = (int)($_POST['id'] ?? 0);
         if ($id > 0) {
-            ContentManager::deleteAnnouncement($id);
-            $message = "Announcement #{$id} deleted.";
+            if (ContentManager::deleteAnnouncement($id)) $message = "Announcement #{$id} deleted.";
+            else $error = "Announcement #{$id} could not be deleted.";
         }
     } elseif ($action === 'toggle_status') {
         $id = (int)($_POST['id'] ?? 0);
         $current = trim((string)($_POST['current_status'] ?? 'active'));
         $newStatus = ($current === 'active') ? 'inactive' : 'active';
         if ($id > 0) {
-            ContentManager::updateAnnouncement($id, ['status' => $newStatus]);
-            $message = "Announcement #{$id} status changed to {$newStatus}.";
+            if (ContentManager::updateAnnouncement($id, ['status' => $newStatus])) $message = "Announcement #{$id} status changed to {$newStatus}.";
+            else $error = "Announcement #{$id} status could not be changed.";
         }
     }
 }
@@ -207,12 +208,16 @@ $activeAnnouncements = array_filter($announcements, fn($a) => ($a['status'] ?? '
                     <span style="color:#A1A1AA;">Public View Render</span>
                 </div>
                 <?php
+                    $safeCssColor = static function($value, string $fallback): string {
+                        $color = trim((string)$value);
+                        return preg_match('/^#[0-9a-fA-F]{6}$/', $color) ? $color : $fallback;
+                    };
                     $firstActive = !empty($activeAnnouncements) ? reset($activeAnnouncements) : null;
-                    $prevBg = $firstActive['bg_color'] ?? '#8A681F';
-                    $prevText = $firstActive['text_color'] ?? '#FFFFFF';
+                    $prevBg = $safeCssColor($firstActive['bg_color'] ?? '', '#8A681F');
+                    $prevText = $safeCssColor($firstActive['text_color'] ?? '', '#FFFFFF');
                     $prevMsg = $firstActive['message'] ?? 'Direct Loom Wholesale Hub: Festive Silk Saree Booking Open! WhatsApp: +91 70463 63528';
                 ?>
-                <div class="dt-marquee-bar" style="background:<?php echo htmlspecialchars($prevBg); ?>; color:<?php echo htmlspecialchars($prevText); ?>;">
+                <div class="dt-marquee-bar" style="background:<?php echo $prevBg; ?>; color:<?php echo $prevText; ?>;">
                     <span style="display:inline-flex; align-items:center; gap:8px;">
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
                         <span><?php echo htmlspecialchars($prevMsg); ?></span>
@@ -254,8 +259,8 @@ $activeAnnouncements = array_filter($announcements, fn($a) => ($a['status'] ?? '
                                         $aMsg = htmlspecialchars($a['message'] ?? '');
                                         $aLink = htmlspecialchars($a['link_url'] ?? '');
                                         $aPlacement = htmlspecialchars($a['placement'] ?? 'topbar');
-                                        $aBg = htmlspecialchars($a['bg_color'] ?? '#8A681F');
-                                        $aTxt = htmlspecialchars($a['text_color'] ?? '#FFFFFF');
+                                        $aBg = $safeCssColor($a['bg_color'] ?? '', '#8A681F');
+                                        $aTxt = $safeCssColor($a['text_color'] ?? '', '#FFFFFF');
                                         $aStatus = $a['status'] ?? 'active';
                                     ?>
                                     <tr style="border-bottom:1px solid #F1F5F9; font-size:12.5px;">
@@ -285,14 +290,16 @@ $activeAnnouncements = array_filter($announcements, fn($a) => ($a['status'] ?? '
                                         </td>
                                         <td style="padding:10px 14px; text-align:right;">
                                             <div style="display:inline-flex; gap:6px;">
-                                                <button type="button" class="dt-btn-pale" style="font-size:11px;" onclick='openEditAnnounceModal(<?php echo json_encode($a); ?>)'>Edit</button>
+                                                <button type="button" class="dt-btn-pale" style="font-size:11px;" onclick='openEditAnnounceModal(<?php echo htmlspecialchars(json_encode($a, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, "UTF-8"); ?>)'>Edit</button>
                                                 <form method="POST" style="margin:0;">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                                                     <input type="hidden" name="action" value="toggle_status">
                                                     <input type="hidden" name="id" value="<?php echo $aId; ?>">
                                                     <input type="hidden" name="current_status" value="<?php echo $aStatus; ?>">
                                                     <button type="submit" class="dt-btn-pale" style="font-size:11px;"><?php echo $aStatus === 'active' ? 'Disable' : 'Enable'; ?></button>
                                                 </form>
                                                 <form method="POST" style="margin:0;" onsubmit="return confirm('Delete this announcement?');">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                                                     <input type="hidden" name="action" value="delete_announcement">
                                                     <input type="hidden" name="id" value="<?php echo $aId; ?>">
                                                     <button type="submit" class="dt-btn-danger" style="font-size:11px;">Delete</button>
@@ -316,6 +323,7 @@ $activeAnnouncements = array_filter($announcements, fn($a) => ($a['status'] ?? '
     <div style="background:#FFFFFF; border-radius:12px; width:95%; max-width:500px; padding:22px; border:1.5px solid var(--dt-gold);">
         <h3 id="annModalHeading" style="margin:0 0 14px 0; font-size:1.15rem; font-weight:800; color:#181512;">Add Store Announcement</h3>
         <form method="POST" id="annForm">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
             <input type="hidden" name="action" id="annFormAction" value="create_announcement">
             <input type="hidden" name="id" id="annId" value="">
             <div style="display:flex; flex-direction:column; gap:12px;">

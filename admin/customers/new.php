@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = __DIR__ . '/../includes/adminguard.php'; if (!is_file($__dtg)) $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling customer data. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * new.php — Luxury Add New Customer Registration
@@ -154,7 +160,7 @@ $active_subnav = "new";
                             <span>Add New Customer Account</span>
                             <span class="dt-cust-badge purple">Manual Entry</span>
                         </h1>
-                        <p class="dt-cust-subtitle">Create a direct retail customer account with verified phone, email credentials, and delivery address.</p>
+                        <p class="dt-cust-subtitle">Create a retail customer account and save the contact, sign-in credentials, and delivery address.</p>
                     </div>
                     <div class="dt-cust-actions">
                         <a href="/admin/customers/index.php" class="dt-btn dt-btn-pale"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-right:4px;"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>Back to Directory</a>
@@ -211,8 +217,19 @@ $active_subnav = "new";
                                          discarded on submit. Replaced with GSTIN, which is stored
                                          and is what a trade account actually needs. */ ?>
                                 <div class="dt-form-group">
-                                    <label class="dt-form-label">GSTIN (Wholesale / Reseller only)</label>
+                                    <label class="dt-form-label">GSTIN (Trade Account)</label>
                                     <input type="text" id="custNewGstin" name="gstin" class="dt-input-field no-icon" placeholder="15-character GSTIN" maxlength="15" style="text-transform:uppercase;">
+                                </div>
+                            </div>
+
+                            <div class="dt-form-grid-2" style="margin-top:14px;">
+                                <div class="dt-form-group">
+                                    <label class="dt-form-label">Registered Business Name</label>
+                                    <input type="text" name="business_name" class="dt-input-field no-icon" maxlength="150" placeholder="Name shown on GSTIN or PAN">
+                                </div>
+                                <div class="dt-form-group">
+                                    <label class="dt-form-label">PAN (alternative identity)</label>
+                                    <input type="text" name="pan" class="dt-input-field no-icon" maxlength="10" placeholder="10-character PAN" style="text-transform:uppercase;">
                                 </div>
                             </div>
 
@@ -300,8 +317,7 @@ $active_subnav = "new";
                                 <div class="dt-form-group">
                                     <label class="dt-form-label">Account Type / Pricing Group</label>
                                     <select id="custNewType" name="type" class="dt-cust-select" style="width:100%; height:38px;">
-                                        <option value="customer" selected>Direct Customer (Retail Shopper)</option>
-                                        <option value="retail">Retail Buyer</option>
+                                        <option value="retail" selected>Direct Customer (Retail Shopper)</option>
                                         <option value="wholesale">Wholesale Buyer (Trade Pricing)</option>
                                         <option value="retailer">B2B Retailer</option>
                                         <option value="reseller">Reseller (Commission Pricing)</option>
@@ -387,6 +403,8 @@ document.addEventListener('DOMContentLoaded', function () {
         params.append('phone', phone);
         params.append('email', val('input[name="email"]'));
         params.append('gstin', val('input[name="gstin"]').toUpperCase());
+        params.append('business_name', val('input[name="business_name"]'));
+        params.append('pan', val('input[name="pan"]').toUpperCase());
         params.append('type', val('select[name="type"]'));
         params.append('status', val('select[name="status"]'));
         params.append('tier', val('select[name="tier"]'));
@@ -404,7 +422,7 @@ document.addEventListener('DOMContentLoaded', function () {
            matters here: customers.phone is UNIQUE and is the login identity, so
            a second account on the same number is rejected by the server and the
            admin needs to see that message rather than a success toast. */
-        fetch('/api/customers.php', { method: 'POST', body: params, credentials: 'same-origin' })
+        window.dtAdminFetch('/api/customers.php', { method: 'POST', body: params, credentials: 'same-origin' })
             .then(function (res) { return res.json(); })
             .then(function (data) {
                 if (data && data.success) {

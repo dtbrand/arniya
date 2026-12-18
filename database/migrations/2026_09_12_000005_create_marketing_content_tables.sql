@@ -18,7 +18,7 @@ SET @_sql3 = IF(@_col3=0, 'ALTER TABLE `banners` ADD COLUMN `badge` VARCHAR(100)
 PREPARE _s3 FROM @_sql3; EXECUTE _s3; DEALLOCATE PREPARE _s3;
 
 SET @_col4 = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='banners' AND COLUMN_NAME='image_mobile');
-SET @_sql4 = IF(@_col4=0, 'ALTER TABLE `banners` ADD COLUMN `image_mobile` VARCHAR(255) NULL AFTER `image`', 'SELECT 1');
+SET @_sql4 = IF(@_col4=0, 'ALTER TABLE `banners` ADD COLUMN `image_mobile` VARCHAR(255) NULL AFTER `image_url`', 'SELECT 1');
 PREPARE _s4 FROM @_sql4; EXECUTE _s4; DEALLOCATE PREPARE _s4;
 
 SET @_col5 = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='banners' AND COLUMN_NAME='bg_color');
@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS `homepage_sections` (
     `subtitle` VARCHAR(255) NULL,
     `section_type` VARCHAR(50) NOT NULL DEFAULT 'product_grid',
     `display_order` INT NOT NULL DEFAULT 1,
-    `is_active` TINYINT(1) NOT NULL DEFAULT 1,
+    `is_active` TINYINT(1) NOT NULL DEFAULT 0,
     `config_json` LONGTEXT NULL,
     `updated_at` DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX `idx_hs_order` (`display_order`),
@@ -49,7 +49,7 @@ CREATE TABLE IF NOT EXISTS `curated_collections` (
     `image_url` VARCHAR(255) NULL,
     `badge` VARCHAR(100) NULL,
     `display_order` INT NOT NULL DEFAULT 1,
-    `is_active` TINYINT(1) NOT NULL DEFAULT 1,
+    `is_active` TINYINT(1) NOT NULL DEFAULT 0,
     `product_ids_json` LONGTEXT NULL,
     `created_at` DATETIME DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS `curated_product_lists` (
     `list_type` VARCHAR(50) NOT NULL,
     `product_id` INT UNSIGNED NOT NULL,
     `sort_order` INT NOT NULL DEFAULT 1,
-    `is_active` TINYINT(1) NOT NULL DEFAULT 1,
+    `is_active` TINYINT(1) NOT NULL DEFAULT 0,
     `created_at` DATETIME DEFAULT CURRENT_TIMESTAMP,
     INDEX `idx_cpl_type` (`list_type`),
     INDEX `idx_cpl_order` (`sort_order`)
@@ -76,8 +76,8 @@ CREATE TABLE IF NOT EXISTS `announcements` (
     `link_url` VARCHAR(255) NULL,
     `bg_color` VARCHAR(50) NOT NULL DEFAULT '#8A681F',
     `text_color` VARCHAR(50) NOT NULL DEFAULT '#FFFFFF',
-    `is_marquee` TINYINT(1) NOT NULL DEFAULT 1,
-    `is_active` TINYINT(1) NOT NULL DEFAULT 1,
+    `is_marquee` TINYINT(1) NOT NULL DEFAULT 0,
+    `is_active` TINYINT(1) NOT NULL DEFAULT 0,
     `display_order` INT NOT NULL DEFAULT 1,
     `created_at` DATETIME DEFAULT CURRENT_TIMESTAMP,
     INDEX `idx_ann_active` (`is_active`),
@@ -87,7 +87,7 @@ CREATE TABLE IF NOT EXISTS `announcements` (
 -- 6. SEO Metadata per Route
 CREATE TABLE IF NOT EXISTS `seo_metadata` (
     `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-    `page_route` VARCHAR(100) NOT NULL UNIQUE,
+    `page_route` VARCHAR(191) NOT NULL UNIQUE,
     `meta_title` VARCHAR(255) NOT NULL,
     `meta_description` TEXT NULL,
     `meta_keywords` TEXT NULL,
@@ -103,7 +103,7 @@ CREATE TABLE IF NOT EXISTS `share_templates` (
     `channel` VARCHAR(50) NOT NULL UNIQUE,
     `title` VARCHAR(100) NOT NULL,
     `template_body` TEXT NOT NULL,
-    `is_active` TINYINT(1) NOT NULL DEFAULT 1,
+    `is_active` TINYINT(1) NOT NULL DEFAULT 0,
     `updated_at` DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -114,29 +114,12 @@ CREATE TABLE IF NOT EXISTS `social_channels` (
     `display_name` VARCHAR(100) NOT NULL,
     `account_url` VARCHAR(255) NOT NULL,
     `icon_key` VARCHAR(50) NOT NULL DEFAULT 'globe',
-    `is_active` TINYINT(1) NOT NULL DEFAULT 1,
+    `is_active` TINYINT(1) NOT NULL DEFAULT 0,
     `sort_order` INT NOT NULL DEFAULT 1,
     `updated_at` DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 9. Seed Default Values for Instant Out-of-the-Box Operation
-INSERT IGNORE INTO `announcements` (`id`, `message`, `link_url`, `bg_color`, `text_color`, `is_marquee`, `is_active`, `display_order`)
-VALUES (1, 'Surat Mill Direct Wholesale & Reseller HUB • 100% Cash On Delivery Available • Instant Dispatch', '/shop.php', '#8A681F', '#FFFFFF', 1, 1, 1);
-
+-- Marketing content remains empty until an administrator supplies verified copy.
+-- The store's confirmed WhatsApp contact is the only preconfigured social channel.
 INSERT IGNORE INTO `social_channels` (`platform`, `display_name`, `account_url`, `icon_key`, `is_active`, `sort_order`)
-VALUES 
-('whatsapp', 'Official WhatsApp Concierge', 'https://wa.me/917046363528', 'whatsapp', 1, 1),
-('instagram', 'Instagram Showcase', 'https://instagram.com/dtbrands', 'instagram', 1, 2),
-('youtube', 'YouTube Mill Channel', 'https://youtube.com/@dtbrands', 'youtube', 1, 3),
-('facebook', 'Facebook Official Page', 'https://facebook.com/dtbrands', 'facebook', 1, 4),
-('telegram', 'Telegram B2B Broadcast', 'https://t.me/dtbrands', 'send', 1, 5);
-
-INSERT IGNORE INTO `share_templates` (`channel`, `title`, `template_body`, `is_active`)
-VALUES 
-('whatsapp', 'Reseller 1-Click WhatsApp Lot', "Namaste! ✨ Check out this premium saree catalogue from DT Brand's & Jai Hanuman Tex:\n\n👗 *{title}*\n⭐ SKU: {sku}\n💰 Wholesale Price: Rs {price}\n📦 MOQ / Pack: Ready Stock\n\nDirect Mill Order Link:\n{link}\n\n100% Quality Assured from Surat Mill Depot.", 1),
-('reseller', 'Reseller Margin Share', "✨ *Exclusive Saree Collection* ✨\n\n*{title}*\nCode: {sku}\nSpecial Price: Rs {reseller_price}\n\nOrder with Cash On Delivery: {link}", 1);
-
-INSERT IGNORE INTO `seo_metadata` (`page_route`, `meta_title`, `meta_description`, `meta_keywords`, `canonical_url`)
-VALUES 
-('home', "DT Brand's & Jai Hanuman Tex — Premier Surat Sarees Wholesale & Reseller HUB", "Direct from Surat weaving mill. Premium designer sarees, wedding silks, georgette, and cotton at direct wholesale mill prices. 100% COD & fast delivery.", 'surat sarees wholesale, b2b saree manufacturer, jai hanuman tex, dt brands, reseller sarees', 'https://jaihanumantex.in/'),
-('wholesale', "Wholesale Saree Catalogue & Bulk Lot Inquiry — DT Brand's", "Wholesale saree catalogues, MOQ lots, GST invoicing, and factory direct pricing for textile showrooms and bulk retailers.", 'wholesale sarees, bulk sarees surat, mill direct sarees, b2b textile', 'https://jaihanumantex.in/wholesale.php');
+VALUES ('whatsapp', 'Official WhatsApp Concierge', 'https://wa.me/917046363528', 'whatsapp', 1, 1);

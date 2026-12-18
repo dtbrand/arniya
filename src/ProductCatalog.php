@@ -22,11 +22,19 @@ class ProductCatalog
     /** Cached list of column names present in the products table */
     private static ?array $productTableColumns = null;
 
+    /** Resolved brand labels for the current request, indexed by brand ID. */
+    private static ?array $brandNameMap = null;
+
+    /** Schema introspection cache scoped to the active PDO connection. */
+    private static array $columnPresenceCache = [];
+
     /** Every write path calls this so the next read re-queries the database. */
     public static function invalidateCache(): void
     {
         self::$memo = [];
         self::$productTableColumns = null;
+        self::$columnPresenceCache = [];
+        self::$brandNameMap = null;
     }
 
     /**
@@ -205,6 +213,7 @@ class ProductCatalog
             $out['variants'][(int)($v['product_id'] ?? 0)][] = [
                 'id' => (int)($v['id'] ?? 0),
                 'variant_id' => (int)($v['id'] ?? 0),
+                'status' => strtolower(trim((string)($v['status'] ?? 'active'))) ?: 'active',
                 'sku' => trim((string)($v['sku'] ?? '')),
                 'color' => trim((string)($v['color_name'] ?? '')),
                 'size' => trim((string)($v['size_name'] ?? '')),
@@ -243,7 +252,7 @@ class ProductCatalog
         // not have. The reviews table is the only real source.
         $reviews = Database::query(
             "SELECT product_id, COUNT(*) AS n, AVG(rating) AS avg_rating FROM reviews
-             WHERE status = 'approved' AND product_id IN ($in) GROUP BY product_id"
+             WHERE status = 'approved' AND rating BETWEEN 1 AND 5 AND product_id IN ($in) GROUP BY product_id"
         );
         foreach ($reviews as $rv) {
             $out['reviews'][(int)($rv['product_id'] ?? 0)] = [
@@ -297,7 +306,11 @@ class ProductCatalog
         // product_id column, so they cannot describe one product.
         $colors = [];
         $sizes = [];
-        foreach ($variants as $v) {
+        $activeVariants = array_values(array_filter($variants, static function (array $v): bool {
+            return !in_array(strtolower(trim((string)($v['status'] ?? 'active'))), ['inactive', 'disabled', 'draft', 'archived', 'deleted'], true)
+                && (!empty($v['color']) || !empty($v['size']));
+        }));
+        foreach ($activeVariants as $v) {
             if ($v['color'] !== '' && !in_array($v['color'], $colors, true)) {
                 $colors[] = $v['color'];
             }
@@ -313,6 +326,23 @@ class ProductCatalog
         $rc = (int)($review['count'] ?? 0);
 
         $sellingType = trim((string)($r['selling_type'] ?? 'single_piece')) ?: 'single_piece';
+        $brandId = (int)($r['brand_id'] ?? 0);
+        $brandName = trim((string)($r['brand'] ?? ''));
+        if ($brandId > 0) {
+            if (self::$brandNameMap === null) {
+                self::$brandNameMap = [];
+                try {
+                    foreach (Database::query('SELECT id, name FROM product_brands') as $brandRow) {
+                        $resolvedId = (int)($brandRow['id'] ?? 0);
+                        $resolvedName = trim((string)($brandRow['name'] ?? ''));
+                        if ($resolvedId > 0 && $resolvedName !== '') self::$brandNameMap[$resolvedId] = $resolvedName;
+                    }
+                } catch (\Throwable $e) {
+                    self::$brandNameMap = [];
+                }
+            }
+            $brandName = trim((string)(self::$brandNameMap[$brandId] ?? $brandName));
+        }
         
         // Read all price fields per master specification
         $custPrice = (isset($r['customer_price']) && $r['customer_price'] !== null && (float)$r['customer_price'] > 0)
@@ -320,13 +350,10 @@ class ProductCatalog
         $custSalePrice = (isset($r['customer_sale_price']) && $r['customer_sale_price'] !== null && (float)$r['customer_sale_price'] > 0)
             ? (float)$r['customer_sale_price'] : null;
 
-        $activeVariants = array_values(array_filter($variants, static function ($v) {
-            return !empty($v['color']) || !empty($v['size']);
-        }));
         $fullSetPieces = max(1, count($activeVariants));
 
         // Wholesaler MCQ = Available Colors × Available Sizes (Unified with calculateWholesalerMcq)
-        $mcqData = self::calculateWholesalerMcq(['variants' => $variants]);
+        $mcqData = self::calculateWholesalerMcq(['variants' => $activeVariants]);
         $wholesalerMcq = $mcqData['mcq'];
         $availableColors = $mcqData['colors'];
         $availableSizes = $mcqData['sizes'];
@@ -369,11 +396,13 @@ class ProductCatalog
 
         return [
             'id' => $pid,
+            'created_at' => trim((string)($r['created_at'] ?? '')),
             'sku' => trim((string)($r['sku'] ?? '')),
             'title' => trim((string)($r['title'] ?? '')),
             'name' => trim((string)($r['title'] ?? '')),
             'slug' => trim((string)($r['slug'] ?? '')),
-            'brand' => trim((string)($r['brand'] ?? '')) ?: "DT Brand's",
+            'brand' => $brandName !== '' ? $brandName : "DT Brand's",
+            'brand_id' => $brandId,
             'category' => trim((string)($r['category_name'] ?? '')),
             'category_id' => (int)($r['category_id'] ?? 0),
             'subcategory' => trim((string)($r['subcategory'] ?? ($r['subcategory_name'] ?? ''))),
@@ -388,7 +417,7 @@ class ProductCatalog
             'colors' => $colors,
             'size' => $sizes,
             'sizes' => $sizes,
-            'variants' => $variants,
+            'variants' => $activeVariants,
             'selling_type' => $sellingType,
             'is_full_set' => ($sellingType === 'full_set'),
             'is_single_piece' => ($sellingType === 'single_piece'),
@@ -418,6 +447,8 @@ class ProductCatalog
             'full_set_wholesale_price' => $fullSetWholesalePrice,
             'full_set_retailer_sale_price' => $fullSetRetailerSalePrice,
             'full_set_wholesale_sale_price' => $fullSetWholesaleSalePrice,
+            'has_full_set_retailer_sale_price' => isset($r['full_set_retailer_sale_price']) && (float)$r['full_set_retailer_sale_price'] > 0,
+            'has_full_set_wholesale_sale_price' => isset($r['full_set_wholesale_sale_price']) && (float)$r['full_set_wholesale_sale_price'] > 0,
             
             // Effective full set prices
             'effective_full_set_retailer_price' => max(0, $fullSetRetailerPrice - $fullSetRetailerSalePrice),
@@ -520,6 +551,12 @@ class ProductCatalog
         return $list;
     }
 
+    /** Return whether a shaped product is eligible for public catalogue pages. */
+    public static function isPublicProduct(array $product): bool
+    {
+        return in_array(strtolower(trim((string)($product['status'] ?? ''))), ['in_stock', 'low_stock', 'out_of_stock'], true);
+    }
+
     /**
      * Single-row lookup. Drafts are returned so an admin edit page can still
      * open one, and so a cart line whose product was drafted still resolves.
@@ -577,10 +614,9 @@ class ProductCatalog
      * Categories with a real product count.
      *
      * categories.products_count is seeded with numbers like 840 and is not
-     * maintained by any write path, so it is ignored: the count is taken from
-     * the products table. Counting by category_id is authoritative, but legacy
-     * rows can carry the DEFAULT category_id of 1 with a different
-     * category_name, so a name count is used as a second chance.
+     * maintained by any write path, so it is ignored. Count real public
+     * products by their saved category ID or exact stored category name; do
+     * not infer membership from words such as "saree" or "lehenga".
      */
     public static function getCategoriesWithDetails(bool $activeOnly = true): array
     {
@@ -601,20 +637,20 @@ class ProductCatalog
         }
 
         $byId = [];
-        $byName = [];
         $grouped = Database::query(
-            "SELECT category_id, category_name, COUNT(*) AS n FROM products
-             WHERE status IN (" . self::PUBLIC_STATUSES . ")
-             GROUP BY category_id, category_name"
+            "SELECT c.id AS category_id, COUNT(DISTINCT p.id) AS n
+             FROM categories c
+             LEFT JOIN products p ON COALESCE(
+                 (SELECT MIN(named.id) FROM categories named WHERE LOWER(TRIM(named.name)) = LOWER(TRIM(p.category_name))),
+                 p.category_id
+             ) = c.id
+                 AND p.status IN (" . self::PUBLIC_STATUSES . ")
+             GROUP BY c.id"
         );
         foreach ($grouped as $g) {
             $n = (int)($g['n'] ?? 0);
             $cid = (int)($g['category_id'] ?? 0);
             $byId[$cid] = ($byId[$cid] ?? 0) + $n;
-            $cname = strtolower(trim((string)($g['category_name'] ?? '')));
-            if ($cname !== '') {
-                $byName[$cname] = ($byName[$cname] ?? 0) + $n;
-            }
         }
 
         $out = [];
@@ -629,9 +665,6 @@ class ProductCatalog
                 $img = '';
             }
             $count = $byId[$id] ?? 0;
-            if ($count === 0 && $name !== '') {
-                $count = $byName[strtolower($name)] ?? 0;
-            }
             $out[] = [
                 'id' => $id,
                 'name' => $name,
@@ -704,7 +737,7 @@ class ProductCatalog
         $rows = Database::query(
             "SELECT id, customer_name, rating, review_title, review_text, verified_buyer, created_at
              FROM reviews
-             WHERE product_id = :pid AND status = 'approved'
+             WHERE product_id = :pid AND status = 'approved' AND rating BETWEEN 1 AND 5
              ORDER BY created_at DESC, id DESC
              LIMIT $limit",
             ['pid' => $productId]
@@ -737,7 +770,7 @@ class ProductCatalog
         }
         $rows = Database::query(
             "SELECT rating, COUNT(*) AS n FROM reviews
-             WHERE product_id = :pid AND status = 'approved' GROUP BY rating",
+             WHERE product_id = :pid AND status = 'approved' AND rating BETWEEN 1 AND 5 GROUP BY rating",
             ['pid' => $productId]
         );
         foreach ($rows as $r) {
@@ -792,6 +825,52 @@ class ProductCatalog
         return $swatches[$key] ?? '#8A681F';
     }
 
+    /**
+     * Match product category/subcategory against requested filter category (supporting singular/plural & curated aliases).
+     */
+    public static function categoryMatches(array $product, string $wanted): bool
+    {
+        $w = strtolower(trim($wanted));
+        if ($w === '' || $w === 'all') {
+            return true;
+        }
+        $cat = strtolower(trim((string)($product['category'] ?? ($product['category_name'] ?? ''))));
+        $sub = strtolower(trim((string)($product['subcategory'] ?? '')));
+        $title = strtolower(trim((string)($product['title'] ?? ($product['name'] ?? ''))));
+
+        $wNorm = rtrim($w, 's');
+        $cNorm = rtrim($cat, 's');
+        if ($cat === $w || ($cNorm !== '' && $cNorm === $wNorm)) {
+            return true;
+        }
+        if ($sub !== '' && ($sub === $w || str_contains($sub, $wNorm))) {
+            return true;
+        }
+        $aliasGroups = [
+            'saree' => ['saree', 'kanjivaram silk', 'banarasi silk', 'paithani handloom', 'organza tissue', 'patola heritage'],
+            'lehenga' => ['lehenga', 'bridal lehengas', 'bridal'],
+            'kurti' => ['kurti', 'designer kurtis', 'chanderi'],
+            'gown' => ['gown', 'indo-western gown']
+        ];
+        foreach ($aliasGroups as $group) {
+            if (in_array($w, $group, true) || in_array($wNorm, $group, true)) {
+                if (in_array($cat, $group, true) || in_array($cNorm, $group, true)) {
+                    return true;
+                }
+            }
+        }
+        if ($wNorm === 'saree' && (str_contains($cat, 'saree') || str_contains($title, 'saree'))) {
+            return true;
+        }
+        if (str_contains($w, 'bridal') && (str_contains($cat, 'lehenga') || str_contains($title, 'bridal'))) {
+            return true;
+        }
+        if (str_contains($w, 'designer') && str_contains($w, 'kurti') && str_contains($cat, 'kurti')) {
+            return true;
+        }
+        return false;
+    }
+
     public static function filter(array $criteria = []): array
     {
         $all = self::getAll();
@@ -812,8 +891,22 @@ class ProductCatalog
                 return false;
             }
 
-            if (!empty($criteria['category']) && strcasecmp($product['category'], $criteria['category']) !== 0) {
+            if (!empty($criteria['category']) && !self::categoryMatches($product, (string)$criteria['category'])) {
                 return false;
+            }
+            if (!empty($criteria['color'])) {
+                $wantColor = strtolower(trim((string)$criteria['color']));
+                $pCols = array_map(static fn($c) => strtolower(trim((string)$c)), (array)($product['colors'] ?? []));
+                if (!in_array($wantColor, $pCols, true)) {
+                    return false;
+                }
+            }
+            if (!empty($criteria['size'])) {
+                $wantSize = strtolower(trim((string)$criteria['size']));
+                $pSizes = array_map(static fn($s) => strtolower(trim((string)$s)), (array)($product['size'] ?? []));
+                if (!in_array($wantSize, $pSizes, true)) {
+                    return false;
+                }
             }
             if (!empty($criteria['brand']) && strcasecmp((string)($product['brand'] ?? ''), $criteria['brand']) !== 0) {
                 return false;
@@ -821,10 +914,16 @@ class ProductCatalog
             if (!empty($criteria['fabric']) && strcasecmp($product['fabric'], $criteria['fabric']) !== 0) {
                 return false;
             }
-            if (!empty($criteria['max_price']) && $product['retail_price'] > (float)$criteria['max_price']) {
+            // Price filters must measure the same effective price the caller
+            // sees, including role pricing, sale rules, and full-set pricing.
+            // Admin catalog filtering follows the retailer matrix by default.
+            $priceRole = $role === 'admin' ? 'retailer' : ($role !== '' ? $role : 'guest');
+            $displayPrice = self::getPriceDisplay($product, $priceRole);
+            $filterPrice = (float)$displayPrice['effective_price'];
+            if (!empty($criteria['max_price']) && $filterPrice > (float)$criteria['max_price']) {
                 return false;
             }
-            if (!empty($criteria['min_price']) && $product['retail_price'] < (float)$criteria['min_price']) {
+            if (!empty($criteria['min_price']) && $filterPrice < (float)$criteria['min_price']) {
                 return false;
             }
             if (!empty($criteria['search'])) {
@@ -852,6 +951,34 @@ class ProductCatalog
         $role = strtolower(trim($role));
         if ($role === 'wholesaler') { $role = 'wholesale'; }
         if ($role === '' || $role === 'retail') { $role = 'customer'; }
+        if (!in_array($role, ['guest', 'customer', 'reseller', 'retailer', 'wholesale'], true)) {
+            // An unknown role must never become an accidental unmasked role.
+            // The authorized-admin return above is the only bypass.
+            $role = 'guest';
+        }
+
+        // The catalogue exposes the same raw rows through three differently
+        // named collections. Keep the role mask consistent across each one,
+        // and replace the legacy generic variant price with the already-resolved
+        // product price instead of exposing the stored fallback amount.
+        $maskVariantCollections = static function (array &$product, array $fields): void {
+            $resolvedPrice = (float)($product['price'] ?? 0);
+            foreach (['variants', 'full_set_variants', 'wholesaler_mcq_variants'] as $collection) {
+                if (!isset($product[$collection]) || !is_array($product[$collection])) {
+                    continue;
+                }
+                foreach ($product[$collection] as &$variant) {
+                    if (!is_array($variant)) {
+                        continue;
+                    }
+                    foreach ($fields as $field) {
+                        $variant[$field] = null;
+                    }
+                    $variant['price'] = $resolvedPrice;
+                }
+                unset($variant);
+            }
+        };
 
         $item['cost_price'] = null;
         $item['cost'] = null;
@@ -876,23 +1003,12 @@ class ProductCatalog
             $item['effective_full_set_retailer_price'] = null;
             $item['effective_full_set_wholesale_price'] = null;
             $item['trade_price'] = $item['price'] ?? ($item['effective_retail_price'] ?? 0);
-            if (!empty($item['variants']) && is_array($item['variants'])) {
-                foreach ($item['variants'] as &$v) {
-                    $v['retail_price'] = null;
-                    $v['retailer_price'] = null;
-                    $v['wholesale_price'] = null;
-                    $v['reseller_price'] = null;
-                    $v['retail_sale_price'] = null;
-                    $v['retailer_sale_price'] = null;
-                    $v['wholesale_sale_price'] = null;
-                    $v['reseller_sale_price'] = null;
-                    $v['full_set_retailer_price'] = null;
-                    $v['full_set_wholesale_price'] = null;
-                    $v['full_set_retailer_sale_price'] = null;
-                    $v['full_set_wholesale_sale_price'] = null;
-                }
-                unset($v);
-            }
+            $maskVariantCollections($item, [
+                'retail_price', 'retailer_price', 'wholesale_price', 'reseller_price',
+                'retail_sale_price', 'retailer_sale_price', 'wholesale_sale_price', 'reseller_sale_price',
+                'full_set_retailer_price', 'full_set_wholesale_price',
+                'full_set_retailer_sale_price', 'full_set_wholesale_sale_price'
+            ]);
         } elseif ($role === 'reseller') {
             $item['wholesale_price'] = null;
             $item['wholesale_sale_price'] = null;
@@ -908,19 +1024,11 @@ class ProductCatalog
             $item['full_set_wholesale_sale_price'] = null;
             $item['effective_full_set_retailer_price'] = null;
             $item['effective_full_set_wholesale_price'] = null;
-            if (!empty($item['variants']) && is_array($item['variants'])) {
-                foreach ($item['variants'] as &$v) {
-                    $v['wholesale_price'] = null;
-                    $v['wholesale_sale_price'] = null;
-                    $v['customer_price'] = null;
-                    $v['customer_sale_price'] = null;
-                    $v['full_set_retailer_price'] = null;
-                    $v['full_set_wholesale_price'] = null;
-                    $v['full_set_retailer_sale_price'] = null;
-                    $v['full_set_wholesale_sale_price'] = null;
-                }
-                unset($v);
-            }
+            $maskVariantCollections($item, [
+                'wholesale_price', 'wholesale_sale_price', 'customer_price', 'customer_sale_price',
+                'full_set_retailer_price', 'full_set_wholesale_price',
+                'full_set_retailer_sale_price', 'full_set_wholesale_sale_price'
+            ]);
         } elseif ($role === 'retailer') {
             $item['customer_price'] = null;
             $item['customer_sale_price'] = null;
@@ -934,19 +1042,10 @@ class ProductCatalog
             $item['full_set_wholesale_price'] = null;
             $item['full_set_wholesale_sale_price'] = null;
             $item['effective_full_set_wholesale_price'] = null;
-            if (!empty($item['variants']) && is_array($item['variants'])) {
-                foreach ($item['variants'] as &$v) {
-                    $v['wholesale_price'] = null;
-                    $v['wholesale_sale_price'] = null;
-                    $v['reseller_price'] = null;
-                    $v['reseller_sale_price'] = null;
-                    $v['customer_price'] = null;
-                    $v['customer_sale_price'] = null;
-                    $v['full_set_wholesale_price'] = null;
-                    $v['full_set_wholesale_sale_price'] = null;
-                }
-                unset($v);
-            }
+            $maskVariantCollections($item, [
+                'wholesale_price', 'wholesale_sale_price', 'reseller_price', 'reseller_sale_price',
+                'customer_price', 'customer_sale_price', 'full_set_wholesale_price', 'full_set_wholesale_sale_price'
+            ]);
         } elseif ($role === 'wholesale') {
             $item['customer_price'] = null;
             $item['customer_sale_price'] = null;
@@ -958,17 +1057,10 @@ class ProductCatalog
             $item['full_set_retailer_price'] = null;
             $item['full_set_retailer_sale_price'] = null;
             $item['effective_full_set_retailer_price'] = null;
-            if (!empty($item['variants']) && is_array($item['variants'])) {
-                foreach ($item['variants'] as &$v) {
-                    $v['reseller_price'] = null;
-                    $v['reseller_sale_price'] = null;
-                    $v['customer_price'] = null;
-                    $v['customer_sale_price'] = null;
-                    $v['full_set_retailer_price'] = null;
-                    $v['full_set_retailer_sale_price'] = null;
-                }
-                unset($v);
-            }
+            $maskVariantCollections($item, [
+                'reseller_price', 'reseller_sale_price', 'customer_price', 'customer_sale_price',
+                'full_set_retailer_price', 'full_set_retailer_sale_price'
+            ]);
         }
     }
 
@@ -1106,7 +1198,7 @@ class ProductCatalog
         ];
         
         if ($sellingType === 'full_set') {
-            if (!in_array($role, ['retailer', 'wholesale'], true)) {
+            if (!in_array($role, ['admin', 'retailer', 'wholesale'], true)) {
                 $result['is_purchasable'] = false;
                 $result['price_label'] = 'Trade Only';
                 return $result;
@@ -1301,6 +1393,17 @@ class ProductCatalog
         $p = trim((string)$raw);
         if ($p === '' || stripos($p, 'data:') === 0 || $p === 'null' || $p === 'undefined') {
             return '';
+        }
+        if (preg_match('/[\x00-\x1F\x7F]/', $p) || str_contains($p, '\\')) {
+            return '';
+        }
+        if (preg_match('/^[a-z][a-z0-9+.-]*:/i', $p)) {
+            $parts = parse_url($p);
+            if (!is_array($parts)
+                || !in_array(strtolower((string)($parts['scheme'] ?? '')), ['http', 'https'], true)
+                || empty($parts['host']) || isset($parts['user']) || isset($parts['pass'])) {
+                return '';
+            }
         }
         $p = str_replace('/assets/images/', '/assets/images/', $p);
         if (stripos($p, 'http://') !== 0 && stripos($p, 'https://') !== 0 && $p[0] !== '/') {
@@ -1523,33 +1626,88 @@ class ProductCatalog
         return null;
     }
 
-    /**
-     * Replace this product's product_variants rows. These are the only place the
-     * schema can hold a per-product colour or size: product_colors and
-     * product_sizes have no product_id column.
-     */
-    private static function syncVariants(int $pid, array $variants, string $baseSku): int
+    /** Check an allowlisted table/column using the current SQL driver. */
+    private static function tableHasColumn(\PDO $pdo, string $table, string $column): bool
     {
-        if ($pid <= 0) {
-            return 0;
+        if (!preg_match('/^[a-z_][a-z0-9_]*$/iD', $table) || !preg_match('/^[a-z_][a-z0-9_]*$/iD', $column)) {
+            return false;
         }
-        Database::execute("DELETE FROM product_variants WHERE product_id = ?", [$pid]);
+        $cacheKey = spl_object_id($pdo) . ':' . strtolower($table . '.' . $column);
+        if (array_key_exists($cacheKey, self::$columnPresenceCache)) return self::$columnPresenceCache[$cacheKey];
+        $found = false;
+        if ($pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+            $stmt = $pdo->query('PRAGMA table_info("' . $table . '")');
+            foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+                if (strcasecmp((string)($row['name'] ?? ''), $column) === 0) { $found = true; break; }
+            }
+        } else {
+            $stmt = $pdo->prepare('SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?');
+            $stmt->execute([$table, $column]);
+            $found = (int)$stmt->fetchColumn() > 0;
+        }
+        self::$columnPresenceCache[$cacheKey] = $found;
+        return $found;
+    }
 
+    /** A variant with saved order, cart, wishlist, or stock history must keep its ID. */
+    private static function variantHasReferences(\PDO $pdo, int $variantId): bool
+    {
+        foreach (['order_items', 'cart_items', 'wishlist_items', 'inventory_ledger'] as $table) {
+            if (!self::tableHasColumn($pdo, $table, 'variant_id')) continue;
+            $stmt = $pdo->prepare('SELECT 1 FROM ' . $table . ' WHERE variant_id = ? LIMIT 1');
+            $stmt->execute([$variantId]);
+            if ($stmt->fetchColumn() !== false) return true;
+        }
+        return false;
+    }
+
+    /** Write an auditable variant stock edit when the inventory ledger exists. */
+    private static function recordVariantStockEdit(\PDO $pdo, int $pid, int $variantId, string $sku, int $before, int $after): void
+    {
+        if ($before === $after || !self::tableHasColumn($pdo, 'inventory_ledger', 'variant_id')) return;
+        foreach (['product_id', 'sku', 'movement_type', 'previous_qty', 'adjustment_qty', 'new_qty', 'reason', 'reference_id', 'operator', 'created_at'] as $column) {
+            if (!self::tableHasColumn($pdo, 'inventory_ledger', $column)) return;
+        }
+        $nowExpr = $pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? "datetime('now')" : 'NOW()';
+        $stmt = $pdo->prepare("INSERT INTO inventory_ledger
+            (product_id, variant_id, sku, movement_type, previous_qty, adjustment_qty, new_qty, reason, reference_id, operator, created_at)
+            VALUES (?, ?, ?, 'adjustment', ?, ?, ?, 'Product variant edit', ?, 'Admin', {$nowExpr})");
+        $stmt->execute([$pid, $variantId, $sku, $before, $after - $before, $after, 'PRODUCT-EDIT-' . $pid]);
+    }
+
+    /**
+     * Reconcile variant rows in place. Stable IDs keep carts, orders, and the
+     * inventory ledger attached to the same option when an admin edits a product.
+     */
+    private static function syncVariants(int $pid, array $variants, string $baseSku, bool $trackStockChanges = false, bool $adjustParentStock = false): int
+    {
+        if ($pid <= 0) return 0;
+        $pdo = Database::getConnection();
+        if ($pdo === null) throw new \RuntimeException('The database is not reachable.');
+
+        $stmt = $pdo->prepare('SELECT * FROM product_variants WHERE product_id = ? ORDER BY id ASC');
+        $stmt->execute([$pid]);
+        $existingRows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+        $existingById = [];
+        $existingByPair = [];
+        foreach ($existingRows as $row) {
+            $existingById[(int)$row['id']] = $row;
+            $pair = strtolower(trim((string)($row['color_name'] ?? '')) . '|' . trim((string)($row['size_name'] ?? '')));
+            if (!isset($existingByPair[$pair])) $existingByPair[$pair] = $row;
+        }
+
+        $hasStatus = self::tableHasColumn($pdo, 'product_variants', 'status');
         $written = 0;
         $seen = [];
+        $retained = [];
+        $parentStockDelta = 0;
         foreach ($variants as $i => $v) {
-            if (!is_array($v)) {
-                continue;
-            }
+            if (!is_array($v)) continue;
             $color = trim((string)($v['color'] ?? $v['color_name'] ?? ''));
             $size = trim((string)($v['size'] ?? $v['size_name'] ?? ''));
-            if ($color === '' && $size === '') {
-                continue;
-            }
+            if ($color === '' && $size === '') continue;
             $key = strtolower($color . '|' . $size);
-            if (isset($seen[$key])) {
-                continue;
-            }
+            if (isset($seen[$key])) throw new \RuntimeException('Duplicate variant combination: ' . ($color ?: 'No colour') . ' / ' . ($size ?: 'No size') . '.');
             $seen[$key] = true;
 
             $sku = trim((string)($v['sku'] ?? ''));
@@ -1558,71 +1716,105 @@ class ProductCatalog
                 $sku = strtoupper(($baseSku !== '' ? $baseSku : 'DT') . '-'
                     . ($tail !== '' ? substr($tail, 0, 14) : ('V' . ($i + 1))));
             }
-            $stock = (int)($v['stock_qty'] ?? $v['stock'] ?? 0);
+            $stock = max(0, (int)($v['stock_qty'] ?? $v['stock'] ?? 0));
             $vImg = self::storableMedia($v['image'] ?? '');
             $sellingType = ($v['selling_type'] ?? 'single_piece') === 'full_set' ? 'full_set' : 'single_piece';
 
-            // Single Piece Price Fields
             $retailPrice = (isset($v['retail_price']) && $v['retail_price'] !== '' && (float)$v['retail_price'] > 0) ? (float)$v['retail_price'] : ((isset($v['retailer_price']) && $v['retailer_price'] !== '' && (float)$v['retailer_price'] > 0) ? (float)$v['retailer_price'] : null);
             $wholesalePrice = (isset($v['wholesale_price']) && $v['wholesale_price'] !== '' && (float)$v['wholesale_price'] > 0) ? (float)$v['wholesale_price'] : null;
             $resellerPrice = (isset($v['reseller_price']) && $v['reseller_price'] !== '' && (float)$v['reseller_price'] > 0) ? (float)$v['reseller_price'] : null;
             $price = (isset($v['price']) && $v['price'] !== '' && (float)$v['price'] > 0) ? (float)$v['price'] : $retailPrice;
-
-            // Single Piece Sale Price Fields
             $retailSalePrice = (isset($v['retail_sale_price']) && $v['retail_sale_price'] !== '' && (float)$v['retail_sale_price'] > 0) ? (float)$v['retail_sale_price'] : ((isset($v['retailer_sale_price']) && $v['retailer_sale_price'] !== '' && (float)$v['retailer_sale_price'] > 0) ? (float)$v['retailer_sale_price'] : null);
             $wholesaleSalePrice = (isset($v['wholesale_sale_price']) && $v['wholesale_sale_price'] !== '' && (float)$v['wholesale_sale_price'] > 0) ? (float)$v['wholesale_sale_price'] : null;
             $resellerSalePrice = (isset($v['reseller_sale_price']) && $v['reseller_sale_price'] !== '' && (float)$v['reseller_sale_price'] > 0) ? (float)$v['reseller_sale_price'] : null;
-
-            // Customer Price Fields
             $customerPrice = (isset($v['customer_price']) && $v['customer_price'] !== '' && (float)$v['customer_price'] > 0) ? (float)$v['customer_price'] : null;
             $customerSalePrice = (isset($v['customer_sale_price']) && $v['customer_sale_price'] !== '' && (float)$v['customer_sale_price'] > 0) ? (float)$v['customer_sale_price'] : null;
-
-            // Full Set Price Fields
             $fullSetRetailerPrice = (isset($v['full_set_retailer_price']) && $v['full_set_retailer_price'] !== '' && (float)$v['full_set_retailer_price'] > 0) ? (float)$v['full_set_retailer_price'] : null;
             $fullSetWholesalePrice = (isset($v['full_set_wholesale_price']) && $v['full_set_wholesale_price'] !== '' && (float)$v['full_set_wholesale_price'] > 0) ? (float)$v['full_set_wholesale_price'] : null;
             $fullSetRetailerSalePrice = (isset($v['full_set_retailer_sale_price']) && $v['full_set_retailer_sale_price'] !== '' && (float)$v['full_set_retailer_sale_price'] > 0) ? (float)$v['full_set_retailer_sale_price'] : null;
             $fullSetWholesaleSalePrice = (isset($v['full_set_wholesale_sale_price']) && $v['full_set_wholesale_sale_price'] !== '' && (float)$v['full_set_wholesale_sale_price'] > 0) ? (float)$v['full_set_wholesale_sale_price'] : null;
+            $values = [
+                self::registerPaletteColor($color, trim((string)($v['hex'] ?? $v['hex_code'] ?? ''))),
+                $color !== '' ? mb_substr($color, 0, 50) : null,
+                self::registerPaletteSize($size),
+                $size !== '' ? mb_substr($size, 0, 50) : null,
+                mb_substr($sku, 0, 50), $stock, $price, $retailPrice, $retailPrice,
+                $wholesalePrice, $resellerPrice, $retailSalePrice, $retailSalePrice,
+                $wholesaleSalePrice, $resellerSalePrice, $customerPrice, $customerSalePrice,
+                $fullSetRetailerPrice, $fullSetWholesalePrice, $fullSetRetailerSalePrice,
+                $fullSetWholesaleSalePrice, $sellingType, $vImg !== '' ? $vImg : null
+            ];
 
-            $ok = Database::execute(
-                "INSERT INTO product_variants
-                 (product_id, color_id, color_name, size_id, size_name, sku, stock_qty, price,
-                  retail_price, retailer_price, wholesale_price, reseller_price,
-                  retail_sale_price, retailer_sale_price, wholesale_sale_price, reseller_sale_price,
-                  customer_price, customer_sale_price,
-                  full_set_retailer_price, full_set_wholesale_price,
-                  full_set_retailer_sale_price, full_set_wholesale_sale_price,
-                  selling_type, image)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                [
-                    $pid,
-                    self::registerPaletteColor($color, trim((string)($v['hex'] ?? $v['hex_code'] ?? ''))),
-                    $color !== '' ? mb_substr($color, 0, 50) : null,
-                    self::registerPaletteSize($size),
-                    $size !== '' ? mb_substr($size, 0, 50) : null,
-                    mb_substr($sku, 0, 50),
-                    max(0, $stock),
-                    $price,
-                    $retailPrice,
-                    $retailPrice,
-                    $wholesalePrice,
-                    $resellerPrice,
-                    $retailSalePrice,
-                    $retailSalePrice,
-                    $wholesaleSalePrice,
-                    $resellerSalePrice,
-                    $customerPrice,
-                    $customerSalePrice,
-                    $fullSetRetailerPrice,
-                    $fullSetWholesalePrice,
-                    $fullSetRetailerSalePrice,
-                    $fullSetWholesaleSalePrice,
-                    $sellingType,
-                    $vImg !== '' ? $vImg : null
-                ]
-            );
-            if ($ok) {
-                $written++;
+            $requestedId = null;
+            if (array_key_exists('id', $v) && $v['id'] !== null && $v['id'] !== '') {
+                if (!(is_int($v['id']) && $v['id'] > 0) && !(is_string($v['id']) && preg_match('/^[1-9][0-9]{0,9}$/D', $v['id']))) {
+                    throw new \RuntimeException('Variant ID must be a positive integer.');
+                }
+                $requestedId = (int)$v['id'];
+                if (!isset($existingById[$requestedId])) throw new \RuntimeException('A submitted variant does not belong to this product. Reload the product and try again.');
             }
+            $existing = $requestedId !== null ? $existingById[$requestedId] : ($existingByPair[$key] ?? null);
+            if ($existing !== null) {
+                $variantId = (int)$existing['id'];
+                if (isset($retained[$variantId])) throw new \RuntimeException('The same variant was submitted more than once.');
+                $retained[$variantId] = true;
+                $beforeStock = max(0, (int)($existing['stock_qty'] ?? 0));
+                $parentStockDelta += $stock - $beforeStock;
+                $columns = [
+                    'color_id', 'color_name', 'size_id', 'size_name', 'sku', 'stock_qty', 'price',
+                    'retail_price', 'retailer_price', 'wholesale_price', 'reseller_price',
+                    'retail_sale_price', 'retailer_sale_price', 'wholesale_sale_price', 'reseller_sale_price',
+                    'customer_price', 'customer_sale_price', 'full_set_retailer_price', 'full_set_wholesale_price',
+                    'full_set_retailer_sale_price', 'full_set_wholesale_sale_price', 'selling_type', 'image'
+                ];
+                $sets = array_map(static fn(string $column): string => $column . ' = ?', $columns);
+                if ($hasStatus) { $sets[] = "status = 'active'"; }
+                $update = $pdo->prepare('UPDATE product_variants SET ' . implode(', ', $sets) . ' WHERE id = ? AND product_id = ?');
+                $update->execute(array_merge($values, [$variantId, $pid]));
+                if ($trackStockChanges) self::recordVariantStockEdit($pdo, $pid, $variantId, mb_substr($sku, 0, 50), $beforeStock, $stock);
+            } else {
+                $columns = [
+                    'product_id', 'color_id', 'color_name', 'size_id', 'size_name', 'sku', 'stock_qty', 'price',
+                    'retail_price', 'retailer_price', 'wholesale_price', 'reseller_price',
+                    'retail_sale_price', 'retailer_sale_price', 'wholesale_sale_price', 'reseller_sale_price',
+                    'customer_price', 'customer_sale_price', 'full_set_retailer_price', 'full_set_wholesale_price',
+                    'full_set_retailer_sale_price', 'full_set_wholesale_sale_price', 'selling_type', 'image'
+                ];
+                $insert = $pdo->prepare('INSERT INTO product_variants (' . implode(', ', $columns) . ') VALUES (' . implode(', ', array_fill(0, count($columns), '?')) . ')');
+                $insert->execute(array_merge([$pid], $values));
+                $variantId = (int)$pdo->lastInsertId();
+                $parentStockDelta += $stock;
+                if ($trackStockChanges) self::recordVariantStockEdit($pdo, $pid, $variantId, mb_substr($sku, 0, 50), 0, $stock);
+            }
+            $written++;
+        }
+
+        foreach ($existingRows as $old) {
+            $variantId = (int)$old['id'];
+            if (isset($retained[$variantId])) continue;
+            if ((int)($old['stock_qty'] ?? 0) > 0) {
+                throw new \RuntimeException('Variant ' . (string)($old['sku'] ?? ('#' . $variantId)) . ' still has stock. Set its stock to zero before removing it.');
+            }
+            if (self::variantHasReferences($pdo, $variantId)) {
+                if (!$hasStatus) throw new \RuntimeException('Variant ' . (string)($old['sku'] ?? ('#' . $variantId)) . ' has saved history and cannot be removed until the database supports inactive variants.');
+                $archive = $pdo->prepare("UPDATE product_variants SET status = 'inactive' WHERE id = ? AND product_id = ?");
+                $archive->execute([$variantId, $pid]);
+                continue;
+            }
+            $delete = $pdo->prepare('DELETE FROM product_variants WHERE id = ? AND product_id = ?');
+            $delete->execute([$variantId, $pid]);
+        }
+
+        if ($trackStockChanges && $adjustParentStock && $parentStockDelta !== 0) {
+            $lock = $pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
+            $parent = $pdo->prepare('SELECT stock_qty FROM products WHERE id = ? LIMIT 1' . $lock);
+            $parent->execute([$pid]);
+            $parentStock = $parent->fetchColumn();
+            if ($parentStock === false) throw new \RuntimeException('Product was not found while reconciling variant stock.');
+            $newParentStock = (int)$parentStock + $parentStockDelta;
+            if ($newParentStock < 0) throw new \RuntimeException('Variant stock reduction would make the product stock total negative. Correct the product stock first.');
+            $saveParent = $pdo->prepare('UPDATE products SET stock_qty = ? WHERE id = ?');
+            $saveParent->execute([$newParentStock, $pid]);
         }
         return $written;
     }
@@ -1741,6 +1933,19 @@ class ProductCatalog
         }
 
         $tableCols = self::getProductTableColumns();
+        $brandId = null;
+        if (array_key_exists('brand_id', $data)) {
+            $requestedBrandId = (int)$data['brand_id'];
+            if ($requestedBrandId > 0) {
+                if (empty($tableCols) || !isset($tableCols['brand_id'])) {
+                    return ['success' => false, 'message' => 'The brand field is unavailable until the latest product schema migration is applied.'];
+                }
+                $brandStmt = $pdo->prepare("SELECT id FROM product_brands WHERE id = ? AND status = 'active' LIMIT 1");
+                $brandStmt->execute([$requestedBrandId]);
+                if (!$brandStmt->fetchColumn()) return ['success' => false, 'message' => 'Choose an active brand from the list.'];
+                $brandId = $requestedBrandId;
+            }
+        }
         $cols = [
             'sku' => $sku,
             'title' => $title,
@@ -1795,6 +2000,9 @@ class ProductCatalog
         }
         if (!empty($tableCols) && isset($tableCols['subcategory'])) {
             $cols['subcategory'] = $subCat['name'] !== '' ? mb_substr($subCat['name'], 0, 100) : null;
+        }
+        if (!empty($tableCols) && isset($tableCols['brand_id'])) {
+            $cols['brand_id'] = $brandId;
         }
 
         try {
@@ -1854,7 +2062,6 @@ class ProductCatalog
         if ($id <= 0) {
             return ['success' => false, 'message' => 'Invalid product ID.'];
         }
-
         $pdo = Database::getConnection();
         if ($pdo === null || Database::isMockMode()) {
             return ['success' => false, 'message' => 'The database is not reachable, so nothing was changed.'];
@@ -1888,6 +2095,21 @@ class ProductCatalog
         }
 
         $tableCols = self::getProductTableColumns();
+
+        if (array_key_exists('brand_id', $data)) {
+            $requestedBrandId = (int)$data['brand_id'];
+            if ($requestedBrandId > 0) {
+                if (empty($tableCols) || !isset($tableCols['brand_id'])) {
+                    return ['success' => false, 'message' => 'The brand field is unavailable until the latest product schema migration is applied.'];
+                }
+                $brandStmt = $pdo->prepare('SELECT id FROM product_brands WHERE id = ? LIMIT 1');
+                $brandStmt->execute([$requestedBrandId]);
+                if (!$brandStmt->fetchColumn()) return ['success' => false, 'message' => 'Choose a brand that still exists.'];
+                $add('brand_id', $requestedBrandId);
+            } elseif (!empty($tableCols) && isset($tableCols['brand_id'])) {
+                $add('brand_id', null);
+            }
+        }
 
         if (isset($data['selling_type'])) {
             $st = ($data['selling_type'] === 'full_set') ? 'full_set' : 'single_piece';
@@ -2053,17 +2275,23 @@ class ProductCatalog
             return ['success' => true, 'id' => $id, 'message' => 'No changes to update.'];
         }
 
+        $ownsTransaction = !$pdo->inTransaction();
         try {
+            if ($ownsTransaction) $pdo->beginTransaction();
+            $stockLock = $pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
+            $stockStmt = $pdo->prepare('SELECT stock_qty FROM products WHERE id = ? LIMIT 1' . $stockLock);
+            $stockStmt->execute([$id]);
+            $originalStock = $stockStmt->fetchColumn();
+            if ($originalStock === false) {
+                if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
+                return ['success' => false, 'message' => 'Product #' . $id . ' does not exist.'];
+            }
+            $targetStock = array_key_exists('stock_qty', $data) ? max(0, (int)$data['stock_qty']) : (int)$originalStock;
+            $productStockWasIntentionallyChanged = $targetStock !== (int)$originalStock;
             if (!empty($fields)) {
                 $params[] = $id;
                 $stmt = $pdo->prepare("UPDATE products SET " . implode(', ', $fields) . " WHERE id = ?");
                 $stmt->execute($params);
-                if ($stmt->rowCount() === 0) {
-                    $exists = Database::fetchOne("SELECT id FROM products WHERE id = ? LIMIT 1", [$id]);
-                    if (empty($exists)) {
-                        return ['success' => false, 'message' => 'Product #' . $id . ' does not exist.'];
-                    }
-                }
             }
             $notes = [];
             if ($hasMediaKey) {
@@ -2083,8 +2311,9 @@ class ProductCatalog
             }
             if ($variants !== null) {
                 $row = Database::fetchOne("SELECT sku FROM products WHERE id = ? LIMIT 1", [$id]);
-                $notes[] = self::syncVariants($id, $variants, (string)($row['sku'] ?? '')) . ' variant(s)';
+                $notes[] = self::syncVariants($id, $variants, (string)($row['sku'] ?? ''), true, !$productStockWasIntentionallyChanged) . ' variant(s)';
             }
+            if ($ownsTransaction) $pdo->commit();
             self::invalidateCache();
 
             return [
@@ -2093,8 +2322,13 @@ class ProductCatalog
                 'message' => 'Product #' . $id . ' updated'
                     . ($notes ? ' (' . implode(', ', $notes) . ' saved).' : '.')
             ];
-        } catch (\Exception $e) {
-            return ['success' => false, 'message' => 'Database update error: ' . $e->getMessage()];
+        } catch (\Throwable $e) {
+            if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
+            error_log('[ProductCatalog::update] ' . $e->getMessage());
+            $message = $e instanceof \PDOException
+                ? 'The product could not be saved because a database operation failed. No changes were saved.'
+                : $e->getMessage();
+            return ['success' => false, 'message' => $message];
         }
     }
 
@@ -2131,7 +2365,7 @@ class ProductCatalog
         $cols = ['sku', 'title', 'slug', 'status', 'rating', 'reviews_count'];
         $vals = [$newSku, $newTitle, $newSlug, 'draft', 0, 0];
         foreach ([
-            'category_id', 'category_name', 'fabric', 'weave', 'zari_type', 'pallu_style',
+            'category_id', 'brand_id', 'category_name', 'fabric', 'weave', 'zari_type', 'pallu_style',
             'blouse_piece', 'occasion', 'mrp', 'retail_price', 'customer_price', 'customer_sale_price', 'sale_price', 'wholesale_price',
             'reseller_price', 'moq_single', 'moq_half_set', 'moq_full_set',
             'moq_master_bale', 'stock_qty', 'primary_image', 'badge', 'is_featured',
@@ -2204,31 +2438,93 @@ class ProductCatalog
         if ($id <= 0) {
             return ['success' => false, 'message' => 'Invalid product ID.'];
         }
-
+        if ($delta === 0) {
+            return ['success' => false, 'message' => 'Stock adjustment must be a non-zero quantity.'];
+        }
+        if ($movementType !== '' && !in_array($movementType, ['inward', 'outward', 'adjustment'], true)) {
+            return ['success' => false, 'message' => 'Unsupported stock movement type.'];
+        }
+        if (($movementType === 'inward' && $delta < 0) || ($movementType === 'outward' && $delta > 0)) {
+            return ['success' => false, 'message' => 'Movement type does not match the quantity direction; no stock was changed.'];
+        }
         $pdo = Database::getConnection();
         if ($pdo === null || Database::isMockMode()) {
             return ['success' => false, 'message' => 'The database is not reachable, so stock was not changed.'];
         }
 
+        $ownsTransaction = false;
+        $savepoint = 'dt_stock_adjustment';
         try {
             $isSqlite = ($pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite');
+            if ($pdo->inTransaction()) {
+                $pdo->exec('SAVEPOINT ' . $savepoint);
+            } else {
+                $pdo->beginTransaction();
+                $ownsTransaction = true;
+            }
 
-            // Fetch current stock and product details
-            $get = $pdo->prepare("SELECT id, stock_qty, title, sku FROM products WHERE id = ? LIMIT 1");
+            $rollbackAdjustment = static function () use ($pdo, &$ownsTransaction, $savepoint): void {
+                if ($ownsTransaction && $pdo->inTransaction()) {
+                    $pdo->rollBack();
+                } elseif ($pdo->inTransaction()) {
+                    $pdo->exec('ROLLBACK TO SAVEPOINT ' . $savepoint);
+                    $pdo->exec('RELEASE SAVEPOINT ' . $savepoint);
+                }
+            };
+
+            // Keep lock ordering aligned with order placement: product, then variant.
+            $lockSuffix = $isSqlite ? '' : ' FOR UPDATE';
+            $get = $pdo->prepare("SELECT id, stock_qty, title, sku FROM products WHERE id = ? LIMIT 1{$lockSuffix}");
             $get->execute([$id]);
             $row = $get->fetch();
             if (!$row) {
+                $rollbackAdjustment();
                 return ['success' => false, 'message' => 'Product #' . $id . ' does not exist.'];
             }
 
-            $prevQty = (int)($row['stock_qty'] ?? 0);
-            $newQty = max(0, $prevQty + $delta);
+            $previousProductQty = (int)($row['stock_qty'] ?? 0);
+            $newProductQty = $previousProductQty + $delta;
+            if ($newProductQty < 0) {
+                $rollbackAdjustment();
+                return ['success' => false, 'message' => 'Adjustment exceeds available stock; no stock or ledger changes were saved.'];
+            }
+            if ($newProductQty > 1000000000) {
+                $rollbackAdjustment();
+                return ['success' => false, 'message' => 'The resulting stock exceeds the supported quantity limit; no changes were saved.'];
+            }
 
-            $safeStockExpr = $isSqlite ? "MAX(0, COALESCE(stock_qty, 0) + ?)" : "GREATEST(0, COALESCE(stock_qty, 0) + ?)";
-            $stmt = $pdo->prepare("UPDATE products SET stock_qty = {$safeStockExpr} WHERE id = ?");
-            $stmt->execute([$delta, $id]);
+            $variantRow = null;
+            $previousVariantQty = null;
+            $newVariantQty = null;
+            if ($variantId !== null) {
+                $variantStmt = $pdo->prepare("SELECT id, product_id, sku, color_name, size_name, stock_qty FROM product_variants WHERE id = ? AND product_id = ? LIMIT 1{$lockSuffix}");
+                $variantStmt->execute([$variantId, $id]);
+                $variantRow = $variantStmt->fetch(\PDO::FETCH_ASSOC) ?: null;
+                if (!$variantRow) {
+                    $rollbackAdjustment();
+                    return ['success' => false, 'message' => 'Selected variant does not belong to this product; no stock was changed.'];
+                }
+                $previousVariantQty = (int)($variantRow['stock_qty'] ?? 0);
+                $newVariantQty = $previousVariantQty + $delta;
+                if ($newVariantQty < 0) {
+                    $rollbackAdjustment();
+                    return ['success' => false, 'message' => 'Adjustment exceeds this variant\'s available stock; no stock or ledger changes were saved.'];
+                }
+                if ($newVariantQty > 1000000000) {
+                    $rollbackAdjustment();
+                    return ['success' => false, 'message' => 'The resulting variant stock exceeds the supported quantity limit; no changes were saved.'];
+                }
+            }
 
-            self::invalidateCache();
+            $stmt = $pdo->prepare("UPDATE products SET stock_qty = ? WHERE id = ?");
+            $stmt->execute([$newProductQty, $id]);
+            if ($stmt->rowCount() !== 1) throw new \RuntimeException('Product stock update could not be confirmed.');
+
+            if ($variantRow !== null) {
+                $variantUpdate = $pdo->prepare('UPDATE product_variants SET stock_qty = ? WHERE id = ? AND product_id = ?');
+                $variantUpdate->execute([$newVariantQty, $variantId, $id]);
+                if ($variantUpdate->rowCount() !== 1) throw new \RuntimeException('Variant stock update could not be confirmed.');
+            }
 
             // Determine movement type
             if ($movementType === '') {
@@ -2244,41 +2540,109 @@ class ProductCatalog
                 }
             }
 
-            // Insert into inventory_ledger
-            try {
-                $sku = (string)($row['sku'] ?? ('SKU-' . $id));
-                $nowExpr = $isSqlite ? "datetime('now')" : "NOW()";
-                $insLedger = $pdo->prepare("
+            $sku = (string)(($variantRow['sku'] ?? '') ?: ($row['sku'] ?? ('SKU-' . $id)));
+            $previousQty = $previousVariantQty ?? $previousProductQty;
+            $newQty = $newVariantQty ?? $newProductQty;
+            $nowExpr = $isSqlite ? "datetime('now')" : "NOW()";
+            $insLedger = $pdo->prepare("
                     INSERT INTO inventory_ledger 
                     (product_id, variant_id, sku, movement_type, previous_qty, adjustment_qty, new_qty, reason, reference_id, operator, created_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, {$nowExpr})
                 ");
-                $insLedger->execute([
-                    $id,
-                    $variantId,
-                    $sku,
-                    $movementType,
-                    $prevQty,
-                    $delta,
-                    $newQty,
-                    $reason ?: ($delta >= 0 ? "Stock increment (+{$delta})" : "Stock decrement ({$delta})"),
-                    $ref ?: null,
-                    $operator ?: 'Admin'
-                ]);
-            } catch (\Throwable $le) {
-                error_log("Inventory ledger insert error: " . $le->getMessage());
-            }
+            $insLedger->execute([
+                $id,
+                $variantId,
+                $sku,
+                $movementType,
+                $previousQty,
+                $delta,
+                $newQty,
+                $reason ?: ($delta >= 0 ? "Stock increment (+{$delta})" : "Stock decrement ({$delta})"),
+                $ref ?: null,
+                $operator ?: 'Admin'
+            ]);
+
+            if ($ownsTransaction) $pdo->commit();
+            else $pdo->exec('RELEASE SAVEPOINT ' . $savepoint);
+            self::invalidateCache();
 
             return [
                 'success' => true,
                 'id' => $id,
-                'previous_stock' => $prevQty,
+                'variant_id' => $variantId,
+                'previous_stock' => $previousQty,
                 'adjustment' => $delta,
                 'new_stock' => $newQty,
-                'message' => "Stock adjusted by {$delta} (new total: {$newQty} units)."
+                'product_stock' => $newProductQty,
+                'variant_stock' => $newVariantQty,
+                'message' => $variantRow !== null
+                    ? "Variant stock adjusted by {$delta} (variant total: {$newQty}; product total: {$newProductQty} units)."
+                    : "Stock adjusted by {$delta} (new total: {$newQty} units)."
             ];
-        } catch (\Exception $e) {
-            return ['success' => false, 'message' => 'Database error: ' . $e->getMessage()];
+        } catch (\Throwable $e) {
+            if ($ownsTransaction && $pdo->inTransaction()) {
+                try { $pdo->rollBack(); } catch (\Throwable $rollbackError) {}
+            } elseif ($pdo->inTransaction()) {
+                try { $pdo->exec('ROLLBACK TO SAVEPOINT ' . $savepoint); $pdo->exec('RELEASE SAVEPOINT ' . $savepoint); } catch (\Throwable $rollbackError) {}
+            }
+            error_log('ProductCatalog::adjustStock failed: ' . $e->getMessage());
+            return ['success' => false, 'message' => 'Stock adjustment failed; no changes were saved.'];
+        }
+    }
+
+    /**
+     * Delete product permanently from database.
+     * product_media and product_variants are removed by their ON DELETE CASCADE.
+     */
+    public static function deleteVariantSafely(int $variantId): array
+    {
+        if ($variantId <= 0) return ['success' => false, 'message' => 'Invalid variant ID.'];
+        $pdo = Database::getConnection();
+        if ($pdo === null || Database::isMockMode()) return ['success' => false, 'message' => 'The database is not reachable.'];
+
+        $ownsTransaction = !$pdo->inTransaction();
+        $savepoint = 'dt_variant_delete_' . $variantId;
+        try {
+            if ($ownsTransaction) $pdo->beginTransaction();
+            else $pdo->exec('SAVEPOINT ' . $savepoint);
+
+            $lock = $pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
+            $stmt = $pdo->prepare('SELECT id, product_id, sku, stock_qty FROM product_variants WHERE id = ? LIMIT 1' . $lock);
+            $stmt->execute([$variantId]);
+            $variant = $stmt->fetch(\PDO::FETCH_ASSOC);
+            if (!$variant) {
+                if ($ownsTransaction) $pdo->rollBack(); else { $pdo->exec('ROLLBACK TO SAVEPOINT ' . $savepoint); $pdo->exec('RELEASE SAVEPOINT ' . $savepoint); }
+                return ['success' => false, 'message' => 'Variant not found.'];
+            }
+            if ((int)($variant['stock_qty'] ?? 0) > 0) {
+                if ($ownsTransaction) $pdo->rollBack(); else { $pdo->exec('ROLLBACK TO SAVEPOINT ' . $savepoint); $pdo->exec('RELEASE SAVEPOINT ' . $savepoint); }
+                return ['success' => false, 'message' => 'This variant still has stock. Set its stock to zero before removing it.'];
+            }
+
+            $archived = self::variantHasReferences($pdo, $variantId);
+            if ($archived) {
+                if (!self::tableHasColumn($pdo, 'product_variants', 'status')) {
+                    if ($ownsTransaction) $pdo->rollBack(); else { $pdo->exec('ROLLBACK TO SAVEPOINT ' . $savepoint); $pdo->exec('RELEASE SAVEPOINT ' . $savepoint); }
+                    return ['success' => false, 'message' => 'This variant has saved history and the database cannot archive it safely.'];
+                }
+                $write = $pdo->prepare("UPDATE product_variants SET status = 'inactive' WHERE id = ?");
+                $write->execute([$variantId]);
+            } else {
+                $write = $pdo->prepare('DELETE FROM product_variants WHERE id = ?');
+                $write->execute([$variantId]);
+            }
+
+            if ($ownsTransaction) $pdo->commit();
+            else $pdo->exec('RELEASE SAVEPOINT ' . $savepoint);
+            self::invalidateCache();
+            return ['success' => true, 'archived' => $archived, 'message' => $archived ? 'Variant archived to preserve saved history.' : 'Variant deleted.'];
+        } catch (\Throwable $e) {
+            if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
+            elseif (!$ownsTransaction) {
+                try { $pdo->exec('ROLLBACK TO SAVEPOINT ' . $savepoint); $pdo->exec('RELEASE SAVEPOINT ' . $savepoint); } catch (\Throwable $ignored) {}
+            }
+            error_log('[ProductCatalog::deleteVariantSafely] ' . $e->getMessage());
+            return ['success' => false, 'message' => 'Variant could not be removed safely because a database operation failed.'];
         }
     }
 
@@ -2449,6 +2813,9 @@ class ProductCatalog
         if ($name === '') {
             return ['success' => false, 'message' => 'Category name is required.'];
         }
+        if ((function_exists('mb_strlen') ? mb_strlen($name, 'UTF-8') : strlen($name)) > 100) {
+            return ['success' => false, 'message' => 'Category name cannot exceed 100 characters.'];
+        }
 
         $pdo = Database::getConnection();
         if ($pdo === null || Database::isMockMode()) {
@@ -2459,9 +2826,12 @@ class ProductCatalog
         if ($slug === '') {
             return ['success' => false, 'message' => 'Category name must contain at least one letter or number.'];
         }
+        $slug = substr($slug, 0, 100);
 
         // Check if category with exact name or slug already exists
-        $nameClash = Database::fetchOne("SELECT id, name, slug FROM categories WHERE LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1", [$name]);
+        $nameStmt = $pdo->prepare("SELECT id, name, slug FROM categories WHERE LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1");
+        $nameStmt->execute([$name]);
+        $nameClash = $nameStmt->fetch(\PDO::FETCH_ASSOC) ?: null;
         if (!empty($nameClash)) {
             return [
                 'success' => true,
@@ -2474,11 +2844,16 @@ class ProductCatalog
         }
 
         // slug is UNIQUE: auto-resolve slug conflicts by appending a numeric counter
-        $clash = Database::fetchOne("SELECT id, name FROM categories WHERE slug = ? LIMIT 1", [$slug]);
+        $slugStmt = $pdo->prepare("SELECT id, name FROM categories WHERE slug = ? LIMIT 1");
+        $slugStmt->execute([$slug]);
+        $clash = $slugStmt->fetch(\PDO::FETCH_ASSOC) ?: null;
         if (!empty($clash)) {
             $baseSlug = $slug;
             $suffix = 2;
-            while (!empty(Database::fetchOne("SELECT id FROM categories WHERE slug = ? LIMIT 1", [$slug]))) {
+            $slugCheck = $pdo->prepare("SELECT id FROM categories WHERE slug = ? LIMIT 1");
+            while (true) {
+                $slugCheck->execute([$slug]);
+                if (!$slugCheck->fetchColumn()) break;
                 $slug = $baseSlug . '-' . $suffix;
                 $suffix++;
             }
@@ -2500,8 +2875,8 @@ class ProductCatalog
                  VALUES (?, ?, ?, ?, ?, 0, ?, ?, NOW())"
             );
             $stmt->execute([
-                mb_substr($name, 0, 100),
-                mb_substr($slug, 0, 100),
+                function_exists('mb_substr') ? mb_substr($name, 0, 100, 'UTF-8') : substr($name, 0, 100),
+                substr($slug, 0, 100),
                 trim((string)($data['description'] ?? '')),
                 self::storableMedia($data['image'] ?? ''),
                 self::storableMedia($data['banner_image'] ?? ''),
@@ -2516,8 +2891,9 @@ class ProductCatalog
                 'slug' => $slug,
                 'message' => 'Category "' . $name . '" created (#' . $newId . ').'
             ];
-        } catch (\Exception $e) {
-            return ['success' => false, 'message' => 'Database error: ' . $e->getMessage()];
+        } catch (\Throwable $e) {
+            error_log('[CATEGORY] Create failed: ' . $e->getMessage());
+            return ['success' => false, 'message' => 'The category could not be saved. Please retry.'];
         }
     }
 
@@ -2537,7 +2913,8 @@ class ProductCatalog
         if ($pdo === null || Database::isMockMode()) {
             return false;
         }
-        if (self::categoryProductCount($id) > 0) {
+        $productCount = self::categoryProductCountStrict($id);
+        if ($productCount === null || $productCount > 0) {
             return false;
         }
         try {
@@ -2547,7 +2924,7 @@ class ProductCatalog
                 self::invalidateCache();
             }
             return $ok;
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             return false;
         }
     }
@@ -2555,16 +2932,33 @@ class ProductCatalog
     /** How many products reference this category, by id or by stored name. */
     public static function categoryProductCount(int $id): int
     {
+        return self::categoryProductCountStrict($id) ?? 0;
+    }
+
+    /** Return null when the reference check could not be completed. */
+    public static function categoryProductCountStrict(int $id): ?int
+    {
         if ($id <= 0) {
             return 0;
         }
-        $row = Database::fetchOne(
-            "SELECT COUNT(*) AS n FROM products p
-             WHERE p.category_id = ?
-                OR p.category_name = (SELECT name FROM categories WHERE id = ?)",
-            [$id, $id]
-        );
-        return (int)($row['n'] ?? 0);
+        $pdo = Database::getConnection();
+        if ($pdo === null || Database::isMockMode()) return null;
+        try {
+            $stmt = $pdo->prepare(
+                "SELECT COUNT(*) FROM products p
+                 WHERE COALESCE(
+                     (SELECT MIN(named.id) FROM categories named WHERE LOWER(TRIM(named.name)) = LOWER(TRIM(p.category_name))),
+                     p.category_id
+                 ) = ?"
+            );
+            $stmt->bindValue(1, $id, \PDO::PARAM_INT);
+            if (!$stmt->execute()) return null;
+            $count = $stmt->fetchColumn();
+            return $count === false ? null : max(0, (int)$count);
+        } catch (\Throwable $e) {
+            error_log('[CATEGORY] Product reference check failed: ' . $e->getMessage());
+            return null;
+        }
     }
 
     /**
@@ -2580,7 +2974,14 @@ class ProductCatalog
             return ['success' => false, 'message' => 'The database is not reachable, so nothing was changed.'];
         }
 
-        $current = Database::fetchOne("SELECT id, name FROM categories WHERE id = ? LIMIT 1", [$id]);
+        try {
+            $currentStmt = $pdo->prepare("SELECT id, name FROM categories WHERE id = ? LIMIT 1");
+            $currentStmt->execute([$id]);
+            $current = $currentStmt->fetch(\PDO::FETCH_ASSOC) ?: null;
+        } catch (\Throwable $e) {
+            error_log('[CATEGORY] Current row read failed: ' . $e->getMessage());
+            return ['success' => false, 'message' => 'The category could not be loaded. Please retry.'];
+        }
         if (empty($current)) {
             return ['success' => false, 'message' => 'Category #' . $id . ' does not exist.'];
         }
@@ -2594,21 +2995,27 @@ class ProductCatalog
             if ($newName === '') {
                 return ['success' => false, 'message' => 'Category name cannot be empty.'];
             }
+            if ((function_exists('mb_strlen') ? mb_strlen($newName, 'UTF-8') : strlen($newName)) > 100) {
+                return ['success' => false, 'message' => 'Category name cannot exceed 100 characters.'];
+            }
+            $duplicateStmt = $pdo->prepare('SELECT id FROM categories WHERE LOWER(TRIM(name)) = LOWER(TRIM(?)) AND id <> ? LIMIT 1');
+            $duplicateStmt->execute([$newName, $id]);
+            if ($duplicateStmt->fetchColumn()) {
+                return ['success' => false, 'message' => 'Another category already uses this name. Choose a different name.'];
+            }
             $fields[] = 'name = ?';
-            $params[] = mb_substr($newName, 0, 100);
+            $params[] = function_exists('mb_substr') ? mb_substr($newName, 0, 100, 'UTF-8') : substr($newName, 0, 100);
         }
         if (isset($data['slug'])) {
-            $slug = self::slugify((string)$data['slug']);
+            $slug = substr(self::slugify((string)$data['slug']), 0, 100);
             if ($slug !== '') {
-                $clash = Database::fetchOne(
-                    "SELECT id FROM categories WHERE slug = ? AND id <> ? LIMIT 1",
-                    [$slug, $id]
-                );
-                if (!empty($clash)) {
+                $slugStmt = $pdo->prepare("SELECT id FROM categories WHERE slug = ? AND id <> ? LIMIT 1");
+                $slugStmt->execute([$slug, $id]);
+                if ($slugStmt->fetchColumn()) {
                     return ['success' => false, 'message' => 'Another category already uses the URL "' . $slug . '".'];
                 }
                 $fields[] = 'slug = ?';
-                $params[] = mb_substr($slug, 0, 100);
+                $params[] = substr($slug, 0, 100);
             }
         }
         if (isset($data['description'])) {
@@ -2637,30 +3044,40 @@ class ProductCatalog
             return ['success' => true, 'id' => $id, 'message' => 'No changes.'];
         }
 
+        $ownsTransaction = !$pdo->inTransaction();
         try {
-            $params[] = $id;
-            $stmt = $pdo->prepare("UPDATE categories SET " . implode(', ', $fields) . " WHERE id = ?");
-            $stmt->execute($params);
-
-            $renamed = 0;
+            if ($ownsTransaction && !$pdo->beginTransaction()) {
+                return ['success' => false, 'message' => 'The category could not be locked for editing. Please retry.'];
+            }
             $oldName = trim((string)($current['name'] ?? ''));
             if ($newName !== null && $newName !== $oldName) {
-                Database::execute(
-                    "UPDATE products SET category_name = ? WHERE category_id = ? OR category_name = ?",
-                    [mb_substr($newName, 0, 100), $id, $oldName]
+                $renameProducts = $pdo->prepare(
+                    "UPDATE products SET category_name = ?
+                     WHERE category_id = ? OR LOWER(TRIM(category_name)) = LOWER(TRIM(?))"
                 );
-                $renamed = self::categoryProductCount($id);
+                if (!$renameProducts->execute([
+                    function_exists('mb_substr') ? mb_substr($newName, 0, 100, 'UTF-8') : substr($newName, 0, 100),
+                    $id,
+                    $oldName
+                ])) {
+                    throw new \RuntimeException('Linked product labels were not updated.');
+                }
             }
+            $params[] = $id;
+            $stmt = $pdo->prepare("UPDATE categories SET " . implode(', ', $fields) . " WHERE id = ?");
+            if (!$stmt->execute($params)) throw new \RuntimeException('Category row was not updated.');
+            if ($ownsTransaction && !$pdo->commit()) throw new \RuntimeException('Category changes could not be committed.');
             self::invalidateCache();
 
             return [
                 'success' => true,
                 'id' => $id,
                 'message' => 'Category updated.'
-                    . ($renamed > 0 ? ' ' . $renamed . ' product(s) re-labelled.' : '')
             ];
-        } catch (\Exception $e) {
-            return ['success' => false, 'message' => 'Database error: ' . $e->getMessage()];
+        } catch (\Throwable $e) {
+            if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
+            error_log('[CATEGORY] Update failed: ' . $e->getMessage());
+            return ['success' => false, 'message' => 'The category could not be updated. No partial changes were saved.'];
         }
     }
 

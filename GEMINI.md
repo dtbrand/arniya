@@ -126,17 +126,17 @@ input:focus, select:focus, textarea:focus, .dt-input-field:focus, .co-input:focu
 
 ### 🌐 Live Server & FTP Details
 
-- **FTP Host / IP**: `147.93.99.134` (Port `21`)
-- **FTP Username**: `u602484543.jaihanumantex.in`
-- **FTP Password**: `Gautam@9006`
+- **FTP Host / IP**: `[REDACTED_HOST]` (Port `21`)
+- **FTP Username**: `[REDACTED_FTP_USER]`
+- **FTP Password**: `[REDACTED_SECRET]`
 - **Remote Folder**: `/public_html`
 - **Live URL**: `https://jaihanumantex.in/`
 
 ### 🗄️ Hostinger Live MySQL Database Credentials
 
-- **Database Name**: `u602484543_demodt121`
-- **Database User**: `u602484543_demodt121`
-- **Database Password**: `Gautam@9006`
+- **Database Name**: `[REDACTED_DATABASE]`
+- **Database User**: `[REDACTED_DATABASE]`
+- **Database Password**: `[REDACTED_SECRET]`
 - **Database Host**: `localhost` (Port `3306`)
 - **Website Base URL**: `https://jaihanumantex.in/`
 

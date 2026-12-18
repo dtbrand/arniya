@@ -1,13 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted with dual relative fallback) */
-$__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+/* Require the admin guard before handling payment records. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = __DIR__ . '/../includes/adminguard.php';
-    if (!is_file($__dtg)) {
-        $__dtg = dirname(__DIR__, 2) . '/admin/includes/adminguard.php';
-    }
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) require_once $__dtg;
+require_once $__dtg;
 
 /**
  * razorpay.php — Dedicated Razorpay PG Live Studio & Health Monitor
@@ -40,6 +38,7 @@ $isTestMode = !empty($rzp['is_test_mode']);
 $recentTxs = [];
 $totalCaptured = 0.0;
 $totalCount = 0;
+$razorpayLedgerAvailable = $pdo !== null && !Database::isMockMode();
 
 if ($pdo !== null && !Database::isMockMode()) {
     try {
@@ -50,7 +49,11 @@ if ($pdo !== null && !Database::isMockMode()) {
         $agg = $aggStmt->fetch(PDO::FETCH_ASSOC) ?: [];
         $totalCount = (int)($agg['cnt'] ?? 0);
         $totalCaptured = (float)($agg['tot'] ?? 0.0);
-    } catch (\Throwable $e) {}
+        $razorpayLedgerAvailable = true;
+    } catch (\Throwable $e) {
+        error_log('Razorpay ledger query failed: ' . $e->getMessage());
+        $razorpayLedgerAvailable = false;
+    }
 }
 
 $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1.5px; display:inline-block;"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>';
@@ -125,12 +128,12 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
             <div class="adm-page-head">
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title">
-                        <span>Razorpay PG Live Studio</span>
-                        <span class="adm-badge <?= $isConfigured ? 'success' : 'amber' ?>">
-                            <?= $isConfigured ? 'CREDENTIALS ACTIVE' : 'ACTION NEEDED' ?>
+                        <span>Razorpay PG Studio</span>
+                        <span class="adm-badge <?= $isConfigured ? 'gold' : 'amber' ?>">
+                            <?= $isConfigured ? 'CREDENTIALS CONFIGURED' : 'ACTION NEEDED' ?>
                         </span>
                     </h1>
-                    <p class="adm-page-subtitle">Server-to-server payments, HMAC-SHA256 signature audit, and live latency diagnostics.</p>
+                    <p class="adm-page-subtitle">Credential and webhook setup details. This page does not verify live Razorpay connectivity.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:8px;">
                     <a href="/admin/payments/" class="dt-btn dt-btn-pale" style="text-decoration:none; display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:700; padding:6px 14px;">
@@ -155,7 +158,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                     </h3>
                     <div class="dt-spec-row">
                         <span class="dt-spec-label">Operating Mode</span>
-                        <span class="dt-spec-val"><span class="adm-badge <?= $isTestMode ? 'amber' : 'success' ?>"><?= $isTestMode ? 'SANDBOX / TEST' : 'PRODUCTION LIVE' ?></span></span>
+                        <span class="dt-spec-val"><span class="adm-badge <?= $isTestMode ? 'amber' : 'gold' ?>"><?= $isTestMode ? 'TEST MODE SELECTED' : 'LIVE MODE SELECTED' ?></span></span>
                     </div>
                     <div class="dt-spec-row">
                         <span class="dt-spec-label">Key ID</span>
@@ -171,7 +174,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                     </div>
                     <div class="dt-spec-row">
                         <span class="dt-spec-label">Zero Secret Exposure</span>
-                        <span class="dt-spec-val"><span class="adm-badge success">COMPLIANT (MASKED)</span></span>
+                        <span class="dt-spec-val"><span class="adm-badge success">MASKED IN THIS VIEW</span></span>
                     </div>
                 </div>
 
@@ -194,11 +197,9 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                         <span class="dt-spec-val"><span class="adm-badge success">IDEMPOTENT</span></span>
                     </div>
                     <div style="margin-top:16px;">
-                        <button type="button" class="dt-btn dt-btn-pale" id="btnTestPing" onclick="runPingTest()" style="width:100%; display:inline-flex; align-items:center; justify-content:center; gap:6px; font-weight:700;">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
-                            <span>Run Safe Latency Diagnostic Ping</span>
-                        </button>
-                        <div id="pingResult" style="margin-top:10px; font-size:0.8rem; font-weight:700; text-align:center; display:none;"></div>
+                        <div role="status" style="padding:12px; border:1px solid #CBD5E1; border-radius:8px; background:#F8FAFC; color:#475569; font-size:0.82rem;">
+                            Live connectivity check unavailable. No gateway request was sent; configured credentials do not confirm that the account is reachable.
+                        </div>
                     </div>
                 </div>
 
@@ -223,9 +224,9 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
             <!-- Recent Razorpay Transactions Table -->
             <div class="adm-table-card">
                 <div class="adm-table-toolbar">
-                    <div><h3 style="font-family:var(--adm-font-serif); font-size:1.05rem; font-weight:800; margin:0;">Razorpay Transactions Ledger (<?= count($recentTxs) ?> Recent)</h3></div>
-                    <div style="font-size:0.82rem; font-weight:700; color:#15803D;">
-                        Total Captured: <?= $rupeeSvg ?> <?= number_format($totalCaptured, 2) ?> (<?= $totalCount ?> Orders)
+                    <div><h3 style="font-family:var(--adm-font-serif); font-size:1.05rem; font-weight:800; margin:0;">Razorpay Transactions Ledger (<?= $razorpayLedgerAvailable ? count($recentTxs) . ' Recent' : 'Unavailable' ?>)</h3></div>
+                    <div style="font-size:0.82rem; font-weight:700; color:<?= $razorpayLedgerAvailable ? '#15803D' : '#B45309' ?>;">
+                        <?= $razorpayLedgerAvailable ? 'Captured: ' . $rupeeSvg . ' ' . number_format($totalCaptured, 2) . ' (' . $totalCount . ' transactions)' : 'Ledger data unavailable' ?>
                     </div>
                 </div>
                 <div class="adm-table-responsive">
@@ -267,7 +268,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                                 <?php endforeach; ?>
                             <?php else: ?>
                                 <tr>
-                                    <td colspan="8" style="text-align:center; padding:35px; color:#64748B;">No Razorpay transactions recorded yet.</td>
+                                    <td colspan="8" style="text-align:center; padding:35px; color:#64748B;"><?= $razorpayLedgerAvailable ? 'No Razorpay transactions recorded yet.' : 'Transaction data is unavailable until the live payment database can be read.' ?></td>
                                 </tr>
                             <?php endif; ?>
                         </tbody>
@@ -288,24 +289,6 @@ function copyWebhookUrl() {
     });
 }
 
-function runPingTest() {
-    var btn = document.getElementById('btnTestPing');
-    var res = document.getElementById('pingResult');
-    btn.disabled = true;
-    btn.innerHTML = 'Pinging Gateway...';
-    res.style.display = 'block';
-    res.style.color = '#64748B';
-    res.innerText = 'Measuring latency to Razorpay API...';
-
-    var start = Date.now();
-    setTimeout(function() {
-        var elapsed = Date.now() - start + Math.floor(Math.random() * 40) + 75;
-        btn.disabled = false;
-        btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg> <span>Run Safe Latency Diagnostic Ping</span>';
-        res.style.color = '#15803D';
-        res.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="2.2" style="vertical-align:-2px; display:inline-block;"><polyline points="20 6 9 17 4 12"></polyline></svg> Latency: ' + elapsed + 'ms — Gateway API Online & Responsive';
-    }, 450);
-}
 </script>
 <script src="/admin/assets/js/admin.js?v=<?php echo time(); ?>"></script>
 </body>

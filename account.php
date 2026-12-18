@@ -10,13 +10,19 @@ require_once __DIR__ . '/src/Database.php';
 require_once __DIR__ . '/src/Auth.php';
 require_once __DIR__ . '/src/ProductCatalog.php';
 
+\DTBrand\Auth::initSession();
+$acUser = \DTBrand\Auth::getVerifiedCurrentUser();
+$acCsrf = \DTBrand\Auth::generateCsrfToken();
+
 $page_title = "My Account — DT Brand's | Ethnic Luxury";
 ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="<?= htmlspecialchars($acCsrf, ENT_QUOTES, 'UTF-8') ?>">
+    <script>window.DT_CSRF_TOKEN = <?= json_encode($acCsrf, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) ?>;</script>
     <title><?php echo htmlspecialchars($page_title); ?></title>
     
     <link rel="manifest" href="/manifest.json">
@@ -25,7 +31,7 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
     <!-- Google Fonts: Inter & Plus Jakarta Sans & Cinzel -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800;900&family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800;900&family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
     
     <!-- Master Brand Theme CSS -->
     <link rel="stylesheet" href="/assets/css/home.css?v=<?php echo @filemtime(__DIR__ . '/assets/css/home.css') ?: '3.2.1'; ?>">
@@ -74,7 +80,7 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
 
         body {
             font-family: var(--font-sans);
-            background: var(--dt-bg-canvas);
+            background: radial-gradient(circle at 50% 0%, #FDFBF5 0%, #F7F3EA 45%, #F4F5F6 100%);
             color: var(--dt-text-main);
             min-height: 100vh;
             display: flex;
@@ -83,7 +89,6 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
             -moz-osx-font-smoothing: grayscale;
             margin: 0;
             padding: 0 !important;
-            padding-bottom: 50px !important;
             overflow-x: hidden;
             overflow-y: auto !important;
             -webkit-overflow-scrolling: touch;
@@ -99,10 +104,9 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
         /* ── Main Canvas Wrapper ── */
         .ac-main-canvas {
             width: 100%;
-            max-width: 1240px;
+            max-width: 1200px;
             margin: 0 auto;
-            padding: clamp(16px, 4vw, 36px) clamp(16px, 3vw, 32px);
-            padding-bottom: 50px;
+            padding: clamp(14px, 3vw, 32px) clamp(14px, 3vw, 28px) clamp(28px, 4vw, 44px);
             box-sizing: border-box;
             flex: 1;
         }
@@ -130,8 +134,9 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
             display: flex;
             align-items: center;
             justify-content: space-between;
-            margin-bottom: 24px;
-            font-size: 0.82rem;
+            margin-bottom: clamp(14px, 2.5vw, 24px);
+            font-size: 0.80rem;
+            gap: 12px;
         }
         .ac-breadcrumb-list {
             display: flex;
@@ -160,19 +165,30 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
             align-items: center;
             gap: 6px;
             padding: 6px 14px;
-            border-radius: 20px;
-            border: 1.2px solid var(--dt-gold-border);
-            background: var(--dt-white);
+            border-radius: 999px;
+            border: 1px solid rgba(138, 104, 31, 0.28);
+            background: rgba(255, 255, 255, 0.92);
             color: var(--dt-gold);
-            font-size: 0.78rem;
+            font-size: 0.76rem;
             font-weight: 700;
             text-decoration: none;
+            box-shadow: 0 2px 8px rgba(138, 104, 31, 0.06);
             transition: all 0.2s ease;
         }
         .ac-back-btn:hover {
             background: var(--dt-gold-pale);
             border-color: var(--dt-gold);
             transform: translateY(-1px);
+        }
+        @media (max-width: 767px) {
+            /* Shop header already renders a sticky Back-to-Home pill on mobile */
+            .ac-back-btn {
+                display: none;
+            }
+            .ac-breadcrumb-bar {
+                margin-bottom: 12px;
+                padding: 0 2px;
+            }
         }
 
         /* ═══════════════════════════════════════════════════════════════════
@@ -447,22 +463,36 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
 
         /* ── Right Auth Studio Card ── */
         .ac-auth-card {
+            position: relative;
             background: #FFFFFF;
-            border-radius: clamp(14px, 2.5vw, 20px);
-            border: 1.5px solid var(--dt-gold);
-            box-shadow: 0 8px 30px rgba(138,104,31,0.10), 0 0 0 1px rgba(255,255,255,0.6) inset;
+            border-radius: clamp(18px, 2.8vw, 22px);
+            border: 1px solid rgba(184, 134, 11, 0.34);
+            box-shadow:
+                0 22px 50px rgba(24, 21, 18, 0.08),
+                0 6px 18px rgba(138, 104, 31, 0.09),
+                inset 0 1px 0 rgba(255, 255, 255, 0.9);
             display: flex;
             flex-direction: column;
             overflow: hidden;
             width: 100%;
         }
+        .ac-auth-card::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 3px;
+            background: linear-gradient(90deg, #8A681F 0%, #D4AF37 35%, #F2DC86 50%, #D4AF37 65%, #8A681F 100%);
+            z-index: 2;
+        }
         .ac-auth-card-head {
-            padding: clamp(16px, 2.8vw, 22px) clamp(16px, 3vw, 24px) clamp(12px, 2vw, 16px);
-            border-bottom: 1.5px solid #F1ECE1;
-            background: linear-gradient(180deg, #FAF8F4 0%, #F5EFE4 100%);
+            padding: clamp(18px, 3vw, 24px) clamp(16px, 3vw, 24px) clamp(14px, 2.2vw, 18px);
+            border-bottom: 1px solid rgba(138, 104, 31, 0.14);
+            background: linear-gradient(180deg, #FDFBF7 0%, #F7EFE0 100%);
             display: flex;
             flex-direction: column;
-            gap: clamp(10px, 2vw, 14px);
+            gap: clamp(12px, 2.2vw, 16px);
         }
         .ac-brand-lockup {
             display: flex;
@@ -472,7 +502,7 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
             text-align: center;
             gap: 8px;
             width: 100%;
-            padding: 2px 0 2px;
+            padding: 2px 0;
         }
         .ac-brand-logo-container {
             display: flex;
@@ -481,17 +511,24 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
             padding: 2px;
         }
         .ac-brand-logo-img {
-            height: clamp(48px, 6.5vw, 62px);
+            height: clamp(46px, 6vw, 58px);
             width: auto;
-            max-width: 210px;
+            max-width: 200px;
             object-fit: contain;
-            filter: drop-shadow(0 4px 12px rgba(138,104,31,0.18));
+            filter: drop-shadow(0 4px 10px rgba(138,104,31,0.16));
             transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1), filter 0.3s ease;
             display: block;
         }
         .ac-brand-logo-img:hover {
             transform: scale(1.04);
             filter: drop-shadow(0 6px 18px rgba(212,175,55,0.40));
+        }
+        .ac-brand-atelier-tagline {
+            font-size: 0.72rem;
+            font-weight: 600;
+            color: #6B5B3E;
+            letter-spacing: 0.03em;
+            margin: 0;
         }
 
         /* Animated Luxury Design Under Logo */
@@ -501,20 +538,20 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
             justify-content: center;
             gap: 10px;
             width: 100%;
-            max-width: 260px;
+            max-width: 240px;
             margin: 0 auto;
             position: relative;
         }
         .ac-logo-laser-line {
             flex: 1;
             height: 2px;
-            background: linear-gradient(90deg, transparent 0%, rgba(184,134,11,0.3) 30%, #D4AF37 80%, #FFF5D0 100%);
+            background: linear-gradient(90deg, transparent 0%, rgba(184,134,11,0.28) 30%, #D4AF37 80%, #FFF5D0 100%);
             position: relative;
             overflow: hidden;
             border-radius: 2px;
         }
         .ac-logo-laser-line.right {
-            background: linear-gradient(90deg, #FFF5D0 0%, #D4AF37 20%, rgba(184,134,11,0.3) 70%, transparent 100%);
+            background: linear-gradient(90deg, #FFF5D0 0%, #D4AF37 20%, rgba(184,134,11,0.28) 70%, transparent 100%);
         }
         .ac-logo-laser-line::after {
             content: '';
@@ -535,7 +572,7 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
             display: flex;
             align-items: center;
             justify-content: center;
-            box-shadow: 0 0 10px rgba(212,175,55,0.4);
+            box-shadow: 0 0 10px rgba(212,175,55,0.35);
             animation: acCrestPulse 2.8s ease-in-out infinite;
             flex-shrink: 0;
         }
@@ -545,7 +582,7 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
         }
         @keyframes acCrestPulse {
             0%, 100% { transform: scale(1); box-shadow: 0 0 6px rgba(212,175,55,0.35); }
-            50% { transform: scale(1.14); box-shadow: 0 0 14px rgba(212,175,55,0.8), 0 0 22px rgba(230,202,101,0.5); }
+            50% { transform: scale(1.12); box-shadow: 0 0 14px rgba(212,175,55,0.75); }
         }
         .ac-logo-sub-badge-wrap {
             display: flex;
@@ -555,17 +592,17 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
         .ac-portal-status-badge {
             display: inline-flex;
             align-items: center;
-            gap: 5px;
-            font-size: 0.68rem;
+            gap: 6px;
+            font-size: 0.65rem;
             font-weight: 800;
-            color: #15803D;
-            background: #DCFCE7;
+            color: #166534;
+            background: rgba(220, 252, 231, 0.85);
             padding: 3.5px 11px;
-            border-radius: 12px;
-            border: 1px solid #86EFAC;
+            border-radius: 999px;
+            border: 1px solid rgba(34, 197, 94, 0.42);
             text-transform: uppercase;
-            letter-spacing: 0.05em;
-            box-shadow: 0 2px 6px rgba(21,128,61,0.12);
+            letter-spacing: 0.07em;
+            box-shadow: 0 2px 6px rgba(21,128,61,0.08);
         }
         .ac-pulse-dot {
             width: 6px;
@@ -593,36 +630,42 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
         .ac-pill-switcher {
             display: grid;
             grid-template-columns: 1fr 1fr;
-            background: #EFE8D6;
-            border-radius: 24px;
-            padding: 3px;
-            border: 1px solid var(--dt-gold-border);
+            gap: 4px;
+            background: rgba(235, 226, 206, 0.85);
+            border-radius: 999px;
+            padding: 4px;
+            border: 1px solid rgba(138, 104, 31, 0.2);
+            box-shadow: inset 0 1px 3px rgba(90, 66, 16, 0.08);
         }
         .ac-pill-btn {
-            padding: clamp(7px, 1.4vw, 9px) clamp(10px, 2vw, 16px);
+            padding: clamp(8px, 1.5vw, 10px) clamp(10px, 2vw, 16px);
             border: none;
-            border-radius: 20px;
+            border-radius: 999px;
             background: transparent;
             font-family: var(--font-sans);
-            font-size: clamp(0.74rem, 1.6vw, 0.82rem);
+            font-size: clamp(0.74rem, 1.6vw, 0.80rem);
             font-weight: 800;
-            color: #635A4D;
+            color: #6B5D45;
             text-transform: uppercase;
-            letter-spacing: 0.05em;
+            letter-spacing: 0.06em;
             cursor: pointer;
-            transition: all 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+            transition: all 0.24s cubic-bezier(0.34, 1.4, 0.64, 1);
             text-align: center;
+            -webkit-tap-highlight-color: transparent;
+        }
+        .ac-pill-btn:hover:not(.active) {
+            color: #2A241E;
+            background: rgba(255, 255, 255, 0.45);
         }
         .ac-pill-btn.active {
-            background: linear-gradient(135deg, #B8860B 0%, #D4AF37 50%, #E6CA65 100%);
-            color: #111827;
-            box-shadow: 0 3px 10px rgba(184,134,11,0.30);
-            transform: scale(1.01);
+            background: linear-gradient(135deg, #B8860B 0%, #D4AF37 52%, #E8CF72 100%);
+            color: #181512;
+            box-shadow: 0 3px 10px rgba(168, 121, 14, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.55);
         }
 
         /* ── Form Body & Auto-Sized Fluid Inputs ── */
         .ac-auth-card-body {
-            padding: clamp(16px, 3vw, 24px);
+            padding: clamp(18px, 3vw, 24px);
             flex: 1;
             display: flex;
             flex-direction: column;
@@ -631,21 +674,21 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
         .ac-form-pane {
             display: none;
             flex-direction: column;
-            gap: clamp(12px, 2vw, 16px);
-            animation: acFadeIn 0.2s ease-out;
+            gap: clamp(13px, 2vw, 16px);
+            animation: acFadeIn 0.22s ease-out;
         }
         .ac-form-pane.active {
             display: flex;
         }
         @keyframes acFadeIn {
-            from { opacity: 0; transform: translateY(3px); }
+            from { opacity: 0; transform: translateY(4px); }
             to { opacity: 1; transform: translateY(0); }
         }
 
         .ac-field-group {
             display: flex;
             flex-direction: column;
-            gap: 4px;
+            gap: 5px;
             position: relative;
         }
         .ac-field-label {
@@ -657,7 +700,6 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
             display: flex;
             justify-content: space-between;
             align-items: center;
-            margin-bottom: 2px;
         }
         .ac-field-label-text {
             display: inline-flex;
@@ -678,52 +720,73 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
         }
         .ac-input-icon {
             position: absolute;
-            left: 12px;
+            left: 13px;
             width: 16px;
             height: 16px;
-            stroke: var(--dt-gold);
-            stroke-width: 2.2;
+            stroke: #9A772A;
+            stroke-width: 2.1;
             fill: none;
             pointer-events: none;
             opacity: 0.85;
+            transition: stroke 0.2s ease, opacity 0.2s ease, transform 0.2s ease;
+        }
+        .ac-input-wrapper:focus-within .ac-input-icon {
+            stroke: #8A681F;
+            opacity: 1;
+            transform: scale(1.05);
         }
         .ac-text-input {
             width: 100%;
-            height: clamp(40px, 4.5vw, 44px);
-            border-radius: 8px;
-            border: 1.5px solid #D5D9E0;
-            background: #FFFFFF;
-            padding: 0 12px 0 36px;
+            height: clamp(42px, 4.6vw, 46px);
+            border-radius: 10px;
+            border: 1.5px solid #D5DBE3;
+            background: #FAFBFD;
+            padding: 0 14px 0 39px;
             font-family: var(--font-sans);
             font-size: clamp(0.84rem, 1.8vw, 0.90rem);
             font-weight: 600;
             color: var(--dt-text-main);
             outline: none;
-            transition: all 0.2s ease;
+            transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
             box-sizing: border-box;
         }
+        .ac-text-input::placeholder {
+            color: #94A3B8;
+            font-weight: 500;
+        }
+        .ac-text-input.has-toggle {
+            padding-right: 42px;
+        }
         .ac-text-input.no-icon {
-            padding-left: 12px;
+            padding-left: 13px;
         }
         .ac-text-input:focus {
             outline: none !important;
-            border: 2px solid transparent !important;
-            background: linear-gradient(#FFFFFF, #FFFFFF) padding-box,
-                        conic-gradient(from var(--dt-border-angle), #D4AF37 0deg, #FFFFFF 60deg, #E2E8F0 120deg, #D4AF37 180deg, #FFFFFF 240deg, #B8860B 300deg, #D4AF37 360deg) border-box !important;
-            animation: dtBorderRotate 2s linear infinite, dtGoldPlatinumGlow 1.5s ease-in-out infinite alternate !important;
+            border-color: #B8860B !important;
+            background: #FFFFFF !important;
+            box-shadow: 0 0 0 3.5px rgba(212, 175, 55, 0.16), 0 2px 8px rgba(138, 104, 31, 0.08) !important;
             color: #111827 !important;
         }
 
         .ac-pwd-toggle {
             position: absolute;
-            right: 10px;
-            background: none;
+            right: 8px;
+            width: 32px;
+            height: 32px;
+            border-radius: 8px;
+            background: transparent;
             border: none;
             cursor: pointer;
             color: var(--dt-text-muted);
             display: flex;
             align-items: center;
-            padding: 4px;
+            justify-content: center;
+            padding: 0;
+            transition: background-color 0.15s ease, color 0.15s ease;
+        }
+        .ac-pwd-toggle:hover {
+            background: #F1ECE1;
+            color: var(--dt-gold);
         }
         .ac-pwd-toggle svg {
             width: 16px;
@@ -733,30 +796,32 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
             fill: none;
         }
 
-        /* ── Login Footer & Forgot Password Link ── */
+        /* ── Login Footer & Forgot Password / Quick Switch Links ── */
         .ac-login-footer-row {
             display: flex;
             align-items: center;
-            justify-content: flex-start;
-            margin-top: 6px;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-top: 2px;
             padding: 2px 0;
         }
         .ac-forgot-link {
             display: inline-flex;
             align-items: center;
-            gap: 6px;
+            gap: 5px;
             font-size: 0.78rem;
             font-weight: 700;
             color: #8A681F;
             text-decoration: none;
-            padding: 4px 6px;
-            border-radius: 6px;
+            padding: 4px 8px;
+            margin-left: -8px;
+            border-radius: 8px;
             transition: all 0.2s cubic-bezier(0.34, 1.25, 0.64, 1);
         }
         .ac-forgot-link:hover {
             color: #5A4210;
             background: #FAF5E8;
-            transform: translateX(2px);
         }
         .ac-forgot-link svg {
             stroke: #8A681F;
@@ -765,6 +830,25 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
         .ac-forgot-link:hover svg {
             stroke: #5A4210;
             transform: rotate(-15deg);
+        }
+        .ac-switch-hint-btn {
+            background: none;
+            border: none;
+            padding: 4px 0;
+            font-family: var(--font-sans);
+            font-size: 0.76rem;
+            font-weight: 700;
+            color: #475569;
+            cursor: pointer;
+            transition: color 0.15s ease;
+        }
+        .ac-switch-hint-btn span {
+            color: #8A681F;
+            text-decoration: underline;
+            text-underline-offset: 3px;
+        }
+        .ac-switch-hint-btn:hover span {
+            color: #5A4210;
         }
 
         /* ── Country Flag Dropdown ── */
@@ -1092,28 +1176,31 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
         /* ── 100% Styled Master Primary Button ── */
         .dt-btn-gold {
             width: 100%;
-            height: clamp(42px, 4.8vw, 46px);
-            border-radius: 8px;
-            border: 1px solid #8A681F;
-            background: linear-gradient(135deg, #B8860B 0%, #D4AF37 50%, #E6CA65 100%);
-            color: #111827;
+            height: clamp(44px, 5vw, 48px);
+            border-radius: 10px;
+            border: 1px solid rgba(138, 104, 31, 0.72);
+            background: linear-gradient(135deg, #B8860B 0%, #D4AF37 48%, #EAD074 100%);
+            color: #181512;
             font-family: var(--font-sans);
-            font-size: clamp(0.84rem, 1.8vw, 0.88rem);
+            font-size: clamp(0.86rem, 1.8vw, 0.90rem);
             font-weight: 800;
-            letter-spacing: -0.011em;
+            letter-spacing: 0.01em;
             cursor: pointer;
             display: flex;
             align-items: center;
             justify-content: center;
             gap: 8px;
-            box-shadow: inset 0 1px 0 rgba(255,255,255,0.4), 0 2px 8px rgba(184,134,11,0.30);
-            transition: all 0.2s ease;
+            box-shadow: inset 0 1px 0 rgba(255,255,255,0.55), 0 4px 14px rgba(184,134,11,0.28);
+            transition: all 0.22s cubic-bezier(0.34, 1.35, 0.64, 1);
             text-decoration: none;
         }
         .dt-btn-gold:hover {
-            background: linear-gradient(135deg, #C59312 0%, #DFC04E 50%, #F0D77B 100%);
-            transform: translateY(-1px);
-            box-shadow: inset 0 1px 0 rgba(255,255,255,0.5), 0 4px 12px rgba(184,134,11,0.40);
+            background: linear-gradient(135deg, #C59312 0%, #DFC04E 50%, #F2DB83 100%);
+            transform: translateY(-1.5px);
+            box-shadow: inset 0 1px 0 rgba(255,255,255,0.65), 0 8px 20px rgba(184,134,11,0.38);
+        }
+        .dt-btn-gold:active {
+            transform: translateY(0) scale(0.99);
         }
         .dt-btn-emerald {
             width: 100%;
@@ -1141,64 +1228,84 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
         }
 
         /* ── Master Luxury Profile Selection Tiles (Step 1) ── */
+        .ac-choice-pane-header {
+            text-align: center;
+            margin-bottom: 2px;
+        }
+        .ac-choice-pane-title {
+            font-family: var(--font-serif);
+            font-size: clamp(1rem, 2.2vw, 1.12rem);
+            font-weight: 800;
+            color: #181512;
+            margin: 0 0 4px 0;
+            letter-spacing: 0.01em;
+        }
+        .ac-choice-pane-sub {
+            font-size: 0.78rem;
+            color: #64748B;
+            margin: 0;
+            font-weight: 500;
+            line-height: 1.4;
+        }
         .ac-choice-pane-wrap {
             display: flex;
             flex-direction: column;
             gap: 12px;
-            padding: 4px 0;
+            padding: 2px 0;
         }
         .ac-profile-tile {
             position: relative;
             display: flex;
             align-items: center;
-            gap: 14px;
-            padding: 14px 16px;
-            background: #FFFFFF;
-            border: 1.5px solid var(--dt-gold-border);
-            border-radius: 12px;
+            gap: 13px;
+            padding: 15px 15px 15px 18px;
+            background: linear-gradient(135deg, #FFFFFF 0%, #FDFCF9 100%);
+            border: 1.5px solid rgba(138, 104, 31, 0.26);
+            border-radius: 14px;
             cursor: pointer;
             text-align: left;
             transition: all 0.22s cubic-bezier(0.34, 1.25, 0.64, 1);
             overflow: hidden;
-            box-shadow: 0 2px 8px rgba(138,104,31,0.06);
+            box-shadow: 0 3px 12px rgba(138, 104, 31, 0.06);
             user-select: none;
             -webkit-tap-highlight-color: transparent;
         }
         .ac-profile-tile:hover {
             border-color: var(--dt-gold);
             transform: translateY(-2px);
-            box-shadow: 0 6px 20px rgba(138,104,31,0.16);
-            background: linear-gradient(135deg, #FFFFFF 0%, #FAF8F4 100%);
+            box-shadow: 0 8px 24px rgba(138,104,31,0.16);
+            background: linear-gradient(135deg, #FFFFFF 0%, #FAF5EA 100%);
         }
         .ac-profile-tile:active {
             transform: translateY(0) scale(0.99);
         }
         .ac-profile-tile.business-tile {
-            border-color: #E2E8F0;
+            border-color: rgba(30, 41, 59, 0.22);
+            background: linear-gradient(135deg, #FFFFFF 0%, #F8FAFC 100%);
+            box-shadow: 0 3px 12px rgba(15, 23, 42, 0.05);
         }
         .ac-profile-tile.business-tile:hover {
             border-color: #1E293B;
-            box-shadow: 0 6px 20px rgba(15,23,42,0.12);
-            background: linear-gradient(135deg, #FFFFFF 0%, #F8FAFC 100%);
+            box-shadow: 0 8px 24px rgba(15,23,42,0.13);
+            background: linear-gradient(135deg, #FFFFFF 0%, #F1F5F9 100%);
         }
         .ac-tile-accent {
             position: absolute;
             left: 0;
             top: 0;
             bottom: 0;
-            width: 4.5px;
-            border-radius: 12px 0 0 12px;
+            width: 4px;
         }
         .ac-tile-accent.gold-accent {
             background: linear-gradient(180deg, #B8860B 0%, #D4AF37 50%, #E6CA65 100%);
         }
         .ac-tile-accent.dark-accent {
-            background: linear-gradient(180deg, #1E293B 0%, #0F172A 100%);
+            background: linear-gradient(180deg, #1E293B 0%, #334155 50%, #D4AF37 100%);
         }
         .ac-tile-icon-wrap {
-            width: 44px;
-            height: 44px;
-            border-radius: 10px;
+            width: 46px;
+            height: 46px;
+            border-radius: 12px;
             display: flex;
             align-items: center;
             justify-content: center;
@@ -1206,16 +1313,16 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
             transition: all 0.2s ease;
         }
         .ac-tile-icon-wrap.gold-icon-wrap {
-            background: linear-gradient(135deg, #FAF5E8 0%, #F5ECCE 100%);
-            border: 1.2px solid var(--dt-gold);
+            background: linear-gradient(135deg, #FAF5E8 0%, #F4E7C1 100%);
+            border: 1.2px solid rgba(184, 134, 11, 0.55);
             color: var(--dt-gold);
-            box-shadow: 0 2px 6px rgba(138,104,31,0.12);
+            box-shadow: 0 3px 8px rgba(138,104,31,0.14);
         }
         .ac-tile-icon-wrap.dark-icon-wrap {
-            background: linear-gradient(135deg, #1E293B 0%, #0F172A 100%);
-            border: 1.2px solid #334155;
-            color: #FAF5E8;
-            box-shadow: 0 2px 6px rgba(15,23,42,0.18);
+            background: linear-gradient(135deg, #181512 0%, #2A241E 100%);
+            border: 1.2px solid rgba(212, 175, 55, 0.55);
+            color: #EED479;
+            box-shadow: 0 3px 8px rgba(15,23,42,0.20);
         }
         .ac-profile-tile:hover .ac-tile-icon-wrap.gold-icon-wrap {
             transform: scale(1.06);
@@ -1230,13 +1337,13 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
             min-width: 0;
             display: flex;
             flex-direction: column;
-            gap: 2px;
+            gap: 4px;
         }
         .ac-tile-top-line {
             display: flex;
             align-items: center;
             gap: 8px;
-            flex-wrap: nowrap;
+            flex-wrap: wrap;
         }
         .ac-tile-title {
             font-size: clamp(0.92rem, 2.2vw, 1rem);
@@ -1248,19 +1355,19 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
         .ac-tile-badge {
             font-size: 0.60rem;
             font-weight: 800;
-            padding: 2px 6px;
-            border-radius: 6px;
-            letter-spacing: 0.02em;
+            padding: 2px 7px;
+            border-radius: 999px;
+            letter-spacing: 0.04em;
             text-transform: uppercase;
             white-space: nowrap;
         }
         .ac-tile-badge.gold-badge {
-            color: #15803D;
+            color: #166534;
             background: #DCFCE7;
             border: 1px solid #86EFAC;
         }
         .ac-tile-badge.blue-badge {
-            color: #1D4ED8;
+            color: #1E40AF;
             background: #EFF6FF;
             border: 1px solid #BFDBFE;
         }
@@ -1268,9 +1375,28 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
             font-size: clamp(0.72rem, 1.6vw, 0.76rem);
             color: #64748B;
             font-weight: 500;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
+            line-height: 1.38;
+        }
+        .ac-tile-perks {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 5px;
+            margin-top: 2px;
+        }
+        .ac-tile-perk-pill {
+            font-size: 0.64rem;
+            font-weight: 700;
+            color: #6B5B3E;
+            background: #FAF5E8;
+            border: 1px solid rgba(138, 104, 31, 0.18);
+            padding: 1.5px 6px;
+            border-radius: 5px;
+        }
+        .business-tile .ac-tile-perk-pill {
+            color: #334155;
+            background: #F1F5F9;
+            border-color: #CBD5E1;
         }
         .ac-tile-arrow-btn {
             width: 32px;
@@ -1463,7 +1589,7 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
             grid-template-columns: repeat(2, 1fr);
             gap: 8px;
         }
-        @media (max-width: 480px) {
+        @media (max-width: 350px) {
             .ac-sec-grid {
                 grid-template-columns: 1fr;
             }
@@ -2175,12 +2301,13 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
                                     <span>Official Member Studio</span>
                                 </span>
                             </div>
+                            <p class="ac-brand-atelier-tagline">Surat Silk Looms &bull; Retail &amp; B2B Portal</p>
                         </div>
 
                         <!-- Smooth Segmented Pill Switcher -->
-                        <div class="ac-pill-switcher">
-                            <button type="button" class="dt-btn ac-pill-btn active" id="tabBtnLogin" onclick="switchAuthTab('login')">Sign In</button>
-                            <button type="button" class="dt-btn ac-pill-btn" id="tabBtnRegister" onclick="switchAuthTab('register')">Create Account</button>
+                        <div class="ac-pill-switcher" role="tablist" aria-label="Account Access Mode">
+                            <button type="button" class="dt-btn ac-pill-btn active" id="tabBtnLogin" role="tab" aria-selected="true" onclick="switchAuthTab('login')">Sign In</button>
+                            <button type="button" class="dt-btn ac-pill-btn" id="tabBtnRegister" role="tab" aria-selected="false" onclick="switchAuthTab('register')">Create Account</button>
                         </div>
                     </div>
 
@@ -2204,8 +2331,8 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
                                 </label>
                                 <div class="ac-input-wrapper">
                                     <svg class="ac-input-icon" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
-                                    <input type="password" id="loginPass" class="ac-text-input" placeholder="Enter your secret password" required autocomplete="current-password">
-                                    <button type="button" class="ac-pwd-toggle" onclick="togglePwdVisibility('loginPass', this)" title="Show/Hide Password">
+                                    <input type="password" id="loginPass" class="ac-text-input has-toggle" placeholder="Enter your password" required autocomplete="current-password">
+                                    <button type="button" class="ac-pwd-toggle" onclick="togglePwdVisibility('loginPass', this)" aria-label="Show or hide password" title="Show/Hide Password">
                                         <svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
                                     </button>
                                 </div>
@@ -2225,19 +2352,22 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
                                     </svg>
                                     <span>Forgot Password?</span>
                                 </a>
+                                <button type="button" class="ac-switch-hint-btn" onclick="switchAuthTab('register')">
+                                    New member? <span>Register</span>
+                                </button>
                             </div>
                         </form>
 
                         <!-- 2A. CHOOSE ACCOUNT PROFILE PANE (FIRST STEP) -->
                         <div id="regProfileChoicePane" class="ac-form-pane">
-                            <div style="text-align:center; margin-bottom: 6px;">
-                                <h3 style="font-size: 1.02rem; font-weight: 800; color: #111827; margin: 0 0 2px 0;">Select Account Type</h3>
-                                <p style="font-size: 0.76rem; color: #64748B; margin: 0; font-weight: 500;">Choose how you want to shop or partner with DT Brand's</p>
+                            <div class="ac-choice-pane-header">
+                                <h3 class="ac-choice-pane-title">Select Account Type</h3>
+                                <p class="ac-choice-pane-sub">Choose how you want to shop or partner with DT Brand's</p>
                             </div>
 
                             <div class="ac-choice-pane-wrap">
                                 <!-- Option 1: Customer (Retail Shopper) -->
-                                <div class="ac-profile-tile customer-tile" onclick="selectRegFlow('customer')" role="button" tabindex="0">
+                                <div class="ac-profile-tile customer-tile" onclick="selectRegFlow('customer')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectRegFlow('customer');}" role="button" tabindex="0">
                                     <div class="ac-tile-accent gold-accent"></div>
                                     <div class="ac-tile-icon-wrap gold-icon-wrap">
                                         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -2250,7 +2380,11 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
                                             <span class="ac-tile-title">Customer Account</span>
                                             <span class="ac-tile-badge gold-badge">Instant</span>
                                         </div>
-                                        <span class="ac-tile-desc">Personal Shopping</span>
+                                        <span class="ac-tile-desc">Personal shopping, saved wishlist &amp; express tracking</span>
+                                        <div class="ac-tile-perks">
+                                            <span class="ac-tile-perk-pill">Retail Checkout</span>
+                                            <span class="ac-tile-perk-pill">Live AWB</span>
+                                        </div>
                                     </div>
                                     <div class="ac-tile-arrow-btn gold-arrow-btn">
                                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
@@ -2261,7 +2395,7 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
                                 </div>
 
                                 <!-- Option 2: For Business (Wholesale, Retailer, Reseller) -->
-                                <div class="ac-profile-tile business-tile" onclick="selectRegFlow('business')" role="button" tabindex="0">
+                                <div class="ac-profile-tile business-tile" onclick="selectRegFlow('business')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectRegFlow('business');}" role="button" tabindex="0">
                                     <div class="ac-tile-accent dark-accent"></div>
                                     <div class="ac-tile-icon-wrap dark-icon-wrap">
                                         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -2273,7 +2407,12 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
                                             <span class="ac-tile-title">For Business</span>
                                             <span class="ac-tile-badge blue-badge">B2B Trade</span>
                                         </div>
-                                        <span class="ac-tile-desc">Wholesale, Retailers &amp; Resellers</span>
+                                        <span class="ac-tile-desc">Direct Surat mill bulk rates, GST billing &amp; margins</span>
+                                        <div class="ac-tile-perks">
+                                            <span class="ac-tile-perk-pill">Wholesale</span>
+                                            <span class="ac-tile-perk-pill">Retailers</span>
+                                            <span class="ac-tile-perk-pill">Resellers</span>
+                                        </div>
                                     </div>
                                     <div class="ac-tile-arrow-btn dark-arrow-btn">
                                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
@@ -2419,6 +2558,16 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
                                 </div>
                             </div>
 
+                            <div class="ac-field-group" id="regBusinessIdentity" style="display:none;">
+                                <label class="ac-field-label" for="regBusinessName"><span class="ac-field-label-text">Registered Business Name <span class="req">*</span></span></label>
+                                <input type="text" id="regBusinessName" class="ac-text-input no-icon" maxlength="150" autocomplete="organization" placeholder="Name as shown on GSTIN or PAN">
+                                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px;">
+                                    <div><label class="ac-field-label" for="regGstin">GSTIN</label><input type="text" id="regGstin" class="ac-text-input no-icon" maxlength="15" placeholder="15-character GSTIN" autocapitalize="characters"></div>
+                                    <div><label class="ac-field-label" for="regPan">PAN</label><input type="text" id="regPan" class="ac-text-input no-icon" maxlength="10" placeholder="10-character PAN" autocapitalize="characters"></div>
+                                </div>
+                                <small style="display:block;color:#64748b;margin-top:5px;">Provide GSTIN or PAN. Trade access is enabled after admin review.</small>
+                            </div>
+
                             <!-- Mobile / WhatsApp Number Input (Positioned before Password) -->
                             <div class="ac-field-group">
                                 <label class="ac-field-label" for="regPhone">
@@ -2445,8 +2594,8 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
                                 </label>
                                 <div class="ac-input-wrapper">
                                     <svg class="ac-input-icon" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
-                                    <input type="password" id="regPass" class="ac-text-input" placeholder="Minimum 6 characters" required autocomplete="new-password">
-                                    <button type="button" class="ac-pwd-toggle" onclick="togglePwdVisibility('regPass', this)" title="Show/Hide Password">
+                                    <input type="password" id="regPass" class="ac-text-input has-toggle" placeholder="Minimum 6 characters" required autocomplete="new-password">
+                                    <button type="button" class="ac-pwd-toggle" onclick="togglePwdVisibility('regPass', this)" aria-label="Show or hide password" title="Show/Hide Password">
                                         <svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
                                     </button>
                                 </div>
@@ -2483,6 +2632,78 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
 
                     </div>
 
+                    <!-- Luxury Security & Policy Assurance Footer inside Auth Card -->
+                    <div class="ac-auth-card-footer">
+                        <div class="ac-sec-headline-strip">
+                            <div class="ac-sec-title-wrap">
+                                <div class="ac-sec-shield-icon">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><polyline points="9 12 11 14 15 10"></polyline></svg>
+                                </div>
+                                <div>
+                                    <div class="ac-sec-title-text">Verified &amp; Encrypted Access</div>
+                                    <div class="ac-sec-subtitle-text">Tap any safeguard to inspect policy</div>
+                                </div>
+                            </div>
+                            <span class="ac-sec-live-badge"><span class="ac-pulse-dot"></span>SSL Protected</span>
+                        </div>
+
+                        <div class="ac-sec-grid">
+                            <button type="button" class="ac-sec-item" onclick="openPolicyModal('ssl')">
+                                <div class="ac-sec-item-icon gold">
+                                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+                                </div>
+                                <div class="ac-sec-item-text" style="text-align:left;">
+                                    <span class="ac-sec-item-title">256-Bit SSL</span>
+                                    <span class="ac-sec-item-desc">Encrypted login</span>
+                                </div>
+                            </button>
+
+                            <button type="button" class="ac-sec-item" onclick="openPolicyModal('privacy')">
+                                <div class="ac-sec-item-icon green">
+                                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+                                </div>
+                                <div class="ac-sec-item-text" style="text-align:left;">
+                                    <span class="ac-sec-item-title">DPDP Privacy</span>
+                                    <span class="ac-sec-item-desc">Zero spam sharing</span>
+                                </div>
+                            </button>
+
+                            <button type="button" class="ac-sec-item" onclick="openPolicyModal('payments')">
+                                <div class="ac-sec-item-icon blue">
+                                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"></path></svg>
+                                </div>
+                                <div class="ac-sec-item-text" style="text-align:left;">
+                                    <span class="ac-sec-item-title">Safe Payments</span>
+                                    <span class="ac-sec-item-desc">NPCI UPI &amp; Cards</span>
+                                </div>
+                            </button>
+
+                            <button type="button" class="ac-sec-item" onclick="openPolicyModal('authenticity')">
+                                <div class="ac-sec-item-icon amber">
+                                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+                                </div>
+                                <div class="ac-sec-item-text" style="text-align:left;">
+                                    <span class="ac-sec-item-title">Silk Mark Mill</span>
+                                    <span class="ac-sec-item-desc">Direct Surat quality</span>
+                                </div>
+                            </button>
+                        </div>
+
+                        <div class="ac-policy-row">
+                            <button type="button" class="ac-policy-link" onclick="openPolicyModal('terms')">
+                                <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
+                                <span>Terms of Trade</span>
+                            </button>
+                            <button type="button" class="ac-policy-link" onclick="openPolicyModal('shipping')">
+                                <svg viewBox="0 0 24 24"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>
+                                <span>Shipping &amp; Returns</span>
+                            </button>
+                            <button type="button" class="ac-policy-link" onclick="openPolicyModal('privacy')">
+                                <svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+                                <span>Privacy</span>
+                            </button>
+                        </div>
+                    </div>
 
                 </div>
 
@@ -2536,6 +2757,36 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
                                 <span>Loading your live orders...</span>
                             </div>
                         </div>
+                    </div>
+
+                    <div id="customerReturnModal" role="dialog" aria-modal="true" aria-labelledby="customerReturnTitle" style="display:none; position:fixed; inset:0; z-index:100000; background:rgba(17,24,39,.64); align-items:center; justify-content:center; padding:16px;">
+                        <form id="customerReturnForm" style="width:100%; max-width:480px; max-height:90vh; overflow:auto; background:#FFFFFF; border:1px solid #D4AF37; border-radius:12px; padding:20px; box-shadow:0 18px 48px rgba(0,0,0,.28); display:flex; flex-direction:column; gap:12px;">
+                            <h3 id="customerReturnTitle" style="margin:0; color:#111827;">Request a return</h3>
+                            <p style="margin:0; color:#64748B; font-size:.85rem;">Order <strong id="customerReturnOrderLabel"></strong>. Your request will be reviewed; this does not issue a refund or approve a replacement.</p>
+                            <div style="padding:10px 12px; border:1px solid #FDE68A; border-radius:7px; background:#FFFBEB; color:#713F12; font-size:.78rem; line-height:1.5;">
+                                This form does not upload photos or videos. For transit damage or manufacturing discrepancies, keep the continuous unboxing video and contact support within 48 hours as described in our <a href="/terms.php#terms-4" target="_blank" rel="noopener" style="color:#705114; font-weight:700;">terms</a>.
+                                <a href="https://api.whatsapp.com/send?phone=917046363528" target="_blank" rel="noopener" class="dt-btn dt-btn-emerald" style="display:inline-flex; width:auto; padding:5px 10px; margin-top:7px; font-size:.75rem; text-decoration:none;">Contact support</a>
+                            </div>
+                            <input type="hidden" id="customerReturnOrderNumber">
+                            <label style="display:grid; gap:5px; color:#1F2937; font-weight:600; font-size:.85rem;">Request type
+                                <select id="customerReturnType" required style="min-height:42px; border:1px solid #CBD5E1; border-radius:7px; padding:8px;">
+                                    <option value="refund">Refund review</option><option value="replacement">Replacement review</option><option value="store_credit">Store credit review</option>
+                                </select>
+                            </label>
+                            <label style="display:grid; gap:5px; color:#1F2937; font-weight:600; font-size:.85rem;">Reason
+                                <select id="customerReturnReason" required style="min-height:42px; border:1px solid #CBD5E1; border-radius:7px; padding:8px;">
+                                    <option value="fabric_defect">Fabric defect</option><option value="size_misfit">Size or fit issue</option><option value="color_variation">Color variation</option><option value="wrong_item">Wrong item</option><option value="damaged_in_transit">Damaged in transit</option>
+                                </select>
+                            </label>
+                            <label style="display:grid; gap:5px; color:#1F2937; font-weight:600; font-size:.85rem;">Details
+                                <small style="font-weight:500; color:#64748B;">If only some pieces are affected, list each product and quantity here. This request does not select order lines.</small>
+                                <textarea id="customerReturnDetails" required minlength="5" maxlength="1500" rows="4" placeholder="Describe the issue and affected product(s) and quantity. Do not include payment card details." style="border:1px solid #CBD5E1; border-radius:7px; padding:9px; resize:vertical;"></textarea>
+                            </label>
+                            <div style="display:flex; justify-content:flex-end; gap:8px;">
+                                <button type="button" class="dt-btn dt-btn-pale" onclick="window.closeCustomerReturnForm()">Cancel</button>
+                                <button type="submit" id="customerReturnSubmit" class="dt-btn dt-btn-gold">Submit for review</button>
+                            </div>
+                        </form>
                     </div>
 
                     <!-- Right: Quick Stat Tiles & Concierge -->
@@ -2830,6 +3081,8 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
             }
 
             if (flow === 'customer') {
+                var businessIdentity = document.getElementById('regBusinessIdentity');
+                if (businessIdentity) businessIdentity.style.display = 'none';
                 if (roleGroup) roleGroup.style.display = 'none';
                 if (tagEl) tagEl.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="vertical-align: -2px; margin-right: 4px;"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>Customer Account';
                 if (subEl) subEl.textContent = 'Personal Shopping & instant order tracking';
@@ -2838,6 +3091,8 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
                 if (regRole) regRole.value = 'Customer';
                 window.selectedRole = 'Customer';
             } else {
+                var businessIdentity = document.getElementById('regBusinessIdentity');
+                if (businessIdentity) businessIdentity.style.display = 'block';
                 if (roleGroup) roleGroup.style.display = 'block';
                 if (tagEl) tagEl.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="vertical-align: -2px; margin-right: 4px;"><path d="M3 21h18M3 7v14M21 7v14M6 11h4M6 15h4M14 11h4M14 15h4M9 21v-4h6v4M12 3l9 4H3l9-4z"></path></svg>Business Trade Account';
                 if (subEl) subEl.textContent = 'Wholesale, B2B retailer & reseller portal';
@@ -2868,8 +3123,14 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
             var choicePane = document.getElementById('regProfileChoicePane');
             var forgotForm = document.getElementById('forgotForm');
 
-            if (btnLogin) btnLogin.classList.toggle('active', tab === 'login');
-            if (btnReg) btnReg.classList.toggle('active', tab === 'register');
+            if (btnLogin) {
+                btnLogin.classList.toggle('active', tab === 'login');
+                btnLogin.setAttribute('aria-selected', tab === 'login' ? 'true' : 'false');
+            }
+            if (btnReg) {
+                btnReg.classList.toggle('active', tab === 'register');
+                btnReg.setAttribute('aria-selected', tab === 'register' ? 'true' : 'false');
+            }
 
             if (loginForm) {
                 loginForm.classList.toggle('active', tab === 'login');
@@ -3002,6 +3263,73 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
             }
         };
 
+        function escapeCustomerOrderAttribute(value) {
+            return String(value || '').replace(/[&<>"']/g, function(ch) {
+                return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+            });
+        }
+
+        function safeCustomerOrderImageUrl(value) {
+            var fallback = '/assets/images/placeholder-product.svg';
+            var source = String(value || '').trim();
+            if (source.charAt(0) === '/' && source.charAt(1) !== '/' && source.charAt(1) !== '\\') return escapeCustomerOrderAttribute(source);
+            try {
+                var parsed = new URL(source, window.location.origin);
+                if (parsed.protocol === 'https:') return escapeCustomerOrderAttribute(parsed.href);
+            } catch (ignored) {}
+            return fallback;
+        }
+
+        window.openCustomerReturnForm = function(orderNumber) {
+            var modal = document.getElementById('customerReturnModal');
+            if (!modal) return;
+            document.getElementById('customerReturnOrderNumber').value = String(orderNumber || '');
+            document.getElementById('customerReturnOrderLabel').textContent = String(orderNumber || '');
+            document.getElementById('customerReturnDetails').value = '';
+            modal.style.display = 'flex';
+        };
+
+        window.closeCustomerReturnForm = function() {
+            var modal = document.getElementById('customerReturnModal');
+            if (modal) modal.style.display = 'none';
+        };
+
+        var customerReturnForm = document.getElementById('customerReturnForm');
+        if (customerReturnForm) customerReturnForm.addEventListener('submit', async function(event) {
+            event.preventDefault();
+            var submit = document.getElementById('customerReturnSubmit');
+            var orderNumber = document.getElementById('customerReturnOrderNumber').value;
+            if (!orderNumber || !customerReturnForm.reportValidity()) return;
+            if (submit) { submit.disabled = true; submit.textContent = 'Submitting…'; }
+            try {
+                var sessionResponse = await fetch('/api/auth.php?action=session', { credentials: 'same-origin' });
+                var sessionData = await sessionResponse.json();
+                if (!sessionResponse.ok || !sessionData.authenticated || !sessionData.csrf_token) throw new Error('Please sign in again to submit a return request.');
+                var response = await fetch('/api/returns.php', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': sessionData.csrf_token },
+                    body: JSON.stringify({
+                        action: 'create', order_number: orderNumber,
+                        return_type: document.getElementById('customerReturnType').value,
+                        reason: document.getElementById('customerReturnReason').value,
+                        reason_details: document.getElementById('customerReturnDetails').value.trim()
+                    })
+                });
+                var result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'Return request could not be submitted.');
+                window.closeCustomerReturnForm();
+                showAccountNotice(result.message + ' Reference: ' + result.return_number, 'success');
+                var savedUser = {};
+                try { savedUser = JSON.parse(localStorage.getItem('dtbrands_user') || '{}'); } catch (ignored) {}
+                window.loadCustomerLiveOrders(savedUser.phone || savedUser.rawPhone || '');
+            } catch (error) {
+                showAccountNotice(error.message || 'Return request could not be submitted.', 'error');
+            } finally {
+                if (submit) { submit.disabled = false; submit.textContent = 'Submit for review'; }
+            }
+        });
+
         window.loadCustomerLiveOrders = function(phone) {
             var listEl = document.getElementById('dashOrdersList');
             if (!listEl) return;
@@ -3028,10 +3356,11 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
 
                     var html = '';
                     data.orders.forEach(function(ord) {
-                        var st = (ord.fulfillment_status || ord.status || 'processing').toLowerCase();
-                        var stClass = 'status-' + st.replace(/_/g, '-');
-                        var stLabel = st.replace(/_/g, ' ').toUpperCase();
-                        var ordNum = ord.order_number || ('DTB-' + ord.id);
+                        var st = String(ord.fulfillment_status || ord.status || 'unknown').toLowerCase();
+                        var stClass = 'status-' + st.replace(/[^a-z0-9_-]/g, '-').replace(/_/g, '-');
+                        var stLabel = escapeCustomerOrderAttribute(st.replace(/_/g, ' ').toUpperCase());
+                        var ordNum = String(ord.order_number || ('DTB-' + (ord.id || '')));
+                        var safeOrdNum = escapeCustomerOrderAttribute(ordNum);
                         var created = ord.created_at ? new Date(ord.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Recent';
                         var amount = parseFloat(ord.total_amount || ord.amount || 0).toLocaleString('en-IN');
                         var waMsg = encodeURIComponent("Namaste DT Brand's, please share tracking update for Order #" + ordNum);
@@ -3042,36 +3371,64 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
 
                         if (items.length > 0) {
                             items.forEach(function(it) {
-                                var title = it.product_title || it.name || 'Handloom Ethnic Silk Saree';
-                                var thumb = it.img || it.primary_image || '/assets/images/product1.png';
+                                var title = String(it.product_title || it.name || 'Product name not recorded');
+                                var safeTitle = escapeCustomerOrderAttribute(title);
+                                var thumb = safeCustomerOrderImageUrl(it.img || it.primary_image);
                                 var varText = [];
-                                if (it.variant_color) varText.push('Color: ' + it.variant_color);
-                                if (it.variant_size) varText.push('Size: ' + it.variant_size);
+                                if (it.variant_color) varText.push('Color: ' + escapeCustomerOrderAttribute(it.variant_color));
+                                if (it.variant_size) varText.push('Size: ' + escapeCustomerOrderAttribute(it.variant_size));
                                 if (it.selling_type === 'full_set') varText.push('Catalogue Set (Full)');
-                                var qty = it.quantity || it.qty || 1;
-                                var price = parseFloat(it.unit_price || it.price || 0).toLocaleString('en-IN');
+                                var qtyRaw = Number.parseInt(it.quantity ?? it.qty, 10);
+                                var qty = Number.isFinite(qtyRaw) && qtyRaw > 0 ? String(qtyRaw) : 'Not recorded';
+                                var priceRaw = Number.parseFloat(it.unit_price ?? it.price);
+                                var price = Number.isFinite(priceRaw) && priceRaw >= 0 ? priceRaw.toLocaleString('en-IN') : 'Not recorded';
 
-                                itemsHtml += '<div style="display:flex; align-items:center; gap:12px; margin-bottom:8px; border-bottom:1px dashed rgba(0,0,0,0.06); padding-bottom:8px;"><img src="' + thumb + '" alt="' + title + '" class="order-thumb" onerror="this.src=\'/assets/images/product1.png\';"><div style="flex:1;"><div style="font-weight:800; color:#111827; font-size:0.88rem;">' + title + '</div><div style="font-size:0.75rem; color:#64748B; margin-top:2px;">' + (varText.length ? varText.join(' • ') + ' • ' : '') + 'Qty: ' + qty + ' • ₹' + price + '</div></div></div>';
+                                itemsHtml += '<div style="display:flex; align-items:center; gap:12px; margin-bottom:8px; border-bottom:1px dashed rgba(0,0,0,0.06); padding-bottom:8px;"><img src="' + thumb + '" alt="' + safeTitle + '" class="order-thumb" onerror="this.src=\'/assets/images/placeholder-product.svg\';"><div style="flex:1;"><div style="font-weight:800; color:#111827; font-size:0.88rem;">' + safeTitle + '</div><div style="font-size:0.75rem; color:#64748B; margin-top:2px;">' + (varText.length ? varText.join(' • ') + ' • ' : '') + 'Qty: ' + qty + ' • ₹' + price + '</div></div></div>';
                             });
                         } else {
-                            itemsHtml = '<div style="display:flex; align-items:center; gap:12px;"><img src="/assets/images/product1.png" alt="Saree" class="order-thumb"><div><div style="font-weight:800; color:#111827;">Luxury Silk Handloom Lot</div><div style="font-size:0.75rem; color:#64748B; margin-top:2px;">Authentic Zari Craft • Qty: 1</div></div></div>';
+                            itemsHtml = '<div style="padding:8px 0;color:#64748B;font-size:.82rem;">Line item details not recorded.</div>';
                         }
+
+                        var savedReturn = ord.return_request || null;
+                        var activeReturnStatuses = ['requested', 'approved', 'pickup_scheduled', 'received', 'inspected'];
+                        var hasOpenReturn = savedReturn && activeReturnStatuses.indexOf(String(savedReturn.status || '').toLowerCase()) !== -1;
+                        var returnStatusLabels = { requested: 'Return under review', approved: 'Return approved', pickup_scheduled: 'Pickup details recorded', received: 'Received for inspection', inspected: 'Inspection complete', refunded: 'Marked refunded; payout unverified', replaced: 'Replacement recorded', rejected: 'Previous request rejected' };
+                        var returnStatusHtml = savedReturn
+                            ? '<span style="align-self:center; color:#64748B; font-size:.72rem; font-weight:700;">' + escapeCustomerOrderAttribute(returnStatusLabels[String(savedReturn.status || '').toLowerCase()] || 'Return status: ' + (savedReturn.status || 'unknown')) + ' · ' + escapeCustomerOrderAttribute(savedReturn.return_number || '') + '</span>'
+                            : '';
+                        var returnStage = String(savedReturn && savedReturn.status || '').toLowerCase();
+                        var returnAwb = String(savedReturn && savedReturn.awb_number || '').trim();
+                        var returnCourier = String(savedReturn && savedReturn.courier_partner || '').trim();
+                        var returnTrackingHtml = ['pickup_scheduled', 'received', 'inspected'].indexOf(returnStage) !== -1 && returnAwb
+                            ? '<div style="background:#FAF8F4;border:1px solid #E2DFD7;border-radius:6px;padding:6px 10px;font-size:.75rem;color:#64748B;margin:8px 0;">Saved reverse shipment reference: <strong style="color:#181512;">' + escapeCustomerOrderAttribute(returnCourier || 'Courier partner not recorded') + '</strong> · AWB: <strong style="font-family:monospace;color:#8A681F;">' + escapeCustomerOrderAttribute(returnAwb) + '</strong><br><span>This portal displays saved details; carrier booking and live tracking are handled externally.</span></div>'
+                            : '';
+                        var returnCustomerMessage = String(savedReturn && savedReturn.customer_message || '').trim();
+                        var returnNoticeHtml = returnStage === 'rejected' && returnCustomerMessage
+                            ? '<div style="background:#FFFBEB;border:1px solid #FDE68A;border-radius:6px;padding:8px 10px;font-size:.76rem;color:#713F12;margin:8px 0;white-space:pre-wrap;"><strong>Return decision:</strong> ' + escapeCustomerOrderAttribute(returnCustomerMessage) + '</div>'
+                            : '';
+                        var returnButton = st === 'delivered' && !hasOpenReturn && !(savedReturn && ['refunded', 'replaced'].indexOf(String(savedReturn.status || '').toLowerCase()) !== -1)
+                            ? '<button type="button" class="dt-btn dt-btn-pale" data-return-order="' + escapeCustomerOrderAttribute(ordNum) + '" style="height:auto; padding:6px 12px; font-size:.75rem;">Request Return</button>'
+                            : '';
 
                         html += '<div class="order-box">' +
                             '<div class="order-top">' +
                                 '<div>' +
-                                    '<span class="order-id">Order #' + ordNum + '</span>' +
+                            '<span class="order-id">Order #' + safeOrdNum + '</span>' +
                                     '<div style="font-size:0.74rem; color:#64748B; margin-top:2px;">Placed on ' + created + '</div>' +
                                 '</div>' +
                                 '<span class="order-status-badge ' + stClass + '">' + stLabel + '</span>' +
                             '</div>' +
                             '<div>' + itemsHtml + '</div>' +
-                            (ord.tracking_number ? ('<div style="background:#FAF8F4; border:1px solid #E2DFD7; border-radius:6px; padding:6px 10px; font-size:0.75rem; display:flex; justify-content:space-between; align-items:center; margin:8px 0;"><span style="color:#64748B;">Courier: <strong style="color:#181512;">' + (ord.courier_name || 'VRL Logistics / Delhivery') + '</strong></span><span style="font-family:monospace; font-weight:700; color:#8A681F;">AWB: ' + ord.tracking_number + '</span></div>') : '') +
+                            (ord.tracking_number ? ('<div style="background:#FAF8F4; border:1px solid #E2DFD7; border-radius:6px; padding:6px 10px; font-size:0.75rem; display:flex; justify-content:space-between; align-items:center; margin:8px 0;"><span style="color:#64748B;">Courier: <strong style="color:#181512;">' + escapeCustomerOrderAttribute(ord.courier_name || 'Not recorded') + '</strong></span><span style="font-family:monospace; font-weight:700; color:#8A681F;">AWB: ' + escapeCustomerOrderAttribute(ord.tracking_number) + '</span></div>') : '') +
+                            returnTrackingHtml +
+                            returnNoticeHtml +
                             '<div style="margin-top:10px; padding-top:10px; border-top:1.5px solid #F1ECE1; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">' +
                                 '<div style="font-size:0.88rem; font-weight:700; color:#111827;">' +
                                     'Total: <span style="color:#8A681F; font-size:1.05rem; font-weight:800;">₹' + amount + '</span>' +
                                 '</div>' +
                                 '<div style="display:flex; gap:8px;">' +
+                                    returnStatusHtml +
+                                    returnButton +
                                     '<a href="' + waUrl + '" target="_blank" class="dt-btn-emerald" style="display:inline-flex; width:auto; padding:6px 14px; font-size:0.75rem; height:auto; text-decoration:none;">' +
                                         '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>' +
                                         '<span>Track on WhatsApp</span>' +
@@ -3082,6 +3439,9 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
                     });
 
                     listEl.innerHTML = html;
+                    listEl.querySelectorAll('[data-return-order]').forEach(function(button) {
+                        button.addEventListener('click', function() { window.openCustomerReturnForm(button.dataset.returnOrder); });
+                    });
                 })
                 .catch(function(err) {
                     console.error("Orders load error:", err);
@@ -3206,6 +3566,11 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
             params.append('type', typeCode);
             params.append('city', city || 'Surat');
             params.append('state', selectedState);
+            if (typeCode !== 'retail' && typeCode !== 'customer') {
+                params.append('business_name', (document.getElementById('regBusinessName').value || '').trim());
+                params.append('gstin', (document.getElementById('regGstin').value || '').trim().toUpperCase());
+                params.append('pan', (document.getElementById('regPan').value || '').trim().toUpperCase());
+            }
 
             var regBtn = document.getElementById('regSubmitBtn');
             var submitSpan = document.getElementById('regSubmitBtnSpan');
@@ -3222,7 +3587,9 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
                 if (submitSpan) {
                     submitSpan.textContent = (window.currentRegFlow === 'customer') ? 'Create Customer Account' : 'Create Business Account';
                 }
-                if (data && data.success && data.user) {
+                if (data && data.success && data.pending_approval) {
+                    showAccountNotice(data.message || 'Your trade account application is awaiting admin approval.', 'success');
+                } else if (data && data.success && data.user) {
                     var u = data.user;
                     var srvType = (u.type || typeCode).toLowerCase();
                     var srvRole = srvType === 'wholesale' ? 'Wholesaler' : (srvType === 'reseller' ? 'Reseller' : (srvType === 'retailer' ? 'Retailer' : 'Customer'));
@@ -3240,7 +3607,7 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
                     };
                     localStorage.setItem('dtbrands_user', JSON.stringify(userData));
 
-                    // Smart Instant Direct-Approved Redirection
+                    // Route active accounts according to their saved role.
                     if (srvType === 'wholesale') {
                         window.location.href = '/wholesale.php';
                     } else if (srvType === 'retailer') {
@@ -3282,13 +3649,21 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
 
         window.handleLogoutClick = function() {
             fetch('/api/auth.php?action=logout', {
-                method: 'POST',
-                credentials: 'same-origin'
+                method: 'POST', credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.DT_CSRF_TOKEN || '' },
+                body: JSON.stringify({ csrf_token: window.DT_CSRF_TOKEN || '' })
             })
-            .catch(function(){})
+            .then(function(response) {
+                return response.json().then(function(result) {
+                    if (!response.ok || !result || !result.success) throw new Error('Server did not confirm sign out.');
+                });
+            })
             .then(function() {
                 localStorage.removeItem('dtbrands_user');
                 checkUserAuth();
+            })
+            .catch(function() {
+                showAccountNotice('Could not sign out safely. Check your connection and try again.', 'error');
             });
         };
 
@@ -3444,5 +3819,8 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
     <?php include_once __DIR__ . '/Shared/cart.php'; ?>
     <?php include_once __DIR__ . '/Shared/wishlist.php'; ?>
     <?php include_once __DIR__ . '/Shared/checkout.php'; ?>
+    <!-- ════════════ MASTER LUXURY FOOTER ════════════ -->
+    <?php include_once __DIR__ . '/includes/footer.php'; ?>
+    <script src="/assets/js/dt-cart-sync.js?v=<?= @filemtime(__DIR__ . '/assets/js/dt-cart-sync.js') ?: '1' ?>"></script>
 </body>
 </html>

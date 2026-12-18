@@ -56,7 +56,13 @@ body.drawer-open .shop-smart-bottom-footer {
     .shop-smart-bottom-footer {
         display: block;
     }
-    body {
+    html {
+        scroll-padding-bottom: 100px;
+    }
+    body:not(:has(.dt-master-footer)) {
+        padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px)) !important;
+    }
+    body:has(.dt-master-footer) {
         padding-bottom: 0 !important;
     }
 }
@@ -206,7 +212,7 @@ body.drawer-open .shop-smart-bottom-footer {
     transition: transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.28s ease;
 }
 
-.shop-smart-hero-bubble svg {
+.shop-smart-hero-bubble > svg {
     width: 24px;
     height: 24px;
     stroke: #FFFFFF;
@@ -231,23 +237,41 @@ body.drawer-open .shop-smart-bottom-footer {
 
 .shop-smart-hero-hot-badge {
     position: absolute;
-    top: -5px;
-    right: -6px;
-    background: linear-gradient(135deg, #EF4444 0%, #DC2626 50%, #991B1B 100%);
+    top: -6px;
+    right: -14px;
+    background: linear-gradient(135deg, #EF4444 0%, #DC2626 55%, #991B1B 100%);
     color: #FFFFFF;
-    font-size: 0.48rem;
+    font-size: 0.45rem;
     font-weight: 900;
+    line-height: 1;
     letter-spacing: 0.05em;
-    padding: 1.5px 5.5px;
-    border-radius: 12px;
+    padding: 2.5px 5.5px;
+    border-radius: 999px;
     border: 1.5px solid #181512;
-    box-shadow: 0 2px 8px rgba(239, 68, 68, 0.6), 0 0 8px rgba(239, 68, 68, 0.4);
+    box-shadow: 0 2px 8px rgba(220, 38, 38, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.25);
     display: inline-flex;
     align-items: center;
-    gap: 2px;
+    justify-content: center;
+    gap: 2.5px;
     z-index: 12;
-    animation: shopHotBadgePulse 1.8s infinite ease-in-out;
+    animation: shopHotBadgePulse 2.2s infinite ease-in-out;
     text-transform: uppercase;
+    pointer-events: none;
+    white-space: nowrap;
+}
+
+.shop-smart-hero-hot-badge svg {
+    width: 8px !important;
+    height: 8px !important;
+    min-width: 8px;
+    fill: #FDE68A !important;
+    stroke: #FFFFFF !important;
+    stroke-width: 1.7;
+    animation: none !important;
+    filter: none !important;
+    flex-shrink: 0;
+    display: block;
+    margin: 0 !important;
 }
 
 @keyframes shopHotBadgePulse {
@@ -680,7 +704,7 @@ input[type=range].mf-range::-moz-range-thumb {
                     <polygon points="10 12 15 15 10 18" fill="currentColor"></polygon>
                 </svg>
                 <!-- Animated Glowing HOT Badge -->
-                <span class="shop-smart-hero-hot-badge"><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:2px;"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 3z"></path></svg>HOT</span>
+                <span class="shop-smart-hero-hot-badge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 3z"></path></svg><span>HOT</span></span>
             </div>
             <span class="shop-smart-nav-hero-label">Reels</span>
         </a>
@@ -1007,8 +1031,9 @@ input[type=range].mf-range::-moz-range-thumb {
     window.closeMobileFilter = function() {
         mfOverlay.classList.remove('open');
         mfOverlay.setAttribute('aria-hidden', 'true');
-        document.body.style.overflow = '';
         document.body.classList.remove('mf-open');
+        if (typeof window.dtSyncBodyScrollLock === 'function') window.dtSyncBodyScrollLock();
+        else document.body.style.overflow = '';
         if (filterBtn) filterBtn.setAttribute('aria-expanded', 'false');
         var bFoot = document.getElementById('shopSmartBottomFooter');
         if (bFoot) bFoot.classList.remove('is-hidden');
@@ -1234,8 +1259,9 @@ input[type=range].mf-range::-moz-range-thumb {
         sortOverlay.setAttribute('aria-hidden','true');
         sortSheet.setAttribute('aria-hidden','true');
         if (sortBtn) sortBtn.setAttribute('aria-expanded','false');
-        document.body.style.overflow='';
         document.body.classList.remove('sort-open');
+        if (typeof window.dtSyncBodyScrollLock === 'function') window.dtSyncBodyScrollLock();
+        else document.body.style.overflow='';
         var bFoot = document.getElementById('shopSmartBottomFooter');
         if (bFoot) bFoot.classList.remove('is-hidden');
     };
@@ -1287,8 +1313,9 @@ input[type=range].mf-range::-moz-range-thumb {
         moreOverlay.setAttribute('aria-hidden','true');
         addSheet.setAttribute('aria-hidden','true');
         if (addBtn) addBtn.setAttribute('aria-expanded','false');
-        document.body.style.overflow='';
         document.body.classList.remove('more-open');
+        if (typeof window.dtSyncBodyScrollLock === 'function') window.dtSyncBodyScrollLock();
+        else document.body.style.overflow='';
         var bFoot = document.getElementById('shopSmartBottomFooter');
         if (bFoot) bFoot.classList.remove('is-hidden');
     };
@@ -1328,14 +1355,8 @@ input[type=range].mf-range::-moz-range-thumb {
         }
     }
 
-    function openMore() { 
-        syncMobileMoreAccountState();
-        addSheet.classList.add('open'); 
-        moreOverlay.classList.add('open'); 
-        moreOverlay.setAttribute('aria-hidden','false'); 
-        addSheet.setAttribute('aria-hidden','false'); 
-        addBtn.setAttribute('aria-expanded','true'); 
-        document.body.style.overflow='hidden'; 
+    function openMore() {
+        if (typeof window.openMore === 'function') window.openMore();
     }
 
     if (accountItem) accountItem.addEventListener('click', function(){ closeMore(); window.location.href='/account.php'; });

@@ -36,7 +36,7 @@
                 simulate_fail: options?.simulate_fail || false
             };
 
-            return fetch(this.apiBase, {
+            return window.dtAdminFetch(this.apiBase, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(payload)
@@ -44,7 +44,9 @@
             .then(res => res.json())
             .then(data => {
                 if (data.success) {
-                    self.showToast(`[${channel.toUpperCase()}] Notification dispatched successfully!`);
+                    self.showToast(data.demo
+                        ? `[${channel.toUpperCase()}] Demo only. No notification was sent.`
+                        : `[${channel.toUpperCase()}] Notification dispatched successfully!`);
                 } else {
                     self.showToast(`Dispatch failed: ${data.error || 'Gateway error'}`, 'error');
                 }
@@ -70,7 +72,7 @@
                 btnElement.innerHTML = '<span>Retrying...</span>';
             }
 
-            return fetch(this.apiBase, {
+            return window.dtAdminFetch(this.apiBase, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ action: 'retry', log_id: logId })
@@ -79,7 +81,7 @@
             .then(data => {
                 if (data.success) {
                     self.showToast(data.message || 'Message re-delivered successfully via gateway!');
-                    setTimeout(() => window.location.reload(), 800);
+                    if (!data.demo) setTimeout(() => window.location.reload(), 800);
                 } else {
                     self.showToast(`Retry failed: ${data.message || 'Unknown error'}`, 'error');
                 }
@@ -109,7 +111,7 @@
                 btnElement.innerHTML = '<span>Recovering DLQ...</span>';
             }
 
-            return fetch(this.apiBase, {
+            return window.dtAdminFetch(this.apiBase, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ action: 'batch_retry', log_ids: logIds })
@@ -118,7 +120,7 @@
             .then(data => {
                 if (data.success) {
                     self.showToast(data.message || `${data.recovered_count} messages redelivered!`);
-                    setTimeout(() => window.location.reload(), 1000);
+                    if (!data.demo) setTimeout(() => window.location.reload(), 1000);
                 } else {
                     self.showToast(`Batch recovery failed: ${data.message}`, 'error');
                 }
@@ -142,7 +144,7 @@
                 btnElement.innerHTML = '<span>Pinging...</span>';
             }
 
-            return fetch(this.apiBase, {
+            return window.dtAdminFetch(this.apiBase, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ action: 'test_provider', provider_key: providerKey })
@@ -150,9 +152,13 @@
             .then(res => res.json())
             .then(data => {
                 if (data.success) {
-                    self.showToast(`Handshake verified! Latency: ${data.latency_ms}ms`);
-                    const latEl = document.getElementById(`latency-${providerKey}`);
-                    if (latEl) latEl.textContent = `${data.latency_ms}ms`;
+                    if (data.demo) {
+                        self.showToast('Demo response only. Provider connectivity was not checked.', 'info');
+                    } else {
+                        self.showToast(`Handshake verified! Latency: ${data.latency_ms}ms`);
+                        const latEl = document.getElementById(`latency-${providerKey}`);
+                        if (latEl) latEl.textContent = `${data.latency_ms}ms`;
+                    }
                 } else {
                     self.showToast(`Ping failed: ${data.error || 'Unreachable'}`, 'error');
                 }

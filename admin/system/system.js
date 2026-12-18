@@ -62,7 +62,16 @@ function sysToast(msg, type = 'success') {
     const c = colors[type] || colors.info;
     const t = document.createElement('div');
     t.style.cssText = `background:${c.bg};border:1px solid ${c.bd};color:${c.txt};padding:12px 16px;border-radius:10px;font-size:13px;font-weight:700;box-shadow:0 4px 16px rgba(0,0,0,0.1);display:flex;align-items:center;gap:8px;animation:sysSlideIn .25s ease;font-family:'Inter',sans-serif;`;
-    t.innerHTML = `<span style="flex:1;">${msg}</span><button onclick="this.parentNode.remove()" style="background:none;border:none;cursor:pointer;color:inherit;font-size:16px;line-height:1;padding:0 2px;">&times;</button>`;
+    const message = document.createElement('span');
+    message.style.flex = '1';
+    message.textContent = String(msg);
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.textContent = '×';
+    close.setAttribute('aria-label', 'Dismiss message');
+    close.style.cssText = 'background:none;border:none;cursor:pointer;color:inherit;font-size:16px;line-height:1;padding:0 2px;';
+    close.addEventListener('click', () => t.remove());
+    t.append(message, close);
     wrap.appendChild(t);
     setTimeout(() => { t.style.opacity='0'; t.style.transition='opacity .3s'; setTimeout(() => t.remove(), 350); }, 4200);
 }
@@ -139,7 +148,8 @@ async function sysCronRun(jobName) {
     try {
         sysToast('Triggering scheduled job: ' + jobName + '…', 'info');
         const data = await sysPost('/api/system.php', { action: 'cron_run', job: jobName });
-        sysToast(data.message || 'Job queued.', data.success ? 'success' : 'error');
+        const toastType = !data.success ? 'error' : (data.history_saved === false ? 'warn' : 'success');
+        sysToast(data.message || 'Job completed.', toastType);
     } catch (e) {
         sysToast('Cron trigger failed: ' + e.message, 'error');
     }
@@ -165,16 +175,16 @@ async function sysPurgeCache(type) {
    LOG VIEWER — live tail
 ══════════════════════════════════════════ */
 let sysLogInterval = null;
-function sysStartLogTail(level) {
+function sysStartLogTail(level, search) {
     const pre = document.getElementById('sysLogOutput');
     if (!pre) return;
     if (sysLogInterval) clearInterval(sysLogInterval);
     const load = () => {
-        fetch('/api/system.php?action=logs_tail&level=' + encodeURIComponent(level) + '&limit=100')
+        fetch('/api/system.php?action=logs_tail&level=' + encodeURIComponent(level || '') + '&q=' + encodeURIComponent(search || '') + '&limit=100')
             .then(r => r.json())
             .then(d => {
-                if (d.success && Array.isArray(d.logs)) {
-                    pre.innerHTML = d.logs.map(l => {
+                if (d.success && d.logs && Array.isArray(d.logs.logs)) {
+                    pre.innerHTML = d.logs.logs.map(l => {
                         const cls = l.level === 'error' || l.level === 'critical' ? 'log-error'
                                   : l.level === 'warning' ? 'log-warn'
                                   : l.level === 'info' ? 'log-info'

@@ -1,14 +1,19 @@
 <?php
-/* DT admin access guard */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) { require_once $__dtg; } elseif (is_file(__DIR__ . '/../includes/adminguard.php')) { require_once __DIR__ . '/../includes/adminguard.php'; }
+/* Require the admin guard before handling order data. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
- * shipping-label.php — Courier Shipping Label Page
+ * shipping-label.php — Internal shipment address sheet (not a carrier label)
  * DT Brand's & Jai Hanuman Tex
  */
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/OrderManager.php';
 
-use DTBrand\Database;
 use DTBrand\OrderManager;
 
 $order_id = isset($_GET['id']) ? trim($_GET['id']) : '';
@@ -19,69 +24,31 @@ if (!empty($order_id)) {
 }
 
 if (!$rawOrder) {
-    $recentOrders = OrderManager::getAll();
-    if (!empty($recentOrders[0]['id'])) {
-        $rawOrder = OrderManager::getOrderDetails($recentOrders[0]['id']);
-    }
+    $readUnavailable = OrderManager::getLastOrderDetailsReadStatus() === 'unavailable';
+    http_response_code($readUnavailable ? 503 : 404);
+    exit($readUnavailable ? 'Order data is temporarily unavailable. Retry before printing.' : 'Saved order not found. Select an existing order before generating this document.');
 }
 
 if ($rawOrder) {
-    $totalQty = 0;
-    $firstItemTitle = 'Handloom Pure Silk Saree';
-    $firstSku = 'DT-SR';
-    if (!empty($rawOrder['items']) && is_array($rawOrder['items'])) {
-        foreach ($rawOrder['items'] as $it) {
-            $totalQty += (int)($it['quantity'] ?? 1);
-        }
-        if (!empty($rawOrder['items'][0])) {
-            $firstItemTitle = $rawOrder['items'][0]['product_title'] ?? $firstItemTitle;
-            $firstSku = $rawOrder['items'][0]['sku'] ?? $firstSku;
-        }
-    }
-    $totalQty = max(1, $totalQty);
-    $summary = $firstItemTitle . ($totalQty > 1 ? " (Total {$totalQty} pcs)" : "");
-
     $order = [
         'id'            => $rawOrder['order_number'] ?? ('DTB-' . str_pad($rawOrder['id'], 6, '0', STR_PAD_LEFT)),
-        'carrier'       => !empty($rawOrder['courier_name']) ? $rawOrder['courier_name'] : 'Surat Central Depot Express',
         'tracking_id'   => !empty($rawOrder['tracking_number']) ? $rawOrder['tracking_number'] : '-',
-        'customer'      => $rawOrder['customer_name'] ?? 'Direct Customer',
-        'phone'         => !empty($rawOrder['customer_phone']) ? $rawOrder['customer_phone'] : '+91 70463 63528',
-        'items_count'   => $totalQty,
-        'items_summary' => $summary,
-        'size'          => 'Free Size (6.3m with Blouse)',
-        'sku'           => $firstSku,
-        'weight'        => round($totalQty * 0.75, 1) . ' Kg',
+        'customer'      => $rawOrder['customer_name'] ?? 'Not recorded',
+        'phone'         => $rawOrder['customer_phone'] ?? 'Not recorded',
         'address'       => [
-            'shipping'  => !empty($rawOrder['shipping_address']) ? $rawOrder['shipping_address'] : "Textile Market, Ring Road, Surat, Gujarat - 395002"
-        ]
-    ];
-} else {
-    $order = [
-        'id'            => '—',
-        'carrier'       => 'Surat Central Depot Express',
-        'tracking_id'   => '—',
-        'customer'      => 'No Order Found',
-        'phone'         => '+91 70463 63528',
-        'items_count'   => 0,
-        'items_summary' => 'No items recorded',
-        'size'          => '—',
-        'sku'           => '—',
-        'weight'        => '0.0 Kg',
-        'address'       => [
-            'shipping'  => "Surat Central Textile Depot, Ring Road, Surat, Gujarat - 395002"
+            'shipping'  => trim(implode(', ', array_filter([(string)($rawOrder['shipping_address'] ?? ''), trim(implode(' ', array_filter([(string)($rawOrder['shipping_city'] ?? ''), (string)($rawOrder['shipping_state'] ?? '')]))), (string)($rawOrder['shipping_pincode'] ?? '')])))
         ]
     ];
 }
 
-$page_title = "Shipping Label " . $order['id'];
+$page_title = "Shipment Address Sheet " . $order['id'];
 ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title><?php echo $page_title; ?> — DT Brand's</title>
+    <title><?php echo htmlspecialchars($page_title, ENT_QUOTES, 'UTF-8'); ?> — DT Brand's</title>
     <link rel="manifest" href="/manifest.json">
     <meta name="theme-color" content="#8A681F">
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -94,10 +61,10 @@ $page_title = "Shipping Label " . $order['id'];
 <body style="background:#F1F5F9; padding:24px 0;">
 
 <div class="dt-doc-actions-bar" style="max-width:440px; margin:0 auto 16px auto; display:flex; justify-content:space-between; align-items:center;">
-    <a href="/admin/orders/view.php?id=<?php echo $order['id']; ?>" class="dt-btn dt-btn-pale"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-right:4px;"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>Back to Order</a>
+    <a href="/admin/orders/view.php?id=<?php echo (int)($rawOrder['id'] ?? 0); ?>" class="dt-btn dt-btn-pale"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-right:4px;"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>Back to Order</a>
     <button type="button" class="dt-btn dt-btn-gold" onclick="window.DT_DOCS.printDoc()">
         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg>
-        <span>Print Label</span>
+        <span>Print Address Sheet</span>
     </button>
 </div>
 

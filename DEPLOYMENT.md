@@ -17,11 +17,11 @@ Target platform: **Hostinger Business** (PHP 8.2 + MySQL 8.0), live site
    DB_HOST=localhost
    DB_PORT=3306
    DB_NAME=<your db>
-   DB_USER=<your user>
-   DB_PASS=<your password>
+   DB_USER=YOUR_DB_USER
+   DB_PASS=YOUR_SECRET
 
    RAZORPAY_KEY_ID=rzp_live_…
-   RAZORPAY_KEY_SECRET=…
+   RAZORPAY_KEY_SECRET=YOUR_RAZORPAY_KEY_SECRET
    RAZORPAY_WEBHOOK_SECRET=…
    ```
 

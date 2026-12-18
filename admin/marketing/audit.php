@@ -1,11 +1,11 @@
 <?php
-/* DT admin access guard (hardened fallback) */
-$__dtg1 = __DIR__ . '/../includes/adminguard.php';
-$__dtg2 = __DIR__ . '/../../admin/includes/adminguard.php';
-$__dtg3 = (isset($_SERVER['DOCUMENT_ROOT']) && $_SERVER['DOCUMENT_ROOT']) ? $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php' : '';
-if (is_file($__dtg1)) { require_once $__dtg1; }
-elseif (is_file($__dtg2)) { require_once $__dtg2; }
-elseif ($__dtg3 && is_file($__dtg3)) { require_once $__dtg3; }
+/* Require the admin guard before handling any marketing request. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * audit.php - DT Brand's Admin Coupon Security & Policy Audit Hub
@@ -20,15 +20,18 @@ $active_nav = "marketing";
 
 $pdo = Database::getConnection();
 $auditLogs = [];
+$auditLoadError = false;
 
 if ($pdo !== null && !Database::isMockMode()) {
     try {
         $stmt = $pdo->query("SELECT * FROM coupon_audit_logs ORDER BY id DESC LIMIT 50");
         $auditLogs = $stmt->fetchAll(\PDO::FETCH_ASSOC);
-    } catch (\Throwable $e) {}
+    } catch (\Throwable $e) {
+        $auditLoadError = true;
+    }
 }
 
-if (empty($auditLogs)) {
+if (Database::isMockMode()) {
     $auditLogs = [
         ['id' => 1, 'coupon_code' => 'FESTIVE25', 'action' => 'created', 'actor' => 'Super Admin', 'details' => 'Created Festive Silk Promo (25% off up to ₹1,500)', 'created_at' => '2026-09-10 10:00:00'],
         ['id' => 2, 'coupon_code' => 'FESTIVE25', 'action' => 'redeemed', 'actor' => 'System', 'details' => 'Redeemed for order DT-ORD-90281 (Discount: ₹1,125.00)', 'created_at' => '2026-09-10 14:20:00'],
@@ -110,6 +113,12 @@ if (empty($auditLogs)) {
                 </div>
             </div>
 
+            <?php if (Database::isMockMode()): ?>
+                <div role="status" style="background:#FFFBEB;border:1px solid #FCD34D;color:#92400E;padding:11px 14px;border-radius:8px;margin-bottom:16px;font-weight:600;">Demo audit events are shown; these are not records from the live coupon audit ledger.</div>
+            <?php elseif ($auditLoadError): ?>
+                <div role="alert" style="background:#FEF2F2;border:1px solid #FCA5A5;color:#991B1B;padding:11px 14px;border-radius:8px;margin-bottom:16px;font-weight:600;">Coupon audit records could not be loaded from the database.</div>
+            <?php endif; ?>
+
             <!-- Tabs -->
             <div class="dt-nav-tabs">
                 <a href="/admin/marketing/coupons.php" class="dt-nav-tab">
@@ -182,6 +191,9 @@ if (empty($auditLogs)) {
                             </tr>
                         </thead>
                         <tbody>
+                            <?php if (empty($auditLogs)): ?>
+                                <tr><td colspan="6" style="text-align:center;padding:24px;color:#64748B;">No coupon audit events found.</td></tr>
+                            <?php endif; ?>
                             <?php foreach ($auditLogs as $log): ?>
                                 <tr>
                                     <td><span style="font-weight:700; color:#64748B;">#<?= $log['id'] ?></span></td>

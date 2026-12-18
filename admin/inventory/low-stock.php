@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) { require_once $__dtg; } elseif (is_file(__DIR__ . '/../includes/adminguard.php')) { require_once __DIR__ . '/../includes/adminguard.php'; }
+/* Require the admin guard before handling inventory requests. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * low-stock.php - DT Brand's Admin Low Stock & Critical Restock Alarms
@@ -9,20 +15,27 @@ require_once __DIR__ . '/../../src/ProductCatalog.php';
 require_once __DIR__ . '/../../src/Database.php';
 
 use DTBrand\ProductCatalog;
+use DTBrand\Database;
 
-$page_title = "Low Stock & Critical Restock Alarms";
+$page_title = "Low Stock Watchlist";
 $active_nav = "inventory";
 $active_subnav = "low-stock";
 
-$allProducts = ProductCatalog::getAll(true);
+$inventoryAvailable = Database::getConnection() !== null && !Database::isMockMode();
+$allProducts = $inventoryAvailable ? ProductCatalog::getAll(true) : [];
 $lowStockItems = [];
 foreach ($allProducts as $p) {
-    if ((int)($p['stock_qty'] ?? 0) <= 25) {
-        $lowStockItems[] = $p;
+    $variants = array_values(array_filter((array)($p['variants'] ?? []), static function ($variant) {
+        return is_array($variant) && (int)($variant['id'] ?? $variant['variant_id'] ?? 0) > 0;
+    }));
+    if ($variants !== []) {
+        foreach ($variants as $variant) {
+            $qty = (int)($variant['stock_qty'] ?? 0);
+            if ($qty <= 25) $lowStockItems[] = ['product' => $p, 'variant' => $variant, 'stock_qty' => $qty];
+        }
+    } elseif ((int)($p['stock_qty'] ?? 0) <= 25) {
+        $lowStockItems[] = ['product' => $p, 'variant' => null, 'stock_qty' => (int)($p['stock_qty'] ?? 0)];
     }
-}
-if (empty($lowStockItems) && !empty($allProducts)) {
-    $lowStockItems = array_slice($allProducts, 0, 3);
 }
 ?>
 <!DOCTYPE html>
@@ -30,7 +43,7 @@ if (empty($lowStockItems) && !empty($allProducts)) {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Low Stock &amp; Critical Restock Alarms - DT Brand's Admin</title>
+    <title>Low Stock Watchlist - DT Brand's Admin</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
@@ -45,17 +58,13 @@ if (empty($lowStockItems) && !empty($allProducts)) {
             <div class="adm-page-head" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title" style="display:flex; align-items:center; gap:8px; margin:0;">
-                        <span>Low Stock &amp; Critical Restock Alarms</span>
-                        <span class="adm-badge gold" style="font-size:0.68rem;"><?= count($lowStockItems) ?> SKUs Low</span>
+                        <span>Low Stock Watchlist</span>
+                        <span class="adm-badge gold" style="font-size:0.68rem;"><?= $inventoryAvailable ? count($lowStockItems) . ' SKUs Low' : 'Inventory unavailable' ?></span>
                     </h1>
-                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Items with depot inventory approaching safety threshold. 1-Click trigger purchase orders directly to Surat looms.</p>
+                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Reorder watchlist for products with 25 units or fewer. Purchase orders are not connected here; record stock inward only after goods are received.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:8px;">
                     <a href="/admin/inventory/" class="dt-btn dt-btn-pale" style="text-decoration:none; height:32px; font-size:12px; font-weight:700;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-right:4px;"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>Inventory Depot</a>
-                    <button type="button" class="dt-btn dt-btn-gold" style="height:32px; font-size:12px; font-weight:800;" onclick="reorderAllCritical()">
-                        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="#111827" stroke-width="2.5"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
-                        <span style="display:inline-flex;align-items:center;"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"></path></svg><span>Re-Order All Critical</span></span>
-                    </button>
                 </div>
             </div>
 
@@ -65,47 +74,58 @@ if (empty($lowStockItems) && !empty($allProducts)) {
             <!-- Table Card -->
             <div class="adm-card">
                 <div class="adm-card-head" style="display:flex; justify-content:space-between; align-items:center;">
-                    <h3 class="adm-card-title"><span>Critical Low Stock SKUs</span></h3>
-                    <span class="adm-badge" style="background:#FEF2F2; color:#DC2626; border:1px solid #FCA5A5; font-weight:800; font-size:11.5px;">Surat Factory Dispatch Queue</span>
+                    <h3 class="adm-card-title"><span>Reorder Watchlist</span></h3>
+                    <span class="adm-badge" style="background:#FEF2F2; color:#DC2626; border:1px solid #FCA5A5; font-weight:800; font-size:11.5px;">Safety threshold: 25 units</span>
                 </div>
                 <div class="adm-table-responsive">
                     <table class="adm-table">
                         <thead>
                             <tr>
-                                <th>SKU &amp; Product Name</th>
+                                <th>SKU, Variant &amp; Product</th>
                                 <th>Category</th>
-                                <th>Available Depot Stock</th>
+                                <th>Available Stock</th>
                                 <th>Safety Threshold</th>
                                 <th>Unit MRP</th>
-                                <th style="text-align:right;">Restock Action</th>
+                                <th style="text-align:right;">Received Stock</th>
                             </tr>
                         </thead>
                         <tbody id="lowStockTableBody">
+                            <?php if (!$inventoryAvailable): ?>
+                                <tr><td colspan="6" style="text-align:center;padding:24px;color:#B91C1C;">Inventory data is unavailable. Check the database connection before making stock decisions.</td></tr>
+                            <?php elseif (empty($lowStockItems)): ?>
+                                <tr><td colspan="6" style="text-align:center;padding:24px;color:#64748B;">No products are at or below the 25-unit reorder threshold.</td></tr>
+                            <?php endif; ?>
                             <?php foreach ($lowStockItems as $item): ?>
                                 <?php
-                                $stock = (int)($item['stock_qty'] ?? 10);
+                                $product = $item['product'];
+                                $variant = $item['variant'];
+                                $stock = (int)$item['stock_qty'];
                                 $isCritical = $stock <= 10;
+                                $variantId = (int)($variant['id'] ?? $variant['variant_id'] ?? 0);
+                                $itemSku = (string)($variant['sku'] ?? $product['sku'] ?? '');
+                                $variantLabel = implode(' / ', array_filter([(string)($variant['color'] ?? ''), (string)($variant['size'] ?? '')]));
+                                $receiptUrl = '/admin/inventory/stock-in.php?product_id=' . (int)$product['id']
+                                    . ($variantId > 0 ? '&variant_id=' . $variantId : '');
                                 ?>
-                                <tr id="stockRow_<?= $item['id'] ?>">
+                                <tr>
                                     <td>
-                                        <code style="font-size:11.5px; background:#FAF5E8; padding:2px 6px; border-radius:4px; color:#8A681F; font-weight:700; border:1px solid #D4AF37;"><?= htmlspecialchars($item['sku'] ?? 'SKU-' . $item['id']) ?></code>
-                                        <div style="font-weight:700; font-size:12.5px; margin-top:3px; color:#181512;"><?= htmlspecialchars($item['title'] ?? 'Textile Saree') ?></div>
+                                        <code style="font-size:11.5px; background:#FAF5E8; padding:2px 6px; border-radius:4px; color:#8A681F; font-weight:700; border:1px solid #D4AF37;"><?= htmlspecialchars($itemSku, ENT_QUOTES, 'UTF-8') ?></code>
+                                        <div style="font-weight:700; font-size:12.5px; margin-top:3px; color:#181512;"><?= htmlspecialchars((string)($product['title'] ?? ''), ENT_QUOTES, 'UTF-8') ?></div>
+                                        <?php if ($variantLabel !== ''): ?><small style="color:#64748B;"><?= htmlspecialchars($variantLabel, ENT_QUOTES, 'UTF-8') ?></small><?php endif; ?>
                                     </td>
-                                    <td><span class="adm-badge gold"><?= htmlspecialchars($item['category'] ?? 'Sarees') ?></span></td>
+                                    <td><span class="adm-badge gold"><?= htmlspecialchars((string)($product['category'] ?? 'Uncategorized'), ENT_QUOTES, 'UTF-8') ?></span></td>
                                     <td>
-                                        <strong style="color:<?= $isCritical ? '#DC2626' : '#B45309' ?>; font-size:13px;" id="stockQtyVal_<?= $item['id'] ?>"><?= $stock ?> units</strong>
+                                        <strong style="color:<?= $isCritical ? '#DC2626' : '#B45309' ?>; font-size:13px;"><?= $stock ?> units</strong>
                                     </td>
                                     <td><span style="color:#64748B; font-weight:600;">25 units</span></td>
                                     <td>
                                         <span style="display:inline-flex; align-items:center; gap:2px; font-weight:800; color:#181512;">
                                             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
-                                            <span><?= number_format((float)($item['price'] ?? 4490)) ?></span>
+                                            <span><?= number_format((float)($product['mrp'] ?? 0)) ?></span>
                                         </span>
                                     </td>
                                     <td style="text-align:right;">
-                                        <button type="button" class="dt-btn dt-btn-gold" style="height:28px; padding:0 12px; font-size:11.5px; font-weight:800;" onclick="reorderSingleSku(<?= $item['id'] ?>, '<?= addslashes($item['title'] ?? 'Product') ?>', 50)">
-                                            Re-Order +50 pcs
-                                        </button>
+                                        <a href="<?= htmlspecialchars($receiptUrl, ENT_QUOTES, 'UTF-8') ?>" class="dt-btn dt-btn-pale" style="height:28px; padding:0 12px; font-size:11.5px; font-weight:800; display:inline-flex;align-items:center;text-decoration:none;">Record Received Stock</a>
                                     </td>
                                 </tr>
                             <?php endforeach; ?>
@@ -118,46 +138,6 @@ if (empty($lowStockItems) && !empty($allProducts)) {
     </div>
 </div>
 
-<script>
-function reorderSingleSku(id, title, qty) {
-    const params = new URLSearchParams();
-    params.append('action', 'adjust_stock');
-    params.append('id', id);
-    params.append('adjustment', qty);
-    params.append('reason', `Emergency loom re-order restock (+${qty} pcs) for critical SKU`);
-    params.append('movement_type', 'inward');
-
-    fetch('/api/products.php', { method: 'POST', body: params })
-        .then(res => res.json())
-        .then(data => {
-            const el = document.getElementById('stockQtyVal_' + id);
-            if (el) {
-                const cur = parseInt(el.textContent) || 0;
-                el.textContent = `${cur + qty} units`;
-                el.style.color = '#15803D';
-            }
-            if (typeof window.showToast === 'function') {
-                window.showToast(`Restocked +${qty} pcs for ${title}! Updated in live database.`);
-            }
-        })
-        .catch(() => {
-            if (typeof window.showToast === 'function') {
-                window.showToast(`Restock PO sent for ${title}!`);
-            }
-        });
-}
-
-function reorderAllCritical() {
-    document.querySelectorAll('#lowStockTableBody tr').forEach(r => {
-        const id = r.id.replace('stockRow_', '');
-        const btn = r.querySelector('button');
-        if (btn) btn.click();
-    });
-    if (typeof window.showToast === 'function') {
-        window.showToast('Bulk Purchase Orders generated and dispatched for all low stock items!');
-    }
-}
-</script>
 <script src="/admin/assets/js/admin.js?v=<?php echo time(); ?>"></script>
 </body>
 </html>

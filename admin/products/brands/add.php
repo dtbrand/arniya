@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling product data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * brands/add.php — Add New House Label
@@ -54,12 +60,12 @@ $active_subnav = "brands";
                                 <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#D4AF37" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
                             </div>
                             <div style="flex:1;">
-                                <input type="file" id="brandLogoFile" accept="image/*" style="display:none;" onchange="previewAddPageLogo(this)">
+                                <input type="file" id="brandLogoFile" accept="image/jpeg,image/png,image/webp" style="display:none;" onchange="previewAddPageLogo(this)">
                                 <button type="button" class="wp-button" onclick="document.getElementById('brandLogoFile').click()" style="height:32px; font-size:11.5px; font-weight:700; background:#FFFFFF; border:1px solid #D4AF37; color:#8A681F; display:inline-flex; align-items:center; gap:6px; cursor:pointer; padding:0 12px; border-radius:5px;">
                                     <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
-                                    <span>Upload Brand Logo (PNG, JPG, WebP, SVG)</span>
+                                    <span>Upload Brand Logo (PNG, JPG, WebP)</span>
                                 </button>
-                                <div style="font-size:11px; color:#64748B; margin-top:4px;">Square logo recommended (min 200x200px)</div>
+                        <div style="font-size:11px; color:#64748B; margin-top:4px;">JPG, PNG, or WebP · max 5 MB · square logo recommended</div>
                             </div>
                         </div>
                     </div>
@@ -95,6 +101,12 @@ $active_subnav = "brands";
 <script>
 function previewAddPageLogo(input) {
     if (input.files && input.files[0]) {
+        const file = input.files[0];
+        if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size < 1 || file.size > 5 * 1024 * 1024) {
+            input.value = '';
+            if (typeof window.showToast === 'function') window.showToast('Choose a JPG, PNG, or WebP logo under 5 MB.', 'error');
+            return;
+        }
         const reader = new FileReader();
         reader.onload = function(e) {
             const preview = document.getElementById('addPageLogoPreview');
@@ -123,10 +135,18 @@ function submitAddBrand(ev) {
         formData.append('logo', fileInput.files[0]);
     }
 
-    fetch('/api/brands.php', { method: 'POST', body: formData, credentials: 'same-origin' })
-        .then(r => r.json())
-        .then(() => { window.location.href = '/admin/products/brands/'; })
-        .catch(() => { window.location.href = '/admin/products/brands/'; });
+    const submitButton = document.querySelector('#addBrandForm button[type="submit"]');
+    if (submitButton) submitButton.disabled = true;
+    window.dtAdminFetch('/api/brands.php', { method: 'POST', body: formData, credentials: 'same-origin' })
+        .then(r => r.json().then(data => ({ ok: r.ok, data })))
+        .then(({ ok, data }) => {
+            if (!ok || !data || data.success !== true) throw new Error(data && data.message ? data.message : 'Brand could not be saved.');
+            window.location.href = '/admin/products/brands/';
+        })
+        .catch(error => {
+            if (submitButton) submitButton.disabled = false;
+            if (typeof window.showToast === 'function') window.showToast(error.message || 'Brand could not be saved.', 'error');
+        });
     return false;
 }
 </script>

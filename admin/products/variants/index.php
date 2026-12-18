@@ -4,7 +4,13 @@
  * Wholesale Dashboard & Luxury Shop Standard
  * DT Brand's & Jai Hanuman Tex
  */
-require_once __DIR__ . '/../../includes/adminguard.php';
+/* Require the admin guard before handling product data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 require_once __DIR__ . '/../../../src/ProductCatalog.php';
 require_once __DIR__ . '/../../../src/Database.php';
 
@@ -17,12 +23,16 @@ $active_subnav = "variants";
 
 $allCatalog = ProductCatalog::getAll(true);
 $variants_matrix = [];
+$variantLoadError = false;
 
 $pdo = Database::getConnection();
-if ($pdo !== null && !Database::isMockMode()) {
+if ($pdo === null || Database::isMockMode()) {
+    $variantLoadError = true;
+} else {
     try {
         $stmt = $pdo->query("
-            SELECT v.*, p.title as parent_name, p.primary_image, c.hex_code as color_hex
+            SELECT v.*, p.title as parent_name, p.primary_image, p.retail_price AS product_retail_price,
+                   p.mrp AS product_mrp, p.wholesale_price AS product_wholesale_price, c.hex_code as color_hex
             FROM product_variants v
             LEFT JOIN products p ON v.product_id = p.id
             LEFT JOIN product_colors c ON v.color_id = c.id
@@ -30,57 +40,43 @@ if ($pdo !== null && !Database::isMockMode()) {
         ");
         $dbVariants = $stmt->fetchAll() ?: [];
         foreach ($dbVariants as $v) {
+            if (in_array(strtolower(trim((string)($v['status'] ?? 'active'))), ['inactive', 'disabled', 'draft', 'archived', 'deleted'], true)) continue;
             $pPrice = (float)($v['price'] ?? 0);
-            $pWholesale = (float)($v['wholesale_price'] ?? ($pPrice * 0.7));
+            if ($pPrice <= 0) $pPrice = (float)($v['product_retail_price'] ?? ($v['product_mrp'] ?? 0));
+            $pWholesale = (float)($v['wholesale_price'] ?? 0);
+            if ($pWholesale <= 0) $pWholesale = (float)($v['product_wholesale_price'] ?? 0);
             $pStock = (int)($v['stock_qty'] ?? 0);
             $variants_matrix[] = [
                 'id' => (int)$v['id'],
                 'parent_name' => $v['parent_name'] ?? 'Product #' . $v['product_id'],
                 'parent_id' => (int)$v['product_id'],
                 'sku' => $v['sku'] ?? ('VAR-' . $v['id']),
-                'color' => $v['color_name'] ?? 'Standard',
-                'color_hex' => $v['color_hex'] ?? '#8A681F',
-                'size' => $v['size_name'] ?? 'Free Size (6.3m)',
-                'fabric' => 'Pure Mulberry Silk',
-                'retail' => '₹' . number_format($pPrice),
-                'wholesale' => '₹' . number_format($pWholesale),
+                'color' => trim((string)($v['color_name'] ?? '')) ?: '—',
+                'color_hex' => (isset($v['color_hex']) && preg_match('/^#[0-9a-fA-F]{6}$/', (string)$v['color_hex'])) ? (string)$v['color_hex'] : '#E2E8F0',
+                'size' => trim((string)($v['size_name'] ?? '')) ?: '—',
+                'retail' => $pPrice > 0 ? ('₹' . number_format($pPrice, 2)) : '—',
+                'wholesale' => $pWholesale > 0 ? ('₹' . number_format($pWholesale, 2)) : '—',
+                'wholesale_value' => $pWholesale,
                 'stock' => $pStock,
-                'status' => $pStock > 10 ? 'In Stock' : ($pStock > 0 ? 'Low Stock' : 'Out of Stock'),
-                'img' => $v['image'] ?: ($v['primary_image'] ?: '/assets/images/product1.png')
+                'status' => $pStock > 25 ? 'In Stock' : ($pStock > 0 ? 'Low Stock' : 'Out of Stock'),
+                'img' => $v['image'] ?: ($v['primary_image'] ?: ProductCatalog::NO_IMAGE)
             ];
         }
     } catch (\Throwable $e) {
         $variants_matrix = [];
+        $variantLoadError = true;
     }
 }
-
-if (empty($variants_matrix)) {
-    foreach ($allCatalog as $prod) {
-        $pId = $prod['id'];
-        $pName = $prod['title'] ?? ($prod['name'] ?? 'Luxury Handloom Saree');
-        $pSku = $prod['sku'] ?? ('DT-SKU-' . $pId);
-        $pPrice = (float)($prod['price'] ?? 4490);
-        $pWholesale = (float)($prod['wholesale_price'] ?? round($pPrice * 0.65));
-        $pStock = (int)($prod['stock_qty'] ?? 15);
-        $pImg = $prod['image'] ?? '/assets/images/product1.png';
-
-        $variants_matrix[] = [
-            'id' => (int)($pId * 10 + 1),
-            'parent_name' => $pName,
-            'parent_id' => $pId,
-            'sku' => $pSku . '-STD',
-            'color' => 'Royal Heritage Gold / Crimson',
-            'color_hex' => '#8A681F',
-            'size' => 'Free Size (6.3m with Blouse)',
-            'fabric' => 'Pure Mulberry Silk',
-            'retail' => '₹' . number_format($pPrice),
-            'wholesale' => '₹' . number_format($pWholesale),
-            'stock' => $pStock,
-            'status' => $pStock > 10 ? 'In Stock' : ($pStock > 0 ? 'Low Stock' : 'Out of Stock'),
-            'img' => $pImg
-        ];
-    }
+$variantStockTotal = array_sum(array_column($variants_matrix, 'stock'));
+$variantLowStockCount = count(array_filter($variants_matrix, static fn(array $v): bool => (int)$v['stock'] <= 25));
+$variantUnpricedStockCount = count(array_filter($variants_matrix, static fn(array $v): bool => (int)$v['stock'] > 0 && (float)$v['wholesale_value'] <= 0));
+$variantWholesaleValue = 0.0;
+foreach ($variants_matrix as $variantRow) {
+    $variantWholesaleValue += (int)$variantRow['stock'] * (float)$variantRow['wholesale_value'];
 }
+$variantWholesaleValueText = $variantWholesaleValue >= 100000
+    ? ('₹' . number_format($variantWholesaleValue / 100000, 2) . ' Lakhs')
+    : ('₹' . number_format($variantWholesaleValue, 2));
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -130,13 +126,13 @@ if (empty($variants_matrix)) {
             <div class="wp-heading-wrap" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
                 <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
                     <h1 class="wp-heading-inline" style="font-size:22px; font-weight:800; color:#181512; margin:0;">Variant &amp; SKU Matrix</h1>
-                    <span class="adm-badge gold" style="font-weight:700; font-size:11px; padding:3px 8px;">Surat Loom Matrix</span>
+                    <span class="adm-badge gold" style="font-weight:700; font-size:11px; padding:3px 8px;">Live catalogue</span>
                 </div>
 
                 <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                     <a href="/admin/products/" class="wp-button" style="height:32px; padding:0 12px; display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:700; text-decoration:none; background:#FAF5E8; border:1px solid #D4AF37; color:#8A681F;">
                         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="#8A681F" stroke-width="2.2"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
-                        <span>All Products (1,240)</span>
+                        <span>All Products (<?php echo number_format(count($allCatalog)); ?>)</span>
                     </a>
                     <a href="/admin/products/attributes/" class="wp-button" style="height:32px; padding:0 12px; display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:700; text-decoration:none; background:#EFF6FF; border:1px solid #93C5FD; color:#1D4ED8;">
                         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="#1D4ED8" stroke-width="2.2"><path d="M4 21v-7m0-4V3m8 18v-9m0-4V3m8 18v-5m0-4V3M1 14h6m2-6h6m2 8h6"></path></svg>
@@ -162,15 +158,8 @@ if (empty($variants_matrix)) {
                         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
                     </div>
                     <div>
-                        <div style="font-size:11px; color:#646970; font-weight:600;">SURAT READY STOCK</div>
-                        <?php
-                        $varAllProds = \DTBrand\ProductCatalog::getAll(true);
-                        $varStock = array_sum(array_column($varAllProds, 'stock_qty'));
-                        $varVal = 0;
-                        foreach ($varAllProds as $p) { $varVal += ((int)($p['stock_qty'] ?? 0) * (float)($p['wholesale_price'] ?? 0)); }
-                        $varValTxt = $varVal >= 100000 ? ('₹' . number_format($varVal / 100000, 2) . ' Lakhs') : ('₹' . number_format($varVal));
-                        ?>
-                        <div style="font-size:17px; font-weight:800; color:#15803D;"><?= number_format($varStock) ?> Units in Depot</div>
+                        <div style="font-size:11px; color:#646970; font-weight:600;">ACTIVE VARIANT STOCK</div>
+                        <div style="font-size:17px; font-weight:800; color:#15803D;"><?= number_format($variantStockTotal) ?> Units</div>
                     </div>
                 </div>
 
@@ -179,8 +168,11 @@ if (empty($variants_matrix)) {
                         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
                     </div>
                     <div>
-                        <div style="font-size:11px; color:#646970; font-weight:600;">B2B CATALOG VALUATION</div>
-                        <div style="font-size:17px; font-weight:800; color:#1D4ED8;"><?= $varValTxt ?></div>
+                        <div style="font-size:11px; color:#646970; font-weight:600;">B2B STOCK VALUE (PRICED ONLY)</div>
+                        <div style="font-size:17px; font-weight:800; color:#1D4ED8;">
+                            <?= htmlspecialchars($variantWholesaleValueText) ?>
+                            <?php if ($variantUnpricedStockCount > 0): ?><small style="display:block; font-size:10px; color:#64748B; font-weight:600;"><?= number_format($variantUnpricedStockCount) ?> stocked variant(s) have no wholesale price</small><?php endif; ?>
+                        </div>
                     </div>
                 </div>
 
@@ -190,7 +182,7 @@ if (empty($variants_matrix)) {
                     </div>
                     <div>
                         <div style="font-size:11px; color:#646970; font-weight:600;">LOW STOCK REORDERS</div>
-                        <div style="font-size:17px; font-weight:800; color:#B45309;">14 Variant Lots</div>
+                        <div style="font-size:17px; font-weight:800; color:#B45309;"><?= number_format($variantLowStockCount) ?> Variants</div>
                     </div>
                 </div>
             </div>
@@ -200,8 +192,8 @@ if (empty($variants_matrix)) {
                 <div class="wp-tablenav-actions" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                     <select class="wp-select" id="variantBulkActionSelect" style="height:34px; font-size:12px; min-width:140px;">
                         <option value="">Bulk actions</option>
-                        <option value="sync">Sync Surat Mill Stock</option>
-                        <option value="export">Export Variant Barcodes</option>
+                        <option value="sync">Refresh live stock</option>
+                        <option value="export">Export variant CSV</option>
                     </select>
                     <button type="button" class="wp-button" onclick="handleVariantBulkAction()" style="height:34px; font-size:12px; font-weight:700; padding:0 12px; background:#FAF5E8; border:1px solid #D4AF37; color:#8A681F;">Apply</button>
                 </div>
@@ -217,6 +209,15 @@ if (empty($variants_matrix)) {
             </div>
 
             <!-- 4. High-Craft Variants Table Card -->
+            <?php if ($variantLoadError): ?>
+            <div role="status" style="margin-bottom:10px; padding:10px 12px; border:1px solid #FCA5A5; border-radius:6px; background:#FEF2F2; color:#991B1B; font-size:12px;">
+                Variant records could not be loaded. The list and totals are unavailable until the database responds.
+            </div>
+            <?php elseif (!$variants_matrix): ?>
+            <div role="status" style="margin-bottom:10px; padding:10px 12px; border:1px solid #D4AF37; border-radius:6px; background:#FAF5E8; color:#5A4210; font-size:12px;">
+                No active variants are saved yet. Add colour or size options to a product to populate this list.
+            </div>
+            <?php endif; ?>
             <div class="wp-table-card" style="background:#fff; border:1px solid #c3c4c7; border-radius:6px; overflow:hidden; box-shadow:0 1px 3px rgba(0,0,0,0.05);">
                 <table class="wp-list-table" id="variantsTable" style="width:100%; border-collapse:collapse;">
                     <thead>
@@ -242,10 +243,10 @@ if (empty($variants_matrix)) {
                                 <input type="checkbox" class="variant-row-check" value="<?= (int)$v['id'] ?>" style="cursor:pointer; width:15px; height:15px;">
                             </td>
                             <td style="padding:8px 8px;">
-                                <img src="<?php echo htmlspecialchars($v['img']); ?>" onerror="this.src='/assets/images/product1.png';" style="width:38px; height:38px; object-fit:cover; border-radius:4px; border:1px solid #D4AF37; display:block;">
+                                <img src="<?php echo htmlspecialchars($v['img']); ?>" onerror="this.src='<?php echo ProductCatalog::NO_IMAGE; ?>';" style="width:38px; height:38px; object-fit:cover; border-radius:4px; border:1px solid #D4AF37; display:block;">
                             </td>
                             <td style="padding:10px 12px;">
-                                <a href="/admin/products/edit.php?id=<?php echo $v['parent_id']; ?>" style="font-size:13px; font-weight:700; color:#181512; text-decoration:none;">
+                                <a href="/admin/products/edit.php?id=<?php echo (int)$v['parent_id']; ?>" style="font-size:13px; font-weight:700; color:#181512; text-decoration:none;">
                                     <?php echo htmlspecialchars($v['parent_name']); ?>
                                 </a>
                             </td>
@@ -266,28 +267,36 @@ if (empty($variants_matrix)) {
                                 <strong style="font-size:13px; color:#8A681F;"><?php echo htmlspecialchars($v['wholesale']); ?>/pc</strong>
                             </td>
                             <td style="padding:10px 10px;">
-                                <strong style="font-size:12.5px; color:#15803D;"><?php echo $v['stock']; ?> units</strong>
+                                <strong style="font-size:12.5px; color:<?php echo (int)$v['stock'] > 0 ? '#15803D' : '#DC2626'; ?>;"><?php echo (int)$v['stock']; ?> units</strong>
                             </td>
                             <td style="padding:10px 10px;">
-                                <?php if($v['status'] == 'In Stock'): ?>
+                                <?php if($v['status'] === 'In Stock'): ?>
                                 <span class="adm-badge" style="background:#DCFCE7; color:#15803D; font-weight:700; font-size:11px; padding:3px 8px; border-radius:12px; display:inline-flex; align-items:center; gap:4px;">
                                     <svg viewBox="0 0 24 24" width="10" height="10" fill="currentColor"><circle cx="12" cy="12" r="10"/></svg>
                                     In Stock
                                 </span>
-                                <?php else: ?>
+                                <?php elseif($v['status'] === 'Low Stock'): ?>
                                 <span class="adm-badge" style="background:#FEF2F2; color:#DC2626; font-weight:700; font-size:11px; padding:3px 8px; border-radius:12px; display:inline-flex; align-items:center; gap:4px;">
                                     <svg viewBox="0 0 24 24" width="10" height="10" fill="currentColor"><circle cx="12" cy="12" r="10"/></svg>
                                     Low Stock
                                 </span>
+                                <?php else: ?>
+                                <span class="adm-badge" style="background:#FEF2F2; color:#DC2626; font-weight:700; font-size:11px; padding:3px 8px; border-radius:12px; display:inline-flex; align-items:center; gap:4px;">
+                                    <svg viewBox="0 0 24 24" width="10" height="10" fill="currentColor"><circle cx="12" cy="12" r="10"/></svg>
+                                    Out of Stock
+                                </span>
                                 <?php endif; ?>
                             </td>
                             <td style="padding:10px 12px; text-align:right;">
-                                <a href="/admin/products/edit.php?id=<?php echo $v['parent_id']; ?>#variations" class="wp-button" style="height:26px; font-size:11px; padding:0 8px; background:#FAF5E8; border:1px solid #D4AF37; color:#8A681F; font-weight:700; text-decoration:none;">
+                                <a href="/admin/products/edit.php?id=<?php echo (int)$v['parent_id']; ?>#variations" class="wp-button" style="height:26px; font-size:11px; padding:0 8px; background:#FAF5E8; border:1px solid #D4AF37; color:#8A681F; font-weight:700; text-decoration:none;">
                                     Edit Variant
                                 </a>
                             </td>
                         </tr>
                         <?php endforeach; ?>
+                        <?php if (!$variants_matrix): ?>
+                        <tr><td colspan="10" style="padding:20px; text-align:center; color:#64748B;">No variant rows to display.</td></tr>
+                        <?php endif; ?>
                     </tbody>
                 </table>
             </div>
@@ -330,29 +339,18 @@ function toggleSelectAllVariants(master) {
 function handleVariantBulkAction() {
     const action = document.getElementById('variantBulkActionSelect')?.value;
     if (!action) return;
+    if (action === 'sync') {
+        window.location.reload();
+        return;
+    }
     const selected = Array.from(document.querySelectorAll('.variant-row-check:checked')).map(c => c.value);
     if (selected.length === 0) {
         if (typeof window.showToast === 'function') window.showToast('Select at least one variant');
         return;
     }
     if (action === 'export') {
-        const rows = [];
-        selected.forEach(id => {
-            const tr = document.getElementById('variant-row-' + id);
-            if (tr) rows.push(tr.innerText.replace(/\s+/g, ' ').trim());
-        });
-        const blob = new Blob([rows.join("\n")], { type: 'text/csv' });
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = 'variant-barcodes.csv';
-        a.click();
-        URL.revokeObjectURL(a.href);
+        window.dtDownloadCsv('/api/variants.php?action=export&ids=' + encodeURIComponent(selected.join(',')), 'dtbrand-variants.csv');
         return;
-    }
-    /* action === 'sync': the matrix reads live stock from product_variants on
-       every page load, so there is nothing to push — say what happened. */
-    if (typeof window.showToast === 'function') {
-        window.showToast(`${selected.length} variant(s) already reflect current depot stock.`);
     }
 }
 </script>

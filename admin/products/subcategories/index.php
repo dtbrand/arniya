@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling product data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * subcategories/index.php — DT Brand's Master Subcategories Hierarchy
@@ -22,24 +28,36 @@ $active_subnav = "subcategories";
 
 $subcategories_list = [];
 $activeSubcatCount = 0;
+$subcategoryLoadError = false;
 
 $pdoSub = Database::getConnection();
 if ($pdoSub !== null && !Database::isMockMode()) {
     try {
-        $subcategories_list = Database::query(
+        $subcategoryStmt = $pdoSub->prepare(
             'SELECT s.id, s.name, s.slug, s.status, s.category_id,
+                    c.id AS parent_id,
                     c.name AS parent_name,
-                    (SELECT COUNT(*) FROM products p WHERE p.subcategory_id = s.id OR (p.category_id = s.category_id AND LOWER(TRIM(COALESCE(p.subcategory, \'\'))) = LOWER(TRIM(s.name)))) AS sku_count,
-                    (SELECT COALESCE(SUM(p2.stock_qty * p2.wholesale_price), 0) FROM products p2 WHERE p2.subcategory_id = s.id OR (p2.category_id = s.category_id AND LOWER(TRIM(COALESCE(p2.subcategory, \'\'))) = LOWER(TRIM(s.name)))) AS valuation
+                    (SELECT COUNT(*) FROM products p WHERE p.subcategory_id = s.id OR (p.subcategory_id IS NULL AND p.category_id = s.category_id AND LOWER(TRIM(COALESCE(p.subcategory, \'\'))) = LOWER(TRIM(s.name)))) AS sku_count,
+                    (SELECT COALESCE(SUM(p2.stock_qty * p2.wholesale_price), 0) FROM products p2 WHERE p2.subcategory_id = s.id OR (p2.subcategory_id IS NULL AND p2.category_id = s.category_id AND LOWER(TRIM(COALESCE(p2.subcategory, \'\'))) = LOWER(TRIM(s.name)))) AS valuation
              FROM subcategories s
              LEFT JOIN categories c ON s.category_id = c.id
              ORDER BY c.display_order ASC, s.name ASC'
         );
-        $cnt = Database::fetchOne("SELECT COUNT(*) AS c FROM subcategories WHERE status = 'active'");
-        $activeSubcatCount = (int)($cnt['c'] ?? 0);
+        if (!$subcategoryStmt->execute()) throw new RuntimeException('Subcategory list read failed.');
+        $subcategories_list = $subcategoryStmt->fetchAll(\PDO::FETCH_ASSOC);
+        $countStmt = $pdoSub->query("SELECT COUNT(*) FROM subcategories WHERE status = 'active'");
+        if (!$countStmt) throw new RuntimeException('Subcategory count read failed.');
+        $cnt = $countStmt->fetchColumn();
+        if ($cnt === false) throw new RuntimeException('Subcategory count returned no result.');
+        $activeSubcatCount = max(0, (int)$cnt);
     } catch (\Throwable $e) {
+        error_log('[SUBCATEGORY ADMIN] List read failed: ' . $e->getMessage());
         $subcategories_list = [];
+        $activeSubcatCount = 0;
+        $subcategoryLoadError = true;
     }
+} else {
+    $subcategoryLoadError = true;
 }
 ?>
 <!DOCTYPE html>
@@ -95,7 +113,7 @@ if ($pdoSub !== null && !Database::isMockMode()) {
             <div class="wp-heading-wrap" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
                 <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
                     <h1 class="wp-heading-inline" style="font-size:22px; font-weight:800; color:#181512; margin:0;">Subcategories Hierarchy</h1>
-                    <span class="adm-badge gold" style="font-weight:700; font-size:11px; padding:3px 8px;"><?php echo count($subcategories_list); ?> Live Subcategories</span>
+                    <span class="adm-badge gold" style="font-weight:700; font-size:11px; padding:3px 8px;" aria-label="<?= count($subcategories_list) ?> total, <?= (int)$activeSubcatCount ?> active subcategories"><?= $subcategoryLoadError ? 'Storage unavailable' : ((int)count($subcategories_list) . ' Total · ' . (int)$activeSubcatCount . ' Active') ?></span>
                 </div>
 
                 <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
@@ -119,9 +137,10 @@ if ($pdoSub !== null && !Database::isMockMode()) {
                         $seenParents = [];
                         foreach ($subcategories_list as $s) {
                             $pn = (string)($s['parent_name'] ?? '');
-                            if ($pn !== '' && !isset($seenParents[$pn])) {
-                                $seenParents[$pn] = true;
-                                echo '<option value="' . htmlspecialchars($pn) . '">' . htmlspecialchars($pn) . '</option>';
+                            $pid = (int)($s['parent_id'] ?? $s['category_id'] ?? 0);
+                            if ($pn !== '' && $pid > 0 && !isset($seenParents[$pid])) {
+                                $seenParents[$pid] = true;
+                                echo '<option value="' . $pid . '">' . htmlspecialchars($pn, ENT_QUOTES, 'UTF-8') . '</option>';
                             }
                         }
                         ?>
@@ -139,14 +158,16 @@ if ($pdoSub !== null && !Database::isMockMode()) {
                         <tr style="background:#f6f7f7; border-bottom:1px solid #c3c4c7;">
                             <th style="padding:10px 12px;">Subcategory &amp; Slug</th>
                             <th style="padding:10px 10px;">Parent Category</th>
-                            <th style="padding:10px 10px;">Active SKUs</th>
+                            <th style="padding:10px 10px;">Assigned SKUs</th>
                             <th style="padding:10px 10px;">B2B Valuation</th>
                             <th style="padding:10px 10px;">Status</th>
                             <th style="width:150px; text-align:right; padding:10px 12px;">Actions</th>
                         </tr>
                     </thead>
                     <tbody id="subcategoriesTableBody">
-                    <?php if (empty($subcategories_list)): ?>
+                    <?php if ($subcategoryLoadError): ?>
+                        <tr><td colspan="6" role="alert" style="padding:24px; text-align:center; color:#991B1B;">Subcategories could not be loaded from the database. Check the connection and reload this page.</td></tr>
+                    <?php elseif (empty($subcategories_list)): ?>
                         <tr><td colspan="6" style="padding:24px; text-align:center; color:#64748B;">No subcategories yet. Click <strong>Add Subcategory</strong> to create the first sub-line.</td></tr>
                     <?php else: ?>
                         <?php foreach ($subcategories_list as $sub): ?>
@@ -155,7 +176,7 @@ if ($pdoSub !== null && !Database::isMockMode()) {
                             $valTxt = $val >= 100000 ? ('₹' . number_format($val / 100000, 2) . ' Lakhs') : ('₹' . number_format($val, 2));
                             $status = (string)($sub['status'] ?? 'active');
                         ?>
-                        <tr data-parent="<?= htmlspecialchars((string)($sub['parent_name'] ?? '')) ?>" style="border-bottom:1px solid #f0f0f1;">
+                        <tr data-subcat-row="1" data-parent-id="<?= (int)($sub['parent_id'] ?? $sub['category_id'] ?? 0) ?>" style="border-bottom:1px solid #f0f0f1;">
                             <td style="padding:12px 12px;">
                                 <strong style="font-size:13.5px; color:#181512; display:block; margin-bottom:2px;"><?= htmlspecialchars((string)$sub['name']) ?></strong>
                                 <code style="font-size:11px; color:#646970; background:#f0f0f1; padding:1px 5px; border-radius:3px;"><?= htmlspecialchars((string)$sub['slug']) ?></code>
@@ -170,14 +191,14 @@ if ($pdoSub !== null && !Database::isMockMode()) {
                             </td>
                             <td style="padding:12px 10px;"><strong style="color:#181512; font-size:13px;"><?= $valTxt ?></strong></td>
                             <td style="padding:12px 10px;">
-                                <span class="adm-badge" style="background:<?= $status === 'active' ? '#DCFCE7; color:#15803D' : '#F1F5F9; color:#64748B' ?>; font-weight:700; font-size:11px; padding:3px 8px; border-radius:12px;"><?= htmlspecialchars(ucfirst($status)) ?></span>
+                                <span class="adm-badge" style="background:<?= $status === 'active' ? '#DCFCE7; color:#15803D' : '#F1F5F9; color:#64748B' ?>; font-weight:700; font-size:11px; padding:3px 8px; border-radius:12px;"><?= htmlspecialchars($status === 'active' ? 'Active' : 'Inactive', ENT_QUOTES, 'UTF-8') ?></span>
                             </td>
                             <td style="padding:12px 12px; text-align:right;">
                                 <div style="display:flex; gap:5px; justify-content:flex-end;">
                                     <a href="/admin/products/subcategories/edit.php?id=<?= (int)$sub['id'] ?>" class="dt-action-pill" style="background:#FAF5E8; border:1px solid #D4AF37; color:#8A681F; text-decoration:none;">
                                         <span>Edit</span>
                                     </a>
-                                    <button type="button" class="dt-action-pill" style="background:#FEF2F2; border:1px solid #FECACA; color:#DC2626;" onclick="deleteSubcat(<?= (int)$sub['id'] ?>, '<?= htmlspecialchars(addslashes((string)$sub['name'])) ?>')">
+                                    <button type="button" class="dt-action-pill" style="background:#FEF2F2; border:1px solid #FECACA; color:#DC2626;" onclick="deleteSubcat(<?= (int)$sub['id'] ?>, <?= htmlspecialchars(json_encode((string)(string)$sub['name'], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>)">
                                         <span>Delete</span>
                                     </button>
                                 </div>
@@ -195,18 +216,24 @@ if ($pdoSub !== null && !Database::isMockMode()) {
 </div>
 
 <script>
-function searchSubcats(q) {
-    const term = (q || '').toLowerCase().trim();
-    document.querySelectorAll('#subcategoriesTableBody tr').forEach(r => {
-        r.style.display = r.textContent.toLowerCase().includes(term) ? '' : 'none';
+var subcatSearchTerm = '';
+var subcatParentId = '';
+function applySubcatFilters() {
+    document.querySelectorAll('#subcategoriesTableBody tr[data-subcat-row]').forEach(r => {
+        const matchesSearch = !subcatSearchTerm || r.textContent.toLowerCase().includes(subcatSearchTerm);
+        const matchesParent = !subcatParentId || r.dataset.parentId === subcatParentId;
+        r.style.display = matchesSearch && matchesParent ? '' : 'none';
     });
 }
 
-function filterSubcatByParent(parent) {
-    document.querySelectorAll('#subcategoriesTableBody tr').forEach(r => {
-        if (!parent) { r.style.display = ''; return; }
-        r.style.display = (r.dataset.parent || '').toLowerCase() === parent.toLowerCase() ? '' : 'none';
-    });
+function searchSubcats(q) {
+    subcatSearchTerm = (q || '').toLowerCase().trim();
+    applySubcatFilters();
+}
+
+function filterSubcatByParent(parentId) {
+    subcatParentId = String(parentId || '');
+    applySubcatFilters();
 }
 
 function deleteSubcat(id, name) {
@@ -214,17 +241,16 @@ function deleteSubcat(id, name) {
         const params = new URLSearchParams();
         params.append('action', 'delete_subcategory');
         params.append('id', id);
-        fetch('/api/categories.php', { method: 'POST', body: params, credentials: 'same-origin' })
-            .then(r => r.json())
-            .then(data => {
-                if (data && data.success === false) {
-                    if (typeof window.showToast === 'function') window.showToast(data.message || 'Could not delete', 'error');
-                    return;
-                }
-                if (typeof window.showToast === 'function') window.showToast('Subcategory deleted.', 'success');
+        window.dtAdminFetch('/api/categories.php', { method: 'POST', body: params, credentials: 'same-origin' })
+            .then(r => r.json().catch(() => { throw new Error('The server returned an unreadable response.'); }).then(data => ({ response: r, data })))
+            .then(({ response, data }) => {
+                if (!response.ok || !data || data.success !== true) throw new Error((data && data.message) || 'The subcategory was not deleted.');
+                if (typeof window.showToast === 'function') window.showToast(data.message || 'Subcategory deleted.', 'success');
                 setTimeout(() => window.location.reload(), 400);
             })
-            .catch(() => window.location.reload());
+            .catch(err => {
+                if (typeof window.showToast === 'function') window.showToast(err && err.message ? err.message : 'The subcategory was not deleted.', 'error');
+            });
     };
 
     if (window.DTProducts && typeof window.DTProducts.confirmModal === 'function') {
@@ -236,7 +262,7 @@ function deleteSubcat(id, name) {
             true
         );
     } else {
-        doDel();
+        if (typeof window.showToast === 'function') window.showToast('The delete confirmation is unavailable. Reload the page and try again.', 'error');
     }
 }
 </script>

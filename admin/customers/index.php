@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = __DIR__ . '/../includes/adminguard.php'; if (!is_file($__dtg)) $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling customer data. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * index.php — Customer Management Master Dashboard & Directory
@@ -12,6 +18,7 @@ use DTBrand\CustomerManager;
 use DTBrand\Database;
 
 $customersList = CustomerManager::getAll();
+$customerReadStatus = CustomerManager::getReadStatus();
 $totalCustomersCount = count($customersList);
 
 $page_title = "Customer CRM & Directory";
@@ -47,9 +54,9 @@ $active_filter = "all";
                     <div class="dt-cust-title-group">
                         <h1 class="dt-cust-title">
                             <span>Customer CRM &amp; Shopper Directory</span>
-                            <span class="dt-cust-badge gold"><?php echo number_format($totalCustomersCount); ?> Shoppers</span>
+                            <span class="dt-cust-badge gold"><?php echo $customerReadStatus === 'database' ? number_format($totalCustomersCount) . ' Shoppers' : 'Unavailable'; ?></span>
                         </h1>
-                        <p class="dt-cust-subtitle">Manage retail customer profiles, lifetime purchases, repeat loyalty, and 1-click WhatsApp connect.</p>
+                        <p class="dt-cust-subtitle">Manage customer profiles and saved account activity. Phone contact links are available only when a phone number is on record.</p>
                     </div>
                     <div class="dt-cust-actions">
                         <button type="button" class="dt-btn dt-btn-pale" onclick="window.location.reload();">
@@ -88,7 +95,7 @@ $active_filter = "all";
 </div>
 
 <script>
-    window.dbCustomersData = <?= json_encode($customersList) ?>;
+    window.dbCustomersData = <?= json_encode($customersList, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) ?>;
 </script>
 <script src="/admin/customers/assets/js/customers.js?v=<?= @filemtime(__DIR__ . '/assets/js/customers.js') ?: '3.2.1' ?>"></script>
 <script src="/admin/customers/assets/js/customer-list.js?v=<?= @filemtime(__DIR__ . '/assets/js/customer-list.js') ?: '3.2.1' ?>"></script>

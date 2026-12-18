@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling product data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * Featured Products — DT Brand's Master Wholesale Suite
@@ -352,7 +358,7 @@ sort($curCategories);
                         <?php foreach($curated_products as $p): ?>
                         <tr style="border-bottom:1px solid #f0f0f1; transition:background 0.15s;" onmouseover="this.style.background='#FDFBF7'" onmouseout="this.style.background='transparent'">
                             <td style="text-align: center; padding:10px 8px;">
-                                <input type="checkbox" class="curated-row-check" style="cursor:pointer; width:15px; height:15px;">
+                                <input type="checkbox" class="curated-row-check" value="<?php echo (int)$p['id']; ?>" style="cursor:pointer; width:15px; height:15px;">
                             </td>
                             <td style="padding:8px 8px;">
                                 <img src="<?php echo htmlspecialchars($p['img']); ?>" alt="<?php echo htmlspecialchars($p['title']); ?>" title="<?php echo $p['has_photo'] ? '' : 'No photo uploaded for this product'; ?>" style="width:44px; height:44px; object-fit:<?php echo $p['has_photo'] ? 'cover' : 'contain'; ?>; background:#f8fafc; border-radius:4px; border:1px solid #D4AF37; display:block;">
@@ -414,11 +420,11 @@ sort($curCategories);
                                         <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
                                         <span>Edit</span>
                                     </a>
-                                    <a href="/product.php?id=<?php echo $p['id']; ?>" target="_blank" class="dt-action-pill" style="background:#EFF6FF; border:1px solid #93C5FD; color:#1D4ED8;" title="View on Shop">
+                                    <a href="/product.php?id=<?php echo $p['id']; ?>" target="_blank" rel="noopener noreferrer" class="dt-action-pill" style="background:#EFF6FF; border:1px solid #93C5FD; color:#1D4ED8;" title="View on Shop">
                                         <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="#1D4ED8" stroke-width="2.2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
                                         <span>View</span>
                                     </a>
-                                    <button type="button" class="dt-action-pill" onclick="window.shareProductWhatsApp(<?php echo $p['id']; ?>)" style="background:#DCFCE7; border:1px solid #86EFAC; color:#15803D;" title="WhatsApp Inquiry">
+                                    <button type="button" class="dt-action-pill" onclick="window.shareProductWhatsApp(<?php echo (int)$p['id']; ?>)" style="background:#DCFCE7; border:1px solid #86EFAC; color:#15803D;" title="WhatsApp Inquiry">
                                         <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="#15803D" stroke-width="2.2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
                                     </button>
                                 </div>
@@ -465,8 +471,8 @@ sort($curCategories);
 
                         <div style="display:flex; gap:6px; justify-content:space-between; padding-top:8px; border-top:1px solid #f1f5f9;">
                             <a href="/admin/products/edit.php?id=<?php echo $p['id']; ?>" class="dt-action-pill" style="background:#FAF5E8; border:1px solid #D4AF37; color:#8A681F; flex:1; justify-content:center;">Edit</a>
-                            <a href="/product.php?id=<?php echo $p['id']; ?>" target="_blank" class="dt-action-pill" style="background:#EFF6FF; border:1px solid #93C5FD; color:#1D4ED8; flex:1; justify-content:center;">View</a>
-                            <button type="button" class="dt-action-pill" onclick="window.shareProductWhatsApp(<?php echo $p['id']; ?>)" style="background:#DCFCE7; border:1px solid #86EFAC; color:#15803D; padding:0 8px;">
+                            <a href="/product.php?id=<?php echo $p['id']; ?>" target="_blank" rel="noopener noreferrer" class="dt-action-pill" style="background:#EFF6FF; border:1px solid #93C5FD; color:#1D4ED8; flex:1; justify-content:center;">View</a>
+                            <button type="button" class="dt-action-pill" onclick="window.shareProductWhatsApp(<?php echo (int)$p['id']; ?>)" style="background:#DCFCE7; border:1px solid #86EFAC; color:#15803D; padding:0 8px;">
                                 <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="#15803D" stroke-width="2.2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
                             </button>
                         </div>
@@ -571,7 +577,7 @@ function handleCuratedBulkAction() {
                 params.append('action', 'quick_edit');
                 params.append('id', id);
                 params.append('is_featured', '0');
-                fetch('/api/products.php', { method: 'POST', body: params, credentials: 'same-origin' })
+                window.dtAdminFetch('/api/products.php', { method: 'POST', body: params, credentials: 'same-origin' })
                     .then(() => { if (++done === selected.length) window.location.reload(); })
                     .catch(() => { if (++done === selected.length) window.location.reload(); });
             });
@@ -591,17 +597,9 @@ function handleCuratedBulkAction() {
         return;
     }
     if (action === 'export') {
-        const rows = [];
-        document.querySelectorAll('.curated-row-check:checked').forEach(c => {
-            const tr = c.closest('tr');
-            if (tr) rows.push(tr.innerText.replace(/\s+/g, ' ').trim());
-        });
-        const blob = new Blob([rows.join('\n')], { type: 'text/csv' });
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = 'featured-products.csv';
-        a.click();
-        URL.revokeObjectURL(a.href);
+        const ids = Array.from(document.querySelectorAll('.curated-row-check:checked')).map(c => Number(c.value)).filter(id => Number.isInteger(id) && id > 0);
+        if (!ids.length) { if (typeof window.showToast === 'function') window.showToast('Select at least one product to export.'); return; }
+        window.dtDownloadCsv('/api/products/export.php?scope=selected&ids=' + encodeURIComponent(ids.join(',')), 'dtbrand-featured-products.csv');
         return;
     }
     /* action === 'featured' (Keep in List) is a no-op by definition. */

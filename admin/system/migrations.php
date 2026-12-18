@@ -1,23 +1,34 @@
 <?php
 declare(strict_types=1);
-/* DT admin access guard */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling system requests. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * admin/system/migrations.php — Database Migration Governance Centre
  * DT Brand's & Jai Hanuman Tex — Section 36
  */
 require_once __DIR__ . '/../../src/SystemManager.php';
+require_once __DIR__ . '/../../src/Database.php';
 use DTBrand\SystemManager;
+use DTBrand\Database;
 
 $sm         = SystemManager::getInstance();
-$migrations = $sm->getMigrationHistory();
+$migrationState = $sm->getMigrationGovernance();
+$migrations = $migrationState['migrations'];
+$ledgerAvailable = $migrationState['available'];
 
 $active_nav    = 'system';
 $active_subnav = 'migrations';
 $page_title    = 'Database Migrations — DT Brand\'s';
 
-$applied  = array_filter($migrations, fn($m) => $m['status'] === 'applied');
-$pending  = array_filter($migrations, fn($m) => $m['status'] === 'pending');
+$applied  = (int)($migrationState['applied_count'] ?? 0);
+$pending  = (int)($migrationState['pending_count'] ?? 0);
+$orphaned = (int)($migrationState['orphaned_count'] ?? 0);
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -35,6 +46,7 @@ $pending  = array_filter($migrations, fn($m) => $m['status'] === 'pending');
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php include __DIR__ . '/_availability_notice.php'; ?>
 
             <div class="adm-page-head" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:18px;">
                 <div>
@@ -42,12 +54,15 @@ $pending  = array_filter($migrations, fn($m) => $m['status'] === 'pending');
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
                         Database Migration Governance
                     </h1>
-                    <p class="adm-page-subtitle" style="margin:4px 0 0;color:#64748B;font-size:.82rem;">All schema migrations follow <strong>docs/database-safety.md</strong>: zero-destructive, transactional, idempotent.</p>
+                    <p class="adm-page-subtitle" style="margin:4px 0 0;color:#64748B;font-size:.82rem;">Read-only comparison of checked-in SQL migration files with the database ledger. This page does not run SQL or certify rollback readiness.</p>
                 </div>
                 <div style="display:flex;gap:8px;">
-                    <span class="sys-health-badge pass" style="font-size:.72rem;"><?= count($applied) ?> Applied</span>
-                    <?php if (!empty($pending)): ?>
-                    <span class="sys-health-badge warn" style="font-size:.72rem;"><?= count($pending) ?> Pending</span>
+                    <span class="sys-health-badge <?= $ledgerAvailable ? 'pass' : 'warn' ?>" style="font-size:.72rem;"><?= $ledgerAvailable ? $applied . ' Applied' : 'Ledger unavailable' ?></span>
+                    <?php if ($ledgerAvailable && $pending > 0): ?>
+                    <span class="sys-health-badge warn" style="font-size:.72rem;"><?= $pending ?> Pending</span>
+                    <?php endif; ?>
+                    <?php if ($ledgerAvailable && $orphaned > 0): ?>
+                    <span class="sys-health-badge fail" style="font-size:.72rem;"><?= $orphaned ?> Orphaned</span>
                     <?php endif; ?>
                     <a href="/admin/system/" class="sys-btn-pale">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="15 18 9 12 15 6"/></svg>
@@ -61,7 +76,7 @@ $pending  = array_filter($migrations, fn($m) => $m['status'] === 'pending');
                 <div class="sys-card-head">
                     <h3 class="sys-card-title">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-                        Canonical Migration History (<?= count($migrations) ?> total)
+                        Migration Files & Ledger (<?= count($migrations) ?> records)
                     </h3>
                 </div>
                 <div class="sys-table-wrap">
@@ -92,14 +107,16 @@ $pending  = array_filter($migrations, fn($m) => $m['status'] === 'pending');
                                     </span>
                                     <?php elseif ($mig['status'] === 'pending'): ?>
                                     <span class="sys-health-badge warn">Pending</span>
+                                    <?php elseif ($mig['status'] === 'orphaned'): ?>
+                                    <span class="sys-health-badge fail">Orphaned</span>
                                     <?php else: ?>
-                                    <span class="sys-health-badge fail">Failed</span>
+                                    <span class="sys-health-badge warn">Unknown</span>
                                     <?php endif; ?>
                                 </td>
                             </tr>
                         <?php endforeach; ?>
                         <?php if (empty($migrations)): ?>
-                            <tr><td colspan="6" style="padding:24px;text-align:center;color:#94A3B8;font-size:13px;">No migration records found.</td></tr>
+                            <tr><td colspan="6" style="padding:24px;text-align:center;color:#64748B;font-size:13px;"><?= $ledgerAvailable ? 'No checked-in migration files or ledger records were found.' : 'Migration state is unknown: the _migrations ledger could not be read.' ?></td></tr>
                         <?php endif; ?>
                         </tbody>
                     </table>
@@ -118,10 +135,10 @@ $pending  = array_filter($migrations, fn($m) => $m['status'] === 'pending');
                     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;">
                         <?php
                         $policies = [
-                            ['icon'=>'<polyline points="20 6 9 17 4 12"/>',                                          'title'=>'Zero-Destructive Operations', 'desc'=>'No DROP TABLE or TRUNCATE in any migration. All schema changes are additive.'],
-                            ['icon'=>'<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4 3 9 3"/>',   'title'=>'Transactional Tracking',      'desc'=>'All migrations logged in _migrations with timestamp & execution time.'],
-                            ['icon'=>'<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>', 'title'=>'Idempotent Definitions',  'desc'=>'Every migration uses CREATE TABLE IF NOT EXISTS / ADD COLUMN IF NOT EXISTS.'],
-                            ['icon'=>'<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/>', 'title'=>'Rollback Safety', 'desc'=>'Rollback scripts stored alongside each migration for emergency revert.'],
+                            ['icon'=>'<polyline points="20 6 9 17 4 12"/>',                                          'title'=>'Review Destructive SQL', 'desc'=>'Inspect each migration for DROP, TRUNCATE, destructive ALTER, and data loss before applying it.'],
+                            ['icon'=>'<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4 3 9 3"/>',   'title'=>'Confirm Ledger Entries',      'desc'=>'Confirm the migration runner recorded each applied migration in _migrations.'],
+                            ['icon'=>'<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>', 'title'=>'Check Re-run Safety',  'desc'=>'Review whether each migration can safely run again on the supported database engines.'],
+                            ['icon'=>'<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/>', 'title'=>'Prepare Recovery', 'desc'=>'Keep a verified backup and documented recovery steps before production schema changes.'],
                         ];
                         foreach ($policies as $p): ?>
                         <div style="padding:14px;background:#FAF5E8;border:1px solid #E6CA65;border-radius:10px;">

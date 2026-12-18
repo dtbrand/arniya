@@ -7,18 +7,10 @@
  * Run this on the server: php test_master_spec.php
  */
 
-// Security Guard: When invoked over HTTP, require admin session or secret key
-if (php_sapi_name() !== 'cli') {
-    require_once __DIR__ . '/api/_guard.php';
-    $authHeader = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
-    $secretParam = $_GET['secret'] ?? '';
-    $validSecret = 'dt_master_spec_verify_8821';
-    if (!dt_api_is_admin() && $secretParam !== $validSecret && strpos($authHeader, $validSecret) === false) {
-        http_response_code(403);
-        header('Content-Type: text/plain; charset=utf-8');
-        echo "403 Forbidden: Administrator session or verification key required.\n";
-        exit;
-    }
+// This integration specification may only run from the command line.
+if (PHP_SAPI !== 'cli') {
+    http_response_code(404);
+    exit('Not found');
 }
 
 require_once __DIR__ . '/src/Database.php';

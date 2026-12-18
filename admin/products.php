@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling product data. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * admin/products.php — Products Inventory Management & CRUD
@@ -42,7 +48,7 @@ $categories = ProductCatalog::getCategories();
 <html lang="en">
 <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Products Management &bull; DT Brand's Admin</title>
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -99,6 +105,7 @@ $categories = ProductCatalog::getCategories();
         <div class="dt-adm-table-card" style="margin-bottom:24px;">
             <h3 style="font-size:1.05rem; font-weight:800; color:#0F172A; margin-bottom:14px;">+ Add New Product to Inventory</h3>
             <form method="POST">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                 <input type="hidden" name="action" value="create" />
                 <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:12px; margin-bottom:12px;">
                     <div>
@@ -178,6 +185,7 @@ $categories = ProductCatalog::getCategories();
                             <td><?= $p['stock_qty'] ?? 50 ?> Pcs</td>
                             <td>
                                 <form method="POST" style="display:inline;" onsubmit="return confirm('Are you sure you want to delete this product?');">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                                     <input type="hidden" name="action" value="delete" />
                                     <input type="hidden" name="id" value="<?= $p['id'] ?>" />
                                     <button type="submit" class="dt-btn-pale" style="color:#DC2626; border-color:#DC2626; padding:2px 8px; font-size:0.72rem;">Delete</button>

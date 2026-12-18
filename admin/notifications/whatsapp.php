@@ -5,11 +5,13 @@
  * DT Brand's & Jai Hanuman Tex
  */
 
+/* Require the admin guard before handling notification settings or records. */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) require_once $__dtg;
+require_once $__dtg;
 
 // Consolidate all WhatsApp operations into the unified master suite:
 header("Location: /admin/whatsapp/templates.php", true, 301);
@@ -24,9 +26,12 @@ use DTBrand\NotificationManager;
 $page_title = "WhatsApp Cloud API HSM Studio";
 $active_nav = "notifications";
 $active_subnav = "whatsapp";
+$notificationDemoMode = Database::isMockMode();
 
 $waTemplates = NotificationManager::getTemplates(['channel' => 'whatsapp']);
+$waTemplatesStatus = NotificationManager::getLastTemplatesDataStatus();
 $waLogs = NotificationManager::getLogs(['channel' => 'whatsapp', 'limit' => 20]);
+$waLogsStatus = NotificationManager::getLastLogsDataStatus();
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -46,16 +51,27 @@ $waLogs = NotificationManager::getLogs(['channel' => 'whatsapp', 'limit' => 20])
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php if (\DTBrand\Database::isMockMode()): ?>
+            <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">Demo mode: sample notification records are shown. Provider checks and delivery actions do not contact providers, and template changes are unavailable until the database is connected.</div>
+            <?php else: ?>
+            <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #FDE68A;border-radius:10px;background:#FFFBEB;color:#713F12;font-weight:600;">WhatsApp delivery and provider health checks are not implemented. Live sends are disabled.</div>
+            <?php endif; ?>
+            <?php if (in_array($waLogsStatus, ['unavailable', 'query_error'], true)): ?>
+            <div role="alert" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #FECACA;border-radius:10px;background:#FEF2F2;color:#991B1B;font-weight:600;">WhatsApp log data could not be read. The empty list does not mean there are zero records.</div>
+            <?php endif; ?>
+            <?php if (in_array($waTemplatesStatus, ['unavailable', 'query_error'], true)): ?>
+            <div role="alert" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #FECACA;border-radius:10px;background:#FEF2F2;color:#991B1B;font-weight:600;">WhatsApp template data could not be read.</div>
+            <?php endif; ?>
 
             <!-- Page Header -->
             <div class="adm-page-head" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:18px;">
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title" style="display:flex; align-items:center; gap:10px; margin:0;">
                         <span>WhatsApp Cloud API HSM Studio</span>
-                        <span class="adm-badge" style="background:#DCFCE7; color:#15803D; font-weight:800; font-size:0.7rem;">META CLOUD V19.0</span>
+                        <span class="adm-badge gold" style="font-weight:800; font-size:0.7rem;">Provider send unavailable</span>
                     </h1>
                     <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">
-                        Official Meta WhatsApp Business Cloud API concierge for high-speed delivery of verified order slips, dispatch notifications, and wholesale catalog PDFs.
+                        Message composer and saved log review. Meta Cloud API delivery and provider template approval checks are not implemented.
                     </p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:8px;">
@@ -82,13 +98,12 @@ $waLogs = NotificationManager::getLogs(['channel' => 'whatsapp', 'limit' => 20])
                         </div>
                         <div>
                             <strong style="font-size:0.95rem; color:#111827; display:block;">Official WhatsApp Business Account: +91 70463 63528</strong>
-                            <span style="font-size:0.78rem; color:#64748B;">Phone ID: <code>1029384756</code> &bull; WABA ID: <code>9876543210</code> &bull; Token: <span class="dt-secret-pill">••••••••••••••••</span></span>
+                            <span style="font-size:0.78rem; color:#64748B;">Phone number ID, WABA ID, and provider credentials are not verified in this tool.</span>
                         </div>
                     </div>
                     <div style="display:flex; align-items:center; gap:12px;">
-                        <span class="dt-status-badge delivered"><span class="dt-radar-dot-green"></span> Operational</span>
-                        <span style="font-size:0.78rem; color:#64748B;">Latency: <strong id="latency-whatsapp_cloud" style="color:#15803D;">42ms</strong></span>
-                        <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" onclick="window.DTNotifications.testProvider('whatsapp_cloud', this)">Ping Meta Cloud</button>
+                        <span class="dt-status-badge <?= $notificationDemoMode ? 'demo' : 'pending' ?>"><?= $notificationDemoMode ? 'Demo only' : 'Unavailable' ?></span>
+                        <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" disabled title="Provider health checks are not implemented">Health check unavailable</button>
                     </div>
                 </div>
             </div>
@@ -116,6 +131,7 @@ $waLogs = NotificationManager::getLogs(['channel' => 'whatsapp', 'limit' => 20])
                             <div>
                                 <label style="font-size:0.75rem; font-weight:700; color:#111827; display:block; margin-bottom:4px;">Select Pre-Approved Meta HSM Template</label>
                                 <select id="waTplSelect" onchange="applyWaTemplate()" style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:6px; padding:0 8px; font-weight:700;">
+                                    <?php if (empty($waTemplates)): ?><option value=""><?= in_array($waTemplatesStatus, ['unavailable', 'query_error'], true) ? 'Template data unavailable' : 'No WhatsApp templates available' ?></option><?php endif; ?>
                                     <?php foreach ($waTemplates as $t): ?>
                                         <option value="<?= htmlspecialchars($t['template_key']) ?>" data-meta="<?= htmlspecialchars($t['meta_template_id'] ?: '') ?>" data-content="<?= htmlspecialchars($t['content']) ?>">
                                             <?= htmlspecialchars($t['title']) ?> (<?= htmlspecialchars($t['meta_template_id'] ?: 'HSM') ?>)
@@ -129,9 +145,9 @@ $waLogs = NotificationManager::getLogs(['channel' => 'whatsapp', 'limit' => 20])
                             </div>
                         </div>
                         <div style="margin-top:16px; display:flex; justify-content:flex-end;">
-                            <button type="submit" id="btnSendWa" class="dt-btn dt-btn-emerald" style="height:36px; font-weight:700; display:inline-flex; align-items:center; gap:6px;">
+                            <button type="submit" id="btnSendWa" class="dt-btn dt-btn-emerald" style="height:36px; font-weight:700; display:inline-flex; align-items:center; gap:6px;" <?= $notificationDemoMode ? '' : 'disabled title="Live WhatsApp delivery is not implemented"' ?>>
                                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
-                                <span>Dispatch via WhatsApp Cloud API</span>
+                                <span><?= $notificationDemoMode ? 'Preview Demo Dispatch' : 'Live Send Unavailable' ?></span>
                             </button>
                         </div>
                     </form>
@@ -164,7 +180,7 @@ Namaste Priya Sharma! 🙏 Your order #DT-88921 for 2 handloom items (Total: ₹
             <!-- WhatsApp Delivery Logs -->
             <div class="adm-card">
                 <div class="adm-card-head" style="display:flex; justify-content:space-between; align-items:center;">
-                    <h3 class="adm-card-title"><span>Meta WhatsApp Cloud API Delivery Logs</span></h3>
+                    <h3 class="adm-card-title"><span>WhatsApp Notification Log</span></h3>
                     <span style="font-size:0.78rem; color:#64748B;">Latest 20 WhatsApp transmissions</span>
                 </div>
                 <div class="adm-table-responsive">
@@ -182,7 +198,7 @@ Namaste Priya Sharma! 🙏 Your order #DT-88921 for 2 handloom items (Total: ₹
                         </thead>
                         <tbody>
                             <?php if (empty($waLogs)): ?>
-                                <tr><td colspan="7" style="text-align:center; padding:20px; color:#64748B;">No WhatsApp logs recorded yet.</td></tr>
+                                <tr><td colspan="7" style="text-align:center; padding:20px; color:#64748B;"><?= in_array($waLogsStatus, ['unavailable', 'query_error'], true) ? 'WhatsApp log data is unavailable.' : 'No WhatsApp log records were found.' ?></td></tr>
                             <?php else: ?>
                                 <?php foreach ($waLogs as $l): ?>
                                     <tr>
@@ -197,20 +213,22 @@ Namaste Priya Sharma! 🙏 Your order #DT-88921 for 2 handloom items (Total: ₹
                                         </td>
                                         <td>
                                             <code style="font-size:0.72rem; background:#F1F5F9; padding:2px 6px; border-radius:4px; color:#475569; max-width:140px; display:inline-block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-                                                <?= htmlspecialchars($l['provider_msg_id'] ?: 'wamid-ref') ?>
+                                                <?= htmlspecialchars($l['provider_msg_id'] ?: 'No provider reference recorded') ?>
                                             </code>
                                         </td>
                                         <td>
-                                            <span class="dt-status-badge <?= htmlspecialchars($l['status']) ?>"><?= htmlspecialchars($l['status']) ?></span>
+                                            <span class="dt-status-badge <?= $notificationDemoMode ? 'demo' : htmlspecialchars($l['status']) ?>"><?= $notificationDemoMode ? 'Demo: ' : '' ?><?= htmlspecialchars($l['status']) ?></span>
                                         </td>
                                         <td style="font-size:0.78rem; color:#64748B;">
                                             <?= htmlspecialchars(date('d M H:i', strtotime($l['sent_at']))) ?>
                                         </td>
                                         <td style="text-align:right;">
-                                            <?php if ($l['status'] === 'failed'): ?>
-                                                <button type="button" class="dt-btn dt-btn-gold dt-btn-sm" onclick="window.DTNotifications.retryMessage(<?= (int)$l['id'] ?>, this)">Retry</button>
+                                            <?php if ($l['status'] === 'failed' && $notificationDemoMode): ?>
+                                                <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" onclick="window.DTNotifications.retryMessage(<?= (int)$l['id'] ?>, this)">Preview Retry</button>
+                                            <?php elseif ($l['status'] === 'failed'): ?>
+                                                <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" disabled title="Provider dispatch is not implemented">Retry unavailable</button>
                                             <?php else: ?>
-                                                <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" onclick="window.DTNotifications.showToast('Message verified via Meta Cloud API')">Audit</button>
+                                                <span class="dt-status-badge pending">Saved log record</span>
                                             <?php endif; ?>
                                         </td>
                                     </tr>

@@ -10,46 +10,79 @@ cors_json();
 require_once __DIR__ . '/../src/Database.php';
 require_once __DIR__ . '/../src/ProductCatalog.php';
 require_once __DIR__ . '/../src/Auth.php';
+require_once __DIR__ . '/../src/RateLimiter.php';
+require_once __DIR__ . '/_guard.php';
 
 use DTBrand\Database;
 use DTBrand\ProductCatalog;
 use DTBrand\Auth;
 
+$method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+if ($method !== 'GET') {
+    http_response_code(405);
+    header('Allow: GET');
+    echo json_encode(['success' => false, 'error' => 'method_not_allowed', 'message' => 'Search requests require GET.']);
+    exit;
+}
+$rawQuery = $_GET['q'] ?? ($_GET['query'] ?? ($_GET['search'] ?? ''));
+$rawCategory = $_GET['category'] ?? ($_GET['cat'] ?? '');
+$rawLimit = $_GET['limit'] ?? 15;
+if (!is_string($rawQuery) || strlen($rawQuery) > 480
+    || !is_string($rawCategory) || strlen($rawCategory) > 400
+    || (!(is_int($rawLimit) && $rawLimit >= 0) && !(is_string($rawLimit) && preg_match('/^[0-9]{1,10}$/D', $rawLimit)))) {
+    http_response_code(400);
+    echo json_encode(['success' => false, 'error' => 'invalid_query', 'message' => 'Search text, category, or result limit has an invalid format.']);
+    exit;
+}
+$parsedLimit = filter_var($rawLimit, FILTER_VALIDATE_INT);
+$limit = $parsedLimit === false ? 15 : max(1, min(30, $parsedLimit));
+
+$clientIp = filter_var($_SERVER['REMOTE_ADDR'] ?? '', FILTER_VALIDATE_IP) ?: '127.0.0.1';
+\RateLimiter::enforce('catalog_search', $clientIp, 120, 1);
+
 Auth::initSession();
 $currentUser = Auth::getCurrentUser();
 $userRole = 'guest';
-if (Auth::isAdminLoggedIn()) {
+$isAdmin = dt_api_is_admin();
+if ($isAdmin) {
     $userRole = 'admin';
 } elseif ($currentUser) {
-    $userRole = strtolower(trim((string)($currentUser['type'] ?? ($currentUser['role'] ?? 'customer'))));
+    $userRole = dt_api_resolve_customer_role($currentUser);
 }
 if ($userRole === 'wholesaler') { $userRole = 'wholesale'; }
 if ($userRole === '' || $userRole === 'retail') { $userRole = 'customer'; }
 
-$q = trim($_GET['q'] ?? ($_GET['query'] ?? ($_GET['search'] ?? '')));
-$category = trim($_GET['category'] ?? ($_GET['cat'] ?? ''));
+$q = trim($rawQuery);
+$category = trim($rawCategory);
+$q = function_exists('mb_substr') ? mb_substr($q, 0, 120, 'UTF-8') : substr($q, 0, 120);
+$category = function_exists('mb_substr') ? mb_substr($category, 0, 100, 'UTF-8') : substr($category, 0, 100);
 
 $results = [
     'query' => $q,
     'total' => 0,
     'categories' => [],
     'products' => [],
-    'suggestions' => []
+    'suggestions' => [],
+    'limit' => $limit,
+    'has_more' => false
 ];
 
 // 1. Fetch matching categories
 $pdo = Database::getConnection();
 if ($pdo !== null && !Database::isMockMode()) {
     try {
-        if (!empty($q)) {
-            $catStmt = $pdo->prepare("SELECT id, name, slug, image, products_count FROM categories WHERE name LIKE ? OR description LIKE ? LIMIT 5");
-            $catStmt->execute(["%$q%", "%$q%"]);
-            $results['categories'] = $catStmt->fetchAll(\PDO::FETCH_ASSOC);
-        } else {
-            $catStmt = $pdo->query("SELECT id, name, slug, image, products_count FROM categories ORDER BY display_order ASC LIMIT 6");
-            $results['categories'] = $catStmt->fetchAll(\PDO::FETCH_ASSOC);
+        // Reuse the catalog's active-only category source and real product
+        // counts; the stored categories.products_count values are stale seeds.
+        $activeCategories = ProductCatalog::getCategoriesWithDetails(true);
+        if ($q !== '') {
+            $needle = strtolower($q);
+            $activeCategories = array_values(array_filter($activeCategories, static function(array $c) use ($needle): bool {
+                return str_contains(strtolower((string)($c['name'] ?? '')), $needle)
+                    || str_contains(strtolower((string)($c['description'] ?? '')), $needle);
+            }));
         }
-    } catch (\Exception $e) {}
+        $results['categories'] = array_slice($activeCategories, 0, $q !== '' ? 5 : 6);
+    } catch (\Throwable $e) {}
 }
 
 // 2. Fetch matching products or trending products if q is empty
@@ -111,9 +144,9 @@ foreach ($all as $p) {
 
     $pName = (string)($p['title'] ?? ($p['name'] ?? ''));
     $pPrice = (float)($p['effective_price'] ?? ($p['price'] ?? 0));
-    $pOldPrice = (float)($p['base_price'] ?? ($p['old_price'] ?? ($p['mrp'] ?? round($pPrice * 1.35))));
+    $pOldPrice = (float)($p['base_price'] ?? 0);
     $pDiscPct = ($pOldPrice > $pPrice && $pOldPrice > 0) ? (int)round((($pOldPrice - $pPrice) / $pOldPrice) * 100) : 0;
-    $pImg = !empty($p['image']) ? $p['image'] : (!empty($p['images'][0]) ? $p['images'][0] : '/assets/images/product1.png');
+    $pImg = !empty($p['image']) ? $p['image'] : ProductCatalog::NO_IMAGE;
 
     $isTradeUser = in_array($userRole, ['admin', 'wholesale'], true);
     $wsPrice = ($isTradeUser && isset($p['wholesale_price'])) ? (float)$p['wholesale_price'] : null;
@@ -132,31 +165,26 @@ foreach ($all as $p) {
         'discount_pct' => $pDiscPct,
         'wholesale_price' => $wsPrice,
         'image' => $pImg,
-        'has_photo' => !empty($p['has_photo']) || !empty($p['image']),
+        'has_photo' => !empty($p['has_photo']),
         'badge' => (string)($p['badge'] ?? ''),
-        'rating' => (float)($p['rating'] ?? 4.8),
-        'in_stock' => (bool)($p['in_stock'] ?? true),
-        'stock_qty' => (int)($p['stock_qty'] ?? 50),
+        'rating' => (float)($p['rating'] ?? 0),
+        'in_stock' => (bool)($p['in_stock'] ?? false),
+        'stock_qty' => (int)($p['stock_qty'] ?? 0),
         'url' => '/product.php?id=' . (int)$p['id']
     ];
 }
 
-$results['products'] = array_slice($matchedProducts, 0, 15);
 $results['total'] = count($matchedProducts);
+$results['products'] = array_slice($matchedProducts, 0, $limit);
+$results['has_more'] = count($matchedProducts) > count($results['products']);
 
 // 3. Generate predictive & trending query suggestions from real catalog
-$trendingTags = [
-    'Kanjivaram Pure Zari Saree',
-    'Banarasi Katan Silk Saree',
-    'Yeola Paithani Silk Saree',
-    'Maharani Velvet Bridal Lehenga',
-    'Organza Floral Bridal Lehenga',
-    'Floor-Length Evening Gown',
-    'Indo-Western Drape Gown',
-    'Chanderi Silk 3-Piece Kurti',
-    'Pure Muslin Kurti Set',
-    'Organza Tissue Handloom Saree'
-];
+$featuredProducts = array_values(array_filter($all, static function(array $product): bool {
+    return !empty($product['is_featured']);
+}));
+$trendingTags = array_values(array_unique(array_filter(array_map(static function(array $product): string {
+    return trim((string)($product['title'] ?? ($product['name'] ?? '')));
+}, array_slice($featuredProducts, 0, 10)))));
 
 $suggestions = [];
 if (!empty($q)) {

@@ -5,16 +5,24 @@
  * Section 34: Admin Users / Roles / Permissions
  */
 
+/* Require the admin guard before reading or changing staff access. */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) require_once $__dtg;
+require_once $__dtg;
 
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/AdminSecurityManager.php';
 
 use DTBrand\AdminSecurityManager;
+
+$sessionRole = strtolower((string)($_SESSION['admin_user']['role'] ?? $_SESSION['admin_role'] ?? 'admin'));
+if ($sessionRole !== 'super_admin') {
+    http_response_code(403);
+    exit('Super Admin access is required to view or export staff login records.');
+}
 
 $secManager = AdminSecurityManager::getInstance();
 $page_title = "Admin Login Audit Ledger";
@@ -23,19 +31,32 @@ $current_subnav = "login-audit";
 
 $statusFilter = trim((string)($_GET['status'] ?? 'all'));
 $searchQuery = trim((string)($_GET['search'] ?? ''));
+$auditPage = max(1, (int)($_GET['page'] ?? 1));
+$auditPageSize = 100;
 
 $filters = [
     'status' => $statusFilter,
     'search' => $searchQuery,
-    'limit'  => 100
+    'limit'  => $auditPageSize,
+    'offset' => ($auditPage - 1) * $auditPageSize,
 ];
 
+$loginTotal = $secManager->countAuditRecords('login', $filters);
+$loginPages = $loginTotal !== null ? max(1, (int)ceil($loginTotal / $auditPageSize)) : 1;
+$auditPage = min($auditPage, $loginPages);
+$filters['offset'] = ($auditPage - 1) * $auditPageSize;
 $logins = $secManager->getLoginAudit($filters);
 $stats = $secManager->getLoginStats();
+$auditReadStatus = $secManager->getReadStatus('login_audit');
+$statsReadStatus = $secManager->getReadStatus('login_stats');
+$auditIsLive = ($auditReadStatus === 'database' && $statsReadStatus === 'database' && $loginTotal !== null);
+$auditExportQuery = http_build_query(['action' => 'export_logs', 'type' => 'login', 'status' => $statusFilter, 'search' => $searchQuery]);
 ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <meta name="csrf-token" content="<?= htmlspecialchars(function_exists('dt_csrf_token') ? dt_csrf_token() : '', ENT_QUOTES, 'UTF-8') ?>">
+
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Admin Login Audit Ledger — DT Brand's Admin</title>
@@ -67,12 +88,18 @@ $stats = $secManager->getLoginStats();
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
                         Security Hub
                     </a>
-                    <a href="/api/admin_security.php?action=export_logs&type=login&format=csv" class="dt-btn-gold">
+                    <?php if ($auditIsLive): ?><a href="/api/admin_security.php?<?php echo htmlspecialchars($auditExportQuery, ENT_QUOTES, 'UTF-8'); ?>" class="dt-btn-gold"><?php else: ?><span class="dt-btn-gold" aria-disabled="true" title="Live audit storage is unavailable" style="opacity:.55;pointer-events:none;"><?php endif; ?>
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                         Export CSV
-                    </a>
+                    <?php if ($auditIsLive): ?></a><?php else: ?></span><?php endif; ?>
                 </div>
             </div>
+
+            <?php if (!$auditIsLive): ?>
+            <div role="status" style="margin:0 0 14px;padding:11px 14px;border:1px solid #FDE68A;border-radius:8px;background:#FFFBEB;color:#78350F;font-size:13px;font-weight:700;">
+                <?php echo in_array('query_error', [$auditReadStatus, $statsReadStatus], true) ? 'Login audit data could not be read from the database. The displayed values may be incomplete; export is disabled.' : ($auditReadStatus === 'demo' || $statsReadStatus === 'demo' ? 'Demo login audit records and sample metrics are shown. They are not live authentication history.' : 'Persistent login audit storage is unavailable. Live records and metrics cannot be confirmed.'); ?>
+            </div>
+            <?php endif; ?>
 
             <!-- Mini KPI Cards -->
             <div class="dt-kpi-grid" style="margin-bottom:20px;">
@@ -177,6 +204,17 @@ $stats = $secManager->getLoginStats();
                     </table>
                 </div>
             </div>
+
+            <?php if ($auditIsLive && $loginTotal > 0): ?>
+            <div style="text-align:center;padding:10px;color:#64748B;font-weight:600;">Showing <?= count($logins) ?> of <?= number_format($loginTotal) ?> matching login records</div>
+            <?php if ($loginPages > 1): ?>
+            <nav aria-label="Login audit pages" style="display:flex;justify-content:center;align-items:center;gap:12px;padding:10px 16px 18px;">
+                <?php if ($auditPage > 1): ?><a class="dt-btn-pale" href="?<?= htmlspecialchars(http_build_query(['search' => $searchQuery, 'status' => $statusFilter, 'page' => $auditPage - 1]), ENT_QUOTES, 'UTF-8') ?>">Previous</a><?php endif; ?>
+                <span>Page <?= $auditPage ?> of <?= $loginPages ?></span>
+                <?php if ($auditPage < $loginPages): ?><a class="dt-btn-pale" href="?<?= htmlspecialchars(http_build_query(['search' => $searchQuery, 'status' => $statusFilter, 'page' => $auditPage + 1]), ENT_QUOTES, 'UTF-8') ?>">Next</a><?php endif; ?>
+            </nav>
+            <?php endif; ?>
+            <?php endif; ?>
 
         </main>
         <?php include_once __DIR__ . '/../includes/adminfooter.php'; ?>

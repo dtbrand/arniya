@@ -9,30 +9,40 @@ cors_json();
 
 require_once __DIR__ . '/_guard.php';
 
+if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+    http_response_code(405);
+    echo json_encode(['success' => false, 'message' => 'Method Not Allowed']);
+    exit;
+}
+
 // Admin-only. The single caller is the admin product gallery
 // (admin/products/assets/js/product-gallery.js). This endpoint writes files into
 // a web-served directory, so leaving it open to anonymous POSTs let any visitor
 // fill the disk — and, combined with the extension bug fixed below, drop a
 // executable file onto the site.
 dt_api_require_admin('upload media');
+dt_api_require_csrf();
 
 try {
-    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-        http_response_code(405);
-        echo json_encode(['success' => false, 'message' => 'Method Not Allowed']);
-        exit;
-    }
-
-    if (empty($_FILES['file']) && empty($_FILES['image']) && empty($_FILES['media'])) {
+    $uploadedFile = $_FILES['file'] ?? ($_FILES['image'] ?? ($_FILES['media'] ?? null));
+    if (!is_array($uploadedFile)) {
         http_response_code(400);
         echo json_encode(['success' => false, 'message' => 'No file uploaded.']);
         exit;
     }
 
-    $uploadedFile = $_FILES['file'] ?? ($_FILES['image'] ?? $_FILES['media']);
-    if ($uploadedFile['error'] !== UPLOAD_ERR_OK) {
+    $uploadError = $uploadedFile['error'] ?? null;
+    $tmpName = $uploadedFile['tmp_name'] ?? null;
+    $reportedSize = $uploadedFile['size'] ?? null;
+    if (!is_int($uploadError) || $uploadError !== UPLOAD_ERR_OK) {
         http_response_code(400);
-        echo json_encode(['success' => false, 'message' => 'Upload error code: ' . $uploadedFile['error']]);
+        echo json_encode(['success' => false, 'message' => 'The file could not be uploaded. Please try again.']);
+        exit;
+    }
+    if (!is_string($tmpName) || $tmpName === '' || !is_uploaded_file($tmpName)
+        || !is_int($reportedSize) || $reportedSize < 1) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'message' => 'The uploaded file is invalid or empty.']);
         exit;
     }
 
@@ -44,18 +54,21 @@ try {
         'video/mp4'  => 'mp4',
     ];
     $finfo = finfo_open(FILEINFO_MIME_TYPE);
-    $mimeType = finfo_file($finfo, $uploadedFile['tmp_name']);
+    if ($finfo === false) {
+        throw new RuntimeException('File type detection is unavailable.');
+    }
+    $mimeType = finfo_file($finfo, $tmpName);
     finfo_close($finfo);
 
-    if (!isset($allowedMimes[$mimeType])) {
+    if (!is_string($mimeType) || !isset($allowedMimes[$mimeType])) {
         http_response_code(400);
-        echo json_encode(['success' => false, 'message' => 'Invalid file type: ' . $mimeType]);
+        echo json_encode(['success' => false, 'message' => 'Unsupported file type. Upload a JPG, PNG, WebP, GIF, or MP4 file.']);
         exit;
     }
 
     // Limit file size (max 25MB for videos, 10MB for images)
     $maxBytes = strpos($mimeType, 'video') !== false ? 26214400 : 10485760;
-    if ($uploadedFile['size'] > $maxBytes) {
+    if ($reportedSize > $maxBytes) {
         http_response_code(400);
         echo json_encode(['success' => false, 'message' => 'File size exceeds maximum allowed limit.']);
         exit;
@@ -72,33 +85,36 @@ try {
     $safeName = 'dt_' . date('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '.' . $ext;
 
     $uploadDir = __DIR__ . '/../assets/images/uploads';
-    if (!is_dir($uploadDir)) {
-        mkdir($uploadDir, 0755, true);
+    if (!is_dir($uploadDir) && !mkdir($uploadDir, 0755, true) && !is_dir($uploadDir)) {
+        throw new RuntimeException('Upload directory could not be created.');
     }
 
     // Defence in depth: even if a bad name ever reaches this directory, refuse
     // to let the web server treat anything in it as a script.
     $htaccess = $uploadDir . '/.htaccess';
     if (!is_file($htaccess)) {
-        @file_put_contents($htaccess, implode("\n", [
+        $guardContents = implode("\n", [
             '# Uploads are data, never code.',
             'php_flag engine off',
             '<FilesMatch "\.(php|php[0-9]|phtml|phar|pl|py|cgi|asp|aspx|sh)$">',
             '    Require all denied',
             '</FilesMatch>',
             ''
-        ]));
+        ]);
+        if (@file_put_contents($htaccess, $guardContents, LOCK_EX) === false) {
+            throw new RuntimeException('Upload directory protection could not be installed.');
+        }
     }
 
     $destination = $uploadDir . '/' . $safeName;
-    if (move_uploaded_file($uploadedFile['tmp_name'], $destination)) {
+    if (move_uploaded_file($tmpName, $destination)) {
         $publicUrl = '/assets/images/uploads/' . $safeName;
         echo json_encode([
             'success' => true,
             'url' => $publicUrl,
             'filename' => $safeName,
             'mime' => $mimeType,
-            'size' => $uploadedFile['size'],
+            'size' => $reportedSize,
             'message' => 'File uploaded successfully!'
         ], JSON_PRETTY_PRINT);
     } else {

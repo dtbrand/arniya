@@ -1,13 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted with dual relative fallback) */
-$__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+/* Require the admin guard before handling payment records. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = __DIR__ . '/../includes/adminguard.php';
-    if (!is_file($__dtg)) {
-        $__dtg = dirname(__DIR__, 2) . '/admin/includes/adminguard.php';
-    }
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) require_once $__dtg;
+require_once $__dtg;
 
 /**
  * refunds.php - DT Brand's Admin Refund Requests & Ledger
@@ -23,6 +21,7 @@ $active_subnav = "refunds";
 
 $pdo = Database::getConnection();
 $refundsList = [];
+$refundsAvailable = false;
 
 if ($pdo !== null && !Database::isMockMode()) {
     try {
@@ -33,7 +32,10 @@ if ($pdo !== null && !Database::isMockMode()) {
             LIMIT 50
         ");
         $refundsList = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    } catch (\Throwable $e) {}
+        $refundsAvailable = true;
+    } catch (\Throwable $e) {
+        error_log('Payment refund ledger read failed: ' . $e->getMessage());
+    }
 }
 
 $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1.5px; display:inline-block;"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>';
@@ -58,10 +60,10 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
             <div class="adm-page-head">
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title">
-                        <span>Refund Requests &amp; Ledger</span>
-                        <span class="adm-badge gold"><?= count($refundsList) ?> Refunds</span>
+                        <span>Processed Refund Ledger</span>
+                        <span class="adm-badge gold"><?= $refundsAvailable ? count($refundsList) : '—' ?> <?= $refundsAvailable ? 'Refunds' : 'Unavailable' ?></span>
                     </h1>
-                    <p class="adm-page-subtitle">Audit log of processed refunds, customer returns, and gateway chargebacks.</p>
+                    <p class="adm-page-subtitle">Processed payment refunds recorded in the payment transaction ledger.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:8px;">
                     <a href="/admin/payments/" class="dt-btn dt-btn-pale" style="text-decoration:none; display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:700; padding:6px 14px;">
@@ -74,6 +76,12 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                     </a>
                 </div>
             </div>
+
+            <?php if (!$refundsAvailable): ?>
+                <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">
+                    Refund ledger data is unavailable; a refund count or empty result cannot be confirmed.
+                </div>
+            <?php endif; ?>
 
             <div class="adm-table-card">
                 <div class="adm-table-toolbar">
@@ -115,7 +123,7 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                             <?php else: ?>
                                 <tr>
                                     <td colspan="8" style="text-align:center; padding:35px; color:#64748B;">
-                                        Zero refund requests or chargebacks logged in ledger.
+                                        <?= $refundsAvailable ? 'No processed payment refunds are recorded in the transaction ledger.' : 'Refund records cannot be displayed while the payment ledger is unavailable.' ?>
                                     </td>
                                 </tr>
                             <?php endif; ?>

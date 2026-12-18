@@ -6,6 +6,12 @@
 (function() {
     'use strict';
 
+    function escapeHtml(value) {
+        return String(value == null ? '' : value)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+    }
+
     window.testIntegrationConnection = function(slug, btnElement) {
         if (!slug) return;
         const btn = btnElement || event.currentTarget;
@@ -15,7 +21,7 @@
             btn.innerHTML = '<span class="itg-pulse-dot"></span> Testing...';
         }
 
-        fetch('/api/integrations.php', {
+        (window.dtAdminFetch || fetch)('/api/integrations.php', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ action: 'test_connection', slug: slug })
@@ -36,7 +42,9 @@
                     latencyEl.textContent = `${data.latency_ms} ms`;
                 }
             } else {
-                var errNotice = `Connection Test Failed for ${slug}: ${data.message || 'Unknown error'}`;
+                var errNotice = data.status === 'unavailable'
+                    ? `Connection test unavailable for ${slug}: ${data.message || 'No real connector is configured.'}`
+                    : `Connection Test Failed for ${slug}: ${data.message || data.diagnosis || 'Unknown error'}`;
                 if (typeof window.showToast === 'function') window.showToast(errNotice, 'error');
                 else console.warn(errNotice);
             }
@@ -52,8 +60,9 @@
         });
     };
 
-    window.toggleIntegration = function(slug, isChecked) {
-        fetch('/api/integrations.php', {
+    window.toggleIntegration = function(slug, isChecked, control) {
+        if (control) control.disabled = true;
+        (window.dtAdminFetch || fetch)('/api/integrations.php', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -69,23 +78,27 @@
                 if (badge) {
                     if (isChecked) {
                         badge.className = 'itg-status-badge active';
-                        badge.innerHTML = '<span class="itg-pulse-dot"></span> Active';
+                        badge.innerHTML = '<span class="itg-pulse-dot"></span> Enabled in configuration';
                     } else {
                         badge.className = 'itg-status-badge inactive';
                         badge.innerHTML = 'Inactive';
                     }
                 }
+                if (typeof window.showToast === 'function') window.showToast('Saved integration setting updated.', 'success');
             } else {
+                if (control) control.checked = !isChecked;
                 var errNotice = 'Failed to update status: ' + (data.message || 'Unknown error');
                 if (typeof window.showToast === 'function') window.showToast(errNotice, 'error');
                 else console.warn(errNotice);
             }
         })
         .catch(err => {
+            if (control) control.checked = !isChecked;
             var netErr = 'Error toggling integration: ' + err.message;
             if (typeof window.showToast === 'function') window.showToast(netErr, 'error');
             else console.warn(netErr);
-        });
+        })
+        .finally(() => { if (control) control.disabled = false; });
     };
 
     window.openDiagnosticsModal = function(slug, name) {
@@ -95,7 +108,7 @@
         if (!modal || !container) return;
 
         if (title) title.textContent = `Safe Diagnostics: ${name || slug}`;
-        container.innerHTML = '<div style="text-align:center; padding: 24px;"><span class="itg-pulse-dot"></span> Running 5-point safe diagnostic tests...</div>';
+        container.innerHTML = '<div role="status" style="text-align:center; padding: 24px; color:#475569;">Checking whether connector-backed diagnostics are available...</div>';
         modal.style.display = 'flex';
 
         fetch(`/api/integrations.php?action=diagnostics&slug=${encodeURIComponent(slug)}`)
@@ -113,18 +126,18 @@
                     <div class="itg-diag-item ${statusClass}">
                         <div class="itg-diag-icon">${icon}</div>
                         <div>
-                            <div style="font-weight:700; color:#111827; font-size:0.88rem;">${c.name}</div>
-                            <div style="font-size:0.8rem; color:#475569; margin-top:2px;">${c.details}</div>
+                        <div style="font-weight:700; color:#111827; font-size:0.88rem;">${escapeHtml(c.name)}</div>
+                            <div style="font-size:0.8rem; color:#475569; margin-top:2px;">${escapeHtml(c.details)}</div>
                         </div>
                     </div>`;
                 });
                 container.innerHTML = html;
             } else {
-                container.innerHTML = `<div style="color:#DC2626; padding:16px;">Failed to run diagnostics: ${data.message || 'Unknown'}</div>`;
+                container.innerHTML = `<div style="color:#DC2626; padding:16px;">Failed to run diagnostics: ${escapeHtml(data.message || 'Unknown')}</div>`;
             }
         })
         .catch(err => {
-            container.innerHTML = `<div style="color:#DC2626; padding:16px;">Error: ${err.message}</div>`;
+            container.innerHTML = `<div style="color:#DC2626; padding:16px;">Error: ${escapeHtml(err.message)}</div>`;
         });
     };
 
@@ -152,23 +165,24 @@
                 const config = data.integration.config || {};
                 let html = '';
                 for (const [k, v] of Object.entries(config)) {
+                    if (!/^[a-zA-Z0-9_.-]{1,100}$/.test(k)) continue;
                     const isMasked = typeof v === 'string' && v.includes('••••');
-                    const label = k.replace(/_/g, ' ').toUpperCase();
+                    const label = escapeHtml(k.replace(/_/g, ' ').toUpperCase());
                     html += `
                     <div style="margin-bottom:14px;">
                         <label style="display:block; font-size:0.75rem; font-weight:700; color:#475569; margin-bottom:4px;">
                             ${label} ${isMasked ? '<span style="color:#B45309; font-size:0.7rem;">(Protected Secret)</span>' : ''}
                         </label>
-                        <input type="text" name="config[${k}]" value="${v}" class="dt-input-field ${isMasked ? 'itg-secret-field' : ''}" style="width:100%;" />
+                            <input type="text" name="config[${escapeHtml(k)}]" value="${escapeHtml(v)}" class="dt-input-field ${isMasked ? 'itg-secret-field' : ''}" style="width:100%;" />
                     </div>`;
                 }
                 container.innerHTML = html || '<div style="color:#64748B;">No configurable keys available.</div>';
             } else {
-                container.innerHTML = `<div style="color:#DC2626;">Error: ${data.message || 'Could not load'}</div>`;
+                container.innerHTML = `<div style="color:#DC2626;">Error: ${escapeHtml(data.message || 'Could not load')}</div>`;
             }
         })
         .catch(err => {
-            container.innerHTML = `<div style="color:#DC2626;">Error: ${err.message}</div>`;
+            container.innerHTML = `<div style="color:#DC2626;">Error: ${escapeHtml(err.message)}</div>`;
         });
     };
 
@@ -194,7 +208,7 @@
             }
         }
 
-        fetch('/api/integrations.php', {
+        (window.dtAdminFetch || fetch)('/api/integrations.php', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -206,7 +220,7 @@
         .then(res => res.json())
         .then(data => {
             if (data.success) {
-                if (typeof window.showToast === 'function') window.showToast('Credentials and configuration saved securely!', 'success');
+                if (typeof window.showToast === 'function') window.showToast('Integration configuration saved.', 'success');
                 window.closeConfigModal();
             } else {
                 var errNotice = 'Failed to save config: ' + (data.message || 'Unknown error');

@@ -20,6 +20,9 @@
     var IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
     var IMAGE_MAX = 10 * 1024 * 1024;   // 10 MB  — $maxBytes for images
     var VIDEO_MAX = 25 * 1024 * 1024;   // 25 MB  — $maxBytes for video
+    var uploadedDuringEdit = [];
+    var existingAtOpen = [];
+    var deleteRequests = Object.create(null);
 
     function toast(msg) {
         if (typeof window.showToast === 'function') { window.showToast(msg); }
@@ -41,7 +44,7 @@
     function dtUpload(file) {
         var fd = new FormData();
         fd.append('file', file);
-        return fetch('/api/upload.php', { method: 'POST', body: fd, credentials: 'same-origin' })
+        return window.dtAdminFetch('/api/upload.php', { method: 'POST', body: fd, credentials: 'same-origin' })
             .then(function (r) {
                 return r.json().catch(function () {
                     throw new Error((r.status === 401 || r.status === 403)
@@ -53,10 +56,76 @@
                 if (!res || !res.success || !res.url) {
                     throw new Error((res && res.message) ? res.message : 'The server rejected the file.');
                 }
+                if (uploadedDuringEdit.indexOf(res.url) === -1) uploadedDuringEdit.push(res.url);
                 return res.url;
             });
     }
     window.dtUploadMedia = dtUpload;
+
+    function uploadFilename(rawUrl) {
+        try {
+            var url = new URL(String(rawUrl || ''), window.location.origin);
+            if (url.origin !== window.location.origin) return '';
+            var match = url.pathname.match(/^\/assets\/images\/uploads\/([^/]+)$/);
+            if (!match) return '';
+            var filename = decodeURIComponent(match[1]);
+            return filename && filename !== '.' && filename !== '..' && !/[\\/]/.test(filename) ? filename : '';
+        } catch (e) {
+            return '';
+        }
+    }
+
+    function removeUnreferencedUpload(rawUrl) {
+        var filename = uploadFilename(rawUrl);
+        if (!filename || deleteRequests[filename]) return;
+        deleteRequests[filename] = true;
+        var body = new URLSearchParams();
+        body.append('filename', filename);
+        window.dtAdminFetch('/api/media/delete.php', {
+            method: 'POST',
+            credentials: 'same-origin',
+            keepalive: true,
+            body: body
+        }).catch(function () {}).finally(function () {
+            delete deleteRequests[filename];
+        });
+    }
+
+    function currentProductMediaUrls() {
+        var urls = [];
+        if (typeof window.dtCollectMedia === 'function') {
+            var media = window.dtCollectMedia();
+            urls = urls.concat(media.primary_image || '', media.gallery || [], media.videos || [], media.embeds || []);
+        }
+        if (typeof window.dtCollectVariants === 'function') {
+            (window.dtCollectVariants() || []).forEach(function (variant) {
+                if (variant && variant.image) urls.push(variant.image);
+            });
+        }
+        return urls;
+    }
+
+    window.dtCleanupDiscardedMedia = function () {
+        var current = currentProductMediaUrls();
+        uploadedDuringEdit.forEach(function (url) {
+            if (current.indexOf(url) === -1) removeUnreferencedUpload(url);
+        });
+    };
+
+    window.dtFinalizeMediaSave = function () {
+        var current = currentProductMediaUrls();
+        uploadedDuringEdit.concat(existingAtOpen).forEach(function (url) {
+            if (current.indexOf(url) === -1) removeUnreferencedUpload(url);
+        });
+        uploadedDuringEdit = uploadedDuringEdit.filter(function (url) { return current.indexOf(url) !== -1; });
+        existingAtOpen = existingAtOpen.filter(function (url) { return current.indexOf(url) !== -1; });
+    };
+
+    // A product page can be cancelled or closed after upload but before save.
+    // The server-side reference guard makes this safe even if a save just won a race.
+    window.addEventListener('pagehide', function () {
+        uploadedDuringEdit.concat(existingAtOpen).forEach(removeUnreferencedUpload);
+    });
     function rejectImage(file) {
         if (IMAGE_TYPES.indexOf(file.type) === -1) {
             return file.name + ': only JPG, PNG, WebP or GIF can be stored.';
@@ -203,6 +272,7 @@
             if (dimLabel) { dimLabel.textContent = 'Cover (' + sizeStr + ') - saved on the server'; }
             toast('Cover photo uploaded.');
             updateMediaCounts();
+            window.dtCleanupDiscardedMedia();
         }).catch(function (err) {
             window.removeMainPhoto(true);
             toast('Cover photo was NOT saved. ' + err.message);
@@ -224,6 +294,7 @@
         if (dimLabel) { dimLabel.textContent = 'No cover photo yet'; }
         if (silent !== true) { toast('Cover photo removed. Upload one before saving.'); }
         updateMediaCounts();
+        window.dtCleanupDiscardedMedia();
     };
     // ── 2. Video studio ─────────────────────────────────────────────
     window.switchVideoTab = function (tab) {
@@ -293,6 +364,7 @@
             card.remove();
             toast('Video removed. Save the product to apply it.');
             updateMediaCounts();
+            window.dtCleanupDiscardedMedia();
         }, 200);
     };
 
@@ -443,6 +515,7 @@
             renumberGallery();
             toast('Photo removed. Save the product to apply it.');
             updateMediaCounts();
+            window.dtCleanupDiscardedMedia();
         }, 200);
     };
     // ── 4. What the save path reads ─────────────────────────────────
@@ -485,6 +558,15 @@
      */
     window.dtPrefillMedia = function (data) {
         if (!data) { return; }
+        existingAtOpen = [];
+        [data.primary_image].concat(data.gallery || [], data.videos || []).forEach(function (url) {
+            if (typeof url === 'string' && url && existingAtOpen.indexOf(url) === -1) existingAtOpen.push(url);
+        });
+        (data.variants || []).forEach(function (variant) {
+            if (variant && typeof variant.image === 'string' && variant.image && existingAtOpen.indexOf(variant.image) === -1) {
+                existingAtOpen.push(variant.image);
+            }
+        });
         var grid = document.getElementById('dtGalleryPreviewGrid');
         var addSlot = grid ? grid.querySelector('.dt-gallery-add-slot') : null;
         var container = document.getElementById('dtVideoItemsContainer');

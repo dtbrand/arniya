@@ -45,15 +45,13 @@ class ProductCatalogTest extends TestCase
      */
     private function createSqliteCatalog(): PDO
     {
-        $pdo = new PDO('sqlite::memory:');
+        $pdo = dt_test_sqlite_pdo();
         $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
         $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
 
         // Register MySQL NOW() compatibility function
-        if (method_exists($pdo, 'sqliteCreateFunction')) {
-            $pdo->sqliteCreateFunction('NOW', static fn() => date('Y-m-d H:i:s'));
-            $pdo->sqliteCreateFunction('now', static fn() => date('Y-m-d H:i:s'));
-        }
+        dt_test_sqlite_create_function($pdo, 'NOW', static fn() => date('Y-m-d H:i:s'));
+        dt_test_sqlite_create_function($pdo, 'now', static fn() => date('Y-m-d H:i:s'));
 
         $pdo->exec("
             CREATE TABLE products (
@@ -647,6 +645,21 @@ class ProductCatalogTest extends TestCase
         $this->assertEquals('DT-KANJI-01', $searchSku[0]['sku']);
     }
 
+    public function testPriceFiltersUseRoleSpecificEffectivePrice(): void
+    {
+        $pdo = $this->createSqliteCatalog();
+        $this->seedCatalog($pdo);
+        Database::setPdo($pdo, false);
+
+        // Product 1's guest effective price is above 6,600, while the saved
+        // retailer price less the sale discount is below that threshold.
+        $guestResults = ProductCatalog::filter(['role' => 'guest', 'max_price' => 6600]);
+        $retailerResults = ProductCatalog::filter(['role' => 'retailer', 'max_price' => 6600]);
+
+        $this->assertNotContains('DT-KANJI-01', array_column($guestResults, 'sku'));
+        $this->assertContains('DT-KANJI-01', array_column($retailerResults, 'sku'));
+    }
+
     public function testGetRecommendationsExcludesCurrentProduct(): void
     {
         $pdo = $this->createSqliteCatalog();
@@ -726,5 +739,79 @@ class ProductCatalogTest extends TestCase
         // Existing media gallery must be preserved!
         $this->assertCount(2, $updated['images']);
         $this->assertEquals('/assets/images/kanji-primary.jpg', $updated['images'][0]);
+    }
+
+    public function testVariantEditsKeepStableIdsAuditStockAndArchiveReferencedRows(): void
+    {
+        $pdo = $this->createSqliteCatalog();
+        $this->seedCatalog($pdo);
+        $pdo->exec("ALTER TABLE product_variants ADD COLUMN status TEXT NOT NULL DEFAULT 'active';
+            CREATE TABLE inventory_ledger (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER NOT NULL, variant_id INTEGER,
+                sku TEXT, movement_type TEXT, previous_qty INTEGER, adjustment_qty INTEGER, new_qty INTEGER,
+                reason TEXT, reference_id TEXT, operator TEXT, created_at TEXT
+            );
+            CREATE TABLE order_items (id INTEGER PRIMARY KEY AUTOINCREMENT, variant_id INTEGER);
+            INSERT INTO order_items (variant_id) VALUES (2);");
+        Database::setPdo($pdo, false);
+
+        $beforeIds = $pdo->query('SELECT id FROM product_variants WHERE product_id = 1 ORDER BY id')->fetchAll(PDO::FETCH_COLUMN);
+        $blockedRemoval = ProductCatalog::update(1, [
+            'title' => 'This title must roll back',
+            'variants' => [[
+                'id' => 1, 'color' => 'Royal Crimson', 'size' => 'Free Size',
+                'sku' => 'DT-KANJI-01-CRIMSON', 'stock_qty' => 20
+            ]]
+        ]);
+        $this->assertFalse($blockedRemoval['success']);
+        $this->assertSame('Kanjivaram Pure Zari Bridal Saree', $pdo->query('SELECT title FROM products WHERE id = 1')->fetchColumn());
+        $this->assertSame(2, (int)$pdo->query('SELECT COUNT(*) FROM product_variants WHERE product_id = 1')->fetchColumn());
+
+        $updated = ProductCatalog::update(1, [
+            'variants' => [
+                ['id' => 1, 'color' => 'Royal Crimson', 'size' => 'Free Size', 'sku' => 'DT-KANJI-01-CRIMSON', 'stock_qty' => 25],
+                ['id' => 2, 'color' => 'Peacock Blue', 'size' => 'Free Size', 'sku' => 'DT-KANJI-01-BLUE', 'stock_qty' => 0]
+            ]
+        ]);
+        $this->assertTrue($updated['success'], $updated['message'] ?? 'Variant update failed');
+        $afterIds = $pdo->query('SELECT id FROM product_variants WHERE product_id = 1 ORDER BY id')->fetchAll(PDO::FETCH_COLUMN);
+        $this->assertSame($beforeIds, $afterIds, 'Existing option IDs remain unchanged after an edit.');
+        $this->assertSame(25, (int)$pdo->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn(), 'The product aggregate follows variant stock changes when its own stock was not edited.');
+        $this->assertSame(2, (int)$pdo->query('SELECT COUNT(*) FROM inventory_ledger WHERE variant_id IN (1, 2)')->fetchColumn(), 'Each variant stock edit receives an inventory ledger entry.');
+
+        $removeReferenced = ProductCatalog::update(1, [
+            'variants' => [[
+                'id' => 1, 'color' => 'Royal Crimson', 'size' => 'Free Size',
+                'sku' => 'DT-KANJI-01-CRIMSON', 'stock_qty' => 25
+            ]]
+        ]);
+        $this->assertTrue($removeReferenced['success'], $removeReferenced['message'] ?? 'Referenced variant archive failed');
+        $this->assertSame(2, (int)$pdo->query('SELECT COUNT(*) FROM product_variants WHERE product_id = 1')->fetchColumn(), 'A referenced variant is retained instead of being deleted.');
+        $this->assertSame('inactive', $pdo->query('SELECT status FROM product_variants WHERE id = 2')->fetchColumn());
+        $this->assertSame(1, count(ProductCatalog::getById(1)['variants']), 'Archived variants are hidden from the sellable catalogue.');
+
+        $unsafeDelete = ProductCatalog::deleteVariantSafely(1);
+        $this->assertFalse($unsafeDelete['success'], 'The separate variant delete API also blocks removal while stock remains.');
+        $safeArchive = ProductCatalog::deleteVariantSafely(2);
+        $this->assertTrue($safeArchive['success']);
+        $this->assertTrue($safeArchive['archived'], 'A variant referenced by order and ledger history remains stored as inactive.');
+        $this->assertSame(2, (int)$pdo->query('SELECT COUNT(*) FROM product_variants WHERE product_id = 1')->fetchColumn());
+    }
+
+    public function testVariantPayloadCannotClaimAnotherProductsVariantId(): void
+    {
+        $pdo = $this->createSqliteCatalog();
+        $this->seedCatalog($pdo);
+        Database::setPdo($pdo, false);
+
+        $result = ProductCatalog::update(1, [
+            'variants' => [[
+                'id' => 5, 'color' => 'Royal Crimson', 'size' => 'Free Size',
+                'sku' => 'FORGED', 'stock_qty' => 1
+            ]]
+        ]);
+
+        $this->assertFalse($result['success']);
+        $this->assertSame('DT-KANJI-01-CRIMSON', $pdo->query('SELECT sku FROM product_variants WHERE id = 1')->fetchColumn());
     }
 }

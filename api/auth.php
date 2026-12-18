@@ -9,15 +9,100 @@ cors_json();
 
 require_once __DIR__ . '/../src/Database.php';
 require_once __DIR__ . '/../src/Auth.php';
+require_once __DIR__ . '/../src/CartManager.php';
+require_once __DIR__ . '/../src/RateLimiter.php';
 require_once __DIR__ . '/_guard.php';
 
 use DTBrand\Auth;
+use DTBrand\CartManager;
 use DTBrand\Database;
 
 try {
-    $action = $_GET['action'] ?? ($_POST['action'] ?? 'session');
+    Auth::initSession();
+    $preAuthSessionId = session_id();
+    $rawAction = $_GET['action'] ?? ($_POST['action'] ?? 'session');
     $rawInput = file_get_contents('php://input');
-    $data = json_decode($rawInput, true) ?: $_POST;
+    $decodedData = json_decode($rawInput, true);
+    $data = is_array($decodedData) ? $decodedData : $_POST;
+    $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+    if (!is_string($rawAction)) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => 'invalid_action', 'message' => 'Action must be plain text.']);
+        exit;
+    }
+    $action = trim($rawAction);
+    $requireTextFields = static function (array $payload, array $fields): bool {
+        foreach ($fields as $field) {
+            if (array_key_exists($field, $payload) && !is_string($payload[$field])) return false;
+        }
+        return true;
+    };
+    $customerSessionActions = ['me', 'update_profile', 'get_addresses', 'save_address', 'set_default_address', 'set_default_shipping', 'set_default', 'delete_address', 'delete', 'change_password'];
+    if (in_array($action, $customerSessionActions, true) && !empty($_SESSION['user']['id'])) {
+        $activeCustomer = dt_api_get_active_customer($_SESSION['user']);
+        if ($activeCustomer === null) {
+            Auth::logout();
+            http_response_code(403);
+            echo json_encode(['success' => false, 'error' => 'account_inactive', 'message' => 'An active account is required for this action.']);
+            exit;
+        }
+        $_SESSION['user'] = array_merge($_SESSION['user'], $activeCustomer);
+        $_SESSION['user_type'] = (string)($activeCustomer['type'] ?? '');
+    }
+    $readActions = ['session', 'get_addresses'];
+    $writeActions = [
+        'login', 'register', 'logout', 'update_profile', 'save_address',
+        'set_default_address', 'set_default_shipping', 'set_default',
+        'delete_address', 'delete', 'change_password', 'forgot_password', 'admin_login'
+    ];
+    if (in_array($action, $writeActions, true)) {
+        if ($method !== 'POST') {
+            http_response_code(405);
+            header('Allow: POST');
+            echo json_encode(['success' => false, 'error' => 'method_not_allowed', 'message' => 'Authentication changes require POST.']);
+            exit;
+        }
+        dt_api_require_csrf($data['csrf_token'] ?? null, $data);
+    } elseif (in_array($action, $readActions, true) && $method !== 'GET') {
+        http_response_code(405);
+        header('Allow: GET');
+        echo json_encode(['success' => false, 'error' => 'method_not_allowed', 'message' => 'Use GET to read authentication state.']);
+        exit;
+    }
+
+    $textFieldsByAction = [
+        'login' => ['identity', 'phone', 'email', 'password'],
+        'update_profile' => ['name', 'phone', 'email', 'city', 'state', 'gstin', 'pan'],
+        'change_password' => ['current_password', 'new_password'],
+        'forgot_password' => ['identity', 'phone', 'email'],
+        'admin_login' => ['email', 'username', 'phone', 'identity', 'password']
+    ];
+    if (isset($textFieldsByAction[$action]) && !$requireTextFields($data, $textFieldsByAction[$action])) {
+        $message = match ($action) {
+            'login' => 'Sign-in fields must be plain text.',
+            'update_profile' => 'Profile fields must be plain text.',
+            'change_password' => 'Password fields must be plain text.',
+            'forgot_password' => 'Account identity must be plain text.',
+            default => 'Administrative sign-in fields must be plain text.'
+        };
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => 'invalid_field', 'message' => $message]);
+        exit;
+    }
+
+    // Count only CSRF-valid write attempts, so third parties cannot exhaust an
+    // address's login budget with unauthenticated cross-site form submissions.
+    $authLimits = [
+        'login' => [5, 15],
+        'register' => [3, 60],
+        'admin_login' => [5, 15],
+        'forgot_password' => [2, 60],
+    ];
+    if (isset($authLimits[$action])) {
+        $remoteIp = (string)($_SERVER['REMOTE_ADDR'] ?? '');
+        $rateLimitKey = filter_var($remoteIp, FILTER_VALIDATE_IP) ? $remoteIp : 'unknown';
+        \RateLimiter::enforce($action, $rateLimitKey, $authLimits[$action][0], $authLimits[$action][1]);
+    }
 
     if ($action === 'login') {
         // Accept any of the field names the storefront forms use for the
@@ -28,6 +113,8 @@ try {
         $res = Auth::login($phoneOrEmail, $password);
         if (!$res['success']) {
             http_response_code(401);
+        } elseif (!empty($res['user']['id'])) {
+            CartManager::mergeGuestCartToCustomer($preAuthSessionId, (int)$res['user']['id']);
         }
         echo json_encode($res, JSON_PRETTY_PRINT);
         exit;
@@ -37,6 +124,8 @@ try {
         $res = Auth::register($data);
         if (!$res['success']) {
             http_response_code(400);
+        } elseif (!empty($res['user']['id'])) {
+            CartManager::mergeGuestCartToCustomer($preAuthSessionId, (int)$res['user']['id']);
         }
         echo json_encode($res, JSON_PRETTY_PRINT);
         exit;
@@ -86,7 +175,13 @@ try {
             echo json_encode(['success' => false, 'message' => 'Please sign in to view saved addresses.']);
             exit;
         }
-        $addresses = Auth::getCustomerAddresses((int)$current['id']);
+        $addressReadStatus = 'unknown';
+        $addresses = Auth::getCustomerAddresses((int)$current['id'], $addressReadStatus);
+        if ($addressReadStatus !== 'database') {
+            http_response_code(503);
+            echo json_encode(['success' => false, 'error' => 'address_data_unavailable', 'data_status' => $addressReadStatus, 'message' => 'Saved addresses could not be confirmed.']);
+            exit;
+        }
         echo json_encode(['success' => true, 'addresses' => $addresses], JSON_PRETTY_PRINT);
         exit;
     }
@@ -107,7 +202,11 @@ try {
         if (!$res['success']) {
             http_response_code(400);
         } else {
-            $res['addresses'] = Auth::getCustomerAddresses((int)$current['id']);
+            $addressReadStatus = 'unknown';
+            $refreshedAddresses = Auth::getCustomerAddresses((int)$current['id'], $addressReadStatus);
+            $res['addresses'] = $addressReadStatus === 'database' ? $refreshedAddresses : null;
+            $res['addresses_status'] = $addressReadStatus;
+            if ($addressReadStatus !== 'database') $res['message'] = 'Address was saved, but the updated address list could not be confirmed.';
         }
         echo json_encode($res, JSON_PRETTY_PRINT);
         exit;
@@ -122,24 +221,70 @@ try {
             exit;
         }
         $addressId = (int)($data['id'] ?? ($data['address_id'] ?? 0));
-        $type = ($data['type'] ?? 'shipping') === 'billing' ? 'billing' : 'shipping';
+        $type = strtolower(trim((string)($data['type'] ?? 'shipping')));
+        if (!in_array($type, ['billing', 'shipping'], true)) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Address type must be billing or shipping.']);
+            exit;
+        }
         if ($addressId <= 0) {
             http_response_code(400);
             echo json_encode(['success' => false, 'message' => 'Valid address ID is required.']);
             exit;
         }
         $pdo = Database::getConnection();
-        if ($pdo !== null) {
-            if ($type === 'billing') {
-                $pdo->prepare("UPDATE addresses SET is_billing_default = 0 WHERE customer_id = ?")->execute([(int)$current['id']]);
-                $pdo->prepare("UPDATE addresses SET is_billing_default = 1 WHERE id = ? AND customer_id = ?")->execute([$addressId, (int)$current['id']]);
-            } else {
-                $pdo->prepare("UPDATE addresses SET is_default = 0 WHERE customer_id = ? AND address_type != 'billing'")->execute([(int)$current['id']]);
-                $pdo->prepare("UPDATE addresses SET is_default = 1 WHERE id = ? AND customer_id = ?")->execute([$addressId, (int)$current['id']]);
-            }
+        if ($pdo === null || Database::isMockMode()) {
+            http_response_code(503);
+            echo json_encode(['success' => false, 'error' => 'database_unavailable', 'message' => 'The saved address could not be updated because the database is unavailable.']);
+            exit;
         }
-        $addresses = Auth::getCustomerAddresses((int)$current['id']);
-        echo json_encode(['success' => true, 'message' => 'Default ' . $type . ' address updated successfully.', 'addresses' => $addresses], JSON_PRETTY_PRINT);
+        try {
+            Auth::ensureAddressTable($pdo);
+            $pdo->beginTransaction();
+            if (!Auth::lockAddressBook($pdo, (int)$current['id'])) throw new \RuntimeException('Customer address book could not be locked.');
+            $targetStmt = $pdo->prepare("SELECT `id`, `address_type`, `recipient_name`, `city`, `state` FROM `addresses` WHERE `id` = ? AND `customer_id` = ? LIMIT 1");
+            $targetStmt->execute([$addressId, (int)$current['id']]);
+            $target = $targetStmt->fetch(\PDO::FETCH_ASSOC) ?: null;
+            if (!$target) {
+                $pdo->rollBack();
+                http_response_code(404);
+                echo json_encode(['success' => false, 'error' => 'address_not_found', 'message' => 'Address not found for this account.']);
+                exit;
+            }
+
+            if ($type === 'billing') {
+                $pdo->prepare("UPDATE `addresses` SET `address_type` = 'shipping', `is_default` = 0 WHERE `customer_id` = ? AND `address_type` = 'billing' AND `id` != ?")
+                    ->execute([(int)$current['id'], $addressId]);
+                $setDefault = $pdo->prepare("UPDATE `addresses` SET `address_type` = 'billing', `is_default` = 1 WHERE `id` = ? AND `customer_id` = ?");
+                $setDefault->execute([$addressId, (int)$current['id']]);
+                $sync = $pdo->prepare("UPDATE `customers` SET `name` = CASE WHEN ? != '' THEN ? ELSE `name` END, `city` = CASE WHEN ? != '' THEN ? ELSE `city` END, `state` = CASE WHEN ? != '' THEN ? ELSE `state` END WHERE `id` = ?");
+                $sync->execute([(string)($target['recipient_name'] ?? ''), (string)($target['recipient_name'] ?? ''), (string)($target['city'] ?? ''), (string)($target['city'] ?? ''), (string)($target['state'] ?? ''), (string)($target['state'] ?? ''), (int)$current['id']]);
+            } else {
+                if (strtolower((string)$target['address_type']) === 'billing') {
+                    $pdo->rollBack();
+                    http_response_code(400);
+                    echo json_encode(['success' => false, 'error' => 'invalid_address_type', 'message' => 'Choose a shipping address to set the default shipping destination.']);
+                    exit;
+                }
+                $pdo->prepare("UPDATE `addresses` SET `is_default` = 0 WHERE `customer_id` = ? AND `address_type` != 'billing'")
+                    ->execute([(int)$current['id']]);
+                $setDefault = $pdo->prepare("UPDATE `addresses` SET `is_default` = 1 WHERE `id` = ? AND `customer_id` = ? AND `address_type` != 'billing'");
+                $setDefault->execute([$addressId, (int)$current['id']]);
+            }
+            $verify = $pdo->prepare("SELECT `id` FROM `addresses` WHERE `id` = ? AND `customer_id` = ? AND `is_default` = 1 AND `address_type` = ? LIMIT 1");
+            $verify->execute([$addressId, (int)$current['id'], $type === 'billing' ? 'billing' : $target['address_type']]);
+            if ($verify->fetchColumn() === false) throw new \RuntimeException('Default address update could not be confirmed.');
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            error_log('Customer default address update failed: ' . $e->getMessage());
+            http_response_code(503);
+            echo json_encode(['success' => false, 'error' => 'address_update_failed', 'message' => 'The default address could not be updated. Try again shortly.']);
+            exit;
+        }
+        $addressReadStatus = 'unknown';
+        $addresses = Auth::getCustomerAddresses((int)$current['id'], $addressReadStatus);
+        echo json_encode(['success' => true, 'message' => $addressReadStatus === 'database' ? 'Default ' . $type . ' address updated successfully.' : 'Default address updated, but its list could not be confirmed.', 'addresses' => $addressReadStatus === 'database' ? $addresses : null, 'addresses_status' => $addressReadStatus], JSON_PRETTY_PRINT);
         exit;
     }
 
@@ -158,30 +303,54 @@ try {
             exit;
         }
         $pdo = Database::getConnection();
-        if ($pdo !== null) {
-            // Guard: prevent deleting customer's sole shipping address
-            $cntStmt = $pdo->prepare("SELECT COUNT(*) FROM addresses WHERE customer_id = ? AND address_type != 'billing'");
-            $cntStmt->execute([(int)$current['id']]);
-            if ((int)$cntStmt->fetchColumn() <= 1) {
-                http_response_code(400);
-                echo json_encode([
-                    'success' => false,
-                    'message' => 'Cannot delete your only saved shipping address. A customer must have at least one registered address.'
-                ]);
+        if ($pdo === null || Database::isMockMode()) {
+            http_response_code(503);
+            echo json_encode(['success' => false, 'error' => 'database_unavailable', 'message' => 'The saved address could not be deleted because the database is unavailable.']);
+            exit;
+        }
+        try {
+            Auth::ensureAddressTable($pdo);
+            $pdo->beginTransaction();
+            if (!Auth::lockAddressBook($pdo, (int)$current['id'])) throw new \RuntimeException('Customer address book could not be locked.');
+            $targetStmt = $pdo->prepare("SELECT `id`, `address_type`, `is_default` FROM `addresses` WHERE `id` = ? AND `customer_id` = ? LIMIT 1");
+            $targetStmt->execute([$addressId, (int)$current['id']]);
+            $target = $targetStmt->fetch(\PDO::FETCH_ASSOC) ?: null;
+            if (!$target || strtolower((string)$target['address_type']) === 'billing') {
+                $pdo->rollBack();
+                http_response_code(404);
+                echo json_encode(['success' => false, 'error' => 'address_not_found', 'message' => 'Shipping address not found for this account.']);
                 exit;
             }
 
-            $pdo->prepare("DELETE FROM addresses WHERE id = ? AND customer_id = ? AND address_type != 'billing'")->execute([$addressId, (int)$current['id']]);
+            $cntStmt = $pdo->prepare("SELECT COUNT(*) FROM addresses WHERE customer_id = ? AND address_type != 'billing'");
+            $cntStmt->execute([(int)$current['id']]);
+            if ((int)$cntStmt->fetchColumn() <= 1) {
+                $pdo->rollBack();
+                http_response_code(400);
+                echo json_encode(['success' => false, 'message' => 'Cannot delete your only saved shipping address. A customer must have at least one registered address.']);
+                exit;
+            }
 
-            // Promote remaining address if default was deleted
+            $deleteStmt = $pdo->prepare("DELETE FROM addresses WHERE id = ? AND customer_id = ? AND address_type != 'billing'");
+            $deleteStmt->execute([$addressId, (int)$current['id']]);
+            if ($deleteStmt->rowCount() !== 1) throw new \RuntimeException('Address deletion did not affect exactly one row.');
+
             $defCheck = $pdo->prepare("SELECT COUNT(*) FROM addresses WHERE customer_id = ? AND is_default = 1 AND address_type != 'billing'");
             $defCheck->execute([(int)$current['id']]);
             if ((int)$defCheck->fetchColumn() === 0) {
                 $pdo->prepare("UPDATE addresses SET is_default = 1 WHERE customer_id = ? AND address_type != 'billing' ORDER BY id DESC LIMIT 1")->execute([(int)$current['id']]);
             }
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            error_log('Customer address deletion failed: ' . $e->getMessage());
+            http_response_code(503);
+            echo json_encode(['success' => false, 'error' => 'address_delete_failed', 'message' => 'The address could not be deleted. Try again shortly.']);
+            exit;
         }
-        $addresses = Auth::getCustomerAddresses((int)$current['id']);
-        echo json_encode(['success' => true, 'message' => 'Address deleted successfully.', 'addresses' => $addresses], JSON_PRETTY_PRINT);
+        $addressReadStatus = 'unknown';
+        $addresses = Auth::getCustomerAddresses((int)$current['id'], $addressReadStatus);
+        echo json_encode(['success' => true, 'message' => $addressReadStatus === 'database' ? 'Address deleted successfully.' : 'Address deleted, but its list could not be confirmed.', 'addresses' => $addressReadStatus === 'database' ? $addresses : null, 'addresses_status' => $addressReadStatus], JSON_PRETTY_PRINT);
         exit;
     }
 
@@ -210,6 +379,9 @@ try {
         // cannot be used to enumerate registered phone numbers.
         $identity = trim($data['identity'] ?? ($data['phone'] ?? ($data['email'] ?? '')));
         $res = Auth::requestPasswordReset($identity);
+        if (!$res['success']) {
+            http_response_code(($res['error'] ?? '') === 'password_reset_delivery_unavailable' ? 503 : 400);
+        }
         echo json_encode($res, JSON_PRETTY_PRINT);
         exit;
     }
@@ -228,6 +400,29 @@ try {
 
     if ($action === 'session') {
         $user = Auth::getCurrentUser();
+        if ($user && !empty($user['id'])) {
+            $user = null;
+            $pdo = Database::getConnection();
+            if ($pdo !== null && !Database::isMockMode()) {
+                try {
+                    $stmt = $pdo->prepare("SELECT id, name, phone, email, type, tier, city, state, credit_limit, status FROM customers WHERE id = ? LIMIT 1");
+                    $stmt->execute([(int)$_SESSION['user']['id']]);
+                    $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+                    if ($row && strtolower((string)($row['status'] ?? '')) === 'active') {
+                        $_SESSION['user'] = array_merge($_SESSION['user'], $row);
+                        $_SESSION['user_type'] = (string)($row['type'] ?? '');
+                        $user = $_SESSION['user'];
+                    } else {
+                        unset($_SESSION['user'], $_SESSION['user_type']);
+                    }
+                } catch (\Throwable $sessionError) {
+                    error_log('DT auth session validation failed: ' . $sessionError->getMessage());
+                    unset($_SESSION['user'], $_SESSION['user_type']);
+                }
+            } else {
+                unset($_SESSION['user'], $_SESSION['user_type']);
+            }
+        }
         $isAdmin = dt_api_is_admin();
         $admin = $_SESSION['admin_user'] ?? ($_SESSION['admin'] ?? null);
         $csrfToken = Auth::generateCsrfToken();

@@ -3,6 +3,7 @@
 namespace DTBrand;
 
 require_once __DIR__ . '/Database.php';
+require_once __DIR__ . '/PhoneNumber.php';
 require_once __DIR__ . '/../config/session.php';
 
 /**
@@ -19,6 +20,30 @@ class Auth
         dt_session_start();
     }
 
+    /** Validate lengths against the UI policy and bcrypt's 72-byte input limit. */
+    private static function passwordLengthError(string $password): ?array
+    {
+        if (function_exists('mb_strlen')) {
+            $characters = mb_strlen($password, 'UTF-8');
+        } else {
+            $characters = preg_match_all('/./us', $password, $unusedMatches);
+            if ($characters === false) $characters = strlen($password);
+        }
+        if ($characters < 6) {
+            return ['success' => false, 'error' => 'password_too_short', 'message' => 'Password must be at least 6 characters.'];
+        }
+        if (strlen($password) > 72) {
+            return ['success' => false, 'error' => 'password_too_long', 'message' => 'Password must be no more than 72 UTF-8 bytes for secure hashing.'];
+        }
+        return null;
+    }
+
+    /** Convert scalar form values safely; arrays/objects are never stringified into data. */
+    private static function registrationString($value): string
+    {
+        return is_scalar($value) ? trim((string)$value) : '';
+    }
+
     /**
      * Register a new customer
      */
@@ -26,69 +51,124 @@ class Auth
     {
         self::initSession();
 
-        $name = trim($data['name'] ?? '');
-        $phone = trim($data['phone'] ?? '');
-        $email = trim($data['email'] ?? '');
-        $password = $data['password'] ?? '';
+        foreach (['name', 'phone', 'email', 'password', 'type', 'city', 'state', 'business_name', 'company_name', 'gstin', 'pan'] as $field) {
+            if (array_key_exists($field, $data) && $data[$field] !== null && !is_scalar($data[$field])) {
+                return ['success' => false, 'error' => 'invalid_field', 'message' => 'Registration fields must contain single text values.'];
+            }
+        }
+
+        $name = self::registrationString($data['name'] ?? '');
+        $phone = self::registrationString($data['phone'] ?? '');
+        $email = self::registrationString($data['email'] ?? '');
+        $password = is_scalar($data['password'] ?? null) ? (string)$data['password'] : '';
         
-        $rawType = strtolower(trim($data['type'] ?? ''));
+        $rawType = strtolower(self::registrationString($data['type'] ?? ''));
         if ($rawType === 'wholesaler') $rawType = 'wholesale';
-        if ($rawType === 'retail') $rawType = 'customer';
-        $requestedType = in_array($rawType, ['customer', 'wholesale', 'reseller', 'retailer'], true) ? $rawType : 'customer';
-        $city = trim($data['city'] ?? '');
-        $state = trim($data['state'] ?? '');
-        $gstin = strtoupper(preg_replace('/\s+/', '', (string)($data['gstin'] ?? '')));
-        $pan = strtoupper(preg_replace('/\s+/', '', (string)($data['pan'] ?? '')));
+        if ($rawType === 'customer' || $rawType === '') $rawType = 'retail';
+        $requestedType = in_array($rawType, ['retail', 'wholesale', 'reseller', 'retailer'], true) ? $rawType : 'retail';
+        $city = self::registrationString($data['city'] ?? '');
+        $state = self::registrationString($data['state'] ?? '');
+        $businessName = self::registrationString($data['business_name'] ?? $data['company_name'] ?? '');
+        $gstin = strtoupper(preg_replace('/\s+/', '', self::registrationString($data['gstin'] ?? '')));
+        $pan = strtoupper(preg_replace('/\s+/', '', self::registrationString($data['pan'] ?? '')));
+        $isBusinessAccount = in_array($requestedType, ['wholesale', 'retailer', 'reseller'], true);
+
+        if ($isBusinessAccount) {
+            if ($businessName === '') {
+                return ['success' => false, 'message' => 'Business name is required for a trade account.'];
+            }
+            $businessNameLength = function_exists('mb_strlen') ? mb_strlen($businessName, 'UTF-8') : strlen($businessName);
+            if ($businessNameLength > 150) {
+                return ['success' => false, 'message' => 'Business name must be 150 characters or fewer.'];
+            }
+            if ($gstin === '' && $pan === '') {
+                return ['success' => false, 'message' => 'Provide a GSTIN or PAN so the business identity can be reviewed.'];
+            }
+            if ($gstin !== '' && !preg_match('/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/', $gstin)) {
+                return ['success' => false, 'message' => 'Enter a valid 15-character GSTIN.'];
+            }
+            if ($pan !== '' && !preg_match('/^[A-Z]{5}[0-9]{4}[A-Z]$/', $pan)) {
+                return ['success' => false, 'message' => 'Enter a valid 10-character PAN.'];
+            }
+        }
 
         if (empty($phone) || empty($password)) {
             return ['success' => false, 'message' => 'Phone number and password are required.'];
         }
 
         if (empty($name)) {
-            $name = 'DT Valued Client';
+            return ['success' => false, 'error' => 'name_required', 'message' => 'Full name is required.'];
+        }
+        $nameLength = function_exists('mb_strlen') ? mb_strlen($name, 'UTF-8') : strlen($name);
+        if ($nameLength > 150) {
+            return ['success' => false, 'error' => 'name_too_long', 'message' => 'Full name must be 150 characters or fewer.'];
+        }
+        $normalizedPhone = PhoneNumber::normalizeIndianMobile($phone);
+        if ($normalizedPhone === null) {
+            return ['success' => false, 'error' => 'invalid_phone', 'message' => 'Enter a valid 10-digit Indian mobile number.'];
+        }
+        $phone = $normalizedPhone;
+        if ($email !== '') {
+            $emailLength = function_exists('mb_strlen') ? mb_strlen($email, 'UTF-8') : strlen($email);
+            if ($emailLength > 150 || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+                return ['success' => false, 'error' => 'invalid_email', 'message' => 'Enter a valid email address of 150 characters or fewer.'];
+            }
+        }
+        if (strlen($city) > 100 || strlen($state) > 100) {
+            return ['success' => false, 'error' => 'location_too_long', 'message' => 'City and state must be 100 characters or fewer.'];
         }
 
-        if (strlen($password) < 6) {
-            return ['success' => false, 'message' => 'Password must be at least 6 characters.'];
-        }
+        $passwordError = self::passwordLengthError($password);
+        if ($passwordError !== null) return $passwordError;
 
         $passwordHash = password_hash($password, PASSWORD_BCRYPT, ['cost' => 12]);
         $pdo = Database::getConnection();
 
-        // ── Direct Approved Protocol ──
-        // Every registered account (Customer, Wholesale, Retailer, Reseller) is instantly granted
-        // their requested tier with direct 'active' status.
-        $grantType = $requestedType;
-        $grantStatus = 'active';
+        $findExistingRegistration = static function (\PDO $connection, string $phoneKey, string $emailAddress): ?array {
+            $phoneDigitsSql = PhoneNumber::sqlDigitsExpression('phone');
+            $stmt = $connection->prepare("SELECT id, name, phone, email, password_hash, type, status, city, state, tier, kyc_status, gstin FROM customers WHERE {$phoneDigitsSql} LIKE ? OR (email = ? AND email != '') ORDER BY id DESC");
+            $stmt->execute(['%' . $phoneKey, $emailAddress]);
+            foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [] as $candidate) {
+                $candidatePhone = PhoneNumber::normalizeIndianMobile((string)($candidate['phone'] ?? ''));
+                $samePhone = $candidatePhone !== null && hash_equals($phoneKey, $candidatePhone);
+                $sameEmail = $emailAddress !== '' && strcasecmp((string)($candidate['email'] ?? ''), $emailAddress) === 0;
+                if ($samePhone || $sameEmail) return $candidate;
+            }
+            return null;
+        };
 
-        $last10 = '';
+        $grantType = $requestedType;
+        $requiresApproval = in_array($grantType, ['wholesale', 'retailer', 'reseller'], true);
+        $grantStatus = $requiresApproval ? 'pending' : 'active';
+
         if ($pdo !== null && !Database::isMockMode()) {
             try {
-                // Check if phone or email is already registered
-                $cleanDigits = preg_replace('/[^\d]/', '', $phone);
-                $last10 = strlen($cleanDigits) >= 10 ? substr($cleanDigits, -10) : $cleanDigits;
-
-
-                if ($last10 !== '') {
-                    $checkStmt = $pdo->prepare("SELECT id, name, phone, email, password_hash, type, status, city, state, tier FROM customers WHERE (phone = ? OR phone LIKE ?) OR (email = ? AND email != '') LIMIT 1");
-                    $checkStmt->execute([$phone, '%' . $last10, $email]);
-                } else {
-                    $checkStmt = $pdo->prepare("SELECT id, name, phone, email, password_hash, type, status, city, state, tier FROM customers WHERE phone = ? OR (email = ? AND email != '') LIMIT 1");
-                    $checkStmt->execute([$phone, $email]);
-                }
-                $existing = $checkStmt->fetch(\PDO::FETCH_ASSOC);
+                // Candidate SQL may find legacy formats by suffix; the PHP
+                // comparison confirms their complete normalized phone first.
+                $existing = $findExistingRegistration($pdo, $phone, $email);
 
                 if ($existing) {
                     if (!empty($existing['password_hash'])) {
-                        // If password matches the existing account, seamlessly log the user in!
+                        // If password matches the existing account, sign in without privilege self-escalation
                         if (password_verify($password, $existing['password_hash'])) {
+                            $existingStatus = strtolower((string)($existing['status'] ?? 'active'));
+                            $existingIsBusiness = in_array(strtolower((string)($existing['type'] ?? '')), ['wholesale', 'retailer', 'reseller'], true);
+                            if ($existingIsBusiness && strtolower((string)($existing['kyc_status'] ?? 'unverified')) !== 'verified') {
+                                if ($existingStatus !== 'pending') {
+                                    return ['success' => false, 'already_registered' => true, 'message' => 'This trade account is not KYC-approved. Please contact support.'];
+                                }
+                                return ['success' => true, 'pending_approval' => true, 'already_registered' => true, 'message' => 'Your trade account application is awaiting admin approval.'];
+                            }
+                            if (!in_array($existingStatus, ['active', ''], true)) {
+                                return ['success' => false, 'already_registered' => true, 'message' => 'This account is not active. Please contact support.'];
+                            }
                             $customerId = (int)$existing['id'];
-                            $effectiveType = in_array($grantType, ['wholesale', 'reseller', 'retailer'], true) ? $grantType : ($existing['type'] ?? 'customer');
+                            $effectiveType = !empty($existing['type']) ? $existing['type'] : $grantType;
                             try {
                                 $updCity = ($city !== '') ? $city : ($existing['city'] ?? null);
                                 $updState = ($state !== '') ? $state : ($existing['state'] ?? null);
-                                $upd = $pdo->prepare("UPDATE customers SET type = ?, city = ?, state = ?, last_login = NOW() WHERE id = ?");
-                                $upd->execute([$effectiveType, $updCity, $updState, $customerId]);
+                                $upd = $pdo->prepare("UPDATE customers SET city = ?, state = ?, last_login = NOW() WHERE id = ?");
+                                $upd->execute([$updCity, $updState, $customerId]);
                             } catch (\Throwable $ex) {}
 
                             $user = [
@@ -100,6 +180,8 @@ class Auth
                                 'tier' => $existing['tier'] ?? 'Standard',
                                 'city' => !empty($city) ? $city : ($existing['city'] ?? ''),
                                 'state' => !empty($state) ? $state : ($existing['state'] ?? ''),
+                                'gstin' => $existing['gstin'] ?? '',
+                                'kyc_status' => $existing['kyc_status'] ?? 'unverified',
                                 'status' => 'active'
                             ];
 
@@ -122,23 +204,19 @@ class Auth
                         ];
                     }
 
-                    // Password-less row (e.g. created during guest checkout): activate with chosen type & password
-                    $customerId = (int)$existing['id'];
-                    $updName  = ($name !== '')  ? $name  : ($existing['name'] ?? '');
-                    $updEmail = ($email !== '') ? $email : ($existing['email'] ?? null);
-                    $updGstin = ($gstin !== '') ? $gstin : ($existing['gstin'] ?? null);
-                    $updPan   = ($pan !== '')   ? $pan   : ($existing['pan'] ?? null);
-                    $updCity  = ($city !== '')  ? $city  : ($existing['city'] ?? null);
-                    $updState = ($state !== '') ? $state : ($existing['state'] ?? null);
-                    $upd = $pdo->prepare("UPDATE customers SET name = ?, email = ?, password_hash = ?, type = ?, status = 'active', gstin = ?, pan = ?, city = ?, state = ?, last_login = NOW() WHERE id = ?");
-                    $upd->execute([$updName, $updEmail, $passwordHash, $grantType, $updGstin, $updPan, $updCity, $updState, $customerId]);
+                    // Guest-order records require verified ownership before account activation.
+                    return ['success' => false, 'already_registered' => true, 'message' => 'A guest record already exists for these details. Please contact support to verify ownership before creating an account.'];
                 } else {
                     $stmt = $pdo->prepare("
-                        INSERT INTO customers (name, phone, email, password_hash, type, city, state, gstin, pan, status, created_at, last_login)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', NOW(), NOW())
+                        INSERT INTO customers (name, business_name, phone, email, password_hash, type, city, state, gstin, pan, status, kyc_status, created_at, last_login)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NULL)
                     ");
-                    $stmt->execute([$name, $phone, ($email !== '' ? $email : null), $passwordHash, $grantType, $city, $state, ($gstin !== '' ? $gstin : null), ($pan !== '' ? $pan : null)]);
+                    $stmt->execute([$name, ($businessName !== '' ? $businessName : null), $phone, ($email !== '' ? $email : null), $passwordHash, $grantType, $city, $state, ($gstin !== '' ? $gstin : null), ($pan !== '' ? $pan : null), $grantStatus, $requiresApproval ? 'pending' : 'unverified']);
                     $customerId = (int)$pdo->lastInsertId();
+                }
+
+                if ($requiresApproval) {
+                    return ['success' => true, 'pending_approval' => true, 'message' => 'Your trade account application was received. Sign-in and trade pricing will be available after admin approval.'];
                 }
 
                 $user = [
@@ -161,12 +239,14 @@ class Auth
             } catch (\Throwable $e) {
                 error_log('DT register failed: ' . $e->getMessage());
                 // If it was a duplicate key error, try one more time to auto-login if password matches
-                if (strpos($e->getMessage(), 'Duplicate entry') !== false) {
+                if (strpos($e->getMessage(), 'Duplicate entry') !== false || strpos($e->getMessage(), 'UNIQUE constraint failed') !== false) {
                     try {
-                        $findStmt = $pdo->prepare("SELECT id, name, phone, email, password_hash, type, city, state, tier FROM customers WHERE phone LIKE ? LIMIT 1");
-                        $findStmt->execute(['%' . $last10]);
-                        $dupRow = $findStmt->fetch(\PDO::FETCH_ASSOC);
-                        if ($dupRow && !empty($dupRow['password_hash']) && password_verify($password, $dupRow['password_hash'])) {
+                        $dupRow = $findExistingRegistration($pdo, $phone, $email);
+                        if ($dupRow && !empty($dupRow['password_hash']) && password_verify($password, $dupRow['password_hash']) && strtolower((string)($dupRow['status'] ?? 'active')) === 'pending' && in_array(strtolower((string)($dupRow['type'] ?? '')), ['wholesale', 'retailer', 'reseller'], true)) {
+                            return ['success' => true, 'pending_approval' => true, 'already_registered' => true, 'message' => 'Your trade account application is awaiting admin approval.'];
+                        }
+                        if ($dupRow && !empty($dupRow['password_hash']) && password_verify($password, $dupRow['password_hash']) && in_array(strtolower((string)($dupRow['status'] ?? 'active')), ['active', ''], true)
+                            && (!in_array(strtolower((string)($dupRow['type'] ?? 'retail')), ['wholesale', 'retailer', 'reseller'], true) || strtolower((string)($dupRow['kyc_status'] ?? 'unverified')) === 'verified')) {
                             $user = [
                                 'id' => (int)$dupRow['id'],
                                 'name' => $dupRow['name'] ?? $name,
@@ -192,25 +272,6 @@ class Auth
 
         // Section 49: Production must fail closed when database/auth services fail.
         // Do NOT create fake/synthetic active users as a production fallback.
-        if (Database::isMockMode()) {
-            $user = [
-                'id' => 999,
-                'name' => $name,
-                'phone' => $phone,
-                'email' => $email,
-                'type' => $grantType,
-                'tier' => 'Standard',
-                'city' => $city,
-                'state' => $state,
-                'status' => 'active'
-            ];
-            session_regenerate_id(true);
-            $_SESSION['user'] = $user;
-            $_SESSION['user_type'] = $grantType;
-
-            return ['success' => true, 'message' => 'Registration successful (mock mode)!', 'user' => $user];
-        }
-
         return ['success' => false, 'message' => 'Registration is temporarily unavailable. Please try again shortly.'];
     }
 
@@ -231,6 +292,9 @@ class Auth
         $rateKey = $ip . ':' . strtolower($identity);
         $rateCheck = \RateLimiter::check('login', $rateKey, 5, 15);
         if (!$rateCheck['allowed']) {
+            if (($rateCheck['error'] ?? '') === 'storage_unavailable') {
+                return ['success' => false, 'message' => 'Sign-in is temporarily unavailable because request security checks could not be completed.'];
+            }
             return [
                 'success' => false,
                 'rate_limited' => true,
@@ -242,25 +306,39 @@ class Auth
         $pdo = Database::getConnection();
         if ($pdo !== null && !Database::isMockMode()) {
             try {
-                $cleanDigits = preg_replace('/[^\d]/', '', $identity);
-                $last10 = strlen($cleanDigits) >= 10 ? substr($cleanDigits, -10) : '';
-
-                if ($last10 !== '') {
-                    $stmt = $pdo->prepare("
-                        SELECT * FROM customers 
-                        WHERE (phone = ? OR phone = ? OR phone LIKE ? OR email = ?) AND (status = 'active' OR status IS NULL OR status = '') 
-                        LIMIT 1
-                    ");
-                    $stmt->execute([$identity, $cleanDigits, '%' . $last10, $identity]);
-                } else {
-                    $stmt = $pdo->prepare("
-                        SELECT * FROM customers 
-                        WHERE (phone = ? OR email = ?) AND (status = 'active' OR status IS NULL OR status = '') 
-                        LIMIT 1
-                    ");
-                    $stmt->execute([$identity, $identity]);
+                $phoneKey = PhoneNumber::normalizeIndianMobile($identity);
+                $isEmailIdentity = filter_var($identity, FILTER_VALIDATE_EMAIL) !== false;
+                $identityClauses = [];
+                $identityParams = [];
+                if ($isEmailIdentity) {
+                    $identityClauses[] = 'email = ?';
+                    $identityParams[] = $identity;
                 }
-                $customer = $stmt->fetch(\PDO::FETCH_ASSOC);
+                if ($phoneKey !== null) {
+                    $identityClauses[] = PhoneNumber::sqlDigitsExpression('phone') . ' LIKE ?';
+                    $identityParams[] = '%' . $phoneKey;
+                }
+
+                $customer = null;
+                if ($identityClauses !== []) {
+                    $stmt = $pdo->prepare("
+                        SELECT * FROM customers
+                        WHERE (" . implode(' OR ', $identityClauses) . ")
+                          AND (status = 'active' OR status IS NULL OR status = '')
+                          AND (COALESCE(type, 'retail') NOT IN ('wholesale', 'retailer', 'reseller') OR kyc_status = 'verified')
+                        ORDER BY id DESC
+                    ");
+                    $stmt->execute($identityParams);
+                    foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [] as $candidate) {
+                        $emailMatches = $isEmailIdentity && strcasecmp((string)($candidate['email'] ?? ''), $identity) === 0;
+                        $candidatePhone = PhoneNumber::normalizeIndianMobile((string)($candidate['phone'] ?? ''));
+                        $phoneMatches = $phoneKey !== null && $candidatePhone !== null && hash_equals($phoneKey, $candidatePhone);
+                        if ($emailMatches || $phoneMatches) {
+                            $customer = $candidate;
+                            break;
+                        }
+                    }
+                }
 
                 if ($customer) {
                     $hash = $customer['password_hash'] ?? '';
@@ -276,11 +354,12 @@ class Auth
                             'name' => $customer['name'],
                             'phone' => $customer['phone'],
                             'email' => $customer['email'] ?? '',
-                            'type' => $customer['type'] ?? 'customer',
+                            'type' => $customer['type'] ?? 'retail',
                             'tier' => $customer['tier'] ?? 'Standard',
                             'city' => $customer['city'] ?? '',
                             'state' => $customer['state'] ?? '',
                             'gstin' => $customer['gstin'] ?? '',
+                            'kyc_status' => $customer['kyc_status'] ?? 'unverified',
                             'credit_limit' => (float)($customer['credit_limit'] ?? 0),
                             'outstanding_balance' => (float)($customer['outstanding_balance'] ?? 0),
                             'status' => $customer['status'] ?? 'active'
@@ -322,8 +401,8 @@ class Auth
         self::initSession();
 
         $email = strtolower(trim($email));
-        $password = trim($password);
-        if (empty($email) || empty($password)) {
+        if ($email === '' || $password === '') {
+            self::recordAdminLoginAttempt($email, false, null, 'user_not_found');
             return ['success' => false, 'message' => 'Email and password required.'];
         }
 
@@ -332,6 +411,10 @@ class Auth
         $adminRateKey = $ip . ':' . strtolower($email);
         $rateCheck = \RateLimiter::check('admin_login', $adminRateKey, 5, 15);
         if (!$rateCheck['allowed']) {
+            if (($rateCheck['error'] ?? '') === 'storage_unavailable') {
+                return ['success' => false, 'message' => 'Administrator sign-in is temporarily unavailable because request security checks could not be completed.'];
+            }
+            self::recordAdminLoginAttempt($email, false, null, 'rate_limited');
             return [
                 'success' => false,
                 'rate_limited' => true,
@@ -340,26 +423,22 @@ class Auth
             ];
         }
 
-        // Resolve the configured master administrator credential. These are
-        // overridable via environment on the server; the defaults are the owner's
-        // documented console credential so a deploy is never locked out.
-        $bootstrapEmail = strtolower(trim(getenv('ADMIN_EMAIL') ?: 'admin@dtbrand.in'));
-        $bootstrapPass  = getenv('ADMIN_PASSWORD') ?: 'Gautam@9006';
+        // Optional first-admin credential. No account or password is embedded
+        // in the application; normal admin accounts authenticate from users.
+        $bootstrapEmail = strtolower(trim((string)(getenv('ADMIN_EMAIL') ?: '')));
+        $bootstrapPass  = (string)(getenv('ADMIN_PASSWORD') ?: '');
+        $bootstrapPhone = PhoneNumber::normalizeIndianMobile((string)(getenv('ADMIN_PHONE') ?: '')) ?? '';
+        $adminPhoneKey = PhoneNumber::normalizeIndianMobile($email);
         $bootstrapName  = getenv('ADMIN_NAME') ?: 'DT Brand Admin';
 
-        // A credential that exactly matches the configured master is authoritative
-        // over the master row itself. Without this the owner could be locked out of
-        // their own console for three reasons none of which are visible from the
-        // login screen: `users` does not exist at all on a database created from the
-        // older database/schema.sql (it defines no such table), the previous
-        // first-run bootstrap self-closed the moment ANY other staff row existed,
-        // and a row whose status had been set to 'inactive' failed the lookup and
-        // reported nothing but "invalid credentials".
-        //
-        // This is NOT a password bypass. The master password must still match
-        // exactly, and every other admin/staff email is still verified against its
-        // own stored bcrypt hash with no fallback of any kind.
-        $isMaster = ($email === $bootstrapEmail && hash_equals($bootstrapPass, $password));
+        // Optional environment bootstrap may create/recover only its configured
+        // identity in the database. It cannot grant an offline admin session.
+        $identityMatchesBootstrap = $bootstrapEmail !== '' && hash_equals($bootstrapEmail, $email);
+        if (!$identityMatchesBootstrap && $bootstrapPhone !== '' && $adminPhoneKey !== null) {
+            $identityMatchesBootstrap = hash_equals($bootstrapPhone, $adminPhoneKey);
+        }
+        $isMaster = $bootstrapEmail !== '' && $bootstrapPass !== ''
+            && $identityMatchesBootstrap && hash_equals($bootstrapPass, $password);
 
         // 1. Authenticate against the real admin/staff `users` table
         try {
@@ -367,38 +446,49 @@ class Auth
             if ($pdo !== null && !Database::isMockMode()) {
                 self::ensureUsersTable($pdo);
 
-                $cleanPhone = preg_replace('/[^\d]/', '', $email);
-                $last10Phone = strlen($cleanPhone) >= 10 ? substr($cleanPhone, -10) : $cleanPhone;
-
-                // Match master bootstrap by email or known owner phone
-                $isMaster = ($email === $bootstrapEmail || $last10Phone === '8890639215' || $last10Phone === '7046363528') && hash_equals($bootstrapPass, $password);
+                // Bootstrap matches only an explicitly configured email/phone.
+                $identityMatchesBootstrap = $bootstrapEmail !== '' && hash_equals($bootstrapEmail, $email);
+                if (!$identityMatchesBootstrap && $bootstrapPhone !== '' && $adminPhoneKey !== null) {
+                    $identityMatchesBootstrap = hash_equals($bootstrapPhone, $adminPhoneKey);
+                }
+                $isMaster = $bootstrapEmail !== '' && $bootstrapPass !== ''
+                    && $identityMatchesBootstrap && hash_equals($bootstrapPass, $password);
 
                 // Status is checked below rather than in the WHERE clause, so a
                 // deactivated account can be told apart from a wrong password.
-                if ($last10Phone !== '') {
-                    $stmt = $pdo->prepare("SELECT * FROM `users` WHERE `email` = ? OR `phone` = ? OR `phone` LIKE ? LIMIT 1");
-                    $stmt->execute([$email, $email, '%' . $last10Phone]);
-                } else {
-                    $stmt = $pdo->prepare("SELECT * FROM `users` WHERE `email` = ? LIMIT 1");
-                    $stmt->execute([$email]);
+                $userIdentityClauses = ['`email` = ?'];
+                $userIdentityParams = [$email];
+                if ($adminPhoneKey !== null) {
+                    $userIdentityClauses[] = PhoneNumber::sqlDigitsExpression('phone') . ' LIKE ?';
+                    $userIdentityParams[] = '%' . $adminPhoneKey;
                 }
-                $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+                $stmt = $pdo->prepare('SELECT * FROM `users` WHERE (' . implode(' OR ', $userIdentityClauses) . ') ORDER BY `id` DESC');
+                $stmt->execute($userIdentityParams);
+                $row = null;
+                foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [] as $candidate) {
+                    $emailMatches = strcasecmp((string)($candidate['email'] ?? ''), $email) === 0;
+                    $candidatePhone = PhoneNumber::normalizeIndianMobile((string)($candidate['phone'] ?? ''));
+                    $phoneMatches = $adminPhoneKey !== null && $candidatePhone !== null && hash_equals($adminPhoneKey, $candidatePhone);
+                    if ($emailMatches || $phoneMatches) {
+                        $row = $candidate;
+                        break;
+                    }
+                }
 
                 if ($isMaster) {
-                    // Create the master row, or bring an existing one back into a
-                    // usable state: reactivate it, restore super_admin and re-stamp
-                    // the configured password hash. This is what makes the owner's
-                    // documented credential work every time, on any database.
+                    // Provision or recover the explicitly configured bootstrap
+                    // administrator in the database.
                     $hash = password_hash($bootstrapPass, PASSWORD_BCRYPT);
                     if ($row) {
-                        $masterPhone = !empty($row['phone']) ? $row['phone'] : '8890639215';
+                        $masterPhone = !empty($row['phone']) ? $row['phone'] : ($bootstrapPhone !== '' ? $bootstrapPhone : null);
                         $fix = $pdo->prepare("UPDATE `users` SET `password_hash` = ?, `role` = 'super_admin', `status` = 'active', `phone` = ? WHERE `id` = ?");
                         $fix->execute([$hash, $masterPhone, (int)$row['id']]);
                         $masterId = (int)$row['id'];
                         $masterName = !empty($row['name']) ? $row['name'] : $bootstrapName;
                     } else {
-                        $ins = $pdo->prepare("INSERT INTO `users` (`name`, `email`, `phone`, `password_hash`, `role`, `status`, `created_at`) VALUES (?, ?, '8890639215', ?, 'super_admin', 'active', NOW())");
-                        $ins->execute([$bootstrapName, $bootstrapEmail, $hash]);
+                        $createdAt = $pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? 'CURRENT_TIMESTAMP' : 'NOW()';
+                        $ins = $pdo->prepare("INSERT INTO `users` (`name`, `email`, `phone`, `password_hash`, `role`, `status`, `created_at`) VALUES (?, ?, ?, ?, 'super_admin', 'active', {$createdAt})");
+                        $ins->execute([$bootstrapName, $bootstrapEmail, $bootstrapPhone !== '' ? $bootstrapPhone : null, $hash]);
                         $masterId = (int)$pdo->lastInsertId();
                         $masterName = $bootstrapName;
                     }
@@ -407,21 +497,29 @@ class Auth
 
                 if ($row) {
                     if (($row['status'] ?? 'active') !== 'active') {
+                        self::recordAdminLoginAttempt($email, false, (int)$row['id'], 'inactive');
                         return ['success' => false, 'message' => 'This administrator account has been deactivated. Ask a super admin to reactivate it.'];
                     }
                     // Existing admin: verify the stored bcrypt hash only.
                     if (!empty($row['password_hash']) && password_verify($password, $row['password_hash'])) {
                         return self::startAdminSession($pdo, (int)$row['id'], $row['name'] ?? 'Administrator', $row['email'], $row['role'] ?? 'admin');
                     }
+                    // Never fall back to a stale legacy password when the
+                    // authoritative users row already exists. That would let
+                    // an old admins-table hash bypass a password reset.
+                    self::recordAdminLoginAttempt($email, false, (int)$row['id'], 'failed_password');
+                    return ['success' => false, 'message' => 'Invalid administrative credentials.'];
                 }
 
                 // Fallback check on legacy `admins` table
+                $legacyIdentityFound = false;
                 try {
                     $admStmt = $pdo->prepare("SELECT * FROM `admins` WHERE `email` = ? LIMIT 1");
                     $admStmt->execute([$email]);
                     $admRow = $admStmt->fetch(\PDO::FETCH_ASSOC);
+                    $legacyIdentityFound = (bool)$admRow;
                     if ($admRow && !empty($admRow['password'])) {
-                        if (password_verify($password, $admRow['password']) || hash_equals($admRow['password'], $password)) {
+                        if (password_verify($password, $admRow['password'])) {
                             // Sync into users table
                             $syncHash = password_hash($password, PASSWORD_BCRYPT);
                             $syncIns = $pdo->prepare("INSERT INTO `users` (`name`, `email`, `password_hash`, `role`, `status`, `created_at`) VALUES (?, ?, ?, ?, 'active', NOW()) ON DUPLICATE KEY UPDATE `password_hash` = VALUES(`password_hash`), `status` = 'active'");
@@ -432,29 +530,15 @@ class Auth
                     }
                 } catch (\Throwable $ex) {}
 
+                self::recordAdminLoginAttempt($email, false, null, $legacyIdentityFound ? 'failed_password' : 'user_not_found');
                 return ['success' => false, 'message' => 'Invalid administrative credentials.'];
             }
         } catch (\Throwable $e) {
             error_log('DT admin login failed: ' . $e->getMessage());
         }
 
-        // 2. Offline fallback: the console must stay reachable when the database is
-        // not. This previously required isMockMode(), which is false when the
-        // connection simply failed - so a database outage locked the owner out
-        // instead of falling through to here. Any state where no usable connection
-        // exists now qualifies, and only the exact master credential is accepted.
-        if ($isMaster && (Database::isMockMode() || Database::getConnection() === null)) {
-            $admin = [
-                'id' => 1,
-                'name' => $bootstrapName,
-                'email' => $bootstrapEmail,
-                'role' => 'super_admin'
-            ];
-            session_regenerate_id(true);
-            $_SESSION['admin_logged_in'] = true;
-            $_SESSION['admin_user'] = $admin;
-            $_SESSION['admin_role'] = 'super_admin';
-            return ['success' => true, 'message' => 'Admin authentication successful (offline mode - the database is unreachable, so console data will be unavailable).', 'admin' => $admin];
+        if (Database::getConnection() === null || Database::isMockMode()) {
+            return ['success' => false, 'message' => 'Administrator sign-in is temporarily unavailable because the account database cannot be reached.'];
         }
 
         return ['success' => false, 'message' => 'Invalid administrative credentials.'];
@@ -466,26 +550,74 @@ class Auth
     private static function startAdminSession(\PDO $pdo, int $id, string $name, string $email, string $role): array
     {
         $ip = $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
-        \RateLimiter::clear('admin_login', $ip . ':' . strtolower($email));
+        $role = strtolower(trim($role));
+        require_once __DIR__ . '/AdminSecurityManager.php';
+        if ($id <= 0 || !in_array($role, AdminSecurityManager::ADMIN_ROLES, true)) {
+            return ['success' => false, 'message' => 'This administrator account has an unsupported access role.'];
+        }
 
         $admin = [
             'id' => $id,
             'name' => $name !== '' ? $name : 'Administrator',
             'email' => $email,
-            'role' => $role !== '' ? $role : 'admin'
+            'role' => $role
         ];
-        session_regenerate_id(true);
+        if (!session_regenerate_id(true)) {
+            return ['success' => false, 'message' => 'A secure administrator session could not be started. Please retry.'];
+        }
+
+        try {
+            $sessionSaved = AdminSecurityManager::getInstance()->recordSession(
+                $id,
+                $admin['name'],
+                $admin['role'],
+                session_id(),
+                (string)$ip,
+                (string)($_SERVER['HTTP_USER_AGENT'] ?? '')
+            );
+        } catch (\Throwable $e) {
+            error_log('DT admin session registry write failed: ' . $e->getMessage());
+            $sessionSaved = false;
+        }
+        if (!$sessionSaved) {
+            unset($_SESSION['admin_logged_in'], $_SESSION['admin_user'], $_SESSION['admin_role'], $_SESSION['admin_user_id'], $_SESSION['admin_id'], $_SESSION['admin']);
+            $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+            @session_regenerate_id(true);
+            return ['success' => false, 'message' => 'Administrator sign-in could not be completed because the secure session record was not saved. Please retry.'];
+        }
+
         $_SESSION['admin_logged_in'] = true;
         $_SESSION['admin_user'] = $admin;
         $_SESSION['admin_role'] = $admin['role'];
+        $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
         try {
-            $up = $pdo->prepare("UPDATE `users` SET `last_login` = NOW() WHERE `id` = ?");
+            $updatedAt = $pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? 'CURRENT_TIMESTAMP' : 'NOW()';
+            $up = $pdo->prepare("UPDATE `users` SET `last_login` = {$updatedAt} WHERE `id` = ?");
             $up->execute([$id]);
         } catch (\Throwable $e) {
             // Stamping the login time is not worth failing a valid sign-in over.
             error_log('DT admin last_login stamp failed: ' . $e->getMessage());
         }
+        \RateLimiter::clear('admin_login', $ip . ':' . strtolower($email));
+        self::recordAdminLoginAttempt($email, true, $id, null);
         return ['success' => true, 'message' => 'Admin authentication successful', 'admin' => $admin];
+    }
+
+    private static function recordAdminLoginAttempt(string $identity, bool $success, ?int $userId, ?string $reason): void
+    {
+        try {
+            require_once __DIR__ . '/AdminSecurityManager.php';
+            AdminSecurityManager::getInstance()->recordLoginAttempt(
+                substr($identity, 0, 150),
+                $success,
+                $userId,
+                $reason,
+                (string)($_SERVER['REMOTE_ADDR'] ?? '127.0.0.1'),
+                (string)($_SERVER['HTTP_USER_AGENT'] ?? '')
+            );
+        } catch (\Throwable $e) {
+            error_log('DT admin login audit write failed: ' . $e->getMessage());
+        }
     }
 
     /**
@@ -503,6 +635,20 @@ class Auth
     private static function ensureUsersTable(\PDO $pdo): void
     {
         try {
+            if ($pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+                $pdo->exec("CREATE TABLE IF NOT EXISTS users (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    email TEXT NOT NULL UNIQUE,
+                    phone TEXT DEFAULT NULL,
+                    password_hash TEXT NOT NULL,
+                    role TEXT DEFAULT 'admin',
+                    status TEXT DEFAULT 'active',
+                    last_login TEXT DEFAULT NULL,
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+                )");
+                return;
+            }
             $pdo->exec("
                 CREATE TABLE IF NOT EXISTS `users` (
                     `id` INT AUTO_INCREMENT PRIMARY KEY,
@@ -538,9 +684,29 @@ class Auth
     public static function adminLogout(): void
     {
         self::initSession();
-        unset($_SESSION['admin_logged_in']);
-        unset($_SESSION['admin_user']);
-        unset($_SESSION['admin_role']);
+        $admin = is_array($_SESSION['admin_user'] ?? null) ? $_SESSION['admin_user'] : [];
+        $legacyAdmin = is_array($_SESSION['admin'] ?? null) ? $_SESSION['admin'] : [];
+        $adminId = (int)($admin['id'] ?? $_SESSION['admin_user_id'] ?? $_SESSION['admin_id'] ?? $legacyAdmin['id'] ?? 0);
+        $adminName = (string)($admin['name'] ?? 'Administrator');
+        if ($adminId > 0 && session_id() !== '') {
+            try {
+                require_once __DIR__ . '/AdminSecurityManager.php';
+                \DTBrand\AdminSecurityManager::getInstance()->revokeSession(session_id(), $adminName);
+            } catch (\Throwable $e) {
+                error_log('DT admin logout session revocation failed: ' . $e->getMessage());
+            }
+        }
+        unset(
+            $_SESSION['admin_logged_in'],
+            $_SESSION['admin_user'],
+            $_SESSION['admin_role'],
+            $_SESSION['admin_user_id'],
+            $_SESSION['admin_id'],
+            $_SESSION['admin']
+        );
+        if (in_array($_SESSION['user']['role'] ?? null, ['admin', 'super_admin'], true)) {
+            unset($_SESSION['user']);
+        }
     }
 
     /**
@@ -550,6 +716,61 @@ class Auth
     {
         self::initSession();
         return $_SESSION['user'] ?? null;
+    }
+
+    /**
+     * Return the current customer only when the live database row is active.
+     * Public storefront rendering uses this to avoid trusting stale role data.
+     */
+    public static function getVerifiedCurrentUser(): ?array
+    {
+        $user = self::getCurrentUser();
+        $userId = (int)($user['id'] ?? 0);
+        if ($userId <= 0) return null;
+
+        $pdo = Database::getConnection();
+        if ($pdo === null || Database::isMockMode()) {
+            self::logout();
+            return null;
+        }
+
+        try {
+            $stmt = $pdo->prepare("SELECT id, name, business_name, phone, email, type, city, state, tier, gstin, gst_verified, pan, kyc_status, credit_limit, outstanding_balance, commission_rate, status FROM customers WHERE id = ? LIMIT 1");
+            $stmt->execute([$userId]);
+            $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+            $isBusinessAccount = $row && in_array(strtolower((string)($row['type'] ?? '')), ['wholesale', 'retailer', 'reseller'], true);
+            $kycNotVerified = $isBusinessAccount && strtolower((string)($row['kyc_status'] ?? 'unverified')) !== 'verified';
+            if (!$row || strtolower((string)($row['status'] ?? '')) !== 'active' || $kycNotVerified) {
+                self::logout();
+                return null;
+            }
+
+            $_SESSION['user'] = array_merge($user, [
+                'id' => (int)$row['id'],
+                'name' => (string)($row['name'] ?? ''),
+                'business_name' => (string)($row['business_name'] ?? ''),
+                'phone' => (string)($row['phone'] ?? ''),
+                'email' => (string)($row['email'] ?? ''),
+                'type' => (string)($row['type'] ?? 'retail'),
+                'city' => (string)($row['city'] ?? ''),
+                'state' => (string)($row['state'] ?? ''),
+                'tier' => (string)($row['tier'] ?? 'Standard'),
+                'gstin' => (string)($row['gstin'] ?? ''),
+                'gst_verified' => (bool)($row['gst_verified'] ?? false),
+                'pan' => (string)($row['pan'] ?? ''),
+                'kyc_status' => (string)($row['kyc_status'] ?? 'unverified'),
+                'credit_limit' => (float)($row['credit_limit'] ?? 0),
+                'outstanding_balance' => (float)($row['outstanding_balance'] ?? 0),
+                'commission_rate' => (float)($row['commission_rate'] ?? 0),
+                'status' => (string)$row['status'],
+            ]);
+            $_SESSION['user_type'] = $_SESSION['user']['type'];
+            return $_SESSION['user'];
+        } catch (\Throwable $e) {
+            error_log('DT verified customer session lookup failed: ' . $e->getMessage());
+            self::logout();
+            return null;
+        }
     }
 
     /**
@@ -582,18 +803,23 @@ class Auth
         $pdo = Database::getConnection();
         if ($pdo !== null && !Database::isMockMode()) {
             try {
-                $name  = trim((string)($data['name'] ?? ($data['company_name'] ?? ($data['business_name'] ?? ''))));
+                $name  = trim((string)($data['name'] ?? ($data['company_name'] ?? '')));
+                $businessName = trim((string)($data['business_name'] ?? ''));
                 $email = trim((string)($data['email'] ?? ''));
                 $city  = trim((string)($data['city'] ?? ''));
                 $state = trim((string)($data['state'] ?? ''));
                 $gstin = strtoupper(trim((string)($data['gstin'] ?? ($data['gst_number'] ?? ''))));
                 $pan   = strtoupper(trim((string)($data['pan'] ?? '')));
+                $gstVerified = !empty($data['gst_verified']);
 
                 $phoneClean = '';
-                if (!empty($data['phone'])) {
-                    $digits = preg_replace('/\D+/', '', (string)$data['phone']);
-                    if (strlen($digits) >= 10) {
-                        $phoneClean = '+91 ' . substr($digits, -10);
+                if (array_key_exists('phone', $data) && $data['phone'] !== '' && $data['phone'] !== null) {
+                    if (!is_string($data['phone']) && !is_int($data['phone'])) {
+                        return ['success' => false, 'error' => 'invalid_phone', 'message' => 'Enter a valid Indian mobile number.'];
+                    }
+                    $phoneClean = PhoneNumber::normalizeIndianMobile((string)$data['phone']) ?? '';
+                    if ($phoneClean === '') {
+                        return ['success' => false, 'error' => 'invalid_phone', 'message' => 'Enter a valid Indian mobile number.'];
                     }
                 }
 
@@ -603,6 +829,10 @@ class Auth
                 if ((isset($data['name']) || isset($data['company_name']) || isset($data['business_name'])) && $name !== '') {
                     $fields[] = "`name` = ?";
                     $params[] = $name;
+                }
+                if (array_key_exists('business_name', $data)) {
+                    $fields[] = "`business_name` = ?";
+                    $params[] = ($businessName !== '' ? $businessName : null);
                 }
                 if (isset($data['phone']) && $phoneClean !== '') {
                     $fields[] = "`phone` = ?";
@@ -624,6 +854,10 @@ class Auth
                     $fields[] = "`gstin` = ?";
                     $params[] = ($gstin !== '' ? $gstin : null);
                 }
+                if (array_key_exists('gst_verified', $data)) {
+                    $fields[] = "`gst_verified` = ?";
+                    $params[] = $gstVerified ? 1 : 0;
+                }
                 if (isset($data['pan'])) {
                     $fields[] = "`pan` = ?";
                     $params[] = ($pan !== '' ? $pan : null);
@@ -640,6 +874,9 @@ class Auth
                     if ((isset($data['name']) || isset($data['company_name']) || isset($data['business_name'])) && $name !== '') {
                         $_SESSION['user']['name'] = $name;
                     }
+                    if (array_key_exists('business_name', $data)) {
+                        $_SESSION['user']['business_name'] = ($businessName !== '' ? $businessName : null);
+                    }
                     if (isset($data['phone']) && $phoneClean !== '') {
                         $_SESSION['user']['phone'] = $phoneClean;
                     }
@@ -655,6 +892,9 @@ class Auth
                     if (isset($data['gstin']) || isset($data['gst_number'])) {
                         $_SESSION['user']['gstin'] = $gstin;
                     }
+                    if (array_key_exists('gst_verified', $data)) {
+                        $_SESSION['user']['gst_verified'] = $gstVerified;
+                    }
                     if (isset($data['pan'])) {
                         $_SESSION['user']['pan'] = $pan;
                     }
@@ -663,7 +903,7 @@ class Auth
                 return ['success' => true, 'message' => 'Profile updated successfully in live database.'];
             } catch (\Exception $e) {
                 error_log('DT profile update failed: ' . $e->getMessage());
-                return ['success' => false, 'message' => 'Your profile could not be saved: ' . $e->getMessage()];
+                return ['success' => false, 'message' => 'Your profile could not be saved. Check that your phone and email are not already used by another account.'];
             }
         }
 
@@ -714,15 +954,36 @@ class Auth
                     INDEX `idx_addresses_default` (`customer_id`, `is_default`)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
 
-                // Ensure legacy ENUM('home','work','warehouse') is upgraded to VARCHAR(32) so 'billing'/'shipping' are never dropped
+                // Ensure legacy ENUM('home','work','warehouse') is upgraded to VARCHAR(32)
+                // so 'billing'/'shipping' are valid, without running DDL on every request.
                 try {
-                    $pdo->exec("ALTER TABLE `addresses` MODIFY `address_type` VARCHAR(32) NOT NULL DEFAULT 'work'");
-                } catch (\Throwable $ignored) {}
+                    $columnStmt = $pdo->query("SHOW COLUMNS FROM `addresses` LIKE 'address_type'");
+                    $column = $columnStmt ? $columnStmt->fetch(\PDO::FETCH_ASSOC) : false;
+                    $columnType = strtolower((string)($column['Type'] ?? ''));
+                    $nullable = strtoupper((string)($column['Null'] ?? 'YES'));
+                    if ($column === false) throw new \RuntimeException('Address type column is unavailable.');
+                    if (!str_starts_with($columnType, 'varchar(32)') || $nullable !== 'NO') {
+                        $pdo->exec("ALTER TABLE `addresses` MODIFY `address_type` VARCHAR(32) NOT NULL DEFAULT 'home'");
+                    }
+                } catch (\Throwable $migrationError) {
+                    error_log('Address type schema check failed: ' . $migrationError->getMessage());
+                    throw $migrationError;
+                }
             }
             $ensured = true;
         } catch (\Throwable $e) {
             error_log('Failed to ensure addresses table: ' . $e->getMessage());
         }
+    }
+
+    /** Serialize address-book mutations for one customer inside an active transaction. */
+    public static function lockAddressBook(\PDO $pdo, int $customerId): bool
+    {
+        if ($customerId <= 0 || !$pdo->inTransaction()) return false;
+        $lockClause = $pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
+        $stmt = $pdo->prepare('SELECT `id` FROM `customers` WHERE `id` = ? LIMIT 1' . $lockClause);
+        $stmt->execute([$customerId]);
+        return $stmt->fetchColumn() !== false;
     }
 
     /**
@@ -743,9 +1004,9 @@ class Auth
                 $phone = trim((string)($data['phone'] ?? ''));
                 $addr1 = trim((string)($data['address_line1'] ?? ($data['address'] ?? '')));
                 $addr2 = trim((string)($data['address_line2'] ?? ''));
-                $city  = trim((string)($data['city'] ?? 'Surat'));
-                $state = trim((string)($data['state'] ?? 'Gujarat'));
-                $pincode = trim((string)($data['pincode'] ?? '395002'));
+                $city  = trim((string)($data['city'] ?? ''));
+                $state = trim((string)($data['state'] ?? ''));
+                $pincode = trim((string)($data['pincode'] ?? ''));
                 $gstin = strtoupper(trim((string)($data['gstin'] ?? ($data['gst_number'] ?? ''))));
 
                 $rawType = strtolower(trim((string)($data['address_type'] ?? '')));
@@ -797,13 +1058,23 @@ class Auth
                 if (empty($addr1)) {
                     if ($existing && !empty($existing['address_line1'])) {
                         $addr1 = $existing['address_line1'];
-                        if (empty($city))    $city = $existing['city'] ?: 'Surat';
-                        if (empty($state))   $state = $existing['state'] ?: 'Gujarat';
-                        if (empty($pincode)) $pincode = $existing['pincode'] ?: '395002';
+                        if (empty($city))    $city = (string)($existing['city'] ?? '');
+                        if (empty($state))   $state = (string)($existing['state'] ?? '');
+                        if (empty($pincode)) $pincode = (string)($existing['pincode'] ?? '');
                     } else {
-                        $addr1 = 'Commercial Market Address';
+                        return ['success' => false, 'message' => 'A complete address is required.'];
                     }
                 }
+
+                if ($city === '' || $state === '' || !preg_match('/^\d{6}$/', $pincode)) {
+                    return ['success' => false, 'message' => 'City, state, and a valid 6-digit PIN code are required.'];
+                }
+
+                // Keep the address row, billing customer fields, and optional warehouse
+                // row in one unit of work. Admin APIs may already own an audited transaction.
+                $ownsTransaction = !$pdo->inTransaction();
+                if ($ownsTransaction) $pdo->beginTransaction();
+                if (!self::lockAddressBook($pdo, $customerId)) throw new \RuntimeException('Customer address book could not be locked.');
 
                 $isDefault = $explicitDefault !== null ? $explicitDefault : ($type === 'billing' ? 1 : ($existing ? (int)$existing['is_default'] : 0));
 
@@ -929,6 +1200,8 @@ class Auth
                     }
                 }
 
+                if ($ownsTransaction) $pdo->commit();
+
                 // 5. Update active session if belongs to this customer
                 if (isset($_SESSION['user']) && (int)($_SESSION['user']['id'] ?? 0) === $customerId) {
                     if ($recipientName !== '') {
@@ -962,9 +1235,12 @@ class Auth
                         'gstin' => $gstin
                     ]
                 ];
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
+                if (isset($ownsTransaction) && $ownsTransaction && $pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
                 error_log('DT save address failed: ' . $e->getMessage());
-                return ['success' => false, 'message' => 'Failed to save address: ' . $e->getMessage()];
+                return ['success' => false, 'message' => 'The address could not be saved. Please try again shortly.'];
             }
         }
         return ['success' => false, 'message' => 'Database connection unavailable.'];
@@ -973,10 +1249,11 @@ class Auth
     /**
      * Get Customer Addresses from addresses table
      */
-    public static function getCustomerAddresses(int $customerId): array
+    public static function getCustomerAddresses(int $customerId, ?string &$readStatus = null): array
     {
         $pdo = Database::getConnection();
         if ($pdo === null || Database::isMockMode() || $customerId <= 0) {
+            $readStatus = $pdo === null || Database::isMockMode() ? 'unavailable' : 'not_found';
             return [];
         }
 
@@ -990,29 +1267,33 @@ class Auth
             $stmt->execute([$customerId]);
             $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
 
-            // If customer has no addresses in `addresses` table, seed default billing address from `customers` table
+            // Seed only a complete address explicitly stored on the customer record.
             if (empty($rows)) {
                 $cStmt = $pdo->prepare("SELECT * FROM customers WHERE id = ? LIMIT 1");
                 $cStmt->execute([$customerId]);
                 $cRow = $cStmt->fetch(\PDO::FETCH_ASSOC);
 
-                if ($cRow) {
+                $legacyAddress = trim((string)($cRow['address_line1'] ?? ($cRow['address'] ?? '')));
+                $legacyCity = trim((string)($cRow['city'] ?? ''));
+                $legacyState = trim((string)($cRow['state'] ?? ''));
+                $legacyPincode = trim((string)($cRow['pincode'] ?? ''));
+                if ($cRow && $legacyAddress !== '' && $legacyCity !== '' && $legacyState !== '' && $legacyPincode !== '') {
                     $ins = $pdo->prepare("
                         INSERT INTO addresses (customer_id, recipient_name, phone, address_line1, address_line2, city, state, pincode, address_type, is_default)
                         VALUES (?, ?, ?, ?, '', ?, ?, ?, 'billing', 1)
                     ");
                     $comp = !empty($cRow['name']) ? $cRow['name'] : 'Registered Business';
                     $ph = !empty($cRow['phone']) ? $cRow['phone'] : '';
-                    $cty = !empty($cRow['city']) ? $cRow['city'] : 'Surat';
-                    $st = !empty($cRow['state']) ? $cRow['state'] : 'Gujarat';
+                    $cty = $legacyCity;
+                    $st = $legacyState;
                     $ins->execute([
                         $customerId,
                         $comp,
                         $ph,
-                        'Commercial Market Address',
+                        $legacyAddress,
                         $cty,
                         $st,
-                        '395002'
+                        $legacyPincode
                     ]);
                     $newId = (int)$pdo->lastInsertId();
                     $rows = [[
@@ -1020,20 +1301,22 @@ class Auth
                         'customer_id' => $customerId,
                         'recipient_name' => $comp,
                         'phone' => $ph,
-                        'address_line1' => 'Commercial Market Address',
+                        'address_line1' => $legacyAddress,
                         'address_line2' => '',
                         'city' => $cty,
                         'state' => $st,
-                        'pincode' => '395002',
+                        'pincode' => $legacyPincode,
                         'address_type' => 'billing',
                         'is_default' => 1
                     ]];
                 }
             }
 
+            $readStatus = 'database';
             return $rows;
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             error_log('DT get addresses failed: ' . $e->getMessage());
+            $readStatus = 'query_error';
             return [];
         }
     }
@@ -1043,8 +1326,10 @@ class Auth
      */
     public static function changePassword(int $customerId, string $currentPassword, string $newPassword): array
     {
-        if (strlen($newPassword) < 6) {
-            return ['success' => false, 'message' => 'New password must be at least 6 characters.'];
+        $passwordError = self::passwordLengthError($newPassword);
+        if ($passwordError !== null) {
+            $passwordError['message'] = str_replace('Password', 'New password', $passwordError['message']);
+            return $passwordError;
         }
 
         $pdo = Database::getConnection();
@@ -1081,42 +1366,13 @@ class Auth
     {
         $identity = trim($identity);
         if (empty($identity)) {
-            return ['success' => false, 'message' => 'Phone or email is required.'];
-        }
-
-        $token = bin2hex(random_bytes(16));
-        $pdo = Database::getConnection();
-
-        if ($pdo !== null && !Database::isMockMode()) {
-            try {
-                $stmt = $pdo->prepare("
-                    UPDATE customers 
-                    SET reset_token = ?, reset_expires = DATE_ADD(NOW(), INTERVAL 1 HOUR)
-                    WHERE phone = ? OR email = ?
-                ");
-                $stmt->execute([$token, $identity, $identity]);
-
-                // Do NOT return the raw token in the response — it would let anyone
-                // reset any account's password. The token is stored for delivery via
-                // a trusted channel (email/SMS) out of band.
-                return [
-                    'success' => true,
-                    'message' => 'If an account matches those details, password reset instructions have been sent.'
-                ];
-            } catch (\Exception $e) {
-                // This is the other place a raw SQL message reached a visitor: on a
-                // database created before reset_token/reset_expires existed the
-                // "Forgot password" form printed the missing-column error verbatim.
-                // The reply here is account-independent, so it still cannot be used
-                // to work out whether a phone number is registered.
-                error_log('DT password reset failed: ' . $e->getMessage());
-                return ['success' => false, 'message' => 'Password reset is temporarily unavailable. Please try again shortly, or message us on WhatsApp and we will help you sign in.'];
-            }
+            return ['success' => false, 'error' => 'identity_required', 'message' => 'Phone or email is required.'];
         }
 
         return [
-            'success' => true,
-            'message' => 'If an account matches those details, password reset instructions have been sent.'
+            'success' => false,
+            'error' => 'password_reset_delivery_unavailable',
+            'message' => 'Password recovery is temporarily unavailable. Please contact customer support for help signing in.'
         ];
     }
 
@@ -1130,8 +1386,10 @@ class Auth
             return ['success' => false, 'message' => 'Invalid reset token.'];
         }
         
-        if (strlen($newPassword) < 6) {
-            return ['success' => false, 'message' => 'New password must be at least 6 characters.'];
+        $passwordError = self::passwordLengthError($newPassword);
+        if ($passwordError !== null) {
+            $passwordError['message'] = str_replace('Password', 'New password', $passwordError['message']);
+            return $passwordError;
         }
 
         $pdo = Database::getConnection();

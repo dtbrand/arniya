@@ -20,13 +20,15 @@ $dirs = [
 ];
 
 $runner = $root . '/scripts/_page-runner.php';
+$includeOnlyPages = ['admin/settings/value_helpers.php'];
 $failures = [];
 $ok = 0;
 
 foreach ($dirs as $dir) {
     foreach (glob($root . '/' . $dir . '/*.php') ?: [] as $page) {
         $base = basename($page);
-        if ($base[0] === '_') {
+        $relativePage = ltrim(substr($page, strlen($root)), '/\\');
+        if ($base[0] === '_' || in_array($relativePage, $includeOnlyPages, true)) {
             continue; // shared guards are includes, not pages
         }
         $cmd = 'php -d display_errors=1 -d error_reporting=E_ALL '
