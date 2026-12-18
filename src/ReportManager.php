@@ -587,11 +587,12 @@ class ReportManager
                         COALESCE(oi.total_gmv, 0) as total_gmv
                     FROM products p
                     LEFT JOIN (
-                        SELECT oi.product_id, SUM(oi.quantity) as units_sold, SUM(oi.subtotal) as total_gmv
+                        SELECT oi.product_id, SUM(oi.quantity) as units_sold, SUM(oi.total_price) as total_gmv
                         FROM order_items oi
                         INNER JOIN orders o ON o.id = oi.order_id
-                        WHERE LOWER(COALESCE(o.fulfillment_status, '')) != 'cancelled'
-                          AND LOWER(COALESCE(o.order_status, '')) != 'cancelled'
+                        WHERE LOWER(COALESCE(o.payment_status, '')) IN ('paid', 'completed', 'credit')
+                          AND LOWER(COALESCE(o.fulfillment_status, '')) NOT IN ('cancelled', 'return_initiated', 'returned', 'refunded')
+                          AND LOWER(COALESCE(o.order_status, '')) NOT IN ('cancelled', 'return_initiated', 'returned', 'refunded')
                         GROUP BY oi.product_id
                     ) oi ON p.id = oi.product_id
                     GROUP BY p.id
@@ -677,11 +678,12 @@ class ReportManager
                         COALESCE(AVG(p.retail_price), 0) as avg_price
                     FROM products p
                     LEFT JOIN (
-                        SELECT oi.product_id, SUM(oi.quantity) as units_sold, SUM(oi.subtotal) as total_gmv
+                        SELECT oi.product_id, SUM(oi.quantity) as units_sold, SUM(oi.total_price) as total_gmv
                         FROM order_items oi
                         INNER JOIN orders o ON o.id = oi.order_id
-                        WHERE LOWER(COALESCE(o.fulfillment_status, '')) != 'cancelled'
-                          AND LOWER(COALESCE(o.order_status, '')) != 'cancelled'
+                        WHERE LOWER(COALESCE(o.payment_status, '')) IN ('paid', 'completed', 'credit')
+                          AND LOWER(COALESCE(o.fulfillment_status, '')) NOT IN ('cancelled', 'return_initiated', 'returned', 'refunded')
+                          AND LOWER(COALESCE(o.order_status, '')) NOT IN ('cancelled', 'return_initiated', 'returned', 'refunded')
                         GROUP BY oi.product_id
                     ) oi ON p.id = oi.product_id
                     GROUP BY category_name

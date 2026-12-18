@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 $view = file_get_contents(__DIR__ . '/../admin/products/index.php');
+$productDetail = file_get_contents(__DIR__ . '/../admin/products/view.php');
 $script = file_get_contents(__DIR__ . '/../admin/products/products.js');
 $salesViews = [
     $view,
@@ -31,6 +32,12 @@ $checks['sales counts exclude unpaid, cancelled, and returned orders across prod
         && str_contains($source, 'INNER JOIN orders o ON o.id = oi.order_id')
         && str_contains($source, "IN ('paid', 'completed', 'credit')")
         && str_contains($source, "NOT IN ('cancelled', 'return_initiated', 'returned', 'refunded')"), true);
+
+$checks['product detail sales use verified order totals and eligible order states'] =
+    str_contains($productDetail, 'SUM(oi.total_price)')
+    && str_contains($productDetail, 'INNER JOIN orders o ON o.id = oi.order_id')
+    && str_contains($productDetail, "IN ('paid', 'completed', 'credit')")
+    && str_contains($productDetail, "NOT IN ('cancelled', 'return_initiated', 'returned', 'refunded')");
 
 $checks['new arrival filter uses saved curated membership and ordering'] =
     str_contains($view, "WHERE list_type = ? AND is_active = 1 ORDER BY sort_order ASC, id ASC")
