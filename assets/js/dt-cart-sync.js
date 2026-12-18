@@ -7,6 +7,7 @@
     'use strict';
 
     var CART_KEY = 'dtbrands_cart';
+    var CART_CLEAR_PENDING_KEY = 'dtbrands_cart_clear_pending';
     var WISH_KEY = 'dtbrands_wishlist';
     var _cartSyncTimer = null;
     var _cartSyncQueue = Promise.resolve();
@@ -27,7 +28,7 @@
         try {
             var parsed = JSON.parse(localStorage.getItem(key) || '[]');
             return Array.isArray(parsed) ? parsed : [];
-        } catch (e) {
+        } catch {
             return [];
         }
     }
@@ -36,6 +37,27 @@
         try {
             localStorage.setItem(key, JSON.stringify(list));
         } catch (e) {}
+    }
+
+    function hasPendingCartClear() {
+        try {
+            return localStorage.getItem(CART_CLEAR_PENDING_KEY) === '1';
+        } catch {
+            return false;
+        }
+    }
+
+    function setPendingCartClear(isPending) {
+        try {
+            if (isPending) {
+                localStorage.setItem(CART_CLEAR_PENDING_KEY, '1');
+            } else {
+                localStorage.removeItem(CART_CLEAR_PENDING_KEY);
+            }
+            return true;
+        } catch {
+            return false;
+        }
     }
 
     // ── Toast Notification ──────────────────────────────────────────────────
@@ -290,6 +312,7 @@
                 });
             }).then(function(res) {
                 if (syncVersion !== _cartSyncVersion) return;
+                setPendingCartClear(false);
                 window.DT_CART_SERVER_VALIDATION = res;
                 setCartSyncNotice(false);
                 if (payloadItems.length === 0) return;
@@ -314,11 +337,50 @@
                 }
             }).catch(function() {
                 if (syncVersion === _cartSyncVersion) {
-                    setCartSyncNotice(true, 'Your bag is saved on this device, but account sync failed. Retry to save it securely.', false);
+                    var message = payloadItems.length > 0
+                        ? 'Your bag is saved on this device, but account sync failed. Retry to save it securely.'
+                        : 'Your saved cart could not be cleared on the server. Retry to finish syncing your cart.';
+                    setCartSyncNotice(true, message, false);
                 }
             });
         }, 120);
     }
+
+    window.dtClearCartServer = function() {
+        clearTimeout(_cartSyncTimer);
+        _cartSyncTimer = null;
+        var clearVersion = ++_cartSyncVersion;
+        setPendingCartClear(true);
+        setCartSyncNotice(true, 'Clearing your saved cart…', true);
+        var csrfTok = getCsrfToken();
+        _cartSyncQueue = _cartSyncQueue.catch(function() {}).then(function() {
+            return fetch('/api/cart.php', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfTok },
+                body: JSON.stringify({ action: 'clear', csrf_token: csrfTok })
+            }).then(function(response) {
+                return response.json().catch(function() { return null; }).then(function(res) {
+                    if (!response.ok || !res || res.success !== true) {
+                        throw new Error('Saved cart clear was not confirmed.');
+                    }
+                    return res;
+                });
+            });
+        }).then(function(res) {
+            if (clearVersion !== _cartSyncVersion) return false;
+            setPendingCartClear(false);
+            window.DT_CART_SERVER_VALIDATION = res;
+            setCartSyncNotice(false);
+            return true;
+        }).catch(function() {
+            if (clearVersion === _cartSyncVersion) {
+                setCartSyncNotice(true, 'Order is confirmed, but the saved cart could not be cleared. Retry to finish syncing.', false);
+            }
+            return false;
+        });
+        return _cartSyncQueue;
+    };
 
     window.dtRetryCartSync = function() {
         setCartSyncNotice(true, 'Retrying saved-cart sync…', true);
@@ -633,22 +695,29 @@
 
     function hydrateFromServer() {
         // Hydrate user-wise SQL cart across guest/customer/reseller/retailer/wholesale roles
-        fetch('/api/cart.php?action=view', { credentials: 'same-origin' })
-            .then(function(r) { return r.json(); })
-            .then(function(res) {
-                if (!res || typeof res !== 'object') return;
-                window.DT_CART_SERVER_VALIDATION = res;
-                var localItems = readJsonList(CART_KEY);
-                if (Array.isArray(res.items) && res.items.length > 0) {
-                    var mappedCart = res.items.map(mapServerCartItem);
-                    writeJsonList(CART_KEY, mappedCart);
-                    dtSyncBadges();
-                } else if (localItems.length > 0) {
-                    // First-time bridge: push pre-existing local bag into SQL cart_items for role pricing
-                    syncCartWithServer(localItems);
-                }
-            })
-            .catch(function() {});
+        if (hasPendingCartClear()) {
+            writeJsonList(CART_KEY, []);
+            window.cartState = [];
+            dtSyncBadges();
+            syncCartWithServer([]);
+        } else {
+            fetch('/api/cart.php?action=view', { credentials: 'same-origin' })
+                .then(function(r) { return r.json(); })
+                .then(function(res) {
+                    if (!res || typeof res !== 'object') return;
+                    window.DT_CART_SERVER_VALIDATION = res;
+                    var localItems = readJsonList(CART_KEY);
+                    if (Array.isArray(res.items) && res.items.length > 0) {
+                        var mappedCart = res.items.map(mapServerCartItem);
+                        writeJsonList(CART_KEY, mappedCart);
+                        dtSyncBadges();
+                    } else if (localItems.length > 0) {
+                        // First-time bridge: push pre-existing local bag into SQL cart_items for role pricing
+                        syncCartWithServer(localItems);
+                    }
+                })
+                .catch(function() {});
+        }
 
         // Sync wishlist with DB for logged-in members seamlessly on page load
         if (window.DT_CURRENT_USER && window.DT_CURRENT_USER.id) {
