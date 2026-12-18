@@ -130,11 +130,20 @@ try {
 
     $couponCode = trim((string)($data['coupon'] ?? ($data['coupon_code'] ?? '')));
     $gstRate = PricingCalculator::getConfiguredGstRate();
+    $failCartPersistence = static function (): void {
+        http_response_code(503);
+        echo json_encode([
+            'success' => false,
+            'error' => 'cart_storage_unavailable',
+            'message' => 'Your cart could not be saved. Please retry before checkout.'
+        ]);
+        exit;
+    };
 
     if ($action === 'view') {
         $items = CartManager::getStoredItems($authUserId, $sessionId);
     } elseif ($action === 'clear') {
-        CartManager::clearCart($authUserId, $sessionId);
+        if (!CartManager::clearCart($authUserId, $sessionId)) $failCartPersistence();
         $items = [];
     } elseif ($action === 'add' || $action === 'update') {
         $singleItem = is_array($data['item'] ?? null) ? $data['item'] : [
@@ -145,19 +154,19 @@ try {
             'lot_type'   => (string)($data['lot_type'] ?? 'single'),
             'qty'        => (int)($data['qty'] ?? ($data['quantity'] ?? 1)),
         ];
-        CartManager::addOrUpdateItem($authUserId, $sessionId, $singleItem, $action === 'add');
+        if (!CartManager::addOrUpdateItem($authUserId, $sessionId, $singleItem, $action === 'add')) $failCartPersistence();
         $items = CartManager::getStoredItems($authUserId, $sessionId);
     } elseif ($action === 'remove') {
         $pid = (int)($data['product_id'] ?? ($data['id'] ?? 0));
         $vid = !empty($data['variant_id']) ? (int)$data['variant_id'] : null;
-        CartManager::removeItem(
+        if (!CartManager::removeItem(
             $authUserId,
             $sessionId,
             $pid,
             $vid,
             (string)($data['color'] ?? ''),
             (string)($data['size'] ?? '')
-        );
+        )) $failCartPersistence();
         $items = CartManager::getStoredItems($authUserId, $sessionId);
     } elseif ($action === 'merge') {
         $incomingItems = $data['items'] ?? ($data['cart'] ?? []);
@@ -165,10 +174,12 @@ try {
             $incomingItems = [];
         }
         if ($authUserId > 0) {
-            CartManager::mergeGuestCartToCustomer($sessionId, $authUserId, $incomingItems);
+            $mergeSaved = null;
+            CartManager::mergeGuestCartToCustomer($sessionId, $authUserId, $incomingItems, $mergeSaved);
+            if (!$mergeSaved) $failCartPersistence();
         } elseif (!empty($incomingItems)) {
             $existingGuest = CartManager::getStoredItems(0, $sessionId);
-            CartManager::saveCartItems(0, $sessionId, array_merge($existingGuest, $incomingItems));
+            if (!CartManager::saveCartItems(0, $sessionId, array_merge($existingGuest, $incomingItems))) $failCartPersistence();
         }
         $items = CartManager::getStoredItems($authUserId, $sessionId);
     } elseif ($action === 'sync' || $action === 'save') {
@@ -176,7 +187,7 @@ try {
         if (!is_array($items)) {
             $items = [];
         }
-        CartManager::saveCartItems($authUserId, $sessionId, $items);
+        if (!CartManager::saveCartItems($authUserId, $sessionId, $items)) $failCartPersistence();
     } else {
         // Pure server-side recalculation (side-effect free)
         $items = $data['items'] ?? ($data['cart'] ?? []);

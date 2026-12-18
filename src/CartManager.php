@@ -524,9 +524,13 @@ class CartManager
             return true;
         }
 
+        $ownsTransaction = false;
         try {
             self::ensureCartSchema($pdo);
-            $pdo->beginTransaction();
+            $ownsTransaction = !$pdo->inTransaction();
+            if ($ownsTransaction) {
+                $pdo->beginTransaction();
+            }
             if ($customerId > 0) {
                 $pdo->prepare("DELETE FROM `cart_items` WHERE `customer_id` = ?")->execute([$customerId]);
             } else {
@@ -552,10 +556,12 @@ class CartManager
                     ]);
                 }
             }
-            $pdo->commit();
+            if ($ownsTransaction) {
+                $pdo->commit();
+            }
             return true;
         } catch (\Throwable $e) {
-            if ($pdo->inTransaction()) {
+            if ($ownsTransaction && $pdo->inTransaction()) {
                 $pdo->rollBack();
             }
             error_log('[CartManager::saveCartItems] ' . $e->getMessage());
@@ -648,9 +654,10 @@ class CartManager
     /**
      * Merge guest session cart rows into authenticated customer cart on login/register
      */
-    public static function mergeGuestCartToCustomer(string $guestSessionId, int $customerId, ?array $extraLocalItems = null): array
+    public static function mergeGuestCartToCustomer(string $guestSessionId, int $customerId, ?array $extraLocalItems = null, ?bool &$persistenceSucceeded = null): array
     {
         if ($customerId <= 0) {
+            $persistenceSucceeded = false;
             return [];
         }
         if (session_status() === PHP_SESSION_NONE) {
@@ -663,16 +670,38 @@ class CartManager
             $combined = array_merge($combined, $extraLocalItems);
         }
 
-        self::saveCartItems($customerId, session_id(), $combined);
-        if ($guestSessionId !== '') {
-            $pdo = Database::getConnection();
-            if ($pdo !== null && !Database::isMockMode()) {
-                try {
-                    $pdo->prepare("DELETE FROM `cart_items` WHERE (`customer_id` IS NULL OR `customer_id` = 0) AND `session_id` = ?")->execute([$guestSessionId]);
-                } catch (\Throwable $e) {
-                    error_log('[CartManager::mergeGuestCartToCustomer cleanup] ' . $e->getMessage());
+        $pdo = Database::getConnection();
+        $usePersistentStore = $pdo !== null && !Database::isMockMode();
+        $ownsTransaction = false;
+        $persistenceSucceeded = false;
+        try {
+            if ($usePersistentStore) {
+                self::ensureCartSchema($pdo);
+                $ownsTransaction = !$pdo->inTransaction();
+                if ($ownsTransaction) {
+                    $pdo->beginTransaction();
                 }
             }
+
+            $persistenceSucceeded = self::saveCartItems($customerId, session_id(), $combined);
+            if ($persistenceSucceeded && $usePersistentStore && $guestSessionId !== '') {
+                $stmt = $pdo->prepare("DELETE FROM `cart_items` WHERE (`customer_id` IS NULL OR `customer_id` = 0) AND `session_id` = ?");
+                $persistenceSucceeded = $stmt->execute([$guestSessionId]);
+            }
+
+            if ($ownsTransaction && $pdo->inTransaction()) {
+                if ($persistenceSucceeded) {
+                    $pdo->commit();
+                } else {
+                    $pdo->rollBack();
+                }
+            }
+        } catch (\Throwable $e) {
+            if ($ownsTransaction && $pdo !== null && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            $persistenceSucceeded = false;
+            error_log('[CartManager::mergeGuestCartToCustomer] ' . $e->getMessage());
         }
         return self::getStoredItems($customerId, session_id());
     }
