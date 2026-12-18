@@ -22,7 +22,7 @@ use DTBrand\NotificationManager;
 $page_title = "Failed Messages & Dead-Letter Queue";
 $active_nav = "notifications";
 $active_subnav = "failed";
-$notificationDemoMode = Database::isMockMode();
+$notificationDemoMode = Database::isDemoMode();
 
 $failedMessages = NotificationManager::getFailedMessages();
 $failedMessagesStatus = NotificationManager::getLastLogsDataStatus();

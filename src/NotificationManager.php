@@ -614,7 +614,7 @@ class NotificationManager
     public static function getTemplates(array $filters = []): array
     {
         $db = Database::getConnection();
-        if (Database::isMockMode()) {
+        if (Database::isDemoMode()) {
             self::$lastTemplatesDataStatus = 'demo';
             return self::getFilteredMockTemplates($filters);
         }
@@ -667,6 +667,8 @@ class NotificationManager
 
     private static function getFilteredMockTemplates(array $filters): array
     {
+        if (!Database::isDemoMode()) return [];
+
         self::initMockDataIfNeeded();
         $items = array_values(self::$mockTemplates);
 
@@ -713,6 +715,10 @@ class NotificationManager
                 return null;
             }
         }
+
+        // Sample templates are visible only when a demo fixture was explicitly
+        // selected. A failed or missing database must not expose demo records.
+        if (!Database::isDemoMode()) return null;
 
         self::initMockDataIfNeeded();
         foreach (self::$mockTemplates as $t) {
@@ -798,7 +804,7 @@ class NotificationManager
             }
         }
 
-        if (!Database::isMockMode()) return false;
+        if (!Database::isDemoMode()) return false;
 
         self::initMockDataIfNeeded();
         $targetId = null;
@@ -849,7 +855,7 @@ class NotificationManager
             }
         }
 
-        if (!Database::isMockMode()) return false;
+        if (!Database::isDemoMode()) return false;
 
         self::initMockDataIfNeeded();
         if (isset(self::$mockTemplates[$id])) {
@@ -908,7 +914,7 @@ class NotificationManager
         $orderId = isset($options['order_id']) ? (int)$options['order_id'] : (isset($variables['order_no']) ? (int)preg_replace('/[^0-9]/', '', (string)$variables['order_no']) : null);
         $provider = $options['provider'] ?? self::getDefaultProviderForChannel($channel);
 
-        if (!Database::isMockMode()) {
+        if (!Database::isDemoMode()) {
             return [
                 'success' => false,
                 'log_id' => null,
@@ -1002,7 +1008,7 @@ class NotificationManager
     public static function getLogs(array $filters = []): array
     {
         $db = Database::getConnection();
-        if (Database::isMockMode()) {
+        if (Database::isDemoMode()) {
             self::$lastLogsDataStatus = 'demo';
             return self::getFilteredMockLogs($filters);
         }
@@ -1111,11 +1117,7 @@ class NotificationManager
             return ['success' => false, 'message' => 'Invalid message ID'];
         }
 
-        $now = date('Y-m-d H:i:s');
-        $newMsgId = 'retry_dt_' . bin2hex(random_bytes(6));
-
-        $db = Database::getConnection();
-        if (!Database::isMockMode()) {
+        if (!Database::isDemoMode()) {
             return [
                 'success' => false,
                 'log_id' => $logId,
@@ -1123,31 +1125,10 @@ class NotificationManager
                 'message' => 'Notification provider dispatch is not implemented. The message was not retried.'
             ];
         }
-        if ($db !== null && !Database::isMockMode()) {
-            try {
-                $stmt = $db->prepare("
-                    UPDATE notification_logs 
-                    SET status = 'delivered', 
-                        retry_count = retry_count + 1, 
-                        last_retry_at = ?, 
-                        provider_msg_id = ?,
-                        error_message = NULL,
-                        delivered_at = ?
-                    WHERE id = ?
-                ");
-                $stmt->execute([$now, $newMsgId, $now, $logId]);
-                return [
-                    'success' => true,
-                    'log_id' => $logId,
-                    'status' => 'delivered',
-                    'message' => 'Message successfully redelivered via cloud gateway'
-                ];
-            } catch (Exception $e) {
-                error_log("NotificationManager::retryMessage error: " . $e->getMessage());
-            }
-        }
 
         // Mock mode update
+        $now = date('Y-m-d H:i:s');
+        $newMsgId = 'retry_dt_' . bin2hex(random_bytes(6));
         self::initMockDataIfNeeded();
         if (isset(self::$mockLogs[$logId])) {
             self::$mockLogs[$logId]['status'] = 'delivered';
@@ -1174,7 +1155,7 @@ class NotificationManager
      */
     public static function batchRetry(array $logIds): array
     {
-        if (!Database::isMockMode()) {
+        if (!Database::isDemoMode()) {
             return [
                 'success' => false,
                 'recovered_count' => 0,
@@ -1218,13 +1199,13 @@ class NotificationManager
                 error_log("NotificationManager::getProviders error: " . $e->getMessage());
                 self::$lastProvidersDataStatus = 'query_error';
             }
-        } elseif (Database::isMockMode()) {
+        } elseif (Database::isDemoMode()) {
             self::$lastProvidersDataStatus = 'demo';
         } else {
             self::$lastProvidersDataStatus = 'unavailable';
         }
 
-        if (Database::isMockMode()) {
+        if (Database::isDemoMode()) {
             self::initMockDataIfNeeded();
             $providers = array_values(self::$mockProviders);
         }
@@ -1277,11 +1258,7 @@ class NotificationManager
      */
     public static function testProvider(string $providerKey): array
     {
-        $now = date('Y-m-d H:i:s');
-        $latency = mt_rand(22, 55);
-
-        $db = Database::getConnection();
-        if ($db !== null && !Database::isMockMode()) {
+        if (!Database::isDemoMode()) {
             return [
                 'success' => false,
                 'provider_key' => $providerKey,
@@ -1290,6 +1267,9 @@ class NotificationManager
                 'message' => 'Provider health checks are not implemented. No connectivity was verified.'
             ];
         }
+
+        $now = date('Y-m-d H:i:s');
+        $latency = mt_rand(22, 55);
 
         self::initMockDataIfNeeded();
         if (isset(self::$mockProviders[$providerKey])) {
@@ -1370,7 +1350,7 @@ class NotificationManager
             }
         }
 
-        if (!Database::isMockMode()) {
+        if (!Database::isDemoMode()) {
             return [
                 'data_status' => 'unavailable',
                 'total_dispatched' => 0,

@@ -22,7 +22,7 @@ use DTBrand\NotificationManager;
 $page_title = "Multi-Channel Notification Hub";
 $active_nav = "notifications";
 $active_subnav = "";
-$notificationsDemoMode = Database::isMockMode();
+$notificationsDemoMode = Database::isDemoMode();
 
 // Fetch stats and live data
 $stats = NotificationManager::getNotificationStats();

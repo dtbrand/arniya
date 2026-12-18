@@ -45,7 +45,7 @@ $providersDataStatus = NotificationManager::getLastProvidersDataStatus();
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
-            <?php if (\DTBrand\Database::isMockMode()): ?>
+            <?php if (\DTBrand\Database::isDemoMode()): ?>
             <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">Demo mode: sample notification records are shown. Provider checks and delivery actions do not contact providers, and template changes are unavailable until the database is connected.</div>
             <?php endif; ?>
             <?php if (in_array($providersDataStatus, ['unavailable', 'query_error'], true)): ?>
@@ -110,8 +110,8 @@ $providersDataStatus = NotificationManager::getLastProvidersDataStatus();
                                     </h3>
                                     <code style="font-size:0.75rem; color:#64748B;">key: <?= htmlspecialchars($p['provider_key']) ?></code>
                                 </div>
-                                <span class="dt-status-badge <?= Database::isMockMode() ? 'demo' : 'pending' ?>">
-                                    <?= Database::isMockMode() ? 'Demo only' : 'Stored status: ' . htmlspecialchars((string)($p['status'] ?? 'unknown')) . ' · unverified' ?>
+                                <span class="dt-status-badge <?= Database::isDemoMode() ? 'demo' : 'pending' ?>">
+                                    <?= Database::isDemoMode() ? 'Demo only' : 'Stored status: ' . htmlspecialchars((string)($p['status'] ?? 'unknown')) . ' · unverified' ?>
                                 </span>
                             </div>
 

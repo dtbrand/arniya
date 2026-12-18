@@ -155,7 +155,7 @@ try {
     // AGGREGATE STATS
     if ($action === 'stats') {
         $stats = NotificationManager::getNotificationStats();
-        echo json_encode(['success' => true, 'demo' => Database::isMockMode(), 'data_status' => $stats['data_status'] ?? 'unavailable', 'stats' => $stats]);
+        echo json_encode(['success' => true, 'demo' => Database::isDemoMode(), 'data_status' => $stats['data_status'] ?? 'unavailable', 'stats' => $stats]);
         exit;
     }
 
@@ -167,7 +167,7 @@ try {
             'search' => $data['search'] ?? ($_GET['search'] ?? ''),
         ];
         $templates = NotificationManager::getTemplates($filters);
-        echo json_encode(['success' => true, 'demo' => Database::isMockMode(), 'data_status' => NotificationManager::getLastTemplatesDataStatus(), 'templates' => $templates]);
+        echo json_encode(['success' => true, 'demo' => Database::isDemoMode(), 'data_status' => NotificationManager::getLastTemplatesDataStatus(), 'templates' => $templates]);
         exit;
     }
 
@@ -175,7 +175,7 @@ try {
     if ($action === 'save_template') {
         if (Database::isMockMode()) {
             http_response_code(503);
-            echo json_encode(['success' => false, 'error' => 'storage_unavailable', 'message' => 'Template changes are unavailable while the database is in demo mode.']);
+            echo json_encode(['success' => false, 'error' => 'storage_unavailable', 'message' => 'Persistent database storage is required to change templates.']);
             exit;
         }
         $saved = NotificationManager::saveTemplate($data);
@@ -192,7 +192,7 @@ try {
     if ($action === 'delete_template') {
         if (Database::isMockMode()) {
             http_response_code(503);
-            echo json_encode(['success' => false, 'error' => 'storage_unavailable', 'message' => 'Template changes are unavailable while the database is in demo mode.']);
+            echo json_encode(['success' => false, 'error' => 'storage_unavailable', 'message' => 'Persistent database storage is required to change templates.']);
             exit;
         }
         $id = (int)($data['id'] ?? ($_GET['id'] ?? 0));
@@ -256,7 +256,7 @@ try {
             'offset' => (int)($data['offset'] ?? ($_GET['offset'] ?? 0)),
         ];
         $logs = NotificationManager::getLogs($filters);
-        echo json_encode(['success' => true, 'demo' => Database::isMockMode(), 'data_status' => NotificationManager::getLastLogsDataStatus(), 'logs' => $logs]);
+        echo json_encode(['success' => true, 'demo' => Database::isDemoMode(), 'data_status' => NotificationManager::getLastLogsDataStatus(), 'logs' => $logs]);
         exit;
     }
 
@@ -268,14 +268,14 @@ try {
             'limit' => (int)($data['limit'] ?? ($_GET['limit'] ?? 50)),
         ];
         $failed = NotificationManager::getFailedMessages($filters);
-        echo json_encode(['success' => true, 'demo' => Database::isMockMode(), 'failed_messages' => $failed]);
+        echo json_encode(['success' => true, 'demo' => Database::isDemoMode(), 'data_status' => NotificationManager::getLastLogsDataStatus(), 'failed_messages' => $failed]);
         exit;
     }
 
     // PROVIDERS (MANDATORY SECRET MASKING)
     if ($action === 'providers') {
         $providers = NotificationManager::getProviders();
-        echo json_encode(['success' => true, 'demo' => Database::isMockMode(), 'data_status' => NotificationManager::getLastProvidersDataStatus(), 'providers' => $providers]);
+        echo json_encode(['success' => true, 'demo' => Database::isDemoMode(), 'data_status' => NotificationManager::getLastProvidersDataStatus(), 'providers' => $providers]);
         exit;
     }
 
@@ -288,6 +288,7 @@ try {
             exit;
         }
         $result = NotificationManager::testProvider($providerKey);
+        if (($result['status'] ?? '') === 'unavailable') http_response_code(503);
         if (!empty($result['demo'])) $result['message'] = 'Demo response only. No provider connectivity was checked.';
         echo json_encode($result);
         exit;
@@ -301,7 +302,7 @@ try {
     if ($action === 'mark_read') {
         if ($pdo === null || Database::isMockMode()) {
             http_response_code(503);
-            echo json_encode(['success' => false, 'error' => 'storage_unavailable', 'message' => 'Notification changes are unavailable while the database is in demo mode.']);
+            echo json_encode(['success' => false, 'error' => 'storage_unavailable', 'message' => 'Persistent database storage is required to change notifications.']);
             exit;
         }
         $id = (int)($data['id'] ?? ($_GET['id'] ?? 0));
@@ -334,7 +335,7 @@ try {
 
         if ($pdo === null || Database::isMockMode()) {
             http_response_code(503);
-            echo json_encode(['success' => false, 'error' => 'storage_unavailable', 'message' => 'Notification creation is unavailable while the database is in demo mode.']);
+            echo json_encode(['success' => false, 'error' => 'storage_unavailable', 'message' => 'Persistent database storage is required to create notifications.']);
             exit;
         }
 
@@ -360,7 +361,7 @@ try {
     if ($action === 'delete') {
         if ($pdo === null || Database::isMockMode()) {
             http_response_code(503);
-            echo json_encode(['success' => false, 'error' => 'storage_unavailable', 'message' => 'Notification deletion is unavailable while the database is in demo mode.']);
+            echo json_encode(['success' => false, 'error' => 'storage_unavailable', 'message' => 'Persistent database storage is required to delete notifications.']);
             exit;
         }
         $id = (int)($data['id'] ?? ($_GET['id'] ?? 0));
@@ -401,7 +402,8 @@ try {
 
     echo json_encode([
         'success' => true,
-        'demo' => Database::isMockMode(),
+        'demo' => Database::isDemoMode(),
+        'data_status' => Database::getConnectionStatus(),
         'unread_count' => $unreadCount,
         'notifications' => $notifications
     ], JSON_PRETTY_PRINT);

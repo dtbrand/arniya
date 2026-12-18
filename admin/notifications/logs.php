@@ -22,7 +22,7 @@ use DTBrand\NotificationManager;
 $page_title = "Delivery Logs Ledger";
 $active_nav = "notifications";
 $active_subnav = "logs";
-$notificationDemoMode = Database::isMockMode();
+$notificationDemoMode = Database::isDemoMode();
 
 $channel = $_GET['channel'] ?? 'all';
 $status = $_GET['status'] ?? 'all';
@@ -57,7 +57,7 @@ $notificationLogsStatus = NotificationManager::getLastLogsDataStatus();
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
-            <?php if (\DTBrand\Database::isMockMode()): ?>
+            <?php if (\DTBrand\Database::isDemoMode()): ?>
             <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">Demo mode: sample notification records are shown. Provider checks and delivery actions do not contact providers, and template changes are unavailable until the database is connected.</div>
             <?php endif; ?>
             <?php if (!$notificationStatsAvailable || in_array($notificationLogsStatus, ['unavailable', 'query_error'], true)): ?>

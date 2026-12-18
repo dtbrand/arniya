@@ -114,3 +114,10 @@
 - Added a shared saved-row eligibility check and applied it to both the resolver and the primary session refresh. Pending, missing, inactive, or unverified trade records clear the customer session; verified trade records remain accessible. Admin session reporting remains available independently.
 - Added API regression coverage for all three trade roles through both auth routes, plus a verified wholesale control case. No customer account or production session was changed.
 - Validation: API security suite (305/305), B2B API authorization suite (all checks passed), auth phone identity suite (7 checks), auth/CSRF/IDOR suite (22/22), full PHPUnit (173 tests, 1,109 assertions), PHP lint for changed files, and `git diff --check` passed.
+
+## 353. Keep notification demo data isolated from database outages
+
+- Notification readers and simulated provider actions used the legacy mock-mode flag as authorization to return sample records. A missing or failed production database therefore could appear as successful demo data, and provider test actions could return invented latency.
+- Added an explicit demo-state check and applied it to notification templates, logs, providers, metrics, retries, dispatch, and provider health. Template lookup no longer falls back to sample rows during an outage. Notification APIs report explicit demo state separately from connection status and provider checks return HTTP 503 when unavailable.
+- Admin notification pages now show demo-only controls only for explicit fixtures. Template create/edit/delete controls require persistent storage, and the push page labels an unreadable log as unavailable instead of an empty saved queue.
+- Validation: notification admin suite (91/91), API security suite (305/305), full PHPUnit (173 tests, 1,109 assertions), PHP lint for every changed PHP file, and `git diff --check` passed. No production messages, provider calls, or database records were changed.
