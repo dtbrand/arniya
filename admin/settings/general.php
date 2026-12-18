@@ -14,7 +14,7 @@ require_once $__dtg;
  *
  * Was two readonly inputs and a Save button that only toasted. Values now
  * load from the `settings` table and Save persists through api/settings.php
- * (super-admin gated). Currency and timezone remain fixed to the store's
+ * (gated by the system:manage_settings RBAC permission). Currency and timezone remain fixed to the store's
  * real configuration (INR / Asia/Kolkata is baked into the codebase), so the
  * editable fields are the ones the code actually honours.
  */

@@ -20,7 +20,7 @@ use DTBrand\Database;
 
 $dtSettings = [];
 $dtSettingsLive = false;
-$dtSettingsIsSuper = strtolower((string)($_SESSION['admin_user']['role'] ?? '')) === 'super_admin';
+$dtSettingsCanManage = \DTBrand\AdminSecurityManager::checkCurrentPermission('system', 'manage_settings');
 
 $pdoSet = Database::getConnection();
 if ($pdoSet !== null && !Database::isMockMode()) {
@@ -34,18 +34,18 @@ if ($pdoSet !== null && !Database::isMockMode()) {
     }
 }
 
-/** Save button — a real POST for super admins, an honest note otherwise. */
+/** Save button — a real POST when RBAC grants settings management. */
 function dt_set_save_button(): string
 {
-    global $dtSettingsIsSuper;
+    global $dtSettingsCanManage;
     global $dtSettingsLive;
-    if (!$dtSettingsIsSuper) {
-        return '<span style="font-size:11.5px; color:#94A3B8; font-weight:600;">Read-only — Super Admin required</span>';
+    if (!$dtSettingsCanManage) {
+        return '<span style="font-size:11.5px; color:#94A3B8; font-weight:600;">Read-only — system settings permission required</span>';
     }
     if (!$dtSettingsLive) {
         return '<span style="font-size:11.5px; color:#B45309; font-weight:600;">Read-only — persistent settings storage unavailable</span>';
     }
-    if ($dtSettingsIsSuper && $dtSettingsLive) {
+    if ($dtSettingsCanManage && $dtSettingsLive) {
         return '<button class="dt-btn dt-btn-gold" onclick="dtSettingsSave(this)" style="padding:7px 16px; font-size:12.5px; font-weight:800; display:inline-flex; align-items:center; gap:6px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg><span>Save Settings</span></button>';
     }
     return '<span style="font-size:11.5px; color:#94A3B8; font-weight:600;">Read-only</span>';
@@ -54,9 +54,9 @@ function dt_set_save_button(): string
 /** Shared save handler included by each settings page. */
 function dt_set_save_script(array $keys): string
 {
-    global $dtSettingsIsSuper, $dtSettingsLive;
+    global $dtSettingsCanManage, $dtSettingsLive;
     $keyJson = json_encode(array_values($keys));
-    $canEditJson = json_encode($dtSettingsIsSuper && $dtSettingsLive);
+    $canEditJson = json_encode($dtSettingsCanManage && $dtSettingsLive);
     return <<<HTML
 <script>
 var dtSettingsCanEdit = {$canEditJson};

@@ -126,7 +126,7 @@ echo dt_set_save_button(); ?>
                     </div>
                     <div class="adm-form-group">
                         <label class="adm-form-label" style="display:flex; align-items:center; gap:5px;">
-                            <span>Flat Rate — Trade / B2B Wholesaler</span>
+                            <span>Flat Rate — Trade / B2B (Wholesale &amp; Retailer Accounts)</span>
                         </label>
                         <div class="dt-currency-input-wrap">
                             <span class="dt-currency-prefix">
