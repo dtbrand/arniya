@@ -3390,16 +3390,6 @@ svg.adm-search-icon {
         display: none !important;
     }
 
-    .adm-dock-live-dot {
-        position: absolute !important;
-        top: -1px !important;
-        right: -3px !important;
-        width: 6px !important;
-        height: 6px !important;
-        border-radius: 50% !important;
-        background: #16A34A !important;
-        box-shadow: 0 0 6px #16A34A !important;
-    }
 }
 
 
