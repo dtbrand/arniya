@@ -1372,4 +1372,5 @@ window.showToast = window.showToast || function(msg, type) {
     }
 })();
 </script>
+<script src="/admin/assets/js/admin-confirm.js?v=<?= @filemtime(__DIR__ . '/../assets/js/admin-confirm.js') ?: '1' ?>"></script>
 

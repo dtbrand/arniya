@@ -38,7 +38,7 @@
             }, 3500);
         },
 
-        // ── Styled Modal Confirmation System (ZERO Raw confirm()) ──
+        // ── Styled Modal Confirmation System (Native Dialogs Removed) ──
         confirmModal: function (title, message, onConfirm, confirmBtnText = 'Confirm Action', isDestructive = true) {
             let modal = document.getElementById('dtDynamicConfirmModal');
             if (!modal) {

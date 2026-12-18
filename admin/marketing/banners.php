@@ -607,7 +607,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                                     </button>
 
                                     <!-- Delete Button -->
-                                    <form method="POST" style="margin:0;" onsubmit="return confirm('Are you sure you want to delete this banner?');">
+                                    <form method="POST" style="margin:0;" onsubmit="return !!(window.dtConfirmAdminForm && window.dtConfirmAdminForm(this, event, 'Are you sure you want to delete this banner?'))">
             <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                                         <input type="hidden" name="action" value="delete_banner">
                                         <input type="hidden" name="id" value="<?php echo $bId; ?>">

@@ -762,26 +762,26 @@ function dtCustomerToast(message, type) {
    before saying so — /api/customers.php requires an admin session and will
    answer 401 if it has expired. */
 function dtDeactivateCustomer(id) {
-    if (!confirm('Deactivate customer account #' + id + '? They will no longer be able to sign in.')) return;
+    window.dtRunConfirmedAdminAction('Deactivate customer account #' + id + '? They will no longer be able to sign in.', function () {
+        var params = new URLSearchParams();
+        params.append('action', 'update_status');
+        params.append('id', id);
+        params.append('status', 'suspended');
 
-    var params = new URLSearchParams();
-    params.append('action', 'update_status');
-    params.append('id', id);
-    params.append('status', 'suspended');
-
-    window.dtAdminFetch('/api/customers.php', { method: 'POST', body: params })
-        .then(function (res) { return res.json(); })
-        .then(function (data) {
-            if (data && data.success) {
-                dtCustomerToast('Account #' + id + ' deactivated.');
-                setTimeout(function () { window.location.href = '/admin/customers/view.php?id=' + id; }, 600);
-            } else {
-                dtCustomerToast((data && data.message) || 'The account was NOT deactivated.');
-            }
-        })
-        .catch(function () {
-            dtCustomerToast('Network error — the account was NOT deactivated.');
-        });
+        window.dtAdminFetch('/api/customers.php', { method: 'POST', body: params })
+            .then(function (res) { return res.json(); })
+            .then(function (data) {
+                if (data && data.success) {
+                    dtCustomerToast('Account #' + id + ' deactivated.');
+                    setTimeout(function () { window.location.href = '/admin/customers/view.php?id=' + id; }, 600);
+                } else {
+                    dtCustomerToast((data && data.message) || 'The account was NOT deactivated.');
+                }
+            })
+            .catch(function () {
+                dtCustomerToast('Network error — the account was NOT deactivated.');
+            });
+    });
 }
 
 /* There is no automated SMS/email sender wired up in this project, so this

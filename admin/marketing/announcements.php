@@ -298,7 +298,7 @@ $activeAnnouncements = array_filter($announcements, fn($a) => ($a['status'] ?? '
                                                     <input type="hidden" name="current_status" value="<?php echo $aStatus; ?>">
                                                     <button type="submit" class="dt-btn-pale" style="font-size:11px;"><?php echo $aStatus === 'active' ? 'Disable' : 'Enable'; ?></button>
                                                 </form>
-                                                <form method="POST" style="margin:0;" onsubmit="return confirm('Delete this announcement?');">
+                                                <form method="POST" style="margin:0;" onsubmit="return !!(window.dtConfirmAdminForm && window.dtConfirmAdminForm(this, event, 'Delete this announcement?'))">
             <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                                                     <input type="hidden" name="action" value="delete_announcement">
                                                     <input type="hidden" name="id" value="<?php echo $aId; ?>">

@@ -278,7 +278,7 @@ $couponNotice = [
                                     <td>
                                         <div style="display:flex; gap:6px;">
                                             <button type="button" class="adm-btn-secondary adm-btn-sm" onclick="navigator.clipboard.writeText(<?php echo htmlspecialchars(json_encode((string)($cp['code'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>); window.showToast(<?php echo htmlspecialchars(json_encode((string)('Copied coupon code ' . (string)($cp['code'] ?? '') . '!'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>);">Copy</button>
-                                            <form method="POST" style="margin:0; display:inline;" onsubmit="return confirm('Permanently delete this coupon? This action cannot be undone.');">
+                                            <form method="POST" style="margin:0; display:inline;" onsubmit="return !!(window.dtConfirmAdminForm && window.dtConfirmAdminForm(this, event, 'Permanently delete this coupon? This action cannot be undone.'))">
                                                 <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                                                 <input type="hidden" name="action" value="delete_coupon">
                                                 <input type="hidden" name="id" value="<?= (int)$cp['id'] ?>">

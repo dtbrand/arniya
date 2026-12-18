@@ -184,7 +184,7 @@ $categories = ProductCatalog::getCategories();
                             <td><strong style="color:#15803D;">₹<?= number_format($p['reseller_price']) ?></strong></td>
                             <td><?= $p['stock_qty'] ?? 50 ?> Pcs</td>
                             <td>
-                                <form method="POST" style="display:inline;" onsubmit="return confirm('Are you sure you want to delete this product?');">
+                                <form method="POST" style="display:inline;" onsubmit="return !!(window.dtConfirmAdminForm && window.dtConfirmAdminForm(this, event, 'Are you sure you want to delete this product?'))">
             <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                                     <input type="hidden" name="action" value="delete" />
                                     <input type="hidden" name="id" value="<?= $p['id'] ?>" />
@@ -200,5 +200,6 @@ $categories = ProductCatalog::getCategories();
 
     </main>
 
+<script src="/admin/assets/js/admin-confirm.js?v=<?= @filemtime(__DIR__ . '/assets/js/admin-confirm.js') ?: '1' ?>"></script>
 </body>
 </html>

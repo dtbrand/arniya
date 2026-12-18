@@ -247,7 +247,7 @@ $sampleVars = [
                             </a>
                             <div style="display:inline-flex; gap:6px;">
                                 <button type="button" class="dt-btn-pale" style="font-size:11px;" onclick='openEditTemplateModal(<?php echo htmlspecialchars(json_encode($t, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, "UTF-8"); ?>)'>Edit</button>
-                                <form method="POST" style="margin:0;" onsubmit="return confirm('Delete this share template?');">
+                                <form method="POST" style="margin:0;" onsubmit="return !!(window.dtConfirmAdminForm && window.dtConfirmAdminForm(this, event, 'Delete this share template?'))">
             <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                                     <input type="hidden" name="action" value="delete_template">
                                     <input type="hidden" name="id" value="<?php echo $tId; ?>">

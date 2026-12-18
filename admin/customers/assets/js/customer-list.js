@@ -595,37 +595,36 @@
     };
 
     window.deleteCustomerSingle = function (id, name) {
-        if (!confirm('Are you sure you want to permanently delete customer "' + name + '" from the database? This action cannot be undone.')) {
-            return;
-        }
-        var params = new URLSearchParams();
-        params.append('action', 'delete');
-        params.append('id', String(id));
+        window.dtRunConfirmedAdminAction('Are you sure you want to permanently delete customer "' + name + '" from the database? This action cannot be undone.', function () {
+            var params = new URLSearchParams();
+            params.append('action', 'delete');
+            params.append('id', String(id));
 
-        window.dtAdminFetch('/api/customers.php', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Requested-With': 'XMLHttpRequest' },
-            body: params.toString()
-        })
-        .then(function (r) { return r.json(); })
-        .then(function (res) {
-            if (res && res.success) {
-                if (typeof window.showToast === 'function') window.showToast('Customer "' + name + '" permanently deleted.');
-                masterCustomers = masterCustomers.filter(function (c) { return c.id !== id; });
-                currentList = currentList.filter(function (c) { return c.id !== id; });
-                selectedIds.delete(id);
-                window.renderCustomersTable(currentPage);
-                updateBulkBar();
-            } else {
-                var errMsg = res && res.message ? res.message : 'Failed to delete customer.';
-                if (typeof window.showToast === 'function') window.showToast(errMsg, 'error');
-                else console.warn(errMsg);
-            }
-        })
-        .catch(function (err) {
-            var netMsg = 'Network error deleting customer: ' + err.message;
-            if (typeof window.showToast === 'function') window.showToast(netMsg, 'error');
-            else console.warn(netMsg);
+            window.dtAdminFetch('/api/customers.php', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Requested-With': 'XMLHttpRequest' },
+                body: params.toString()
+            })
+            .then(function (r) { return r.json(); })
+            .then(function (res) {
+                if (res && res.success) {
+                    if (typeof window.showToast === 'function') window.showToast('Customer "' + name + '" permanently deleted.');
+                    masterCustomers = masterCustomers.filter(function (c) { return c.id !== id; });
+                    currentList = currentList.filter(function (c) { return c.id !== id; });
+                    selectedIds.delete(id);
+                    window.renderCustomersTable(currentPage);
+                    updateBulkBar();
+                } else {
+                    var errMsg = res && res.message ? res.message : 'Failed to delete customer.';
+                    if (typeof window.showToast === 'function') window.showToast(errMsg, 'error');
+                    else console.warn(errMsg);
+                }
+            })
+            .catch(function (err) {
+                var netMsg = 'Network error deleting customer: ' + err.message;
+                if (typeof window.showToast === 'function') window.showToast(netMsg, 'error');
+                else console.warn(netMsg);
+            });
         });
     };
 
