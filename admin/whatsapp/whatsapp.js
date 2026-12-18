@@ -174,51 +174,13 @@
 
         // ── Ping Meta WhatsApp Cloud API Gateway ──
         pingGateway: function(latencyBadgeId, buttonElem) {
-            if (buttonElem) {
-                buttonElem.disabled = true;
-                buttonElem.innerHTML = `
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" class="dt-spin" style="animation:spin 1s linear infinite;"><line x1="12" y1="2" x2="12" y2="6"></line><line x1="12" y1="18" x2="12" y2="22"></line><line x1="4.93" y1="4.93" x2="7.76" y2="7.76"></line><line x1="16.24" y1="16.24" x2="19.07" y2="19.07"></line><line x1="2" y1="12" x2="6" y2="12"></line><line x1="18" y1="12" x2="22" y2="12"></line><line x1="4.93" y1="19.07" x2="7.76" y2="16.24"></line><line x1="16.24" y1="7.76" x2="19.07" y2="4.93"></line></svg>
-                    <span>Pinging...</span>
-                `;
+            if (buttonElem) buttonElem.disabled = true;
+            const badge = document.getElementById(latencyBadgeId);
+            if (badge) {
+                badge.textContent = 'Not configured';
+                badge.style.color = '#B45309';
             }
-
-            fetch('/api/whatsapp.php?action=test_ping')
-            .then(res => res.json())
-            .then(data => {
-                if (buttonElem) {
-                    buttonElem.disabled = false;
-                    buttonElem.innerHTML = `
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
-                        <span>Ping Meta Cloud</span>
-                    `;
-                }
-                const badge = document.getElementById(latencyBadgeId);
-                if (!data || data.success !== true) {
-                    if (badge) {
-                        badge.textContent = 'Unavailable';
-                        badge.style.color = '#DC2626';
-                    }
-                    DTWhatsApp.showToast((data && data.message) || 'WhatsApp Cloud API dispatch is not configured.', 'error');
-                    return;
-                }
-                if (badge) {
-                    badge.textContent = `${data.latency_ms || '—'}ms`;
-                    badge.style.color = '#64748B';
-                }
-                DTWhatsApp.showToast('WhatsApp provider health check completed.', 'info');
-            })
-            .catch(() => {
-                if (buttonElem) {
-                    buttonElem.disabled = false;
-                    buttonElem.innerHTML = `<span>Ping Meta Cloud</span>`;
-                }
-                const badge = document.getElementById(latencyBadgeId);
-                if (badge) {
-                    badge.textContent = 'Unavailable';
-                    badge.style.color = '#DC2626';
-                }
-                DTWhatsApp.showToast('WhatsApp Cloud API health check could not be completed.', 'error');
-            });
+            DTWhatsApp.showToast('WhatsApp provider health checks are unavailable until a real health client is configured.', 'info');
         },
 
         // ── Update Lead Status ──

@@ -247,6 +247,9 @@ $emailPageSource = file_get_contents(__DIR__ . '/../admin/notifications/email.ph
 $smsPageSource = file_get_contents(__DIR__ . '/../admin/notifications/sms.php');
 $whatsappPageSource = file_get_contents(__DIR__ . '/../admin/notifications/whatsapp.php');
 $templatePageSource = file_get_contents(__DIR__ . '/../admin/notifications/templates.php');
+$whatsappAdminPageSource = file_get_contents(__DIR__ . '/../admin/whatsapp/index.php');
+$whatsappAdminTemplatesSource = file_get_contents(__DIR__ . '/../admin/whatsapp/templates.php');
+$whatsappAdminJsSource = file_get_contents(__DIR__ . '/../admin/whatsapp/whatsapp.js');
 assertCondition(str_contains($providerPageSource, 'unverified') && str_contains($providerPageSource, 'Health check unavailable') && !str_contains($providerPageSource, "?? 35") && !str_contains($providerPageSource, "?? 'now'"), "Provider page avoids claiming live health or fabricating missing latency and check time");
 assertCondition(str_contains($providerPageSource, '$providerConfigValue') && str_contains($providerPageSource, 'is_scalar($v)'), "Provider configuration view safely renders recursively masked nested settings");
 assertCondition(str_contains($pushPageSource, 'Live broadcasts are disabled') && str_contains($pushPageSource, 'Health check unavailable') && !str_contains($pushPageSource, '28ms') && !str_contains($pushPageSource, 'fcm-ref') && !str_contains($pushPageSource, 'Broadcast confirmed on FCM topic'), "Push page labels unavailable delivery and removes fabricated provider and inspection results");
@@ -262,6 +265,7 @@ assertCondition(str_contains($whatsappPageSource, 'WhatsApp delivery and provide
 assertCondition(!str_contains($whatsappPageSource, 'Message verified via Meta Cloud API') && !str_contains($whatsappPageSource, "?: 'wamid-ref'") && str_contains($whatsappPageSource, 'Saved log record') && str_contains($whatsappPageSource, 'Demo: '), "WhatsApp log avoids fake provider verification and marks demo statuses and missing references");
 assertCondition(str_contains($templatePageSource, 'Provider approval and message delivery are not verified here') && str_contains($templatePageSource, 'Send unavailable') && str_contains($templatePageSource, 'disabled title="Provider dispatch is not implemented"'), "Template screen labels approval IDs as unverified and disables unsupported production test sends");
 assertCondition(str_contains($templatePageSource, 'value="in_app"') && str_contains($templatePageSource, 'maxlength="80"') && str_contains($templatePageSource, 'maxlength="150"'), "Template editor exposes every stored channel and matches key/title database limits");
+assertCondition(str_contains($whatsappAdminPageSource, 'disabled aria-disabled="true"') && str_contains($whatsappAdminTemplatesSource, 'disabled aria-disabled="true"') && str_contains($whatsappAdminTemplatesSource, 'Not configured') && !str_contains($whatsappAdminJsSource, "fetch('/api/whatsapp.php?action=test_ping')") && str_contains($whatsappAdminJsSource, 'health checks are unavailable'), "WhatsApp admin does not offer a ping action that always fails without a provider health client");
 
 $notificationDeleteDb = new PDO('sqlite::memory:');
 $notificationDeleteDb->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
