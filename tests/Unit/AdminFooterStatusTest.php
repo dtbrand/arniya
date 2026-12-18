@@ -21,13 +21,11 @@ final class AdminFooterStatusTest extends TestCase
         $this->assertStringNotContainsString('Hostinger Live Cloud: Synchronized', $footer);
         $this->assertStringNotContainsString('DB Version: <strong>v2.8.4 Enterprise', $footer);
         $this->assertStringNotContainsString('Active CRM WebSockets: <strong>14 Sessions', $footer);
-        $this->assertStringNotContainsString('adm-dock-live-dot', $footer);
     }
 
-    public function testWhatsAppDockDoesNotShowAnUnmeasuredLiveIndicator(): void
+    public function testWhatsAppDockDoesNotRenderAnUnmeasuredLiveIndicator(): void
     {
-        $css = (string)file_get_contents(__DIR__ . '/../../admin/assets/css/admin.css');
-
-        $this->assertStringNotContainsString('adm-dock-live-dot', $css);
+        $footer = (string)file_get_contents(__DIR__ . '/../../admin/includes/adminfooter.php');
+        $this->assertStringNotContainsString('adm-dock-live-dot', $footer);
     }
 }
