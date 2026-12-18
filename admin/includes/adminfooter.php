@@ -13,17 +13,15 @@ require_once $__dtg;
  */
 $curr_nav = isset($active_nav) ? $active_nav : 'dashboard';
 ?>
-<!-- ══ Desktop Wholesaler-Style Status Bar ══ -->
+<!-- ══ Desktop Admin Footer ══ -->
 <footer class="adm-desktop-footer">
     <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
-        <span style="display:inline-flex; align-items:center; gap:6px; color:#15803D; font-weight:700;">
-            <span style="width:7px; height:7px; border-radius:50%; background:#15803D; box-shadow:0 0 6px #15803D;"></span>
-            Hostinger Live Cloud: Synchronized
-        </span>
+        <a href="/admin/system/health.php" style="display:inline-flex; align-items:center; gap:6px; color:#8A681F; font-weight:800; text-decoration:none;">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"></path></svg>
+            System Health Monitor
+        </a>
         <span style="color:#DCD7CD;">|</span>
-        <span>DB Version: <strong>v2.8.4 Enterprise</strong></span>
-        <span style="color:#DCD7CD;">|</span>
-        <span>Active CRM WebSockets: <strong>14 Sessions</strong></span>
+        <span>Run current server checks from the monitor.</span>
     </div>
 
     <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
@@ -55,9 +53,8 @@ $curr_nav = isset($active_nav) ? $active_nav : 'dashboard';
 
     <!-- Tab 4: WhatsApp CRM -->
     <a href="/admin/whatsapp/" class="adm-dock-item <?php echo $curr_nav === 'whatsapp' ? 'active' : ''; ?>" onclick="if(typeof switchAdmTab==='function' && document.getElementById('tab-whatsapp')){ switchAdmTab('whatsapp'); return false; }" title="WhatsApp CRM">
-        <div style="position:relative; display:inline-flex;">
+        <div style="display:inline-flex;">
             <svg class="adm-dock-icon" viewBox="0 0 24 24"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
-            <span class="adm-dock-live-dot"></span>
         </div>
         <span class="adm-dock-label">WhatsApp</span>
     </a>
