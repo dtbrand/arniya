@@ -7,6 +7,8 @@ function escapeWsHtml(value) {
 
 function resellerCsvCell(value) {
     var text = String(value == null ? '' : value);
+    // Leading C0 controls and whitespace must be ignored before checking formula markers.
+    // eslint-disable-next-line no-control-regex
     if (/^[\s\u0000-\u001f]*[=+\-@]/.test(text)) text = "'" + text;
     return '"' + text.replace(/"/g, '""') + '"';
 }
@@ -3560,7 +3562,7 @@ window.animateTargetGauge = animateTargetGauge;
             if (typeof window.dtShowConfirmModal === 'function') {
                 window.dtShowConfirmModal('Are you sure you want to remove this address from your Address Book?', performDelete, { title: 'Remove Address', okText: 'Remove' });
             } else {
-                performDelete();
+                (window.showWsToast || showWsToast)('Secure confirmation is unavailable. The address was not removed.', 'error');
             }
         };
 
@@ -3770,7 +3772,7 @@ window.animateTargetGauge = animateTargetGauge;
             if (typeof window.dtShowConfirmModal === 'function') {
                 window.dtShowConfirmModal(confirmMessage, remove, { title: 'Remove CRM Customer', okText: 'Remove' });
             } else {
-                remove();
+                showWsToast('Secure confirmation is unavailable. The customer was not removed.', 'error');
             }
         }
 
@@ -4914,17 +4916,12 @@ window.animateTargetGauge = animateTargetGauge;
             var costEl = document.getElementById('qoCostPrice');
             var sellEl = document.getElementById('qoSellingPrice');
             var qtyEl = document.getElementById('qoQuantity');
-            if (qtyEl) qtyEl.min = '1';
+            if (qtyEl) {
+                qtyEl.min = '1';
+                qtyEl.value = '1';
+            }
             var qtyHint = document.getElementById('qoQtyHint');
             if (qtyHint) qtyHint.textContent = 'Qty';
-            var qtyEl = document.getElementById('qoQuantity');
-            var minimumQty = qoProductMinimumQuantity(p);
-            var qtyHint = document.getElementById('qoQtyHint');
-            if (qtyEl) {
-                qtyEl.min = String(minimumQty);
-                if (Number(qtyEl.value) < minimumQty) qtyEl.value = String(minimumQty);
-            }
-            if (qtyHint) qtyHint.textContent = minimumQty > 1 ? 'Qty (minimum ' + minimumQty + ')' : 'Qty';
             if (costEl) costEl.value = '';
             if (sellEl) sellEl.value = '';
             calculateQoProfit();
@@ -4956,6 +4953,14 @@ window.animateTargetGauge = animateTargetGauge;
 
             var costEl = document.getElementById('qoCostPrice');
             var sellEl = document.getElementById('qoSellingPrice');
+            var qtyEl = document.getElementById('qoQuantity');
+            var minimumQty = qoProductMinimumQuantity(p);
+            var qtyHint = document.getElementById('qoQtyHint');
+            if (qtyEl) {
+                qtyEl.min = String(minimumQty);
+                if (Number(qtyEl.value) < minimumQty) qtyEl.value = String(minimumQty);
+            }
+            if (qtyHint) qtyHint.textContent = minimumQty > 1 ? 'Qty (minimum ' + minimumQty + ')' : 'Qty';
             if (costEl) costEl.value = cost > 0 ? cost : '';
             if (sellEl) sellEl.value = mrp > 0 ? mrp : '';
             calculateQoProfit();
@@ -5309,7 +5314,7 @@ window.animateTargetGauge = animateTargetGauge;
             if (typeof window.dtShowConfirmModal === 'function') {
                 window.dtShowConfirmModal('Are you sure you want to remove this follow-up reminder?', doDelete, { title: 'Remove Reminder', okText: 'Remove' });
             } else {
-                doDelete();
+                showWsToast('Secure confirmation is unavailable. The reminder was not removed.', 'error');
             }
         };
 
