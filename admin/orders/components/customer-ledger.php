@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) { require_once $__dtg; } elseif (is_file(__DIR__ . '/../../includes/adminguard.php')) { require_once __DIR__ . '/../../includes/adminguard.php'; }
+/* Require the admin guard before handling order data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * customer-ledger.php — B2B Wholesale Customer Financial Ledger Modal
@@ -56,7 +62,7 @@
                     </div>
                 </div>
                 <div>
-                    <a id="ledgerWhatsAppBtn" href="https://wa.me/917046363528" target="_blank" class="dt-btn dt-btn-emerald" style="height:30px; font-size:11px; padding:0 12px; display:inline-flex; align-items:center; gap:5px;">
+                    <a id="ledgerWhatsAppBtn" href="https://wa.me/917046363528" target="_blank" rel="noopener noreferrer" class="dt-btn dt-btn-emerald" style="height:30px; font-size:11px; padding:0 12px; display:inline-flex; align-items:center; gap:5px;">
                         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
                         <span>WhatsApp Connect</span>
                     </a>
@@ -150,7 +156,7 @@
                     <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                     <span>Export Excel (.xls)</span>
                 </button>
-                <a id="ledgerFullPageLink" href="/admin/orders/ledger.php?id=<?php echo urlencode($order['id'] ?? ''); ?>" target="_blank" class="dt-btn dt-btn-pale" style="height:32px; font-size:11px; text-decoration:none;">
+                <a id="ledgerFullPageLink" href="/admin/orders/ledger.php?id=<?php echo urlencode($order['id'] ?? ''); ?>" target="_blank" rel="noopener noreferrer" class="dt-btn dt-btn-pale" style="height:32px; font-size:11px; text-decoration:none;">
                     <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
                     <span>Full Ledger Page</span>
                 </a>

@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before exposing developer diagnostics. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * admin/developer/diagnostics.php — Safe Developer System Diagnostics & Performance Profiler
@@ -55,7 +61,7 @@ $page_title = 'System Diagnostics & API Keys — DT Brand\'s Developer Studio';
                             <span>Developer Diagnostics &amp; API Keys</span>
                             <span class="dev-badge-gold">Zero Secret Leakage</span>
                         </h1>
-                        <p>Real-time runtime profiler, PHP engine parameters, and service account API key governance.</p>
+                        <p>Runtime details and configuration presence, plus service account API key governance. Database latency is shown only after a successful probe.</p>
                     </div>
                     <div style="display:flex; gap:10px;">
                         <button class="dt-btn-gold" onclick="openCreateKeyModal()">
@@ -100,7 +106,7 @@ $page_title = 'System Diagnostics & API Keys — DT Brand\'s Developer Studio';
                             <span>DB Ping Latency</span>
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
                         </div>
-                        <div class="dev-kpi-value" style="color:#15803D;"><?= $diag['database_latency_ms'] ?>ms</div>
+                        <div class="dev-kpi-value" style="color:<?= $diag['database_latency_ms'] === null ? '#D97706' : '#15803D' ?>;"><?= $diag['database_latency_ms'] === null ? 'Unavailable' : (int)$diag['database_latency_ms'] . 'ms' ?></div>
                         <div class="dev-kpi-sub"><?= htmlspecialchars($diag['database_status']) ?></div>
                     </div>
                     <div class="dev-kpi-card">
@@ -172,7 +178,7 @@ $page_title = 'System Diagnostics & API Keys — DT Brand\'s Developer Studio';
                                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
                                 <span>Sanitized Configuration Variables</span>
                             </h2>
-                            <span class="dev-status dev-status-success">Credentials Masked</span>
+                            <span class="dev-status dev-status-info">Presence only; values hidden</span>
                         </div>
                         <div class="dev-terminal">
                             <div class="dev-terminal-header">
@@ -223,7 +229,7 @@ $page_title = 'System Diagnostics & API Keys — DT Brand\'s Developer Studio';
                                     <?php foreach ($apiKeys as $k):
                                         $active = (int)($k['is_active'] ?? 1) === 1;
                                     ?>
-                                    <tr id="key-row-<?= $k['id'] ?>">
+                                    <tr id="key-row-<?= (int)$k['id'] ?>">
                                         <td>
                                             <span class="dev-endpoint-code" style="font-weight:700;"><?= htmlspecialchars($k['key_prefix']) ?>••••</span>
                                         </td>
@@ -250,7 +256,7 @@ $page_title = 'System Diagnostics & API Keys — DT Brand\'s Developer Studio';
                                         </td>
                                         <td style="text-align:right;">
                                             <?php if ($active): ?>
-                                                <button class="dt-btn-pale" style="border-color:#DC2626; color:#DC2626; padding:4px 10px; font-size:0.75rem;" onclick="revokeKey(<?= $k['id'] ?>, this)">
+                                                <button class="dt-btn-pale" style="border-color:#DC2626; color:#DC2626; padding:4px 10px; font-size:0.75rem;" onclick="revokeKey(<?= (int)$k['id'] ?>, this)">
                                                     Revoke
                                                 </button>
                                             <?php else: ?>

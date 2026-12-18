@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before reading or saving settings. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * index.php - DT Brand's Admin Settings Module
@@ -13,55 +19,29 @@ $page_title = "Store Settings & Business Profile";
 $active_nav = "settings";
 
 $pdo = Database::getConnection();
-$message = '';
-
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_settings'])) {
-    $brandName = trim($_POST['brand_name'] ?? '');
-    $supportEmail = trim($_POST['support_email'] ?? '');
-    $waPhone = trim($_POST['wa_phone'] ?? '');
-    $gstin = trim($_POST['gstin'] ?? '');
-    $address = trim($_POST['address'] ?? '');
-
-    if ($pdo !== null && !Database::isMockMode()) {
-        try {
-            $settingsMap = [
-                'site_name' => $brandName,
-                'support_email' => $supportEmail,
-                'whatsapp_number' => $waPhone,
-                'company_gstin' => $gstin,
-                'warehouse_address' => $address
-            ];
-            foreach ($settingsMap as $k => $v) {
-                $stmt = $pdo->prepare("INSERT INTO settings (`key_name`, `value`, `updated_at`) VALUES (?, ?, NOW()) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`), `updated_at` = NOW()");
-                $stmt->execute([$k, $v]);
+$settingsStorageAvailable = $pdo !== null && !Database::isMockMode();
+$dbSettings = [];
+if ($settingsStorageAvailable) {
+    try {
+        // Keep this overview scoped to non-secret values it actually displays.
+        $stmt = $pdo->query("SELECT `key_name`, `value` FROM settings WHERE `key_name` IN ('store_title', 'site_name', 'company_gstin', 'whatsapp_number', 'support_phone')");
+        foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            if (isset($row['key_name'])) {
+                $dbSettings[(string)$row['key_name']] = (string)($row['value'] ?? '');
             }
-            $message = "Settings updated successfully in database!";
-        } catch (\Exception $e) {
-            $message = "Saved locally!";
         }
-    } else {
-        $message = "Settings saved successfully!";
+    } catch (\Throwable $e) {
+        error_log('Store settings could not be loaded: ' . $e->getMessage());
+        $settingsStorageAvailable = false;
     }
 }
-
-// Load settings from DB
-$dbSettings = [
-    'site_name' => "DT Brand's (Jai Hanuman Tex)",
-    'support_email' => 'support@jaihanumantex.in',
-    'whatsapp_number' => '+91 70463 63528',
-    'company_gstin' => '',
-    'warehouse_address' => 'Ring Road Textile Market, Surat, Gujarat - 395002'
-];
-
-if ($pdo !== null && !Database::isMockMode()) {
-    try {
-        $rows = $pdo->query("SELECT `key_name`, `value` FROM settings")->fetchAll(\PDO::FETCH_KEY_PAIR);
-        if (!empty($rows)) {
-            foreach ($rows as $k => $v) {
-                $dbSettings[$k] = $v;
-            }
-        }
-    } catch (\Exception $e) {}
+$storeTitle = trim((string)($dbSettings['store_title'] ?? ''));
+if ($storeTitle === '') {
+    $storeTitle = trim((string)($dbSettings['site_name'] ?? ''));
+}
+$supportNumber = trim((string)($dbSettings['whatsapp_number'] ?? ''));
+if ($supportNumber === '') {
+    $supportNumber = trim((string)($dbSettings['support_phone'] ?? ''));
 }
 ?>
 <!DOCTYPE html>
@@ -90,7 +70,7 @@ if ($pdo !== null && !Database::isMockMode()) {
                         <span>Store Settings &amp; Business Profile</span>
                         <span class="adm-badge gold">DT Brand's System</span>
                     </h1>
-                    <p class="adm-page-subtitle">Configure company details, GSTIN, WhatsApp API credentials, and payment gateways.</p>
+                    <p class="adm-page-subtitle">Review saved profile details and choose a settings module. Payment gateway and Meta connectivity are not verified on this screen.</p>
                 </div>
                 <div class="adm-page-actions">
                     <a href="/admin" class="dt-btn dt-btn-pale" style="text-decoration:none; display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:700; height:32px; padding:0 12px;">
@@ -164,22 +144,22 @@ if ($pdo !== null && !Database::isMockMode()) {
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val">Online</div>
+                    <div class="adm-kpi-val"><?= $settingsStorageAvailable ? 'Settings available' : 'Storage unavailable' ?></div>
                     <div class="adm-kpi-bottom">
-                        <span class="adm-kpi-delta up">Live Production Mode</span>
+                        <span class="adm-kpi-delta">Business profile configuration</span>
                     </div>
                 </div>
                 
                 <div class="adm-kpi-card">
                     <div class="adm-kpi-top">
-                        <span class="adm-kpi-label">GST Active</span>
+                        <span class="adm-kpi-label">GSTIN on file</span>
                         <div class="adm-kpi-icon-box">
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val"><?= htmlspecialchars($dbSettings['company_gstin'] ?? '24AAACV1234F1Z5') ?></div>
+                    <div class="adm-kpi-val"><?= htmlspecialchars(trim((string)($dbSettings['company_gstin'] ?? '')) ?: 'Not recorded', ENT_QUOTES, 'UTF-8') ?></div>
                     <div class="adm-kpi-bottom">
-                        <span class="adm-kpi-delta up">Verified Surat Hub</span>
+                        <span class="adm-kpi-delta">Registration not independently verified</span>
                     </div>
                 </div>
                 
@@ -190,9 +170,9 @@ if ($pdo !== null && !Database::isMockMode()) {
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"></rect><line x1="1" y1="10" x2="23" y2="10"></line></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val">Razorpay Active</div>
+                    <div class="adm-kpi-val">Configuration unverified</div>
                     <div class="adm-kpi-bottom">
-                        <span class="adm-kpi-delta up">UPI / Cards / Netbanking / COD</span>
+                        <span class="adm-kpi-delta">Review Payment Gateways Studio</span>
                     </div>
                 </div>
                 
@@ -203,58 +183,33 @@ if ($pdo !== null && !Database::isMockMode()) {
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val">Meta Connected</div>
+                    <div class="adm-kpi-val">API connection unverified</div>
                     <div class="adm-kpi-bottom">
-                        <span class="adm-kpi-delta up"><?= htmlspecialchars($dbSettings['whatsapp_number'] ?? '+91 70463 63528') ?></span>
+                        <span class="adm-kpi-delta">Number on file: <?= htmlspecialchars($supportNumber !== '' ? $supportNumber : 'Not recorded', ENT_QUOTES, 'UTF-8') ?></span>
                     </div>
                 </div>
             </div>
 
-            <!-- Module Specific Interactive Content -->
+            <!-- Settings hub is read-only; dedicated modules own profile writes. -->
             <div class="adm-card">
-                <form method="POST" action="">
-                    <div class="adm-card-head">
-                        <h3 class="adm-card-title"><span>Store Profile Configuration</span></h3>
-                        <button type="submit" name="save_settings" value="1" class="dt-btn dt-btn-gold" style="padding:7px 16px; display:inline-flex; align-items:center; gap:6px; font-size:12.5px; font-weight:800;">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                            <span>Save Configuration</span>
-                        </button>
-                    </div>
-                    <div class="adm-form-grid">
-                        <div class="adm-form-group">
-                            <label class="adm-form-label">Brand Name</label>
-                            <input type="text" name="brand_name" class="adm-form-input" value="<?= htmlspecialchars($dbSettings['site_name'] ?? '') ?>" required>
-                        </div>
-                        <div class="adm-form-group">
-                            <label class="adm-form-label">Support Email</label>
-                            <input type="email" name="support_email" class="adm-form-input" value="<?= htmlspecialchars($dbSettings['support_email'] ?? '') ?>" required>
-                        </div>
-                        <div class="adm-form-group">
-                            <label class="adm-form-label">WhatsApp Business Number</label>
-                            <input type="text" name="wa_phone" class="adm-form-input" value="<?= htmlspecialchars($dbSettings['whatsapp_number'] ?? '') ?>" required>
-                        </div>
-                        <div class="adm-form-group">
-                            <label class="adm-form-label">GSTIN Registration</label>
-                            <input type="text" name="gstin" class="adm-form-input" value="<?= htmlspecialchars($dbSettings['company_gstin'] ?? '') ?>" required>
-                        </div>
-                        <div class="adm-form-group full">
-                            <label class="adm-form-label">Warehouse Address</label>
-                            <textarea name="address" class="adm-form-textarea" rows="2" required><?= htmlspecialchars($dbSettings['warehouse_address'] ?? '') ?></textarea>
-                        </div>
-                    </div>
-                </form>
+                <div class="adm-card-head">
+                    <h3 class="adm-card-title"><span>Profile Overview</span></h3>
+                </div>
+                <?php if (!$settingsStorageAvailable): ?>
+                    <p role="alert" style="margin:0 18px 14px;color:#92400E;font-size:0.82rem;">Saved settings could not be read. Profile values are unavailable until the database connection is restored.</p>
+                <?php else: ?>
+                    <p style="margin:0 18px 14px;color:#64748B;font-size:0.82rem;">Store name: <?= htmlspecialchars($storeTitle !== '' ? $storeTitle : 'Not recorded', ENT_QUOTES, 'UTF-8') ?>. Edit profile information in its dedicated module below.</p>
+                <?php endif; ?>
+                <div class="adm-page-actions" style="padding:0 18px 18px;flex-wrap:wrap;">
+                    <a href="/admin/settings/general.php" class="dt-btn dt-btn-pale" style="text-decoration:none;">Edit general settings</a>
+                    <a href="/admin/settings/company.php" class="dt-btn dt-btn-pale" style="text-decoration:none;">Edit company profile</a>
+                    <a href="/admin/settings/shipping.php" class="dt-btn dt-btn-pale" style="text-decoration:none;">Edit shipping settings</a>
+                </div>
             </div>
         </main>
         <?php include_once __DIR__ . '/../includes/adminfooter.php'; ?>
     </div>
 </div>
-<?php if (!empty($message)): ?>
-<script>
-document.addEventListener('DOMContentLoaded', function() {
-    window.showToast("<?= addslashes($message) ?>");
-});
-</script>
-<?php endif; ?>
 <script src="/admin/settings/settings.js?v=<?= @filemtime(__DIR__ . '/settings.js') ?: '3.2.1' ?>"></script>
 <script src="/admin/assets/js/admin.js?v=<?= @filemtime(__DIR__ . '/../assets/js/admin.js') ?: '3.2.1' ?>"></script>
 </body>

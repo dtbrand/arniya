@@ -91,6 +91,7 @@ INSERT INTO coupons (code, title, discount_type, discount_value, min_order_value
 VALUES 
 ('UNIVERSAL10', 'Universal 10%', 'percentage', 10, 1000, 500, 100, 5, 'all', 'active', '{$yesterday}', '{$nextMonth}'),
 ('WHOLESALE500', 'Wholesale Depot Flat', 'flat', 500, 10000, 500, 50, 10, 'wholesaler', 'active', '{$yesterday}', '{$nextMonth}'),
+('FIXED500', 'Legacy Fixed Coupon', 'fixed', 500, 1000, 0, 100, 0, 'all', 'active', '{$yesterday}', '{$nextMonth}'),
 ('RESELLER15', 'Reseller VIP Tier', 'percentage', 15, 2000, 1000, 50, 5, 'reseller', 'active', '{$yesterday}', '{$nextMonth}'),
 ('EXHAUSTED', 'Usage Limit Reached', 'percentage', 20, 500, 0, 10, 10, 'all', 'active', '{$yesterday}', '{$nextMonth}'),
 ('FUTURECOUPON', 'Upcoming Festival', 'percentage', 30, 500, 0, 100, 0, 'all', 'active', '{$tomorrow}', '{$nextMonth}'),
@@ -98,6 +99,7 @@ VALUES
 ");
 
 Database::setPdo($sqlite, false);
+$sqlite->exec("INSERT INTO coupon_usages (coupon_code, customer_phone, channel) VALUES ('UNIVERSAL10', '+1 98765 43210', 'customer')");
 
 // Test 1: Normal Universal Coupon
 $res1 = DiscountEngine::applyCoupon('UNIVERSAL10', 3000.0, null, 'customer');
@@ -121,9 +123,36 @@ assertCondition($res4['valid'] === false, "Wholesale coupon rejected for Reselle
 assertCondition(strpos(strtolower($res4['message']), 'wholesaler') !== false, "Error message states coupon is reserved for Wholesaler partners");
 
 // Wholesaler using Wholesale coupon
-$res5 = DiscountEngine::applyCoupon('WHOLESALE500', 15000.0, null, 'wholesaler');
-assertCondition($res5['valid'] === true, "Wholesale coupon accepted for Wholesaler role");
+$res5 = DiscountEngine::applyCoupon('WHOLESALE500', 15000.0, null, 'wholesale');
+assertCondition($res5['valid'] === true, "Wholesaler-only coupon accepts the canonical wholesale checkout role");
 assertCondition($res5['discount'] == 500.0, "Flat 500 discount applied");
+
+// Flat and fixed are both accepted as stored values during schema migration.
+$resFixed = DiscountEngine::applyCoupon('FIXED500', 2000.0, null, 'customer');
+assertCondition($resFixed['valid'] === true && $resFixed['discount'] == 500.0, "Legacy fixed coupon remains valid and calculates as a flat discount");
+
+$mainSchema = file_get_contents(__DIR__ . '/../database/schema.sql') ?: '';
+$couponMigration = file_get_contents(__DIR__ . '/../database/migrations/2026_09_17_000001_fix_coupons_missing_columns.sql') ?: '';
+assertCondition((bool)preg_match("/discount_type`\\s+ENUM\\('percentage',\\s*'flat',\\s*'fixed'\\)/", $mainSchema), "Fresh schema accepts percentage, flat, and fixed coupon types");
+assertCondition(str_contains($mainSchema, '`min_order_value` DECIMAL(10,2)') && str_contains($mainSchema, '`min_order_amount` DECIMAL(10,2)'), "Fresh schema contains both minimum-order aliases used by the API and discount engine");
+assertCondition(str_contains($mainSchema, '`channel` VARCHAR(50) NOT NULL DEFAULT \'all\''), "Fresh schema allows the supported coupon channel names");
+assertCondition(str_contains($couponMigration, "ENUM('percentage', 'flat', 'fixed')"), "Upgrade migration expands the coupon enum without dropping legacy fixed values");
+assertCondition(str_contains($couponMigration, 'INSERT IGNORE INTO `coupons`') && !str_contains($couponMigration, 'ON DUPLICATE KEY UPDATE'), "Coupon defaults are inserted only when missing and do not overwrite admin-edited rows");
+assertCondition(str_contains($couponMigration, 'WHEN `min_order_amount` IS NULL OR `min_order_amount` = 0.00') && !str_contains($couponMigration, 'GREATEST(`used_count`'), "Coupon metadata backfill preserves configured minimums and never fabricates usage counters");
+$pricingAdmin = file_get_contents(__DIR__ . '/../admin/pricing/discounts.php') ?: '';
+assertCondition(!str_contains($pricingAdmin, "fetch('/api/coupons.php'") && substr_count($pricingAdmin, "window.dtAdminFetch('/api/coupons.php'") === 2, "Pricing coupon create and status actions use the CSRF-aware admin fetch helper");
+$couponApi = file_get_contents(__DIR__ . '/../api/coupons.php') ?: '';
+assertCondition(str_contains($couponApi, "in_array(\$action, ['create', 'update', 'delete', 'extend'], true)") && str_contains($couponApi, 'Coupon changes are unavailable while the database is offline.'), "Offline coupon writes return an unavailable error instead of false success");
+assertCondition(str_contains($couponApi, "'error' => 'coupon_storage_unavailable'") && strpos($couponApi, "if (\$action === 'validate')") < strpos($couponApi, "\$mock = [") && !str_contains($couponApi, 'DiscountEngine::applyCoupon($code, $subtotal, $mock, $channel)'), "Offline/demo coupon fixtures cannot authorize storefront discounts");
+$couponStudio = file_get_contents(__DIR__ . '/../admin/marketing/coupons.php') ?: '';
+$expiredStudio = file_get_contents(__DIR__ . '/../admin/marketing/expired.php') ?: '';
+$usageStudio = file_get_contents(__DIR__ . '/../admin/marketing/usage.php') ?: '';
+$auditStudio = file_get_contents(__DIR__ . '/../admin/marketing/audit.php') ?: '';
+assertCondition(str_contains($couponStudio, 'if (Database::isMockMode())') && str_contains($expiredStudio, 'if (Database::isMockMode())'), "Coupon admin demo rows are limited to mock mode");
+assertCondition(str_contains($usageStudio, 'Coupon usage export is unavailable until live ledger data can be read.') && str_contains($usageStudio, 'Demo redemption records are shown.'), "Mock redemption examples are labeled and cannot be exported as live ledger data");
+assertCondition(str_contains($auditStudio, 'if (Database::isMockMode())') && str_contains($auditStudio, 'Demo audit events are shown;'), "Coupon audit examples are labeled and shown only in mock mode");
+$liveOnlyCoupon = DiscountEngine::applyCoupon('FESTIVE25', 3000.0, null, 'customer');
+assertCondition($liveOnlyCoupon['valid'] === false, "Hardcoded demo coupon is not accepted when the live coupon table has no matching row");
 
 // Test 5: Exhausted Quota (used_count >= usage_limit)
 $res6 = DiscountEngine::applyCoupon('EXHAUSTED', 2000.0, null, 'customer');
@@ -143,6 +172,8 @@ assertCondition($res8['valid'] === false, "Past expired coupon rejected");
 $res9 = DiscountEngine::applyCoupon('  universal10  ', 2000.0, null, 'customer');
 assertCondition($res9['valid'] === true, "Lowercase code with leading/trailing spaces normalized and accepted");
 assertCondition($res9['discount'] == 200.0, "Correct discount of 200 calculated");
+$suffixCollisionCoupon = DiscountEngine::applyCoupon('UNIVERSAL10', 2000.0, null, 'customer', '+91 98765 43210');
+assertCondition($suffixCollisionCoupon['valid'] === true, "Foreign phone usage with a shared suffix does not consume an Indian customer's per-user coupon limit");
 
 // Test 9: Real Redemption Recording & Audit Logging
 $recorded = DiscountEngine::recordRedemption(
@@ -167,6 +198,15 @@ $usageRow = $sqlite->query("SELECT * FROM coupon_usages WHERE coupon_code = 'UNI
 assertCondition(!empty($usageRow), "Row inserted in coupon_usages ledger");
 assertCondition((float)$usageRow['discount_amount'] == 200.0, "Discount amount matches 200.00 in ledger");
 assertCondition($usageRow['customer_phone'] === '9876543210', "Customer phone recorded in ledger");
+$sqlite->exec("CREATE TRIGGER reject_coupon_usage BEFORE INSERT ON coupon_usages BEGIN SELECT RAISE(ABORT, 'test usage ledger failure'); END");
+$failedRedemption = DiscountEngine::recordRedemption('UNIVERSAL10', 991, 'DT-ORD-FAIL-LEDGER', 42, '9876543210', 'Test Customer', 200.0, 2000.0, 'customer');
+$afterFailedRedemptionCount = (int)$sqlite->query("SELECT used_count FROM coupons WHERE code = 'UNIVERSAL10'")->fetchColumn();
+$sqlite->exec('DROP TRIGGER reject_coupon_usage');
+assertCondition($failedRedemption === false && $afterFailedRedemptionCount === 6, "Coupon counter rolls back when usage history insert fails");
+$orderManagerSource = file_get_contents(__DIR__ . '/../src/OrderManager.php') ?: '';
+assertCondition(str_contains($orderManagerSource, '$couponRecorded = DiscountEngine::recordRedemption(') && str_contains($orderManagerSource, 'if (!$couponRecorded) {'), "Order creation aborts if coupon usage cannot be persisted");
+$usedIndianPhoneCoupon = DiscountEngine::applyCoupon('UNIVERSAL10', 2000.0, null, 'customer', '+91 98765 43210');
+assertCondition($usedIndianPhoneCoupon['valid'] === false && strpos(strtolower($usedIndianPhoneCoupon['message']), 'already used') !== false, "Canonical Indian phone usage enforces the per-user coupon limit across supported formats");
 
 // Verify audit log
 $auditCount = (int)$sqlite->query("SELECT COUNT(*) FROM coupon_audit_logs WHERE coupon_code = 'UNIVERSAL10'")->fetchColumn();
@@ -178,6 +218,17 @@ $activeCodes = array_column($activeCoupons, 'code');
 assertCondition(in_array('UNIVERSAL10', $activeCodes, true), "UNIVERSAL10 present in active coupons list");
 assertCondition(!in_array('PASTEXPIRED', $activeCodes, true), "PASTEXPIRED filtered out from active coupons list");
 assertCondition(!in_array('FUTURECOUPON', $activeCodes, true), "FUTURECOUPON filtered out from active coupons list");
+
+$sqlite->exec('DROP TABLE coupons');
+$couponLookupFailure = DiscountEngine::applyCoupon('FESTIVE25', 3000.0, null, 'customer');
+assertCondition($couponLookupFailure['valid'] === false && strpos(strtolower($couponLookupFailure['message']), 'unavailable') !== false, "Coupon lookup database failure reports service unavailable without applying demo discounts");
+
+Database::setPdo($sqlite, true);
+$mockCoupon = DiscountEngine::applyCoupon('FESTIVE25', 2500.0, [[
+    'id' => 99, 'code' => 'FESTIVE25', 'title' => 'Mock Coupon', 'discount_type' => 'percentage',
+    'discount_value' => 25, 'min_order_value' => 1000, 'max_discount' => 1000, 'status' => 'active'
+]], 'customer');
+assertCondition($mockCoupon['valid'] === true && $mockCoupon['discount'] === 625.0, "Explicit mock coupon data remains usable in offline mode");
 
 // Cleanup
 Database::setPdo(null, true);

@@ -15,9 +15,12 @@
 
 require_once __DIR__ . '/../src/Database.php';
 require_once __DIR__ . '/../src/PaymentManager.php';
+require_once __DIR__ . '/../src/OrderManager.php';
+require_once __DIR__ . '/_sqlite_compat.php';
 
 use DTBrand\Database;
 use DTBrand\PaymentManager;
+use DTBrand\OrderManager;
 
 class PaymentAdminTestSuite
 {
@@ -32,12 +35,20 @@ class PaymentAdminTestSuite
         echo str_repeat('=', 78) . "\n\n";
 
         $this->testSecretMasking();
+        $this->testGatewayConfigSaveHardening();
         $this->testWebhookHmacVerification();
+        $this->testRazorpayWebhookPayloadValidation();
+        $this->testCashfreeWebhookPayloadValidation();
+        $this->testStoredCaptureVerification();
         $this->testWebhookReplayDeduplication();
+        $this->testWebhookStatusLifecycleWithPersistentStore();
         $this->testIdempotentStockDecrement();
         $this->testFinancialReconciliationMath();
-        $this->testDualRelativeAdminguardFallback();
+        $this->testFailClosedAdminguardInclude();
         $this->testVectorSvgAndRupeeStandard();
+        $this->testRefundSettlementRequiresLedgerEvidence();
+        $this->testCashfreeFailureKeepsOrderRetryable();
+        $this->testOrderAdminNewTabLinksUseNoopener();
 
         echo "\n" . str_repeat('-', 78) . "\n";
         echo sprintf(" Results: %d PASSED | %d FAILED\n", $this->passed, $this->failed);
@@ -85,6 +96,46 @@ class PaymentAdminTestSuite
         $this->assert("Null secret safely masked", $masked4 === '••••••••••••');
     }
 
+    private function testGatewayConfigSaveHardening(): void
+    {
+        echo "── 1a. Gateway Configuration Save Hardening ──\n";
+        $managerSource = (string)file_get_contents(__DIR__ . '/../src/PaymentManager.php');
+        $settingsSource = (string)file_get_contents(__DIR__ . '/../admin/settings/payment.php');
+        $this->assert('Gateway save rejects keys outside the supported gateway catalog', str_contains($managerSource, 'if (!isset($configKeys[$gatewayKey]))'));
+        $this->assert('Gateway save only accepts configuration fields in the gateway allowlist', str_contains($managerSource, 'foreach ($configKeys[$gatewayKey] as $configKey)'));
+        $this->assert('Blank submitted gateway secrets preserve saved credentials', str_contains($managerSource, 'is_scalar($value)') && str_contains($managerSource, 'in_array($configKey, $secretKeys, true)'));
+        $this->assert('Admin payment forms no longer place saved secrets in HTML input values', preg_match('/name="config\\[(?:key_secret|secret_key|webhook_secret)\\]" value="<\\?=/', $settingsSource) === 0);
+        $this->assert('Razorpay refuses key IDs that conflict with selected test/live mode', substr_count($managerSource, 'str_starts_with($keyId,') >= 2);
+        $this->assert('Cashfree order creation uses configured environment credentials as fallback', str_contains($managerSource, "getenv('CASHFREE_APP_ID')") && str_contains($managerSource, "getenv('CASHFREE_SECRET_KEY')"));
+        $this->assert('Razorpay capture behavior is explicitly enabled to match paid-order verification', str_contains($managerSource, "'payment_capture' => 1"));
+        $this->assert('Gateway settings reject invalid environment flags and malformed UPI values', str_contains($managerSource, "foreach (['is_active', 'is_test_mode', 'is_recommended']") && str_contains($managerSource, 'preg_match'));
+        $this->assert('COD settings reject invalid ranges, excessive precision, and out-of-range amounts', str_contains($managerSource, '$min > $max') && str_contains($managerSource, 'round($amount, 2) !== $amount') && str_contains($managerSource, '$amount > 10000000'));
+        $this->assert('COD amount controls expose the server range and two-decimal input step', substr_count($settingsSource, 'max="10000000" step="0.01"') === 3);
+        $previousDb = Database::getConnection();
+        $previousMock = Database::isMockMode();
+        Database::setPdo(dt_test_sqlite_pdo(), false);
+        $codPrecisionRejected = !PaymentManager::saveGatewayConfig('cod', ['config' => ['handling_fee' => 12.345]]);
+        $codExponentRejected = !PaymentManager::saveGatewayConfig('cod', ['config' => ['min_order' => '1e2']]);
+        $codLimitRejected = !PaymentManager::saveGatewayConfig('cod', ['config' => ['max_order' => '10000000.01']]);
+        Database::setPdo($previousDb, $previousMock);
+        $this->assert('COD amount validation rejects excess precision, scientific notation, and values above its limit', $codPrecisionRejected && $codExponentRejected && $codLimitRejected);
+        $this->assert('Payment settings do not claim all providers are in production mode', str_contains($settingsSource, 'Gateway mode shown per provider') && !str_contains($settingsSource, '>Production Live</span>'));
+        $this->assert('Admin payment settings no longer run a fake test webhook flow', !str_contains($settingsSource, 'executeWebhookSimulation') && str_contains($settingsSource, 'Webhook simulation is unavailable'));
+        $this->assert('Payment settings forms are writable only with integration permission and readable persistent storage', str_contains($settingsSource, "checkCurrentPermission('integrations', 'manage_integrations')") && str_contains($settingsSource, '$paymentStorageCanSave') && str_contains($settingsSource, '<fieldset id="paymentGatewayForms"') && str_contains($settingsSource, 'DT_PAYMENT_SETTINGS_CAN_SAVE'));
+        $this->assert('Payment page distinguishes an empty but writable settings table from unavailable storage', str_contains($settingsSource, 'if ($paymentConfigReadStatus === \'empty\')') && str_contains($settingsSource, 'saving an individual gateway will create its row') && str_contains($settingsSource, 'editing is disabled until the database table is available'));
+        $this->assert('Unimplemented COD OTP and optional UTR settings are not presented as active controls', !str_contains($settingsSource, 'name="config[verify_otp]"') && !str_contains($settingsSource, 'name="config[require_utr]"') && str_contains($settingsSource, 'OTP verification is not connected') && str_contains($settingsSource, 'UTR submission is required'));
+        $checkoutSource = (string)file_get_contents(__DIR__ . '/../Shared/checkout.php');
+        $qrLibrary = (string)file_get_contents(__DIR__ . '/../assets/js/lib/qrcode-generator.js');
+        $this->assert('Checkout generates UPI QR data locally and does not send order payment data to a QR service', str_contains($checkoutSource, '/assets/js/lib/qrcode-generator.js') && str_contains($checkoutSource, 'qr.createDataURL(4, 4)') && !str_contains($checkoutSource, 'api.qrserver.com') && str_contains($qrLibrary, 'qrcode'));
+        $this->assert('UPI checkout behavior follows saved QR and app-handoff settings', str_contains($checkoutSource, 'directUpiConfig.dynamic_qr') && str_contains($checkoutSource, 'directUpiConfig.auto_open_app'));
+        $this->assert('WhatsApp order drafts use saved phone, welcome text, and active UPI payee details', str_contains($checkoutSource, 'whatsappConfig.phone') && str_contains($checkoutSource, 'whatsappConfig.welcome_msg') && str_contains($checkoutSource, 'directUpiConfig.upi_vpa') && str_contains($checkoutSource, 'upiParams.toString()'));
+        $this->assert('Checkout recommendation badges and default selection follow the saved gateway recommendation', str_contains($checkoutSource, 'data-recommended-badge') && str_contains($checkoutSource, 'gateway.is_recommended') && str_contains($checkoutSource, 'window.selectPaymentMethod(recommendedMethod)'));
+        $simulationEndpoint = (string)file_get_contents(__DIR__ . '/../api/payment/test_webhook.php');
+        $this->assert('Legacy webhook simulation endpoint refuses to create fake captured transactions', str_contains($simulationEndpoint, 'http_response_code(501)') && !str_contains($simulationEndpoint, 'recordTransaction('));
+        $createOrderSource = (string)file_get_contents(__DIR__ . '/../api/payment/create_order.php');
+        $this->assert('Checkout requires successful ledger persistence before confirming any payment intent', substr_count($createOrderSource, '!$persistPaymentIntent([') === 6);
+    }
+
     private function testWebhookHmacVerification(): void
     {
         echo "\n── 2. Razorpay Webhook HMAC-SHA256 Verification ──\n";
@@ -103,6 +154,87 @@ class PaymentAdminTestSuite
             "Invalid HMAC-SHA256 signature is rejected",
             !hash_equals($validSignature, $invalidSignature)
         );
+        $this->assert(
+            "Razorpay server-side payment lookup fails closed without an order and payment ID",
+            empty(PaymentManager::verifyRazorpayPaymentDetails('', '')['verified'])
+        );
+    }
+
+    private function testStoredCaptureVerification(): void
+    {
+        echo "\n── 2a. Saved Order Capture Verification ──\n";
+        if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
+            $this->assert("SQLite capture verification fixture is unavailable", true);
+            return;
+        }
+
+        $originalDb = Database::getConnection();
+        $originalMock = Database::isMockMode();
+        $db = dt_test_sqlite_pdo();
+        $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+        $db->exec('CREATE TABLE orders (order_number TEXT PRIMARY KEY, total_amount NUMERIC, payment_status TEXT)');
+        $db->exec('CREATE TABLE payment_transactions (id INTEGER PRIMARY KEY, order_number TEXT, gateway TEXT, gateway_order_id TEXT, amount NUMERIC, currency TEXT)');
+        $db->exec("INSERT INTO orders VALUES ('TEST-PAY-1', 2500.00, 'pending')");
+        $db->exec("INSERT INTO payment_transactions VALUES (1, 'TEST-PAY-1', 'razorpay', 'order_rzp_1', 2500.00, 'INR')");
+        Database::setPdo($db, false);
+
+        $this->assert("Exact saved order and Razorpay capture are accepted", PaymentManager::verifyStoredCapture('TEST-PAY-1', 'razorpay', 'order_rzp_1', 2500.00, 'INR'));
+        $this->assert("Capture amount mismatch is rejected", !PaymentManager::verifyStoredCapture('TEST-PAY-1', 'razorpay', 'order_rzp_1', 2499.00, 'INR'));
+        $this->assert("Unlinked gateway order ID is rejected", !PaymentManager::verifyStoredCapture('TEST-PAY-1', 'razorpay', 'order_other', 2500.00, 'INR'));
+        $this->assert("Non-INR capture is rejected", !PaymentManager::verifyStoredCapture('TEST-PAY-1', 'razorpay', 'order_rzp_1', 2500.00, 'USD'));
+        $db->exec("UPDATE orders SET total_amount = 2600.00 WHERE order_number = 'TEST-PAY-1'");
+        $this->assert("Ledger and gateway capture cannot override a changed saved order total", !PaymentManager::verifyStoredCapture('TEST-PAY-1', 'razorpay', 'order_rzp_1', 2500.00, 'INR'));
+
+        Database::setPdo($originalDb, $originalMock);
+    }
+
+    private function testRazorpayWebhookPayloadValidation(): void
+    {
+        echo "\n── 2b. Razorpay Webhook Payload Validation ──\n";
+        $webhook = (string)file_get_contents(__DIR__ . '/../api/webhooks/razorpay.php');
+        $this->assert(
+            'Razorpay webhook rejects malformed JSON and missing event type before recording',
+            str_contains($webhook, 'if (!is_array($event)')
+                && str_contains($webhook, "trim(\$event['event']) === ''")
+                && str_contains($webhook, 'http_response_code(400)')
+        );
+        $this->assert(
+            'Razorpay fallback event identifier uses SHA-256 and enforces the ledger length limit',
+            str_contains($webhook, "hash('sha256', \$rawBody)")
+                && str_contains($webhook, 'strlen($eventId) > 120')
+                && !str_contains($webhook, 'md5($rawBody)')
+        );
+        $capturedTxWrite = strpos($webhook, "'status'              => 'captured'");
+        $stockCommit = strpos($webhook, "markOrderPaidAndAdjustStock(\$receipt");
+        $this->assert('Razorpay capture is written to the transaction ledger before stock reconciliation can fail',
+            $capturedTxWrite !== false && $stockCommit !== false && $capturedTxWrite < $stockCommit);
+    }
+
+    private function testCashfreeWebhookPayloadValidation(): void
+    {
+        echo "\n── 2c. Cashfree Webhook Payload Validation ──\n";
+        $webhook = (string)file_get_contents(__DIR__ . '/../api/webhooks/cashfree.php');
+        $this->assert(
+            'Cashfree webhook validates nested data shape and bounded event type',
+            str_contains($webhook, 'if (!is_array($eventData)')
+                && (str_contains($webhook, 'strlen($eventType) > 100') || str_contains($webhook, 'strlen($rawEventType) > 100'))
+                && str_contains($webhook, 'Invalid Cashfree event data.')
+        );
+        $this->assert(
+            'Cashfree fallback event ID uses SHA-256 and rejects IDs beyond ledger limit',
+            str_contains($webhook, "hash('sha256', \$rawBody)")
+                && str_contains($webhook, 'strlen($eventId) > 120')
+                && !str_contains($webhook, 'md5($rawBody)')
+        );
+        $this->assert(
+            'Cashfree payment callbacks do not overwrite the independent fulfillment status',
+            !str_contains($webhook, 'OrderManager::updateStatus')
+                && !str_contains($webhook, 'require_once __DIR__ . \'/../../src/OrderManager.php\'')
+        );
+        $capturedTxWrite = strpos($webhook, "'status'             => 'captured'");
+        $stockCommit = strpos($webhook, "markOrderPaidAndAdjustStock(\$orderNumber");
+        $this->assert('Cashfree capture is written to the transaction ledger before stock reconciliation can fail',
+            $capturedTxWrite !== false && $stockCommit !== false && $capturedTxWrite < $stockCommit);
     }
 
     private function testWebhookReplayDeduplication(): void
@@ -123,17 +255,49 @@ class PaymentAdminTestSuite
             "Duplicate webhook delivery detected as REPLAY_IGNORED",
             $res2['status'] === 'REPLAY_IGNORED' && $res2['idempotent'] === false
         );
+
+        $retryEventId = 'evt_retry_test_' . time() . '_' . mt_rand(100, 999);
+        $processing = PaymentManager::recordWebhookEvent('razorpay', $retryEventId, $eventType, 'test_sig', $payload, 'PROCESSING');
+        $this->assert('A received event stays retryable until processing succeeds', $processing['idempotent'] && !PaymentManager::isWebhookEventProcessed('razorpay', $retryEventId));
+        $this->assert('Successful handling can finalize the webhook event', PaymentManager::updateWebhookEventStatus('razorpay', $retryEventId, 'PROCESSED') && PaymentManager::isWebhookEventProcessed('razorpay', $retryEventId));
     }
 
     private function testIdempotentStockDecrement(): void
     {
         echo "\n── 4. Idempotent Order Payment & Single Stock Decrement ──\n";
 
-        $db = Database::getConnection();
-        if ($db === null || Database::isMockMode()) {
-            $this->assert("Database mock mode fallback succeeds idempotently", true);
-            return;
-        }
+        $previousDb = Database::getConnection();
+        $previousMock = Database::isMockMode();
+        $db = dt_test_sqlite_pdo();
+        $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+        $db->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
+        dt_test_sqlite_create_function($db, 'NOW', static function (): string { return date('Y-m-d H:i:s'); });
+        $db->exec("CREATE TABLE products (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, slug TEXT, sku TEXT,
+            category_name TEXT, mrp REAL, customer_price REAL, retail_price REAL,
+            wholesale_price REAL, reseller_price REAL, stock_qty INTEGER,
+            primary_image TEXT, status TEXT, created_at TEXT
+        );
+        CREATE TABLE orders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, order_number TEXT UNIQUE,
+            customer_id INTEGER, customer_name TEXT, customer_phone TEXT,
+            subtotal REAL, total_amount REAL, payment_status TEXT, fulfillment_status TEXT, payment_gateway TEXT,
+            gateway_payment_id TEXT, stock_decremented INTEGER DEFAULT 0,
+            notes TEXT, updated_at TEXT, created_at TEXT
+        );
+        CREATE TABLE order_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER, product_id INTEGER,
+            variant_id INTEGER, product_title TEXT, sku TEXT, unit_price REAL,
+            quantity INTEGER, total_price REAL
+        );
+        CREATE TABLE inventory_ledger (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER, variant_id INTEGER,
+            sku TEXT, movement_type TEXT, previous_qty INTEGER, adjustment_qty INTEGER,
+            new_qty INTEGER, reason TEXT, reference_id TEXT, operator TEXT, created_at TEXT
+        );
+        CREATE TABLE product_variants (id INTEGER PRIMARY KEY, stock_qty INTEGER);
+        CREATE TABLE payment_transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, order_number TEXT, status TEXT);");
+        Database::setPdo($db, false);
 
         try {
             $testOrderNum = 'TEST_IDEMP_' . time();
@@ -142,20 +306,20 @@ class PaymentAdminTestSuite
             // Create temporary test product & order
             $nowSql = $isSqlite ? "datetime('now')" : "NOW()";
             $db->prepare("
-                INSERT INTO `products` (`title`, `slug`, `sku`, `price`, `stock_qty`, `is_active`, `created_at`)
-                VALUES ('Idempotency Test Saree', :slug, :sku, 1500.00, 10, 1, {$nowSql})
+                INSERT INTO `products` (`title`, `slug`, `sku`, `category_name`, `mrp`, `customer_price`, `retail_price`, `wholesale_price`, `reseller_price`, `stock_qty`, `primary_image`, `status`, `created_at`)
+                VALUES ('Idempotency Test Saree', :slug, :sku, 'Saree', 2000.00, 1500.00, 1500.00, 1100.00, 1300.00, 10, '/assets/images/product1.png', 'in_stock', {$nowSql})
             ")->execute([':slug' => 'idemp-saree-' . time(), ':sku' => 'SKU-IDEMP-' . time()]);
             $productId = (int)$db->lastInsertId();
 
             $db->prepare("
-                INSERT INTO `orders` (`order_number`, `customer_name`, `customer_phone`, `total_amount`, `payment_status`, `payment_gateway`, `created_at`)
-                VALUES (:ord, 'Test Buyer', '9876543210', 1500.00, 'pending', 'razorpay', {$nowSql})
+                INSERT INTO `orders` (`order_number`, `customer_id`, `customer_name`, `customer_phone`, `subtotal`, `total_amount`, `payment_status`, `payment_gateway`, `created_at`)
+                VALUES (:ord, 101, 'Test Buyer', '9876543210', 1500.00, 1500.00, 'pending', 'razorpay', {$nowSql})
             ")->execute([':ord' => $testOrderNum]);
             $orderId = (int)$db->lastInsertId();
 
             $db->prepare("
-                INSERT INTO `order_items` (`order_id`, `product_id`, `quantity`, `price`, `total_price`)
-                VALUES (:oid, :pid, 2, 1500.00, 3000.00)
+                INSERT INTO `order_items` (`order_id`, `product_id`, `product_title`, `sku`, `unit_price`, `quantity`, `total_price`)
+                VALUES (:oid, :pid, 'Idempotency Test Saree', 'SKU-IDEMP', 1500.00, 2, 3000.00)
             ")->execute([':oid' => $orderId, ':pid' => $productId]);
 
             // Initial stock is 10. First markOrderPaid: should decrement 2 => 8.
@@ -175,13 +339,222 @@ class PaymentAdminTestSuite
             $stockAfterSecond = (int)$stmtStock->fetchColumn();
             $this->assert("Stock remains exactly 8 on replay (ZERO double decrement)", $stockAfterSecond === 8);
 
+            $duplicateCaptureCall = PaymentManager::markOrderPaidAndAdjustStock($testOrderNum, 'cashfree', 'cf_pay_duplicate');
+            $duplicateCaptureStmt = $db->prepare('SELECT payment_gateway, gateway_payment_id, notes FROM orders WHERE order_number = ?');
+            $duplicateCaptureStmt->execute([$testOrderNum]);
+            $duplicateCaptureOrder = $duplicateCaptureStmt->fetch(PDO::FETCH_ASSOC) ?: [];
+            $stmtStock->execute([':pid' => $productId]);
+            $stockAfterDuplicateCapture = (int)$stmtStock->fetchColumn();
+            $this->assert(
+                'A second distinct capture is flagged for refund review without changing the first capture or decrementing stock again',
+                $duplicateCaptureCall === true
+                    && ($duplicateCaptureOrder['payment_gateway'] ?? '') === 'razorpay'
+                    && ($duplicateCaptureOrder['gateway_payment_id'] ?? '') === 'pay_test_001'
+                    && str_contains((string)($duplicateCaptureOrder['notes'] ?? ''), '[duplicate_payment_capture_refund_required]')
+                    && $stockAfterDuplicateCapture === 8
+            );
+
+            $insufficientOrderNum = 'DT-TEST-INSUFFICIENT-' . strtoupper(bin2hex(random_bytes(3)));
+            $db->prepare("INSERT INTO `orders` (`order_number`, `customer_name`, `customer_phone`, `total_amount`, `payment_status`, `created_at`) VALUES (?, 'Test Buyer', '9876543210', 1.00, 'pending', {$nowSql})")
+                ->execute([$insufficientOrderNum]);
+            $insufficientOrderId = (int)$db->lastInsertId();
+            $db->prepare("INSERT INTO `order_items` (`order_id`, `product_id`, `product_title`, `sku`, `unit_price`, `quantity`, `total_price`) VALUES (?, ?, 'Idempotency Test Saree', 'SKU-IDEMP', 1.00, 99, 99.00)")
+                ->execute([$insufficientOrderId, $productId]);
+            $insufficientStockCall = PaymentManager::markOrderPaidAndAdjustStock($insufficientOrderNum, 'razorpay', 'pay_test_insufficient');
+            $statusStmt = $db->prepare('SELECT payment_status FROM orders WHERE order_number = ?');
+            $statusStmt->execute([$insufficientOrderNum]);
+            $insufficientStatus = (string)$statusStmt->fetchColumn();
+            $stmtStock->execute([':pid' => $productId]);
+            $stockAfterRejectedPayment = (int)$stmtStock->fetchColumn();
+            $this->assert(
+                "Insufficient stock rejects payment commit and rolls order status back",
+                $insufficientStockCall === false && $insufficientStatus === 'pending' && $stockAfterRejectedPayment === 8
+            );
+
+            $ledgerFailureOrderNum = 'DT-TEST-LEDGER-FAIL-' . strtoupper(bin2hex(random_bytes(3)));
+            $db->prepare("INSERT INTO `orders` (`order_number`, `customer_name`, `customer_phone`, `total_amount`, `payment_status`, `created_at`) VALUES (?, 'Test Buyer', '9876543210', 1.00, 'pending', {$nowSql})")
+                ->execute([$ledgerFailureOrderNum]);
+            $ledgerFailureOrderId = (int)$db->lastInsertId();
+            $db->prepare("INSERT INTO `order_items` (`order_id`, `product_id`, `product_title`, `sku`, `unit_price`, `quantity`, `total_price`) VALUES (?, ?, 'Idempotency Test Saree', 'SKU-IDEMP', 1.00, 1, 1.00)")
+                ->execute([$ledgerFailureOrderId, $productId]);
+            $db->exec("CREATE TRIGGER fail_payment_inventory_ledger BEFORE INSERT ON inventory_ledger WHEN NEW.reference_id LIKE 'DT-TEST-LEDGER-FAIL-%' BEGIN SELECT RAISE(ABORT, 'ledger unavailable'); END");
+            $ledgerFailureCall = PaymentManager::markOrderPaidAndAdjustStock($ledgerFailureOrderNum, 'razorpay', 'pay_test_ledger_failure');
+            $statusStmt->execute([$ledgerFailureOrderNum]);
+            $ledgerFailureStatus = (string)$statusStmt->fetchColumn();
+            $stmtStock->execute([':pid' => $productId]);
+            $stockAfterLedgerFailure = (int)$stmtStock->fetchColumn();
+            $this->assert(
+                'Inventory ledger failure rolls back stock and keeps the order pending',
+                $ledgerFailureCall === false && $ledgerFailureStatus === 'pending' && $stockAfterLedgerFailure === 8
+            );
+
+            $lateOrderNum = 'DT-TEST-LATE-' . strtoupper(bin2hex(random_bytes(3)));
+            $db->prepare("INSERT INTO `orders` (`order_number`, `customer_name`, `customer_phone`, `total_amount`, `payment_status`, `fulfillment_status`, `stock_decremented`, `notes`, `created_at`) VALUES (?, 'Test Buyer', '9876543210', 1.00, 'pending', 'cancelled', 0, '[stock_released]', {$nowSql})")
+                ->execute([$lateOrderNum]);
+            $lateOrderId = (int)$db->lastInsertId();
+            $db->prepare("INSERT INTO `order_items` (`order_id`, `product_id`, `product_title`, `sku`, `unit_price`, `quantity`, `total_price`) VALUES (?, ?, 'Idempotency Test Saree', 'SKU-IDEMP', 1.00, 99, 99.00)")
+                ->execute([$lateOrderId, $productId]);
+            $latePaymentCall = PaymentManager::markOrderPaidAndAdjustStock($lateOrderNum, 'razorpay', 'pay_test_late');
+            $lateStmt = $db->prepare('SELECT payment_status, fulfillment_status, notes FROM orders WHERE order_number = ?');
+            $lateStmt->execute([$lateOrderNum]);
+            $lateOrder = $lateStmt->fetch(PDO::FETCH_ASSOC) ?: [];
+            $stmtStock->execute([':pid' => $productId]);
+            $stockAfterLatePayment = (int)$stmtStock->fetchColumn();
+            $this->assert(
+                "Late payment on a cancelled order is recorded without re-reserving inventory",
+                $latePaymentCall === true
+                    && ($lateOrder['payment_status'] ?? '') === 'paid'
+                    && ($lateOrder['fulfillment_status'] ?? '') === 'cancelled'
+                    && strpos((string)($lateOrder['notes'] ?? ''), '[late_payment_after_cancel_refund_required]') !== false
+                    && $stockAfterLatePayment === 8
+            );
+
+            $cancelOrderNum = 'DT-TEST-CANCEL-RELEASE-' . strtoupper(bin2hex(random_bytes(3)));
+            $db->prepare("INSERT INTO orders (order_number, customer_name, customer_phone, total_amount, payment_status, fulfillment_status, stock_decremented, notes, created_at) VALUES (?, 'Test Buyer', '9876543210', 1.00, 'pending', 'processing', 1, '[stock_reserved]', {$nowSql})")
+                ->execute([$cancelOrderNum]);
+            $cancelOrderId = (int)$db->lastInsertId();
+            $db->prepare("INSERT INTO order_items (order_id, product_id, product_title, sku, unit_price, quantity, total_price) VALUES (?, ?, 'Idempotency Test Saree', 'SKU-IDEMP', 1.00, 2, 2.00)")
+                ->execute([$cancelOrderId, $productId]);
+            $cancelOnce = OrderManager::updateStatus($cancelOrderNum, 'cancelled', null, null, 'Unit Test');
+            $stmtStock->execute([':pid' => $productId]);
+            $stockAfterCancel = (int)$stmtStock->fetchColumn();
+            $releaseCount = (int)$db->query("SELECT COUNT(*) FROM inventory_ledger WHERE reference_id = " . $db->quote($cancelOrderNum) . " AND movement_type = 'order_cancellation'")->fetchColumn();
+            $cancelTwice = OrderManager::updateStatus($cancelOrderNum, 'cancelled', null, null, 'Unit Test');
+            $stmtStock->execute([':pid' => $productId]);
+            $stockAfterCancelReplay = (int)$stmtStock->fetchColumn();
+            $this->assert('Cancelling an unpaid reserved order restores stock and records one release', $cancelOnce && $stockAfterCancel === 10 && $releaseCount === 1);
+            $this->assert('Repeated cancellation does not restore reserved stock a second time', $cancelTwice && $stockAfterCancelReplay === 10);
+
+            $reservedDeleteOrder = 'DT-TEST-DELETE-RESERVED-' . strtoupper(bin2hex(random_bytes(3)));
+            $db->prepare("INSERT INTO orders (order_number, customer_name, customer_phone, total_amount, payment_status, fulfillment_status, stock_decremented, notes, created_at) VALUES (?, 'Test Buyer', '9876543210', 1.00, 'pending', 'processing', 1, '[stock_reserved]', {$nowSql})")
+                ->execute([$reservedDeleteOrder]);
+            $reservedDeleteId = (int)$db->lastInsertId();
+            $reservedDeleteResult = OrderManager::deleteOrder($reservedDeleteOrder);
+            $reservedStillExists = (int)$db->query('SELECT COUNT(*) FROM orders WHERE id = ' . $reservedDeleteId)->fetchColumn() === 1;
+            $this->assert('Deleting an order with reserved inventory is refused until cancellation releases stock', !$reservedDeleteResult && $reservedStillExists);
+
+            $capturedCancelOrder = 'DT-TEST-CANCEL-CAPTURED-' . strtoupper(bin2hex(random_bytes(3)));
+            $db->prepare("INSERT INTO orders (order_number, customer_name, customer_phone, total_amount, payment_status, fulfillment_status, stock_decremented, notes, created_at) VALUES (?, 'Test Buyer', '9876543210', 1.00, 'pending', 'processing', 1, '[stock_reserved]', {$nowSql})")
+                ->execute([$capturedCancelOrder]);
+            $capturedCancelOrderId = (int)$db->lastInsertId();
+            $db->prepare("INSERT INTO order_items (order_id, product_id, product_title, sku, unit_price, quantity, total_price) VALUES (?, ?, 'Idempotency Test Saree', 'SKU-IDEMP', 1.00, 2, 2.00)")
+                ->execute([$capturedCancelOrderId, $productId]);
+            $db->prepare("INSERT INTO payment_transactions (order_number, status) VALUES (?, 'captured')")->execute([$capturedCancelOrder]);
+            $capturedCancelResult = OrderManager::updateStatus($capturedCancelOrder, 'cancelled', null, null, 'Unit Test');
+            $stmtStock->execute([':pid' => $productId]);
+            $stockAfterCapturedCancel = (int)$stmtStock->fetchColumn();
+            $capturedOrderStatus = (string)$db->query('SELECT fulfillment_status FROM orders WHERE id = ' . $capturedCancelOrderId)->fetchColumn();
+            $this->assert('Cancellation refuses to release inventory while a captured payment awaits reconciliation', !$capturedCancelResult && $stockAfterCapturedCancel === 10 && $capturedOrderStatus === 'processing');
+
+            $auditFailureOrder = 'DT-TEST-CANCEL-AUDIT-' . strtoupper(bin2hex(random_bytes(3)));
+            $db->exec("CREATE TRIGGER fail_order_release_ledger BEFORE INSERT ON inventory_ledger WHEN NEW.reference_id LIKE 'DT-TEST-CANCEL-AUDIT-%' BEGIN SELECT RAISE(ABORT, 'ledger unavailable'); END");
+            $db->prepare("INSERT INTO orders (order_number, customer_name, customer_phone, total_amount, payment_status, fulfillment_status, stock_decremented, notes, created_at) VALUES (?, 'Test Buyer', '9876543210', 1.00, 'pending', 'processing', 1, '[stock_reserved]', {$nowSql})")
+                ->execute([$auditFailureOrder]);
+            $auditFailureOrderId = (int)$db->lastInsertId();
+            $db->prepare("INSERT INTO order_items (order_id, product_id, product_title, sku, unit_price, quantity, total_price) VALUES (?, ?, 'Idempotency Test Saree', 'SKU-IDEMP', 1.00, 2, 2.00)")
+                ->execute([$auditFailureOrderId, $productId]);
+            $auditFailureCancel = OrderManager::updateStatus($auditFailureOrder, 'cancelled', null, null, 'Unit Test');
+            $stmtStock->execute([':pid' => $productId]);
+            $stockAfterAuditFailure = (int)$stmtStock->fetchColumn();
+            $auditFailureStatus = (string)$db->query('SELECT fulfillment_status FROM orders WHERE id = ' . $auditFailureOrderId)->fetchColumn();
+            $this->assert('Inventory audit write failure rolls back stock release and cancellation', !$auditFailureCancel && $stockAfterAuditFailure === 10 && $auditFailureStatus === 'processing');
+
             // Cleanup test records
+            $db->prepare("DELETE FROM `order_items` WHERE `order_id` = :oid")->execute([':oid' => $lateOrderId]);
+            $db->prepare("DELETE FROM `orders` WHERE `id` = :oid")->execute([':oid' => $lateOrderId]);
+            foreach ([$cancelOrderId, $reservedDeleteId, $capturedCancelOrderId, $auditFailureOrderId] as $cleanupOrderId) {
+                $db->prepare('DELETE FROM order_items WHERE order_id = ?')->execute([$cleanupOrderId]);
+                $db->prepare('DELETE FROM orders WHERE id = ?')->execute([$cleanupOrderId]);
+            }
+            $db->prepare("DELETE FROM `order_items` WHERE `order_id` = :oid")->execute([':oid' => $insufficientOrderId]);
+            $db->prepare("DELETE FROM `orders` WHERE `id` = :oid")->execute([':oid' => $insufficientOrderId]);
             $db->prepare("DELETE FROM `order_items` WHERE `order_id` = :oid")->execute([':oid' => $orderId]);
             $db->prepare("DELETE FROM `orders` WHERE `id` = :oid")->execute([':oid' => $orderId]);
             $db->prepare("DELETE FROM `products` WHERE `id` = :pid")->execute([':pid' => $productId]);
 
         } catch (\Throwable $e) {
             $this->assert("Idempotent stock test completed without fatal error", false, $e->getMessage());
+        } finally {
+            Database::setPdo($previousDb, $previousMock);
+        }
+    }
+
+    private function testWebhookStatusLifecycleWithPersistentStore(): void
+    {
+        echo "\n── 3a. Persistent Webhook Status Lifecycle ──\n";
+        $previousPdo = Database::getConnection();
+        $previousMock = Database::isMockMode();
+        try {
+            $pdo = new \PDO('sqlite::memory:');
+            $pdo->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
+            $pdo->exec("CREATE TABLE payment_webhooks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                gateway TEXT NOT NULL, event_id TEXT, event_type TEXT NOT NULL,
+                signature_header TEXT, payload_json TEXT, status TEXT NOT NULL,
+                ip_address TEXT, processed_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE (gateway, event_id)
+            )");
+            $pdo->exec("CREATE TABLE payment_transactions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER, order_number TEXT,
+                customer_id INTEGER, customer_name TEXT, customer_phone TEXT, gateway TEXT,
+                payment_method TEXT, amount REAL, currency TEXT, status TEXT,
+                gateway_order_id TEXT, gateway_payment_id TEXT, gateway_signature TEXT,
+                utr_reference TEXT, webhook_payload TEXT, notes TEXT,
+                gateway_event_id TEXT, failure_reason TEXT
+            )");
+            Database::setPdo($pdo, false);
+
+            $eventId = 'evt_persist_' . bin2hex(random_bytes(5));
+            $received = PaymentManager::recordWebhookEvent('razorpay', $eventId, 'payment.captured', 'signature', ['id' => $eventId], 'PROCESSING');
+            $this->assert('Persistent event is recorded as processing', $received['idempotent'] && !PaymentManager::isWebhookEventProcessed('razorpay', $eventId));
+            $this->assert('Persistent event can transition to processed', PaymentManager::updateWebhookEventStatus('razorpay', $eventId, 'PROCESSED') && PaymentManager::isWebhookEventProcessed('razorpay', $eventId));
+            $duplicate = PaymentManager::recordWebhookEvent('razorpay', $eventId, 'payment.captured', 'signature', ['id' => $eventId], 'PROCESSING');
+            $this->assert('Persistent duplicate is rejected after successful processing', !$duplicate['idempotent'] && $duplicate['status'] === 'REPLAY_IGNORED');
+            $eventCount = (int)$pdo->query("SELECT COUNT(*) FROM payment_webhooks WHERE gateway = 'razorpay' AND event_id = " . $pdo->quote($eventId))->fetchColumn();
+            $this->assert('Atomic unique event claim retains one authoritative row for a duplicate delivery', $eventCount === 1);
+            $status = $pdo->query("SELECT status FROM payment_webhooks WHERE gateway = 'razorpay' AND event_id = " . $pdo->quote($eventId) . " ORDER BY id LIMIT 1")->fetchColumn();
+            $this->assert('Durable webhook status remains processed', $status === 'PROCESSED');
+
+            $inFlightEventId = 'evt_inflight_' . bin2hex(random_bytes(5));
+            $inFlightFirst = PaymentManager::recordWebhookEvent('razorpay', $inFlightEventId, 'payment.captured', 'signature', ['id' => $inFlightEventId], 'PROCESSING');
+            $inFlightDuplicate = PaymentManager::recordWebhookEvent('razorpay', $inFlightEventId, 'payment.captured', 'signature', ['id' => $inFlightEventId], 'PROCESSING');
+            $this->assert('A concurrent delivery cannot claim an event already processing',
+                $inFlightFirst['idempotent'] && !$inFlightDuplicate['idempotent'] && $inFlightDuplicate['status'] === 'REPLAY_IGNORED');
+
+            $retryEventId = 'evt_retry_' . bin2hex(random_bytes(5));
+            $firstDelivery = PaymentManager::recordWebhookEvent('cashfree', $retryEventId, 'PAYMENT_SUCCESS_WEBHOOK', 'signature', ['id' => $retryEventId], 'PROCESSING');
+            $markedFailed = PaymentManager::updateWebhookEventStatus('cashfree', $retryEventId, 'FAILED');
+            $retryDelivery = PaymentManager::recordWebhookEvent('cashfree', $retryEventId, 'PAYMENT_SUCCESS_WEBHOOK', 'signature', ['id' => $retryEventId], 'PROCESSING');
+            $markedProcessed = PaymentManager::updateWebhookEventStatus('cashfree', $retryEventId, 'PROCESSED');
+            $this->assert('Failed webhook delivery can be retried and reaches processed state', $firstDelivery['idempotent'] && $markedFailed && $retryDelivery['idempotent'] && $markedProcessed && PaymentManager::isWebhookEventProcessed('cashfree', $retryEventId));
+
+            $staleEventId = 'evt_stale_' . bin2hex(random_bytes(5));
+            PaymentManager::recordWebhookEvent('cashfree', $staleEventId, 'PAYMENT_SUCCESS_WEBHOOK', 'signature', ['id' => $staleEventId], 'PROCESSING');
+            $pdo->prepare("UPDATE payment_webhooks SET processed_at = datetime('now', '-20 minutes') WHERE gateway = 'cashfree' AND event_id = ?")->execute([$staleEventId]);
+            $staleRetry = PaymentManager::recordWebhookEvent('cashfree', $staleEventId, 'PAYMENT_SUCCESS_WEBHOOK', 'signature', ['id' => $staleEventId], 'PROCESSING');
+            $this->assert('A processing event older than its lease can be reclaimed after a crashed delivery', $staleRetry['idempotent'] && $staleRetry['status'] === 'PROCESSING');
+
+            $paymentWebhookMigration = (string)file_get_contents(__DIR__ . '/../database/migrations/2026_12_15_000003_unique_payment_webhook_events.sql');
+            $this->assert('Payment webhook migration preserves historical duplicates and adds provider-event uniqueness',
+                str_contains($paymentWebhookMigration, 'SET older.`event_id` = NULL')
+                    && str_contains($paymentWebhookMigration, 'UNIQUE INDEX `uq_payment_webhook_gateway_event`'));
+
+            $transactionData = [
+                'order_number' => 'TEST-WEBHOOK-IDEM', 'gateway' => 'razorpay',
+                'amount' => 1250.00, 'currency' => 'INR', 'status' => 'authorized',
+                'gateway_event_id' => $eventId, 'gateway_order_id' => 'order_test',
+                'gateway_payment_id' => 'pay_test',
+            ];
+            $transactionId1 = PaymentManager::recordTransaction($transactionData);
+            $transactionData['status'] = 'captured';
+            $transactionId2 = PaymentManager::recordTransaction($transactionData);
+            $count = (int)$pdo->query("SELECT COUNT(*) FROM payment_transactions WHERE gateway = 'razorpay' AND gateway_event_id = " . $pdo->quote($eventId))->fetchColumn();
+            $status = $pdo->query("SELECT status FROM payment_transactions WHERE id = " . (int)$transactionId1)->fetchColumn();
+            $this->assert('Webhook transaction retries update the same ledger row', $transactionId1 > 0 && $transactionId1 === $transactionId2 && $count === 1 && $status === 'captured');
+        } catch (\Throwable $e) {
+            $this->assert('Persistent webhook lifecycle test completed: ' . $e->getMessage(), false);
+        } finally {
+            Database::setPdo($previousPdo, $previousMock);
         }
     }
 
@@ -195,11 +568,102 @@ class PaymentAdminTestSuite
         $this->assert("Reconciliation summary has matched_amount key", isset($recon['summary']['matched_amount']));
         $this->assert("Reconciliation summary has discrepancy_amount key", isset($recon['summary']['discrepancy_amount']));
         $this->assert("Reconciliation output contains records list", is_array($recon['records']));
+
+        $previousPdo = Database::getConnection();
+        $previousMock = Database::isMockMode();
+        try {
+            Database::setPdo($previousPdo, true);
+            $unavailableRecon = PaymentManager::reconcileOrders(['limit' => 20]);
+            $this->assert('Mock-mode reconciliation is marked unavailable', ($unavailableRecon['available'] ?? null) === false);
+            $this->assert('Mock-mode reconciliation explains that the audit did not run', str_contains((string)($unavailableRecon['error'] ?? ''), 'was not run'));
+
+            $auditPdo = dt_test_sqlite_pdo();
+            $auditPdo->exec("CREATE TABLE orders (id INTEGER PRIMARY KEY, order_number TEXT, total_amount REAL, payment_status TEXT, payment_gateway TEXT, gateway_payment_id TEXT, notes TEXT, created_at TEXT);
+                CREATE TABLE payment_transactions (id INTEGER PRIMARY KEY, order_number TEXT, amount REAL, status TEXT, gateway TEXT, gateway_payment_id TEXT, utr_reference TEXT, created_at TEXT);
+                INSERT INTO orders VALUES (1, 'DT-DOUBLE-CAPTURE', 1500, 'paid', 'razorpay', 'pay_primary', '[duplicate_payment_capture_refund_required]', '2026-01-01');
+                INSERT INTO payment_transactions VALUES (1, 'DT-DOUBLE-CAPTURE', 1500, 'captured', 'razorpay', 'pay_primary', NULL, '2026-01-01');
+                INSERT INTO orders VALUES (2, 'DT-LATE-CAPTURE', 875, 'paid', 'cashfree', 'cf_late', '[late_payment_after_cancel_refund_required]', '2026-01-02');
+                INSERT INTO payment_transactions VALUES (2, 'DT-LATE-CAPTURE', 875, 'captured', 'cashfree', 'cf_late', NULL, '2026-01-02');");
+            Database::setPdo($auditPdo, false);
+            $duplicateCaptureRecon = PaymentManager::reconcileOrders(['limit' => 20]);
+            $duplicateCaptureRecord = array_values(array_filter($duplicateCaptureRecon['records'], static fn(array $record): bool => ($record['order_number'] ?? '') === 'DT-DOUBLE-CAPTURE'))[0] ?? [];
+            $lateCaptureRecord = array_values(array_filter($duplicateCaptureRecon['records'], static fn(array $record): bool => ($record['order_number'] ?? '') === 'DT-LATE-CAPTURE'))[0] ?? [];
+            $this->assert(
+                'Reconciliation flags duplicate capture notes as refund review with the excess amount at risk',
+                ($duplicateCaptureRecord['status'] ?? '') === 'duplicate_capture_review'
+                    && abs((float)($duplicateCaptureRecord['discrepancy_amount'] ?? 0) - 1500.0) < 0.01
+                    && str_contains((string)($duplicateCaptureRecord['notes'] ?? ''), 'Multiple provider captures')
+            );
+            $this->assert(
+                'Reconciliation flags payment captured after cancellation for refund review',
+                ($lateCaptureRecord['status'] ?? '') === 'late_payment_refund_review'
+                    && abs((float)($lateCaptureRecord['discrepancy_amount'] ?? 0) - 875.0) < 0.01
+                    && str_contains((string)($lateCaptureRecord['notes'] ?? ''), 'after order cancellation')
+            );
+            $auditPdo->exec("INSERT INTO orders VALUES (3, 'DT-DUPLICATE-UTR', 640, 'paid', 'direct_upi', '123456789012', '[duplicate_utr_review_required]', '2026-01-03');
+                INSERT INTO payment_transactions VALUES (3, 'DT-DUPLICATE-UTR', 640, 'captured', 'direct_upi', '123456789012', '123456789012', '2026-01-03');");
+            $utrReviewRecon = PaymentManager::reconcileOrders(['limit' => 20]);
+            $utrReviewRecord = array_values(array_filter($utrReviewRecon['records'], static fn(array $record): bool => ($record['order_number'] ?? '') === 'DT-DUPLICATE-UTR'))[0] ?? [];
+            $this->assert('Reconciliation flags a UTR shared by multiple orders for review',
+                ($utrReviewRecord['status'] ?? '') === 'duplicate_utr_review'
+                    && abs((float)($utrReviewRecord['discrepancy_amount'] ?? 0) - 640.0) < 0.01);
+            $offsetRecon = PaymentManager::reconcileOrders(['limit' => 1, 'offset' => 1]);
+            $this->assert('Reconciliation supports stable bounded pages for complete exports', count($offsetRecon['records'] ?? []) === 1 && ($offsetRecon['records'][0]['order_number'] ?? '') === 'DT-LATE-CAPTURE');
+        } finally {
+            Database::setPdo($previousPdo, $previousMock);
+        }
+
+        $reconciliationPage = (string)file_get_contents(__DIR__ . '/../admin/payments/reconciliation.php');
+        $this->assert('Reconciliation page labels unavailable audits explicitly', str_contains($reconciliationPage, 'AUDIT UNAVAILABLE') && str_contains($reconciliationPage, 'Audit results are unavailable'));
+        $this->assert('Reconciliation CSV pages through the complete saved order count', str_contains($reconciliationPage, "SELECT COUNT(*) FROM orders") && str_contains($reconciliationPage, "['limit' => 500, 'offset' => \$offset]") && str_contains($reconciliationPage, 'EXPORT INCOMPLETE'));
+        $this->assert('Reconciliation CSV caller validates the response and shows plain-text errors', str_contains($reconciliationPage, 'window.dtDownloadCsv(') && str_contains((string)file_get_contents(__DIR__ . '/../admin/assets/js/admin.js'), 'response.text().then(function(body)') && str_contains((string)file_get_contents(__DIR__ . '/../admin/assets/js/admin.js'), 'slice(0, 240)'));
+        $this->assert('Reconciliation page highlights duplicate captures as financial exceptions', str_contains($reconciliationPage, "\$r['status'] === 'duplicate_capture_review'"));
+        $this->assert('Reconciliation page highlights late captures after cancellation as financial exceptions', str_contains($reconciliationPage, "\$r['status'] === 'late_payment_refund_review'"));
+        $this->assert('Reconciliation page highlights duplicate UTR assignments as financial exceptions', str_contains($reconciliationPage, "\$r['status'] === 'duplicate_utr_review'"));
+        $upiSubmitSource = (string)file_get_contents(__DIR__ . '/../api/payment/verify.php');
+        $captureCommitSource = $upiSubmitSource;
+        $this->assert('Customer UTR submission updates one saved attempt and maps unique-reference races to a conflict', str_contains($upiSubmitSource, 'ORDER BY id DESC LIMIT 1') && str_contains($upiSubmitSource, "(string)\$utrWriteError->getCode() === '23000'"));
+        $captureClosureStart = strpos($captureCommitSource, '$commitVerifiedCapture = static function');
+        $captureLookup = strpos($captureCommitSource, 'SELECT id FROM payment_transactions WHERE order_number = ? AND gateway = ? AND gateway_order_id = ?', $captureClosureStart ?: 0);
+        $captureLedgerWrite = strpos($captureCommitSource, "SET status = 'captured'", $captureClosureStart ?: 0);
+        $captureStockCommit = strpos($captureCommitSource, 'PaymentManager::markOrderPaidAndAdjustStock($orderNumber, $gatewayName, $paymentId)', $captureClosureStart ?: 0);
+        $captureDbCommit = strpos($captureCommitSource, '$db->commit()', $captureClosureStart ?: 0);
+        $this->assert('Verified gateway capture and inventory reconciliation commit in one transaction', $captureClosureStart !== false && $captureLookup !== false && $captureLedgerWrite !== false && $captureStockCommit !== false && $captureDbCommit !== false && $captureLookup < $captureLedgerWrite && $captureLedgerWrite < $captureStockCommit && $captureStockCommit < $captureDbCommit && str_contains($captureCommitSource, "'razorpay', \$rzpOrderId, \$rzpPaymentId") && str_contains($captureCommitSource, "'cashfree', \$verifiedOrderId, \$verifiedPaymentId"));
+        $utrMigration = (string)file_get_contents(__DIR__ . '/../database/migrations/2026_12_15_000004_unique_upi_utr_reference.sql');
+        $this->assert('UPI UTR migration flags cross-order legacy conflicts and enforces unique references', str_contains($utrMigration, '[duplicate_utr_review_required]') && str_contains($utrMigration, "WHERE COALESCE(o.`notes`, '') NOT LIKE '%[duplicate_utr_review_required]%'" ) && str_contains($utrMigration, 'UNIQUE INDEX `uq_payment_utr_reference`') && str_contains($utrMigration, '[legacy_duplicate_utr_ref: '));
+        $gatewayEventMigration = (string)file_get_contents(__DIR__ . '/../database/migrations/2026_12_13_000004_unique_gateway_event_transactions.sql');
+        $this->assert('Gateway-event migration preserves duplicate payment ledger rows and records their former event IDs', str_contains($gatewayEventMigration, 'UPDATE `payment_transactions` AS older') && str_contains($gatewayEventMigration, '[legacy_duplicate_gateway_event: ') && str_contains($gatewayEventMigration, 'older.`gateway_event_id` = NULL') && !str_contains($gatewayEventMigration, 'DELETE older'));
+        $settledPage = (string)file_get_contents(__DIR__ . '/../admin/payments/successful.php');
+        $this->assert('Settled ledger does not label unavailable data as verified', str_contains($settledPage, 'DATA UNAVAILABLE') && str_contains($settledPage, 'Payment ledger unavailable'));
+        $ledgerPage = (string)file_get_contents(__DIR__ . '/../admin/payments/index.php');
+        $this->assert('Payment ledger marks unavailable database results and avoids zero totals', str_contains($ledgerPage, 'DATA UNAVAILABLE') && str_contains($ledgerPage, '$ledgerAvailable ? $rupeeSvg'));
+        $this->assert('Payment CSV exports every filtered ledger row in batches beyond the 100-row screen limit', str_contains($ledgerPage, 'SELECT COUNT(*) FROM `payment_transactions`') && str_contains($ledgerPage, 'LIMIT 500 OFFSET {$offset}') && str_contains($ledgerPage, 'EXPORT INCOMPLETE') && str_contains($ledgerPage, 'LIMIT 100'));
+        $this->assert('Payment ledger export uses the shared CSV handler for readable server errors', str_contains($ledgerPage, 'window.dtDownloadCsv(window.location.pathname') && !str_contains($ledgerPage, 'window.location.href = window.location.pathname'));
+        $failedPage = (string)file_get_contents(__DIR__ . '/../admin/payments/failed.php');
+        $this->assert('Failed payment page distinguishes unavailable data from an empty result', str_contains($failedPage, 'Failed-payment data unavailable') && str_contains($failedPage, 'results are unavailable') && !str_contains($failedPage, 'All checkouts successfully captured'));
+        $webhookPage = (string)file_get_contents(__DIR__ . '/../admin/payments/webhooks.php');
+        $this->assert('Webhook page marks unavailable database results explicitly', str_contains($webhookPage, 'Webhook event data unavailable') && str_contains($webhookPage, 'DATA UNAVAILABLE'));
+        $auditPage = (string)file_get_contents(__DIR__ . '/../admin/payments/audit.php');
+        $this->assert('Payment audit UI identifies its checklist as non-runtime code review', str_contains($auditPage, 'Not a runtime test') && str_contains($auditPage, 'does not run a live security test'));
+        $razorpayPage = (string)file_get_contents(__DIR__ . '/../admin/payments/razorpay.php');
+        $this->assert('Razorpay panel contains no fabricated latency or online success result', !str_contains($razorpayPage, 'Math.random()') && !str_contains($razorpayPage, 'Gateway API Online') && str_contains($razorpayPage, 'connectivity check unavailable'));
+        $this->assert('Razorpay credential labels do not claim a live connection', str_contains($razorpayPage, 'CREDENTIALS CONFIGURED') && str_contains($razorpayPage, 'LIVE MODE SELECTED'));
+        $checkoutSource = (string)file_get_contents(__DIR__ . '/../Shared/checkout.php');
+        $this->assert('Direct UPI confirmation explicitly remains pending UTR verification', str_contains($checkoutSource, 'Submit UTR for Review') && str_contains($checkoutSource, 'awaiting verification before dispatch'));
+        $upiVerifySource = (string)file_get_contents(__DIR__ . '/../api/payments/upi_verify.php');
+        $this->assert('Manual UPI payment verification does not overwrite the independent fulfillment status or claim WhatsApp was sent', !str_contains($upiVerifySource, 'OrderManager::updateStatus') && !str_contains($upiVerifySource, 'OrderManager::isOrderCancelled') && !str_contains($upiVerifySource, '$waSent = true') && !str_contains($upiVerifySource, '$fulfillmentOk'));
+        $this->assert('Manual UPI retries and concurrent same-order approvals reuse a matching transaction while rejecting conflicts', str_contains($upiVerifySource, 'SELECT id, order_number, gateway, amount FROM payment_transactions WHERE utr_reference = ?') && str_contains($upiVerifySource, "(string)\$existingUtr['order_number'] !== \$orderNumber") && str_contains($upiVerifySource, "(int)round((float)\$existingUtr['amount'] * 100)") && str_contains($upiVerifySource, "(int)(\$existingUtr['id'] ?? 0)") && str_contains($upiVerifySource, '$raceCheck = $db->prepare('));
+        $upiTransactionWrite = strpos($upiVerifySource, 'PaymentManager::recordTransaction(');
+        $upiStockCommit = strpos($upiVerifySource, 'PaymentManager::markOrderPaidAndAdjustStock(');
+        $this->assert('Admin-verified UPI evidence is saved before inventory reconciliation can fail', $upiTransactionWrite !== false && $upiStockCommit !== false && $upiTransactionWrite < $upiStockCommit && str_contains($upiVerifySource, 'reconciliation_required'));
+        $this->assert('COD and WhatsApp order confirmations explain their unpaid/request states', str_contains($checkoutSource, 'Payment is due to the courier at delivery') && str_contains($checkoutSource, 'awaiting confirmation from our WhatsApp team'));
+        $this->assert('Online success messages only claim payment after server verification', str_contains($checkoutSource, 'Verified by server'));
+        $this->assert('WhatsApp UPI deep link follows its saved config and is not sent for other methods', str_contains($checkoutSource, "activePaymentMethod === 'whatsapp'") && str_contains($checkoutSource, 'whatsappConfig.auto_upi_link') && str_contains($checkoutSource, '(includeUpiLink ?'));
     }
 
-    private function testDualRelativeAdminguardFallback(): void
+    private function testFailClosedAdminguardInclude(): void
     {
-        echo "\n── 6. Dual Relative Adminguard Fallback Verification ──\n";
+        echo "\n── 6. Fail-Closed Adminguard Include Verification ──\n";
 
         $paymentFiles = [
             __DIR__ . '/../admin/payments/index.php',
@@ -219,13 +683,19 @@ class PaymentAdminTestSuite
             $this->assert("File exists: {$baseName}", file_exists($filePath));
             
             $content = file_get_contents($filePath);
-            $hasDualRelative = (
-                strpos($content, '$__dtg = $_SERVER[\'DOCUMENT_ROOT\']') !== false &&
+            $hasFailClosedGuard = (
                 strpos($content, 'if (!is_file($__dtg))') !== false &&
-                strpos($content, '__DIR__ . \'/../includes/adminguard.php\'') !== false
+                strpos($content, '__DIR__ . \'/../includes/adminguard.php\'') !== false &&
+                strpos($content, 'require_once $__dtg;') !== false
             );
-            $this->assert("Dual relative adminguard in {$baseName}", $hasDualRelative);
+            $this->assert("Fail-closed admin guard in {$baseName}", $hasFailClosedGuard);
         }
+
+        $pendingSource = (string)file_get_contents(__DIR__ . '/../admin/payments/pending.php');
+        $this->assert("Manual pending-payment approval enforces CSRF", str_contains($pendingSource, 'dt_csrf_validate($submittedCsrf)'));
+        $this->assert("Manual approval is restricted to Direct UPI transactions", str_contains($pendingSource, 'strtolower((string)$transaction[\'gateway\']) !== \'direct_upi\''));
+        $this->assert("Manual approval validates matching saved UTR and order amount", str_contains($pendingSource, '$transaction[\'utr_reference\']') && str_contains($pendingSource, 'round((float)$transaction[\'amount\'] * 100)'));
+        $this->assert('Manual UPI approval retains captured evidence if order or stock reconciliation fails', str_contains($pendingSource, 'saved as captured, but order or inventory reconciliation failed') && !str_contains($pendingSource, '$pdo->rollBack()'));
     }
 
     private function testVectorSvgAndRupeeStandard(): void
@@ -255,6 +725,133 @@ class PaymentAdminTestSuite
             $hasSvgRupee = (strpos($content, 'M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8') !== false || strpos($content, 'rupeeSvg') !== false);
             $this->assert("Real Indian Rupee (₹) vector SVG present in {$baseName}", $hasSvgRupee);
         }
+    }
+
+    private function testRefundSettlementRequiresLedgerEvidence(): void
+    {
+        echo "\n── 8. Refund Settlement Evidence & Honest Admin Actions ──\n";
+        $refundPage = file_get_contents(__DIR__ . '/../admin/orders/refunds.php');
+        $refundPanel = file_get_contents(__DIR__ . '/../admin/orders/components/refund-panel.php');
+        $refundJs = file_get_contents(__DIR__ . '/../admin/orders/assets/js/refunds.js');
+        $processedRefundLog = (string)file_get_contents(__DIR__ . '/../admin/payments/refunds.php');
+
+        $this->assert('Processed refunds log describes its payment-ledger scope and separates unavailable data from an empty result',
+            str_contains($processedRefundLog, 'Processed payment refunds recorded in the payment transaction ledger.')
+                && str_contains($processedRefundLog, '$refundsAvailable ? count($refundsList)')
+                && str_contains($processedRefundLog, 'Refund ledger data is unavailable')
+                && str_contains($processedRefundLog, 'No processed payment refunds are recorded in the transaction ledger.')
+                && !str_contains($processedRefundLog, 'customer returns, and gateway chargebacks'));
+
+        $this->assert(
+            'Refund queue reads refunded transaction ledger rows',
+            str_contains($refundPage, "FROM payment_transactions WHERE status = 'refunded'")
+                && str_contains($refundPage, '$refundLedgerByOrder')
+        );
+        $this->assert(
+            'Refund page marks settlement totals and evidence unknown when ledger reads fail',
+            str_contains($refundPage, '$refundLedgerAvailable = false')
+                && str_contains($refundPage, "'Ledger Unavailable'")
+                && str_contains($refundPage, "'—'")
+                && !str_contains($refundPage, '100% Audited')
+                && str_contains($refundPage, 'payout evidence is unknown')
+                && str_contains($refundJs, 'Refund ledger unavailable; settlement status is unknown')
+        );
+        $this->assert(
+            'Refund method KPIs describe saved follow-up orders instead of invented gateway or credit ledgers',
+            str_contains($refundPage, 'GATEWAY REFUND FOLLOW-UP')
+                && str_contains($refundPage, 'CREDIT PAYMENT FOLLOW-UP')
+                && str_contains($refundPage, 'data-followup-group=')
+                && !str_contains($refundPage, 'Wholesale Ledger Bal.')
+                && !str_contains($refundPage, 'Active Ledger')
+                && str_contains($refundJs, "followupGroup === 'gateway'")
+        );
+        $this->assert(
+            'Unverified order refund status remains follow-up until ledger evidence exists',
+            str_contains($refundPage, '$refundLedgerCount > 0')
+                && str_contains($refundPage, 'Refund Follow-up Required')
+        );
+        $this->assert(
+            'Refund payout control stays disabled without a server workflow',
+            str_contains($refundPanel, 'Refund payout unavailable')
+                && preg_match('/<button[^>]*disabled[^>]*>[\s\S]*Refund payout unavailable/s', $refundPanel) === 1
+                && str_contains($refundPage, 'Refund payout unavailable')
+                && !str_contains($refundPage, 'Issue Refund / Credit Note')
+        );
+        $this->assert(
+            'Refund detail UI has no fabricated sample UTR or sample customer fallback',
+            !str_contains($refundJs, 'REF-4012')
+                && !str_contains($refundJs, 'ICICR52026082001')
+                && !str_contains($refundJs, 'Math.random()')
+        );
+        $this->assert(
+            'Refund ledger is marked available only after a successful statement fetch and resets on errors',
+            strpos($refundPage, '$refundLedgerAvailable = true;') > strpos($refundPage, '$ledgerStmt->fetchAll')
+                && str_contains($refundPage, '$refundLedgerByOrder = [];')
+                && str_contains($refundPage, 'if (!$ledgerStmt instanceof \\PDOStatement)')
+        );
+        $this->assert(
+            'Refund rows use the real order reference and separate order totals from recorded refund amounts',
+            str_contains($refundPage, '$refId = (string)($ro[\'order_number\'] ?: (\'DTB-\' . $ro[\'id\']));')
+                && str_contains($refundPage, 'Refund recorded:')
+                && str_contains($refundPage, "'Not recorded'")
+                && !str_contains($refundPage, '\'REF-\' . (4000 + (int)$ro[\'id\'])')
+        );
+        $this->assert(
+            'Refund statements and sharing controls require recorded refund evidence and avoid tax voucher claims',
+            str_contains($refundPage, '$isSettled ? \'\' : \'disabled\'')
+                && str_contains($refundPanel, 'Print Status Statement')
+                && !str_contains($refundPanel, 'Download Voucher')
+                && !str_contains($refundJs, '24AAECJ1928K1Z5')
+        );
+    }
+
+    private function testCashfreeFailureKeepsOrderRetryable(): void
+    {
+        echo "\n── 9. Cashfree Retry-Safe Failure Handling ──\n";
+        $webhook = (string)file_get_contents(__DIR__ . '/../api/webhooks/cashfree.php');
+        $failureStart = strpos($webhook, '} elseif (in_array($paymentStatus, [');
+        $failureHandler = $failureStart === false ? '' : substr($webhook, $failureStart);
+        $this->assert(
+            'Cashfree failure webhook records attempt without terminally failing the order',
+            str_contains($failureHandler, "'status'             => 'failed'")
+                && str_contains($failureHandler, 'failed gateway attempt does not make the order itself terminal')
+                && !str_contains($failureHandler, "UPDATE orders SET payment_status = 'failed'")
+        );
+    }
+
+    private function testOrderAdminNewTabLinksUseNoopener(): void
+    {
+        echo "\n── 10. Admin New-Tab Link Isolation ──\n";
+        $files = [
+            __DIR__ . '/../admin/orders/components/order-drawer.php',
+            __DIR__ . '/../admin/orders/components/order-actions.php',
+            __DIR__ . '/../admin/orders/components/customer-ledger.php',
+            __DIR__ . '/../admin/orders/components/customer-summary.php',
+            __DIR__ . '/../admin/cms/about.php',
+            __DIR__ . '/../admin/customers/edit.php',
+            __DIR__ . '/../admin/developer/routes.php',
+            __DIR__ . '/../admin/includes/adminfooter.php',
+            __DIR__ . '/../admin/includes/adminheader.php',
+            __DIR__ . '/../admin/marketing/share-templates.php',
+            __DIR__ . '/../admin/marketing/social.php',
+            __DIR__ . '/../admin/products/best-sellers/index.php',
+            __DIR__ . '/../admin/products/brands/edit.php',
+            __DIR__ . '/../admin/products/components/product-form.php',
+            __DIR__ . '/../admin/products/edit.php',
+            __DIR__ . '/../admin/products/featured/index.php',
+            __DIR__ . '/../admin/products/index.php',
+            __DIR__ . '/../admin/products/new-arrivals/index.php',
+            __DIR__ . '/../admin/settings/payment.php',
+            __DIR__ . '/../includes/homebottomfooter.php',
+        ];
+        $newTabLinks = 0;
+        $isolatedLinks = 0;
+        foreach ($files as $file) {
+            $source = (string)file_get_contents($file);
+            $newTabLinks += substr_count($source, 'target="_blank"');
+            $isolatedLinks += substr_count($source, 'target="_blank" rel="noopener noreferrer"');
+        }
+        $this->assert('All audited admin/storefront new-tab links include rel=noopener', $newTabLinks >= 25 && $isolatedLinks === $newTabLinks);
     }
 }
 

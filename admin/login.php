@@ -9,18 +9,7 @@ if (file_exists(__DIR__ . '/../config/session.php')) {
     require_once __DIR__ . '/../../config/session.php';
 }
 dt_session_start();
-
-
-// Handle Logout
-if (isset($_GET['action']) && $_GET['action'] === 'logout') {
-    unset($_SESSION['admin_logged_in']);
-    unset($_SESSION['admin_user']);
-    session_destroy();
-    // Trailing slash: `admin/login` is a directory, so the slashless form costs an
-    // extra 301 hop on every sign-out. See the note on the login form below.
-    header("Location: /admin/login/?logged_out=1");
-    exit;
-}
+$loginCsrfToken = dt_csrf_token();
 
 // If already logged in, redirect to Admin Dashboard
 if (isset($_SESSION['admin_logged_in']) && $_SESSION['admin_logged_in'] === true) {
@@ -37,19 +26,23 @@ if (isset($_GET['logged_out'])) {
 
 // Handle Form Submission
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $email = strtolower(trim($_POST['email'] ?? ''));
-    $password = trim($_POST['password'] ?? '');
-
-    require_once __DIR__ . '/../src/Database.php';
-    require_once __DIR__ . '/../src/Auth.php';
-
-    $authRes = \DTBrand\Auth::adminLogin($email, $password);
-
-    if ($authRes['success']) {
-        header("Location: /admin/");
-        exit;
+    if (!dt_csrf_validate($_POST['csrf_token'] ?? null)) {
+        $error = 'Your sign-in form expired. Refresh the page and try again.';
     } else {
-        $error = $authRes['message'] ?? 'Invalid credentials. Please verify your admin email and password.';
+        $email = strtolower(trim($_POST['email'] ?? ''));
+        $password = trim($_POST['password'] ?? '');
+
+        require_once __DIR__ . '/../src/Database.php';
+        require_once __DIR__ . '/../src/Auth.php';
+
+        $authRes = \DTBrand\Auth::adminLogin($email, $password);
+
+        if ($authRes['success']) {
+            header("Location: /admin/");
+            exit;
+        } else {
+            $error = $authRes['message'] ?? 'Invalid credentials. Please verify your admin email and password.';
+        }
     }
 }
 ?>
@@ -57,7 +50,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Admin Sign In — DT Brand's Executive Portal</title>
     
     <!-- Google Fonts -->
@@ -647,6 +640,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 to explain it. Nothing about the credentials was ever wrong.
             -->
             <form action="/admin/login/" method="POST" class="adm-login-form">
+                <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($loginCsrfToken, ENT_QUOTES, 'UTF-8'); ?>">
                 
                 <!-- Email Field -->
                 <div class="adm-field-group">

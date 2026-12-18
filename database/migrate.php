@@ -20,19 +20,42 @@ class DatabaseMigrationRunner {
             return $this->pdo;
         }
 
+        // Load .env if CLI environment variables are not exported
+        $envFile = dirname(__DIR__) . '/.env';
+        if (is_file($envFile)) {
+            foreach (file($envFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $line) {
+                $line = trim($line);
+                if ($line === '' || $line[0] === '#' || strpos($line, '=') === false) {
+                    continue;
+                }
+                [$k, $v] = explode('=', $line, 2);
+                $k = trim($k);
+                $v = trim(trim($v), "\"'");
+                $existingValue = $k !== '' ? getenv($k) : false;
+                if ($k !== '' && ($existingValue === false || $existingValue === '')) {
+                    putenv("{$k}={$v}");
+                }
+            }
+        }
+
         $host = getenv('DB_HOST') ?: 'localhost';
         $port = getenv('DB_PORT') ?: '3306';
-        $dbName = getenv('DB_NAME') ?: 'u602484543_demodt121';
-        $username = getenv('DB_USER') ?: 'u602484543_demodt121';
-        $password = getenv('DB_PASS') ?: 'Gautam@9006';
+        $dbName = getenv('DB_NAME') ?: (getenv('DB_DATABASE') ?: '');
+        $username = getenv('DB_USER') ?: (getenv('DB_USERNAME') ?: '');
+        $password = getenv('DB_PASS') ?: (getenv('DB_PASSWORD') ?: '');
+
+        if ($dbName === '' || $username === '') {
+            throw new RuntimeException('Database name and username must be configured in the private environment.');
+        }
 
         try {
             $dsn = "mysql:host={$host};port={$port};dbname={$dbName};charset=utf8mb4";
+            $initKey = defined('Pdo\\Mysql::ATTR_INIT_COMMAND') ? constant('Pdo\\Mysql::ATTR_INIT_COMMAND') : \PDO::MYSQL_ATTR_INIT_COMMAND;
             $options = [
                 \PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION,
                 \PDO::ATTR_DEFAULT_FETCH_MODE => \PDO::FETCH_ASSOC,
                 \PDO::ATTR_EMULATE_PREPARES => false,
-                \PDO::MYSQL_ATTR_INIT_COMMAND => "SET NAMES utf8mb4"
+                $initKey => "SET NAMES utf8mb4"
             ];
             $this->pdo = new \PDO($dsn, $username, $password, $options);
         } catch (\PDOException $e) {
@@ -101,42 +124,60 @@ class DatabaseMigrationRunner {
                     `applied_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;");
             }
-        } catch (\PDOException $e) {
-            // ignore if creation fails
+        } catch (\Throwable $e) {
+            return [
+                'status' => 'error',
+                'message' => 'Migration ledger could not be prepared; no migration was executed.',
+                'executed' => [],
+                'tables_count' => 0,
+                'tables' => []
+            ];
         }
 
         $applied = [];
         try {
             $applied = $pdo->query("SELECT `migration` FROM `_migrations`")->fetchAll(\PDO::FETCH_COLUMN);
-        } catch (\PDOException $e) {
-            $applied = [];
+        } catch (\Throwable $e) {
+            return [
+                'status' => 'error',
+                'message' => 'Migration ledger could not be read; no migration was executed.',
+                'executed' => [],
+                'tables_count' => 0,
+                'tables' => []
+            ];
         }
 
         $results = [];
+        $migrationFailed = false;
 
         // 1. Run master production SQL if available
         if (!empty($this->masterSqlFile) && file_exists($this->masterSqlFile) && !in_array(basename($this->masterSqlFile), $applied, true)) {
             $masterName = basename($this->masterSqlFile);
             $sql = file_get_contents($this->masterSqlFile);
             try {
-                $pdo->exec($sql);
+                if ($pdo->exec($sql) === false) {
+                    throw new \RuntimeException('Master schema SQL could not be executed.');
+                }
                 $stmt = $pdo->prepare($insertSql);
-                $stmt->execute([$masterName]);
+                if (!$stmt->execute([$masterName])) {
+                    throw new \RuntimeException('Master schema migration status could not be recorded.');
+                }
                 $results[] = [
                     'file' => $masterName,
                     'status' => 'EXECUTED_SUCCESSFULLY'
                 ];
-            } catch (\PDOException $e) {
+            } catch (\Throwable $e) {
                 $results[] = [
                     'file' => $masterName,
                     'status' => 'ERROR',
                     'error' => $e->getMessage()
                 ];
+                $migrationFailed = true;
             }
         }
 
         // 2. Run all migrations in sequential order
-        if ($runAll) {
+        if ($runAll && !$migrationFailed) {
             $migrations = $this->listMigrations();
             foreach ($migrations as $mFile) {
                 if (in_array($mFile, $applied, true)) {
@@ -151,20 +192,34 @@ class DatabaseMigrationRunner {
                 if (pathinfo($mFile, PATHINFO_EXTENSION) === 'sql') {
                     $sql = file_get_contents($filePath);
                     try {
-                        $pdo->exec($sql);
+                        if ($pdo->exec($sql) === false) {
+                            throw new \RuntimeException('Migration SQL could not be executed.');
+                        }
                         $stmt = $pdo->prepare($insertSql);
-                        $stmt->execute([$mFile]);
+                        if (!$stmt->execute([$mFile])) {
+                            throw new \RuntimeException('Migration status could not be recorded.');
+                        }
                         $results[] = [
                             'file' => $mFile,
                             'status' => 'EXECUTED_SUCCESSFULLY'
                         ];
-                    } catch (\PDOException $e) {
+                    } catch (\Throwable $e) {
                         $results[] = [
                             'file' => $mFile,
                             'status' => 'ERROR',
                             'error' => $e->getMessage()
                         ];
+                        $migrationFailed = true;
+                        break;
                     }
+                } else {
+                    $results[] = [
+                        'file' => $mFile,
+                        'status' => 'ERROR',
+                        'error' => 'Unsupported migration format. Only SQL migration files are executable.'
+                    ];
+                    $migrationFailed = true;
+                    break;
                 }
             }
         }
@@ -192,7 +247,8 @@ class DatabaseMigrationRunner {
         }
 
         return [
-            'status' => 'success',
+            'status' => $migrationFailed ? 'error' : 'success',
+            'message' => $migrationFailed ? 'Migration stopped after a SQL execution failure.' : 'Migrations completed successfully.',
             'executed' => $results,
             'tables_count' => count($tables),
             'tables' => $tableCounts
@@ -200,7 +256,7 @@ class DatabaseMigrationRunner {
     }
 }
 
-// Support direct execution via Web with Auth or CLI
+// Database schema changes are CLI-only; never expose a web migration trigger.
 $isDirectRun = false;
 if (php_sapi_name() === 'cli') {
     $script = basename($argv[0] ?? '');
@@ -212,40 +268,25 @@ if (php_sapi_name() === 'cli') {
 
 if ($isDirectRun) {
     $isCli = (php_sapi_name() === 'cli');
-    $authKey = $_GET['key'] ?? '';
-
-    if ($isCli || $authKey === 'Gautam9006MasterInstall' || $authKey === 'dt_audit_key_2026') {
-        $runner = new DatabaseMigrationRunner();
-        $cliArg = ($isCli && isset($argv[1])) ? $argv[1] : '';
-        $action = $_GET['action'] ?? ($cliArg ?: ($isCli ? 'cli' : 'status'));
-
-        if ($action === 'run' || $action === 'run_all' || $action === 'migrate' || $action === '--run') {
-            $result = $runner->runMigrations(true);
-            if ($isCli) {
-                echo json_encode($result, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n";
-            } else {
-                header('Content-Type: application/json');
-                echo json_encode($result, JSON_PRETTY_PRINT);
-            }
-            exit(isset($result['status']) && $result['status'] === 'success' ? 0 : 1);
-        }
-
-        if ($isCli) {
-            echo "=== DT Brand's Database Migration Runner ===\n";
-            $status = $runner->status();
-            foreach ($status as $s) {
-                echo " - [{$s['status']}] {$s['migration']}\n";
-            }
-            echo "Total migrations detected: " . count($status) . "\n";
-        } else {
-            header('Content-Type: application/json');
-            echo json_encode(['status' => 'ready', 'migrations' => $runner->status()], JSON_PRETTY_PRINT);
-            exit;
-        }
-    } else {
+    if (!$isCli) {
         http_response_code(403);
-        header('Content-Type: application/json');
-        echo json_encode(['error' => 'Forbidden: Invalid key'], JSON_PRETTY_PRINT);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['error' => 'forbidden', 'message' => 'Database migrations can only be run from the command line.']);
         exit;
     }
+
+    $runner = new DatabaseMigrationRunner();
+    $action = $argv[1] ?? 'cli';
+    if (in_array($action, ['run', 'run_all', 'migrate', '--run'], true)) {
+        $result = $runner->runMigrations(true);
+        echo json_encode($result, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n";
+        exit(($result['status'] ?? '') === 'success' ? 0 : 1);
+    }
+
+    echo "=== DT Brand's Database Migration Runner ===\n";
+    $status = $runner->status();
+    foreach ($status as $s) {
+        echo " - [{$s['status']}] {$s['migration']}\n";
+    }
+    echo "Total migrations detected: " . count($status) . "\n";
 }

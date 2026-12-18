@@ -13,6 +13,7 @@ require_once __DIR__ . '/OrderManager.php';
 require_once __DIR__ . '/PaymentManager.php';
 require_once __DIR__ . '/Money.php';
 require_once __DIR__ . '/Auth.php';
+require_once __DIR__ . '/PhoneNumber.php';
 
 /**
  * CheckoutManager — Authoritative 14-Step Enterprise Checkout Pipeline
@@ -72,17 +73,34 @@ class CheckoutManager
             $resolvedRole = in_array($rawRole, ['wholesale', 'retailer', 'reseller', 'customer'], true) ? $rawRole : 'wholesale';
         } elseif (!empty($currentUser['id'])) {
             $db = Database::getConnection();
-            $dbRole = 'customer';
-            if ($db && !Database::isMockMode()) {
-                try {
-                    $uStmt = $db->prepare("SELECT type, status FROM customers WHERE id = ? LIMIT 1");
-                    $uStmt->execute([(int)$currentUser['id']]);
-                    $uRow = $uStmt->fetch(PDO::FETCH_ASSOC);
-                    if ($uRow && ($uRow['status'] ?? '') === 'active') {
-                        $dbRole = strtolower(trim((string)$uRow['type']));
-                    }
-                } catch (\Throwable $e) {}
+            if ($db === null || Database::isMockMode()) {
+                return [
+                    'success' => false,
+                    'step' => 2,
+                    'error' => 'We could not verify your account status. Please try checkout again shortly.'
+                ];
             }
+            try {
+                $uStmt = $db->prepare("SELECT type, status FROM customers WHERE id = ? LIMIT 1");
+                $uStmt->execute([(int)$currentUser['id']]);
+                $uRow = $uStmt->fetch(PDO::FETCH_ASSOC);
+            } catch (\Throwable $e) {
+                error_log('Checkout customer status lookup failed: ' . $e->getMessage());
+                return [
+                    'success' => false,
+                    'step' => 2,
+                    'error' => 'We could not verify your account status. Please try checkout again shortly.'
+                ];
+            }
+            if (!$uRow || strtolower(trim((string)($uRow['status'] ?? ''))) !== 'active') {
+                Auth::logout();
+                return [
+                    'success' => false,
+                    'step' => 2,
+                    'error' => 'Your account is not active. Please contact support or continue as a guest.'
+                ];
+            }
+            $dbRole = strtolower(trim((string)($uRow['type'] ?? 'customer')));
             if ($dbRole === 'wholesaler') { $dbRole = 'wholesale'; }
             if ($dbRole === 'retail' || $dbRole === '') { $dbRole = 'customer'; }
             $resolvedRole = in_array($dbRole, ['wholesale', 'retailer', 'reseller'], true) ? $dbRole : 'customer';
@@ -102,9 +120,58 @@ class CheckoutManager
         }
         $validAddress = $addressValidation['data'];
 
+        // Reject unsupported methods before reserving inventory, creating an
+        // order, or clearing the customer's cart.
+        $paymentMethod = strtolower(trim((string)($payload['payment_method'] ?? 'direct_upi')));
+        $supportedPaymentMethods = ['direct_upi', 'razorpay', 'cashfree', 'cod', 'whatsapp'];
+        if (!in_array($paymentMethod, $supportedPaymentMethods, true)) {
+            return [
+                'success' => false,
+                'step' => 13,
+                'error' => 'Please select a supported payment method and try again.',
+                'field' => 'payment_method'
+            ];
+        }
+
+        $gatewayKey = $paymentMethod === 'whatsapp' ? 'whatsapp_pay' : $paymentMethod;
+        $gateway = PaymentManager::getGateway($gatewayKey);
+        if (!$gateway || empty($gateway['is_active'])) {
+            return [
+                'success' => false,
+                'step' => 13,
+                'error' => 'This payment method is currently unavailable. Please choose another method.',
+                'field' => 'payment_method'
+            ];
+        }
+        if ($paymentMethod === 'cod' && !in_array($resolvedRole, ['guest', 'customer'], true)) {
+            return [
+                'success' => false,
+                'step' => 13,
+                'error' => 'Cash on Delivery is available only for retail orders.',
+                'field' => 'payment_method'
+            ];
+        }
+        $gatewayConfig = is_array($gateway['config'] ?? null) ? $gateway['config'] : [];
+        $gatewayReady = match ($paymentMethod) {
+            'direct_upi' => trim((string)($gatewayConfig['upi_vpa'] ?? '')) !== '',
+            'razorpay' => trim((string)($gatewayConfig['key_id'] ?? getenv('RAZORPAY_KEY_ID') ?: '')) !== ''
+                && trim((string)($gatewayConfig['key_secret'] ?? getenv('RAZORPAY_KEY_SECRET') ?: '')) !== '',
+            'cashfree' => trim((string)($gatewayConfig['app_id'] ?? getenv('CASHFREE_APP_ID') ?: '')) !== ''
+                && trim((string)($gatewayConfig['secret_key'] ?? getenv('CASHFREE_SECRET_KEY') ?: '')) !== '',
+            default => true,
+        };
+        if (!$gatewayReady) {
+            return [
+                'success' => false,
+                'step' => 13,
+                'error' => 'This payment method is not fully configured. Please choose another method.',
+                'field' => 'payment_method'
+            ];
+        }
+
         // ── STEP 4 to 8: CART VALIDATION, PRODUCT/VARIANT CHECKS & PRICE RECALCULATION ──
         $couponCode = trim((string)($payload['coupon'] ?? ($payload['coupon_code'] ?? '')));
-        $gstRate = isset($payload['gst_rate']) ? (float)$payload['gst_rate'] : 5.0;
+        $gstRate = PricingCalculator::getConfiguredGstRate();
 
         $cartAudit = CartManager::validateAndRecalculateCart($rawItems, $resolvedRole, $couponCode, $gstRate);
 
@@ -126,12 +193,35 @@ class CheckoutManager
             ];
         }
 
+        $checkoutDb = Database::getConnection();
+        if ($checkoutDb === null || Database::isMockMode()) {
+            return [
+                'success' => false,
+                'step' => 12,
+                'error' => 'Checkout is temporarily unavailable because order storage cannot be reached. Please retry shortly.'
+            ];
+        }
+
         // ── STEP 9 to 11: FINANCIALS (DISCOUNT, SHIPPING & TOTALS) ──
         $subtotal = $cartAudit['subtotal'];
         $discount = $cartAudit['discount'];
         $shipping = $cartAudit['shipping'];
         $grandTotal = $cartAudit['grand_total'];
         $gstAmount = $cartAudit['gst_amount'];
+        if ($paymentMethod === 'cod') {
+            $codFee = max(0.0, round((float)($gatewayConfig['handling_fee'] ?? 0), 2));
+            $codTotal = round($grandTotal + $codFee, 2);
+            $codMinimum = max(0.0, (float)($gatewayConfig['min_order'] ?? 0));
+            $codMaximum = max(0.0, (float)($gatewayConfig['max_order'] ?? 0));
+            if (($codMinimum > 0 && $codTotal < $codMinimum) || ($codMaximum > 0 && $codTotal > $codMaximum)) {
+                return [
+                    'success' => false,
+                    'step' => 13,
+                    'error' => 'This order total is outside the Cash on Delivery limits. Please choose another payment method.',
+                    'field' => 'payment_method'
+                ];
+            }
+        }
 
         // ── STEP 12: TRANSACTIONAL ORDER CREATION & IDEMPOTENCY ──
         $cleanIdempotencyKey = !empty($idempotencyKey) ? trim((string)$idempotencyKey) : trim((string)($payload['idempotency_key'] ?? ''));
@@ -140,10 +230,12 @@ class CheckoutManager
             $cleanIdempotencyKey = trim((string)$hdrKey);
         }
 
-        $paymentMethod = trim((string)($payload['payment_method'] ?? 'direct_upi'));
-        $paymentStatus = in_array($paymentMethod, ['cod']) ? 'pending' : 'pending';
+        $paymentStatus = 'pending';
 
         $orderPayload = [
+            // Preserve the checkout's active order identity so an exact retry
+            // can reuse its pending order and existing stock reservation.
+            'order_number'       => trim((string)($payload['order_number'] ?? '')),
             'idempotency_key'    => $cleanIdempotencyKey ?: null,
             'customer_id'        => !empty($currentUser['id']) ? (int)$currentUser['id'] : 0,
             'customer_name'      => $validAddress['customer_name'],
@@ -180,22 +272,43 @@ class CheckoutManager
 
         $orderNumber = $orderResult['order_number'];
         $orderId = $orderResult['id'];
+        $grandTotal = (float)($orderResult['total_amount'] ?? $grandTotal);
 
-        // ── STEP 13: PAYMENT INITIATION ──
-        $paymentPayload = null;
-        if ($paymentMethod === 'direct_upi') {
-            $paymentPayload = PaymentManager::generateUpiPayload($orderNumber, $grandTotal, $validAddress['customer_name']);
-        } elseif ($paymentMethod === 'razorpay') {
-            $rzpRes = PaymentManager::createRazorpayOrder($orderNumber, $grandTotal, $validAddress['customer_email'], $validAddress['customer_phone']);
-            if ($rzpRes['success']) {
-                $paymentPayload = $rzpRes;
-            }
-        } elseif ($paymentMethod === 'cashfree') {
-            $cfRes = PaymentManager::createCashfreeOrder($orderNumber, $grandTotal, $validAddress['customer_phone'], $validAddress['customer_name'], $validAddress['customer_email']);
-            if ($cfRes['success']) {
-                $paymentPayload = $cfRes;
-            }
+        // Guest buyers have no account ID to prove ownership on the following
+        // payment-initiation request. Bind this order briefly to the current
+        // session so that request cannot initialize another buyer's order.
+        if (!isset($_SESSION['_checkout_order_access']) || !is_array($_SESSION['_checkout_order_access'])) {
+            $_SESSION['_checkout_order_access'] = [];
         }
+        $_SESSION['_checkout_order_access'][$orderNumber] = time();
+        if (count($_SESSION['_checkout_order_access']) > 20) {
+            asort($_SESSION['_checkout_order_access']);
+            $_SESSION['_checkout_order_access'] = array_slice($_SESSION['_checkout_order_access'], -20, null, true);
+        }
+
+        $checkoutItems = array_map(static function (array $item): array {
+            return [
+                'id' => (int)($item['id'] ?? $item['product_id'] ?? 0),
+                'product_id' => (int)($item['product_id'] ?? $item['id'] ?? 0),
+                'variant_id' => isset($item['variant_id']) ? (int)$item['variant_id'] : null,
+                'name' => (string)($item['name'] ?? ''),
+                'sku' => (string)($item['sku'] ?? ''),
+                'image' => (string)($item['image'] ?? ''),
+                'qty' => max(1, (int)($item['qty'] ?? $item['quantity'] ?? 1)),
+                'quantity' => max(1, (int)($item['quantity'] ?? $item['qty'] ?? 1)),
+                'color' => (string)($item['color'] ?? ''),
+                'size' => (string)($item['size'] ?? ''),
+                'lot_type' => (string)($item['lot_type'] ?? 'single'),
+                'unit_price' => (float)($item['unit_price'] ?? 0),
+                'subtotal' => (float)($item['subtotal'] ?? $item['total_price'] ?? 0),
+                'product_type' => (string)($item['product_type'] ?? 'single_piece')
+            ];
+        }, $validatedItems);
+
+        // Gateway creation is handled once by api/payment/create_order.php
+        // after this order response. Keeping external gateway calls out of
+        // order creation prevents duplicate Razorpay/Cashfree intents.
+        $paymentPayload = null;
 
         // ── STEP 14: CONFIRMATION & STRUCTURED RETURN ──
         return [
@@ -211,12 +324,14 @@ class CheckoutManager
             'payment_method'     => $paymentMethod,
             'payment_status'     => $paymentStatus,
             'items_count'        => count($validatedItems),
+            'items'              => $checkoutItems,
             'total_pieces'       => $cartAudit['total_physical_pieces'],
             'pricing'            => $cartAudit['pricing'],
             'subtotal'           => $subtotal,
             'discount'           => $discount,
             'shipping'           => $shipping,
             'gst_amount'         => $gstAmount,
+            'payment_fee'        => (float)($orderResult['pricing']['payment_fee'] ?? 0.0),
             'grand_total'        => $grandTotal,
             'payment_payload'    => $paymentPayload,
             'idempotency_key'    => $cleanIdempotencyKey ?: null,
@@ -235,12 +350,13 @@ class CheckoutManager
             return ['valid' => false, 'message' => 'Please provide a valid recipient name (minimum 2 characters).', 'field' => 'customer_name'];
         }
 
-        $phone = trim((string)($payload['customer_phone'] ?? ($payload['phone'] ?? '')));
-        $cleanPhone = preg_replace('/[^\d]/', '', $phone);
-        if (strlen($cleanPhone) < 10) {
+        $phoneInput = $payload['customer_phone'] ?? ($payload['phone'] ?? '');
+        $normalizedPhone = (is_string($phoneInput) || is_int($phoneInput))
+            ? PhoneNumber::normalizeIndianMobile((string)$phoneInput)
+            : null;
+        if ($normalizedPhone === null) {
             return ['valid' => false, 'message' => 'Please enter a valid 10-digit mobile number for order updates and tracking.', 'field' => 'customer_phone'];
         }
-        $normalizedPhone = substr($cleanPhone, -10);
 
         $email = trim((string)($payload['customer_email'] ?? ($payload['email'] ?? '')));
         if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {

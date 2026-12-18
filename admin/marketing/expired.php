@@ -1,11 +1,11 @@
 <?php
-/* DT admin access guard (hardened fallback) */
-$__dtg1 = __DIR__ . '/../includes/adminguard.php';
-$__dtg2 = __DIR__ . '/../../admin/includes/adminguard.php';
-$__dtg3 = (isset($_SERVER['DOCUMENT_ROOT']) && $_SERVER['DOCUMENT_ROOT']) ? $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php' : '';
-if (is_file($__dtg1)) { require_once $__dtg1; }
-elseif (is_file($__dtg2)) { require_once $__dtg2; }
-elseif ($__dtg3 && is_file($__dtg3)) { require_once $__dtg3; }
+/* Require the admin guard before handling any marketing request. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * expired.php - DT Brand's Admin Expired & Inactive Promo Codes
@@ -20,15 +20,18 @@ $active_nav = "marketing";
 
 $pdo = Database::getConnection();
 $expiredCoupons = [];
+$expiredLoadError = false;
 
 if ($pdo !== null && !Database::isMockMode()) {
     try {
         $stmt = $pdo->query("SELECT * FROM coupons WHERE status != 'active' OR (expires_at IS NOT NULL AND expires_at < NOW()) OR (usage_limit > 0 AND used_count >= usage_limit) ORDER BY id DESC");
         $expiredCoupons = $stmt->fetchAll(\PDO::FETCH_ASSOC);
-    } catch (\Throwable $e) {}
+    } catch (\Throwable $e) {
+        $expiredLoadError = true;
+    }
 }
 
-if (empty($expiredCoupons)) {
+if (Database::isMockMode()) {
     $expiredCoupons = [
         ['id' => 5, 'code' => 'SUMMEREXPIRED', 'title' => 'Summer Clearance', 'discount_type' => 'flat', 'discount_value' => 300.00, 'min_order_value' => 1500.00, 'max_discount' => 300.00, 'usage_limit' => 100, 'used_count' => 100, 'channel' => 'all', 'status' => 'expired', 'starts_at' => '2025-06-01', 'expires_at' => '2025-08-31', 'reason' => 'Quota Exhausted & Past End Date'],
         ['id' => 6, 'code' => 'DIWALI2024', 'title' => 'Diwali 2024 Past Campaign', 'discount_type' => 'percentage', 'discount_value' => 20.00, 'min_order_value' => 2000.00, 'max_discount' => 1000.00, 'usage_limit' => 250, 'used_count' => 210, 'channel' => 'all', 'status' => 'expired', 'starts_at' => '2024-10-01', 'expires_at' => '2024-11-15', 'reason' => 'Past Promotion Window'],
@@ -100,6 +103,12 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                 </div>
             </div>
 
+            <?php if (Database::isMockMode()): ?>
+                <div role="status" style="background:#FFFBEB;border:1px solid #FCD34D;color:#92400E;padding:11px 14px;border-radius:8px;margin-bottom:16px;font-weight:600;">Demo expired coupons are shown. Changes are unavailable until the live database connects.</div>
+            <?php elseif ($expiredLoadError): ?>
+                <div role="alert" style="background:#FEF2F2;border:1px solid #FCA5A5;color:#991B1B;padding:11px 14px;border-radius:8px;margin-bottom:16px;font-weight:600;">Expired coupon records could not be loaded from the database.</div>
+            <?php endif; ?>
+
             <!-- Tabs -->
             <div class="dt-nav-tabs">
                 <a href="/admin/marketing/coupons.php" class="dt-nav-tab">
@@ -145,6 +154,9 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                             </tr>
                         </thead>
                         <tbody>
+                            <?php if (empty($expiredCoupons)): ?>
+                                <tr><td colspan="6" style="text-align:center;padding:24px;color:#64748B;">No expired or inactive coupons found.</td></tr>
+                            <?php endif; ?>
                             <?php foreach ($expiredCoupons as $c): 
                                 $type = strtolower((string)($c['discount_type'] ?? 'percentage'));
                                 $val = (float)($c['discount_value'] ?? 0);
@@ -173,7 +185,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                                         </div>
                                     </td>
                                     <td style="text-align:right;">
-                                        <button type="button" class="dt-btn dt-btn-gold" style="height:28px; padding:0 10px; font-size:11.5px; font-weight:800;" onclick="reactivateCoupon(<?= $c['id'] ?>, '<?= addslashes($c['code']) ?>')">
+                                        <button type="button" class="dt-btn dt-btn-gold" style="height:28px; padding:0 10px; font-size:11.5px; font-weight:800;" onclick="reactivateCoupon(<?= $c['id'] ?>, <?php echo htmlspecialchars(json_encode((string)($c['code'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">
                                             + Extend (+30 Days)
                                         </button>
                                     </td>
@@ -205,7 +217,7 @@ function reactivateCoupon(id, code) {
     params.append('days', 30);
     params.append('add_limit', 500);
 
-    fetch('/api/coupons.php', { method: 'POST', body: params })
+    window.dtAdminFetch('/api/coupons.php', { method: 'POST', body: params })
         .then(res => res.json())
         .then(data => {
             if (data && data.success) {

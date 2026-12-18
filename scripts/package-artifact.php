@@ -3,7 +3,7 @@
  * scripts/package-artifact.php — Build the production ZIP
  * DT Brand's & Jai Hanuman Tex
  *
- * Produces dist/dtbrand-production-YYYYMMDD-HHMM.zip containing exactly the
+ * Produces a unique dist/dtbrand-production-YYYYMMDD-HHMMSS-<random>.zip containing the
  * deployable tree: application files, install.php, README, .env.example and
  * composer.lock (so `composer install --no-dev` rebuilds dependencies on the
  * server).
@@ -22,16 +22,25 @@ declare(strict_types=1);
 $root = dirname(__DIR__);
 $distDir = $root . '/dist';
 if (!is_dir($distDir)) {
-    mkdir($distDir, 0775, true);
+    if (!mkdir($distDir, 0755, true) && !is_dir($distDir)) {
+        fwrite(STDERR, "Cannot create dist output directory.\n");
+        exit(1);
+    }
 }
+$resolvedDistDir = realpath($distDir);
+if ($resolvedDistDir === false || !str_starts_with($resolvedDistDir, $root . DIRECTORY_SEPARATOR)) {
+    fwrite(STDERR, "Dist output must remain inside the project.\n");
+    exit(1);
+}
+$distDir = $resolvedDistDir;
 
-$stamp = date('Ymd-Hi');
+$stamp = date('Ymd-His') . '-' . bin2hex(random_bytes(4));
 $zipPath = $distDir . "/dtbrand-production-{$stamp}.zip";
 
 $excludeDirs = [
     '.git', '.github', '.uix', '.vscode', '.idea', '.antigravity',
     'node_modules', 'vendor', 'tests', 'scripts', 'backups', 'scratch',
-    'dist', 'storage/logs', 'DT Brand', 'DT Brand New', 'AI', 'docs',
+    'dist', 'storage/logs', 'storage/cron-locks', 'DT Brand', 'DT Brand New', 'AI', 'docs',
     '.phpunit.cache', 'build',
 ];
 $excludeFiles = [
@@ -47,7 +56,7 @@ $excludeFiles = [
     'MASTER_ARCHITECTURE_AUDIT.md', 'CONTRIBUTING.md',
     'image.png',
 ];
-$excludeExt = ['cache', 'log', 'tmp'];
+$excludeExt = ['cache', 'log', 'tmp', 'sqlite', 'db'];
 
 $iter = new RecursiveIteratorIterator(
     new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS),
@@ -58,7 +67,7 @@ $files = [];
 $totalBytes = 0;
 foreach ($iter as $file) {
     /** @var SplFileInfo $file */
-    if (!$file->isFile()) {
+    if (!$file->isFile() || $file->isLink()) {
         continue;
     }
     $path = $file->getPathname();
@@ -97,7 +106,7 @@ foreach ($files as $f) {
 foreach ($mustShip as $must) {
     $p = $root . '/' . $must;
     $key = str_replace('\\', '/', strtolower(realpath($p) ?: $p));
-    if (is_file($p) && !isset($have[$key])) {
+    if (is_file($p) && !is_link($p) && !isset($have[$key])) {
         $files[] = $p;
         $have[$key] = true;
         $totalBytes += filesize($p);
@@ -106,19 +115,28 @@ foreach ($mustShip as $must) {
 
 if (extension_loaded('zip')) {
     $zip = new ZipArchive();
-    if ($zip->open($zipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
-        fwrite(STDERR, "Cannot create {$zipPath}\n");
+    if ($zip->open($zipPath, ZipArchive::CREATE) !== true) {
+        fwrite(STDERR, "Cannot create package archive.\n");
         exit(1);
     }
     foreach ($files as $path) {
         $rel = ltrim(str_replace('\\', '/', substr($path, strlen($root))), '/');
-        $zip->addFile($path, $rel);
+        if (!$zip->addFile($path, $rel)) {
+            $zip->close();
+            @unlink($zipPath);
+            fwrite(STDERR, "Cannot add a required file to the package archive.\n");
+            exit(1);
+        }
     }
-    $zip->close();
+    if (!$zip->close()) {
+        @unlink($zipPath);
+        fwrite(STDERR, "Package archive could not be finalized; incomplete output removed.\n");
+        exit(1);
+    }
 } elseif (shell_exec('where 7z 2>nul') !== null || is_executable('/c/Users/sai/scoop/shims/7z')) {
     // 7-Zip CLI: read the manifest as a list file. Absolute paths with -spf2
     // keep the drive-relative nesting stable.
-    $manifest = $distDir . '/package-manifest.txt';
+    $manifest = $distDir . '/package-manifest-' . bin2hex(random_bytes(4)) . '.txt';
     file_put_contents($manifest, implode("\n", $files));
     $listArg = str_replace('/', '\\', $manifest);
     $zipArg = str_replace('/', '\\', $zipPath);
@@ -133,7 +151,7 @@ if (extension_loaded('zip')) {
     unlink($manifest);
 } else {
     // Fallback: hand the manifest to PowerShell Compress-Archive.
-    $manifest = $distDir . '/package-manifest.txt';
+    $manifest = $distDir . '/package-manifest-' . bin2hex(random_bytes(4)) . '.txt';
     file_put_contents($manifest, implode("\n", array_map(
         static fn(string $p): string => str_replace('/', '\\', $p),
         $files
@@ -146,6 +164,12 @@ if (extension_loaded('zip')) {
         fwrite(STDERR, "PowerShell Compress-Archive failed (exit {$ret})\n");
         exit(1);
     }
+}
+
+if (!is_file($zipPath) || filesize($zipPath) <= 0) {
+    @unlink($zipPath);
+    fwrite(STDERR, "Package output is empty or unavailable.\n");
+    exit(1);
 }
 
 printf(

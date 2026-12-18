@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = __DIR__ . '/../includes/adminguard.php'; if (!is_file($__dtg)) $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling customer data. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * activity.php — Customer Activity Stream & Audit Log
@@ -34,10 +40,10 @@ $active_subnav = "activity";
                 <div class="dt-cust-head">
                     <div class="dt-cust-title-group">
                         <h1 class="dt-cust-title">
-                            <span>Shopper Audit Trail &amp; Activity Log</span>
-                            <span class="dt-cust-badge gold">Live Events</span>
+                            <span>Recorded Account History</span>
+                            <span class="dt-cust-badge gold">Saved Records</span>
                         </h1>
-                        <p class="dt-cust-subtitle">Chronological timeline of logins, order submissions, cart additions, reviews, and address updates.</p>
+                        <p class="dt-cust-subtitle">Order, account creation, and most recent sign-in timestamps saved for the selected customer. Cart activity, review attribution, and a full login history are not available.</p>
                     </div>
                     <div class="dt-cust-actions">
                         <a href="/admin/customers/index.php" class="dt-btn dt-btn-pale"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-right:4px;"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>Back to Directory</a>

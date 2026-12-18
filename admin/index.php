@@ -28,7 +28,15 @@ if (file_exists($_envFile) && empty(getenv('DB_DATABASE'))) {
     }
 }
 
-// ── 3. Hard auth gate — redirect to login BEFORE loading any heavy files ──
+// ── 3. Validate authentication and persisted session revocation before dashboard data loads ──
+$__dtg = __DIR__ . '/includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
+
+// Keep the dashboard's early redirect before loading heavy service dependencies.
 if (empty($_SESSION['admin_logged_in']) || $_SESSION['admin_logged_in'] !== true) {
     header('Location: /admin/login/', true, 302);
     exit;
@@ -52,7 +60,11 @@ $allProducts = ProductCatalog::getAll(true);
 $totalProductsCount = count($allProducts);
 $categoriesList = ProductCatalog::getCategories();
 $totalCategoriesCount = count($categoriesList);
+$totalBrandsCount = count(array_unique(array_filter(array_map(static fn($p) => trim((string)($p['brand'] ?? '')), $allProducts))));
+$featuredProductsCount = count(array_filter($allProducts, static fn($p) => !empty($p['is_featured'])));
+$bestSellerProductsCount = count(array_filter($allProducts, static fn($p) => !empty($p['is_bestseller'])));
 $allCustomers = CustomerManager::getAll();
+$customerReadStatus = CustomerManager::getReadStatus();
 $totalCustomersCount = count($allCustomers);
 $totalWholesaleCount = count(CustomerManager::getByType('wholesale'));
 $totalResellerCount = count(CustomerManager::getByType('reseller'));
@@ -90,6 +102,45 @@ $totalOrdersCount = 0;
  */
 $dbLive = ($db !== null && !Database::isMockMode());
 $notCancelled = "COALESCE(`fulfillment_status`, 'unfulfilled') <> 'cancelled'";
+$averageCatalogDiscount = static function (array $products, string $priceField) use ($dbLive): ?float {
+    if (!$dbLive) return null;
+    $discounts = [];
+    foreach ($products as $product) {
+        $retail = (float)($product['retail_price'] ?? 0);
+        $tierPrice = (float)($product[$priceField] ?? 0);
+        if ($retail > 0 && $tierPrice > 0) {
+            $discounts[] = (($retail - $tierPrice) / $retail) * 100;
+        }
+    }
+    return $discounts ? round(array_sum($discounts) / count($discounts), 1) : null;
+};
+$averageResellerDiscountPct = $averageCatalogDiscount($allProducts, 'reseller_price');
+$averageWholesaleDiscountPct = $averageCatalogDiscount($allProducts, 'wholesale_price');
+
+$admSettings = [];
+$dbSizeMbLabel = 'N/A';
+$dbSizeAvailable = false;
+$admSettingsReadStatus = $dbLive ? 'query_error' : 'unavailable';
+if ($dbLive) {
+    try {
+        foreach ($db->query("SELECT `key_name`, `value` FROM `settings`")->fetchAll(\PDO::FETCH_ASSOC) as $_sRow) {
+            $admSettings[$_sRow['key_name']] = (string)($_sRow['value'] ?? '');
+        }
+        $admSettingsReadStatus = 'database';
+    } catch (\Throwable $e) {
+        error_log('DT dashboard store settings read failed: ' . $e->getMessage());
+    }
+    try {
+        $_mb = $db->query("SELECT ROUND(COALESCE(SUM(data_length + index_length), 0) / 1048576, 2) FROM information_schema.TABLES WHERE table_schema = DATABASE()")->fetchColumn();
+        if ($_mb !== false && $_mb !== null) {
+            $dbSizeMbLabel = number_format((float)$_mb, 2) . ' MB';
+            $dbSizeAvailable = true;
+        }
+    } catch (\Throwable $e) {}
+}
+$dashboardRole = strtolower((string)($_SESSION['admin_user']['role'] ?? ''));
+$dashboardCanCreateBackup = $dbLive && $dashboardRole === 'super_admin';
+$dashboardCanSaveStoreProfile = $admSettingsReadStatus === 'database' && in_array($dashboardRole, ['admin', 'super_admin'], true);
 
 /** Scalar aggregate. Returns $fallback when there is no database. */
 $dtNum = function (string $sql, float $fallback = 0.0) use ($db, $dbLive): float {
@@ -121,16 +172,38 @@ if ($dbLive) {
     $recentOrdersList = $dtRows("SELECT * FROM `orders` ORDER BY `id` DESC LIMIT 10");
     $totalOrdersCount = (int)$dtNum("SELECT COUNT(*) FROM `orders`");
     $allReviews = $dtRows("SELECT r.*, p.title as product_title, p.sku as product_sku FROM `reviews` r LEFT JOIN `products` p ON r.product_id = p.id ORDER BY r.id DESC LIMIT 20");
-    $shippingOrders = $dtRows("SELECT * FROM `orders` WHERE (`awb_number` IS NOT NULL AND `awb_number` != '') OR `order_status` IN ('packed','shipped','delivered') OR `fulfillment_status` IN ('processing','dispatched','delivered') ORDER BY `id` DESC LIMIT 20");
-    $paymentTransactions = $dtRows("SELECT * FROM `payment_transactions` ORDER BY `id` DESC LIMIT 20");
-    if (empty($paymentTransactions)) {
-        $paymentTransactions = $dtRows("SELECT id, order_number, customer_name, payment_method, total_amount as amount, payment_status as status, payment_utr as utr_reference, created_at FROM `orders` WHERE `payment_status` = 'paid' OR `payment_method` IS NOT NULL ORDER BY `id` DESC LIMIT 20");
+    $reviewStatusRows = $dtRows("SELECT LOWER(`status`) AS review_status, COUNT(*) AS review_count, AVG(CASE WHEN `status` = 'approved' AND `rating` BETWEEN 1 AND 5 THEN `rating` END) AS average_rating FROM `reviews` GROUP BY LOWER(`status`)");
+    $shippingOrders = $dtRows("SELECT * FROM `orders` WHERE COALESCE(`fulfillment_status`, '') <> 'cancelled' AND COALESCE(`order_status`, '') <> 'cancelled' AND ((`tracking_number` IS NOT NULL AND `tracking_number` != '') OR (`awb_number` IS NOT NULL AND `awb_number` != '') OR `order_status` IN ('packed','shipped','delivered') OR `fulfillment_status` IN ('processing','dispatched','delivered')) ORDER BY `id` DESC LIMIT 20");
+    $paymentTransactions = [];
+    $paymentLedgerAvailable = false;
+    try {
+        $paymentTransactions = $db->query("SELECT * FROM `payment_transactions` ORDER BY `id` DESC LIMIT 20")->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        $paymentLedgerAvailable = true;
+    } catch (\Throwable $e) {
+        error_log('DT dashboard payment ledger unavailable: ' . $e->getMessage());
     }
 } else {
     $allReviews = [];
+    $reviewStatusRows = [];
     $shippingOrders = [];
     $paymentTransactions = [];
+    $paymentLedgerAvailable = false;
 }
+
+$reviewCounts = ['approved' => 0, 'pending' => 0, 'rejected' => 0, 'flagged' => 0];
+$approvedReviewRatingTotal = 0.0;
+$approvedReviewRatingCount = 0;
+foreach ($reviewStatusRows as $reviewStatusRow) {
+    $reviewStatus = strtolower((string)($reviewStatusRow['review_status'] ?? ''));
+    $reviewCount = (int)($reviewStatusRow['review_count'] ?? 0);
+    if (array_key_exists($reviewStatus, $reviewCounts)) $reviewCounts[$reviewStatus] = $reviewCount;
+    if ($reviewStatus === 'approved' && $reviewCount > 0 && $reviewStatusRow['average_rating'] !== null) {
+        $approvedReviewRatingTotal = (float)$reviewStatusRow['average_rating'];
+        $approvedReviewRatingCount = 1;
+    }
+}
+$reviewTotalCount = (int)$dtNum("SELECT COUNT(*) FROM `reviews`");
+$approvedAverageRating = $approvedReviewRatingCount ? number_format($approvedReviewRatingTotal, 1) : 'Not rated';
 
 
 // ── Money, orders, customers and stock: all real ──
@@ -174,9 +247,11 @@ $dtShortInr = function (float $v): string {
     return '₹' . number_format($v);
 };
 
-$totalStockQty = array_sum(array_column($allProducts, 'stock_qty'));
-$lowStockCount = count(array_filter($allProducts, fn($p) => (int)($p['stock_qty'] ?? 0) <= 10));
-$inStockCount  = count(array_filter($allProducts, fn($p) => ($p['status'] ?? '') === 'in_stock'));
+$totalStockQty = array_sum(array_map(static fn($p) => (int)($p['stock_qty'] ?? 0), $allProducts));
+$lowStockCount = count(array_filter($allProducts, fn($p) => (int)($p['stock_qty'] ?? 0) > 0 && (int)($p['stock_qty'] ?? 0) <= 25));
+$outOfStockCount = count(array_filter($allProducts, fn($p) => (int)($p['stock_qty'] ?? 0) <= 0));
+$stockAlertCount = $lowStockCount + $outOfStockCount;
+$inStockCount  = count(array_filter($allProducts, fn($p) => (int)($p['stock_qty'] ?? 0) > 0));
 $readyStockPct = $totalProductsCount > 0 ? round(($inStockCount / $totalProductsCount) * 100, 1) : 0.0;
 
 /**
@@ -458,16 +533,76 @@ $wholesaleOrdersList = array_values(array_filter(
     fn($o) => strtolower((string)($o['channel'] ?? '')) === 'wholesale'
 ));
 
+$waPhoneContacts = array_values(array_filter($allCustomers, static fn($c) => trim((string)($c['phone'] ?? '')) !== ''));
+usort($waPhoneContacts, static function ($a, $b): int {
+    $aTime = !empty($a['created_at']) ? strtotime((string)$a['created_at']) : false;
+    $bTime = !empty($b['created_at']) ? strtotime((string)$b['created_at']) : false;
+    if ($aTime !== false && $bTime !== false && $aTime !== $bTime) return $bTime <=> $aTime;
+    return (int)($b['id'] ?? 0) <=> (int)($a['id'] ?? 0);
+});
+$waContactTotal = $customerReadStatus === 'database' ? count($waPhoneContacts) : null;
+$tradeCustomers = array_values(array_filter($allCustomers, static fn($c) => in_array(strtolower(trim((string)($c['type'] ?? ''))), ['wholesale', 'reseller', 'retailer'], true)));
+usort($tradeCustomers, static function ($a, $b): int {
+    $aTime = !empty($a['created_at']) ? strtotime((string)$a['created_at']) : false;
+    $bTime = !empty($b['created_at']) ? strtotime((string)$b['created_at']) : false;
+    if ($aTime !== false && $bTime !== false && $aTime !== $bTime) return $bTime <=> $aTime;
+    return (int)($b['id'] ?? 0) <=> (int)($a['id'] ?? 0);
+});
+$tradeCustomerTotal = $customerReadStatus === 'database' ? count($tradeCustomers) : null;
+$customerPreview = $customerReadStatus === 'database' ? array_values($allCustomers) : [];
+usort($customerPreview, static function ($a, $b): int {
+    $aTime = !empty($a['created_at']) ? strtotime((string)$a['created_at']) : false;
+    $bTime = !empty($b['created_at']) ? strtotime((string)$b['created_at']) : false;
+    if ($aTime !== false && $bTime !== false && $aTime !== $bTime) return $bTime <=> $aTime;
+    return (int)($b['id'] ?? 0) <=> (int)($a['id'] ?? 0);
+});
+$customerPreviewTotal = $customerReadStatus === 'database' ? count($customerPreview) : null;
+
+$reportNow = new DateTimeImmutable('now', new DateTimeZone('Asia/Kolkata'));
+$reportPeriodStart = $reportNow->modify('first day of this month')->setTime(0, 0, 0);
+$reportPeriodEnd = $reportNow->setTime(23, 59, 59);
+$dashboardReportDataStatus = $dbLive ? 'query_error' : 'unavailable';
+$dashboardReportMetrics = null;
+if ($dbLive) {
+    try {
+        $reportStmt = $db->prepare(
+            "SELECT COUNT(*) AS order_count,
+                    COALESCE(SUM(`total_amount`), 0) AS order_total,
+                    COUNT(`gst_amount`) AS gst_amount_orders,
+                    SUM(`gst_amount`) AS recorded_gst_total
+               FROM `orders`
+              WHERE `created_at` BETWEEN :start_date AND :end_date
+                AND LOWER(COALESCE(`order_status`, '')) <> 'cancelled'
+                AND LOWER(COALESCE(`fulfillment_status`, '')) <> 'cancelled'"
+        );
+        $reportStmt->execute([
+            ':start_date' => $reportPeriodStart->format('Y-m-d H:i:s'),
+            ':end_date' => $reportPeriodEnd->format('Y-m-d H:i:s'),
+        ]);
+        $reportRow = $reportStmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($reportRow)) throw new RuntimeException('Dashboard report summary returned no result.');
+        $dashboardReportMetrics = [
+            'order_count' => (int)($reportRow['order_count'] ?? 0),
+            'order_total' => (float)($reportRow['order_total'] ?? 0),
+            'gst_amount_orders' => (int)($reportRow['gst_amount_orders'] ?? 0),
+            'gst_missing_orders' => max(0, (int)($reportRow['order_count'] ?? 0) - (int)($reportRow['gst_amount_orders'] ?? 0)),
+            'recorded_gst_total' => $reportRow['recorded_gst_total'] !== null ? (float)$reportRow['recorded_gst_total'] : null,
+        ];
+        $dashboardReportDataStatus = 'database';
+    } catch (Throwable $e) {
+        error_log('DT dashboard report summary failed: ' . $e->getMessage());
+    }
+}
+
 // Everything the hand-drawn canvases in admin.js need, so they plot real rows
 // instead of the fraction arrays that were baked into the script file.
 $dashPayload = [
     'hasOrders'  => ($liveOrdersCount > 0),
-    // renderAppCircularGauge() in admin.js drew a fixed 84.5% arc while the
-    // label beside it printed the real stock figure, so the ring and the number
-    // disagreed. It now fills to value/target.
+    // The ring represents the share of catalogue SKUs with any recorded stock.
+    // It does not imply warehouse capacity or reserved/sellable quantities.
     'gauge'      => [
-        'value'  => $totalStockQty,
-        'target' => max(500, $totalStockQty),
+        'value'  => $inStockCount,
+        'target' => $totalProductsCount,
     ],
     'sales'      => $salesSeries,
     'revenue'    => [
@@ -481,56 +616,97 @@ $dashPayload = [
         'range'    => $revRangeLabel,
     ],
     'categories' => ['mode' => $catMode, 'items' => $catBreakdown],
+    'ordersAvailable' => $dbLive,
     'orders'     => array_map(function($o) {
+        $createdAt = !empty($o['created_at']) ? strtotime((string)$o['created_at']) : false;
+        $statusRaw = trim((string)($o['fulfillment_status'] ?? ''));
+        if ($statusRaw === '') $statusRaw = trim((string)($o['order_status'] ?? ''));
+        $paymentRaw = trim((string)($o['payment_method'] ?? ''));
+        $trackingRaw = trim((string)($o['tracking_number'] ?? ''));
+        if ($trackingRaw === '') $trackingRaw = trim((string)($o['awb_number'] ?? ''));
         return [
-            'id'       => (string)($o['order_number'] ?? ('ORD-' . $o['id'])),
-            'date'     => date('d M Y, h:i A', strtotime($o['created_at'] ?? 'now')),
-            'customer' => (string)($o['customer_name'] ?? 'Customer'),
+            'recordId' => (int)($o['id'] ?? 0),
+            'id'       => trim((string)($o['order_number'] ?? '')) !== '' ? (string)$o['order_number'] : ('Order #' . (int)($o['id'] ?? 0)),
+            'date'     => $createdAt !== false ? date('d M Y, h:i A', $createdAt) : 'Not recorded',
+            'customer' => trim((string)($o['customer_name'] ?? '')) !== '' ? (string)$o['customer_name'] : 'Not recorded',
             'phone'    => (string)($o['customer_phone'] ?? ''),
-            'city'     => trim(($o['shipping_city'] ?? '') . ', ' . ($o['shipping_state'] ?? ''), ', '),
-            'channel'  => ucfirst((string)($o['channel'] ?? 'Retail')),
-            'items'    => 'Order Items',
-            'total'    => (float)($o['total_amount'] ?? 0),
-            'payment'  => ucfirst((string)($o['payment_method'] ?? 'UPI')),
-            'status'   => ucfirst((string)($o['fulfillment_status'] ?? ($o['order_status'] ?? 'Processing'))),
-            'tracking' => (string)($o['awb_number'] ?? '-')
+            'city'     => trim(implode(', ', array_filter([trim((string)($o['shipping_city'] ?? '')), trim((string)($o['shipping_state'] ?? ''))], static fn($part) => $part !== ''))) ?: 'Not recorded',
+            'channel'  => trim((string)($o['channel'] ?? '')) !== '' ? ucfirst((string)$o['channel']) : 'Not recorded',
+            'items'    => 'Not included in dashboard preview',
+            'total'    => isset($o['total_amount']) && is_numeric($o['total_amount']) ? (float)$o['total_amount'] : null,
+            'payment'  => $paymentRaw !== '' ? ucfirst($paymentRaw) : 'Not recorded',
+            'status'   => $statusRaw !== '' ? ucwords(str_replace(['_', '-'], ' ', $statusRaw)) : 'Not recorded',
+            'tracking' => $trackingRaw !== '' ? $trackingRaw : 'Not recorded'
         ];
     }, $recentOrdersList),
     'products'   => array_map(function($p) {
         return [
             'id'              => (int)$p['id'],
             'sku'             => (string)($p['sku'] ?? ''),
-            'name'            => (string)($p['title'] ?? ''),
-            'category'        => (string)($p['category_name'] ?? 'Sarees'),
+            'hsn'             => (string)($p['hsn_code'] ?? ($p['hsn'] ?? '')),
+            'name'            => (string)($p['title'] ?? ($p['name'] ?? '')),
+            'category'        => (string)($p['category_name'] ?? ($p['category'] ?? '')),
+            'brand'           => (string)($p['brand'] ?? ''),
             'retail_price'    => (float)($p['retail_price'] ?? 0),
             'wholesale_price' => (float)($p['wholesale_price'] ?? 0),
             'reseller_price'  => (float)($p['reseller_price'] ?? 0),
+            'moq'             => (int)($p['moq'] ?? ($p['wholesaler_mcq'] ?? 0)),
             'stock'           => (int)($p['stock_qty'] ?? 0),
-            'image'           => (string)($p['primary_image'] ?? '/assets/images/product1.png'),
+            'image'           => (string)($p['image'] ?? ($p['primary_image'] ?? '/assets/images/no-image.svg')),
             'badge'           => (string)($p['badge'] ?? ''),
             'fabric'          => (string)($p['fabric'] ?? ''),
-            'status'          => (($p['stock_qty'] ?? 0) > 0) ? 'In Stock' : 'Out of Stock'
+            'variants'        => count((array)($p['variants'] ?? [])),
+            'rating'          => (float)($p['rating'] ?? 0),
+            'reviews_count'   => (int)($p['reviews_count'] ?? 0),
+            'status'          => ((int)($p['stock_qty'] ?? 0) <= 0) ? 'Out of Stock' : (((int)($p['stock_qty'] ?? 0) <= 25) ? 'Low Stock' : 'In Stock')
         ];
-    }, array_slice($allProducts, 0, 25)),
-    'partners'   => array_map(function($c) {
+    }, $allProducts),
+    'partnersAvailable' => $customerReadStatus === 'database',
+    'partnersTotal' => $tradeCustomerTotal,
+    'partners'   => $customerReadStatus === 'database' ? array_map(function($c) {
+        $kycRaw = strtolower(trim((string)($c['kyc_status'] ?? '')));
+        $kycLabel = [
+            'verified' => 'Verified',
+            'pending' => 'Pending KYC',
+            'rejected' => 'Rejected',
+            'unverified' => 'Unverified',
+        ][$kycRaw] ?? 'KYC status not recorded';
+        $businessName = trim((string)($c['business_name'] ?? ''));
         return [
-            'id'           => 'CUST-' . $c['id'],
-            'name'         => (string)($c['name'] ?? ''),
+            'id'           => 'Customer #' . (int)$c['id'],
+            'raw_id'       => (int)$c['id'],
+            'name'         => $businessName !== '' ? $businessName : (string)($c['name'] ?? 'Not recorded'),
+            'contact_name' => (string)($c['name'] ?? ''),
             'phone'        => (string)($c['phone'] ?? ''),
-            'type'         => ucfirst((string)($c['type'] ?? 'Wholesale')),
-            'tier'         => (string)($c['tier'] ?? 'Standard'),
+            'type'         => trim((string)($c['type'] ?? '')) !== '' ? ucfirst((string)$c['type']) : 'Not recorded',
+            'tier'         => trim((string)($c['tier'] ?? '')) !== '' ? (string)$c['tier'] : 'Not recorded',
+            'gst'          => trim((string)($c['gstin'] ?? '')) !== '' ? (string)$c['gstin'] : 'Not recorded',
+            'kyc'          => $kycLabel,
             'orders_count' => (int)($c['total_orders'] ?? 0),
             'total_spend'  => '₹' . number_format((float)($c['lifetime_spend'] ?? 0)),
             'city'         => trim(($c['city'] ?? '') . ', ' . ($c['state'] ?? ''), ', ')
         ];
-    }, array_slice($allCustomers, 0, 25)),
+    }, array_slice($tradeCustomers, 0, 25)) : [],
+    'customerDataStatus' => $customerReadStatus,
+    'wa_contacts_total' => $waContactTotal,
+    'wa_leads'   => $customerReadStatus === 'database' ? array_values(array_map(function($c) {
+        $createdAt = !empty($c['created_at']) ? strtotime((string)$c['created_at']) : false;
+        $accountStatus = strtolower(trim((string)($c['status'] ?? '')));
+        return [
+            'name'    => trim((string)($c['name'] ?? '')) !== '' ? (string)$c['name'] : 'Customer',
+            'phone'   => (string)($c['phone'] ?? ''),
+            'summary' => ucfirst((string)($c['type'] ?? 'retail')) . ' account • ' . ((int)($c['total_orders'] ?? 0)) . ' recorded order(s)',
+            'added'   => $createdAt !== false ? 'Added ' . date('d M Y', $createdAt) : 'Added date not recorded',
+            'tag'     => in_array($accountStatus, ['active', 'pending', 'suspended'], true) ? ucfirst($accountStatus) . ' account' : 'Account status not recorded'
+        ];
+    }, array_slice($waPhoneContacts, 0, 8))) : [],
 ];
 ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Executive Admin Dashboard & CRM — DT Brand's Luxury Ethnic</title>
     
     <!-- Google Fonts -->
@@ -686,14 +862,14 @@ $dashPayload = [
                             </div>
                             <div class="adm-app-status-chip">
                                 <span class="adm-pulse-dot" style="background:#4ADE80; box-shadow:0 0 6px #4ADE80;"></span>
-                                <span>WhatsApp CRM Live</span>
+                                <span>WhatsApp CRM</span>
                             </div>
                         </div>
 
                         <div class="adm-app-balance-box">
                             <div>
-                                <div class="adm-app-bal-lbl">Today's Wholesale Revenue</div>
-                                <div class="adm-app-bal-val">₹<?= number_format($todaySales) ?> <small style="font-size:11px; color:#4ADE80; font-family:'Plus Jakarta Sans'; font-weight:700;"><?= $todaySales > 0 ? '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="5 12 12 5 19 12"></polyline></svg> Live' : 'Live Sync' ?></small></div>
+                                <div class="adm-app-bal-lbl">Today's Sales</div>
+                                <div class="adm-app-bal-val"><?= $dbLive ? '₹' . number_format($todaySales) : 'Unavailable' ?> <small style="font-size:11px; color:#64748B; font-family:'Plus Jakarta Sans'; font-weight:700;">Saved orders today</small></div>
                             </div>
                             <a href="/admin/products/add.php" class="adm-app-action-btn">
                                 <svg viewBox="0 0 24 24" width="12" height="12" stroke="#181512" stroke-width="2.8" fill="none"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
@@ -706,13 +882,13 @@ $dashPayload = [
                     <div class="adm-app-gauge-card">
                         <div class="adm-app-gauge-head">
                             <div class="adm-app-gauge-title">Surat Ready Stock &amp; Dispatches</div>
-                            <div class="adm-app-gauge-badge">Active Drop 2026</div>
+                            <div class="adm-app-gauge-badge">Current stock</div>
                         </div>
                         <div class="adm-app-gauge-body">
                             <div class="adm-app-gauge-canvas-wrap">
                                 <canvas id="admAppCircularGauge" width="110" height="110" style="width:110px; height:110px; display:block;"></canvas>
                                 <div class="adm-app-gauge-text">
-                                    <div class="adm-app-gauge-val"><?= number_format($totalStockQty) ?></div><div class="adm-app-gauge-sub">/ <?= number_format(max(500, $totalStockQty)) ?> Pcs</div>
+                                    <div class="adm-app-gauge-val"><?= number_format($inStockCount) ?></div><div class="adm-app-gauge-sub">/ <?= number_format($totalProductsCount) ?> SKUs</div>
                                 </div>
                             </div>
                             <div class="adm-app-gauge-stats">
@@ -721,7 +897,7 @@ $dashPayload = [
                                         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>
                                     </div>
                                     <div class="adm-app-stat-info">
-                                        <span class="adm-app-stat-lbl">SURAT READY STOCK</span>
+                                        <span class="adm-app-stat-lbl">RECORDED CATALOG STOCK</span>
                                         <span class="adm-app-stat-val" style="color:#8A681F;"><?= number_format($totalStockQty) ?> Units (<?= $totalProductsCount ?> SKUs)</span>
                                     </div>
                                 </div>
@@ -789,7 +965,7 @@ $dashPayload = [
                                     <span style="font-size:9.5px; font-weight:700; color:#B45309; background:#FEF3C7; padding:2px 6px; border-radius:10px;"><?= $totalProductsCount ?> Active SKUs</span>
                                 </div>
                                 <div class="adm-app-stream-title">Consignments</div>
-                                <div class="adm-app-stream-sub">Surat Central Depot</div>
+                                <div class="adm-app-stream-sub">Recorded product stock</div>
                                 <div class="adm-app-stream-bottom">
                                     <span class="adm-app-stream-price"><?= number_format($totalStockQty) ?> Pcs</span>
                                     <span class="adm-app-stream-chevron"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg></span>
@@ -875,10 +1051,10 @@ $dashPayload = [
                             <span>Executive Command Center</span>
                             <span class="adm-badge gold" style="font-size:0.68rem;">DT Brand's Live</span>
                         </h1>
-                        <p class="adm-page-subtitle">Real-time overview of Wholesale B2B, Reseller Margins, B2C Shop, and WhatsApp CRM pipeline.</p>
+                        <p class="adm-page-subtitle">Current snapshot of saved orders, wholesale and reseller activity, storefront sales, and the WhatsApp CRM workspace.</p>
                     </div>
                     <div class="adm-page-actions">
-                        <button class="adm-btn-secondary" onclick="window.exportTableToCSV('orders')">
+                        <button class="adm-btn-secondary" onclick="window.exportTableToCSV('orders')" <?= $dbLive ? '' : 'disabled title="Order database is unavailable"' ?>>
                             <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                             <span>Export Sales CSV</span>
                         </button>
@@ -941,7 +1117,7 @@ $dashPayload = [
                         </div>
                         <div>
                             <!-- Was a literal 0 labelled "Active Cart Sessions"; no cart table exists to count. -->
-                            <div class="adm-live-ticker-val">₹<?php echo number_format($todaySales); ?></div><div class="adm-live-ticker-lbl">Sale Today</div>
+                            <div class="adm-live-ticker-val"><?= $dbLive ? '₹' . number_format($todaySales) : 'Unavailable' ?></div><div class="adm-live-ticker-lbl">Saved sales today</div>
                         </div>
                     </div>
                     <div class="adm-live-ticker-item">
@@ -959,7 +1135,7 @@ $dashPayload = [
                             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
                         </div>
                         <div>
-                            <div class="adm-live-ticker-val"><?= number_format($lowStockCount) ?> Items</div><div class="adm-live-ticker-lbl">Stock Alert</div>
+                            <div class="adm-live-ticker-val"><?= number_format($stockAlertCount) ?> Items</div><div class="adm-live-ticker-lbl">Stock Alert (≤25)</div>
                         </div>
                     </div>
                 </section>
@@ -979,7 +1155,7 @@ $dashPayload = [
                                 </svg>
                             </div>
                             <div class="adm-ref-kpi-val"><?php echo number_format($totalOrdersCount); ?></div>
-                            <div class="adm-ref-kpi-sub">Total verified orders</div>
+                            <div class="adm-ref-kpi-sub">Total saved orders</div>
                         </div>
 
                         <!-- Card 2: Total Sale (Dark Master Obsidian & Gold Card) -->
@@ -1103,7 +1279,7 @@ $dashPayload = [
                                         </div>
                                         <h3 class="adm-ref-card-title"><?php echo $ordFeedIsWholesale ? 'Recent Wholesale Orders' : 'Recent Orders (All Channels)'; ?></h3>
                                         <?php if (!empty($ordFeed)): ?>
-                                        <span class="adm-ref-pill emerald" style="font-size:0.65rem; padding:2px 7px;">Live Feed</span>
+                                        <span class="adm-ref-pill emerald" style="font-size:0.65rem; padding:2px 7px;">Saved rows</span>
                                         <?php endif; ?>
                                     </div>
                                     <a href="javascript:void(0)" onclick="switchAdmTab('orders')" class="adm-ref-view-ord-btn dt-btn dt-btn-pale" style="font-size:0.75rem; padding:5px 12px;">View All Orders (<?php echo number_format($totalOrdersCount); ?>) <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" style="margin-left:3px;" aria-hidden="true"><line x1="7" y1="17" x2="17" y2="7"></line><polyline points="7 7 17 7 17 17"></polyline></svg></a>
@@ -1441,11 +1617,11 @@ $dashPayload = [
                                         <!-- Was "Surat Central Depot: 96.4% Ready Stock", printed even with zero products. -->
                                         <span style="font-size:0.72rem; color:#15803D; font-weight:700;"><?php
                                             echo $totalProductsCount > 0
-                                                ? 'Ready stock: ' . number_format($readyStockPct, 1) . '% (' . number_format($inStockCount) . ' of ' . number_format($totalProductsCount) . ' SKUs in stock)'
+                                                ? 'Recorded catalogue stock: ' . number_format($readyStockPct, 1) . '% (' . number_format($inStockCount) . ' of ' . number_format($totalProductsCount) . ' SKUs have units recorded)'
                                                 : 'No SKUs in the catalogue yet';
                                         ?></span>
                                     </div>
-                                    <span class="adm-ref-pill <?php echo $lowStockCount > 0 ? 'danger' : 'emerald'; ?>" style="font-size:0.64rem; padding:2px 7px;"><?php echo $lowStockCount > 0 ? number_format($lowStockCount) . ' low' : 'All stocked'; ?></span>
+                                    <span class="adm-ref-pill <?php echo $stockAlertCount > 0 ? 'danger' : 'emerald'; ?>" style="font-size:0.64rem; padding:2px 7px;"><?php echo $outOfStockCount > 0 ? number_format($outOfStockCount) . ' out, ' . number_format($lowStockCount) . ' low' : ($lowStockCount > 0 ? number_format($lowStockCount) . ' low' : 'No stock alerts'); ?></span>
                                 </div>
                             </div>
                         </div>
@@ -1477,7 +1653,7 @@ $dashPayload = [
                             ['Dispatched',  $pipeShipped,     'In transit',       ''],
                             ['Delivered',   $pipeDelivered,   'Completed',        'var(--adm-emerald)'],
                             ['Cancelled',   $pipeCancelled,   'Cancelled',        'var(--adm-rose)'],
-                            ['Refunded',    $pipeRefunded,    'Payment refunded', 'var(--adm-amber)'],
+                            ['Refund status review', $pipeRefunded, 'Order status flag; verify in payment ledger', 'var(--adm-amber)'],
                         ];
                     ?>
                     <div class="adm-pipeline-wrap">
@@ -1782,7 +1958,7 @@ $dashPayload = [
                     <a href="/admin/products/" class="adm-prod-pill active">
                         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>
                         <span>All Products</span>
-                        <span class="adm-prod-pill-badge">1,240</span>
+                        <span class="adm-prod-pill-badge" id="admProductsCountBadge"><?= number_format($totalProductsCount) ?></span>
                     </a>
                     <a href="/admin/products/add.php" class="adm-prod-pill">
                         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
@@ -1791,12 +1967,12 @@ $dashPayload = [
                     <a href="/admin/products/categories/" class="adm-prod-pill">
                         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
                         <span>Categories</span>
-                        <span class="adm-prod-pill-badge">16</span>
+                        <span class="adm-prod-pill-badge"><?= number_format($totalCategoriesCount) ?></span>
                     </a>
                     <a href="/admin/products/brands/" class="adm-prod-pill">
                         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path><circle cx="7.5" cy="7.5" r="1.5"></circle></svg>
                         <span>Brands</span>
-                        <span class="adm-prod-pill-badge">4</span>
+                        <span class="adm-prod-pill-badge"><?= number_format($totalBrandsCount) ?></span>
                     </a>
                     <a href="/admin/products/attributes/" class="adm-prod-pill">
                         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"></path></svg>
@@ -1813,17 +1989,16 @@ $dashPayload = [
                     <a href="/admin/products/featured/" class="adm-prod-pill">
                         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
                         <span>Featured</span>
-                        <span class="adm-prod-pill-badge">48</span>
+                        <span class="adm-prod-pill-badge"><?= number_format($featuredProductsCount) ?></span>
                     </a>
                     <a href="/admin/products/best-sellers/" class="adm-prod-pill">
                         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"></path></svg>
                         <span>Best Sellers</span>
-                        <span class="adm-prod-pill-badge">32</span>
+                        <span class="adm-prod-pill-badge"><?= number_format($bestSellerProductsCount) ?></span>
                     </a>
                     <a href="/admin/products/new-arrivals/" class="adm-prod-pill">
                         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="12 2 15 8 21 9 17 14 18 20 12 17 6 20 7 14 3 9 9 8 12 2"></polygon></svg>
                         <span>New Arrivals</span>
-                        <span class="adm-prod-pill-badge">64</span>
                     </a>
                     <a href="/admin/products/reviews/" class="adm-prod-pill">
                         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
@@ -1847,7 +2022,7 @@ $dashPayload = [
                         </div>
                         <div class="dt-kpi-content">
                             <div class="dt-kpi-lbl">TOTAL PRODUCTS (SKUS)</div>
-                            <div class="dt-kpi-val" style="color:#181512;">1,240 Products</div>
+                            <div class="dt-kpi-val" style="color:#181512;" id="admTotalProductsKpi"><?= number_format($totalProductsCount) ?> Products</div>
                         </div>
                     </div>
 
@@ -1856,7 +2031,7 @@ $dashPayload = [
                             <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
                         </div>
                         <div class="dt-kpi-content">
-                            <div class="dt-kpi-lbl">SURAT READY STOCK</div>
+                            <div class="dt-kpi-lbl">RECORDED CATALOG STOCK</div>
                             <div class="dt-kpi-val" style="color:#15803D;"><?= number_format($totalStockQty) ?> Units</div>
                         </div>
                     </div>
@@ -1866,7 +2041,7 @@ $dashPayload = [
                             <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
                         </div>
                         <div class="dt-kpi-content">
-                            <div class="dt-kpi-lbl">INVENTORY VALUATION</div>
+                                            <div class="dt-kpi-lbl">RETAIL-PRICE STOCK EXPOSURE</div>
                             <div class="dt-kpi-val" style="color:#1D4ED8;">₹<?= number_format(array_sum(array_map(fn($p) => ((int)($p['stock_qty'] ?? 0)) * ((float)($p['retail_price'] ?? 0)), $allProducts))) ?></div>
                         </div>
 
@@ -1877,8 +2052,8 @@ $dashPayload = [
                             <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>
                         </div>
                         <div class="dt-kpi-content">
-                            <div class="dt-kpi-lbl">AVG RESALE MARGIN</div>
-                            <div class="dt-kpi-val" style="color:#B45309;">+38.5% Margin</div>
+                            <div class="dt-kpi-lbl">AVERAGE RESELLER PRICE REDUCTION VS RETAIL</div>
+                            <div class="dt-kpi-val" style="color:#B45309;"><?= $averageResellerDiscountPct !== null ? number_format($averageResellerDiscountPct, 1) . '%' : 'Unavailable' ?></div>
                         </div>
                     </div>
                 </div>
@@ -1911,8 +2086,8 @@ $dashPayload = [
 
                             <select id="admProdStockFilter" class="adm-filter-select" onchange="filterProducts()">
                                 <option value="all">All Stock Status</option>
-                                <option value="In Stock">In Stock (&gt; 10 pcs)</option>
-                                <option value="Low Stock">Low Stock (&lt; 5 pcs)</option>
+                                <option value="In Stock">In Stock (&gt; 25 pcs)</option>
+                                <option value="Low Stock">Low Stock (1–25 pcs)</option>
                                 <option value="Out of Stock">Out of Stock</option>
                             </select>
 
@@ -1946,17 +2121,15 @@ $dashPayload = [
                         </table>
                     </div>
 
-                    <!-- Pagination -->
+                    <!-- Product pagination; JavaScript updates the range and page state. -->
                     <div class="dt-pagination">
-                        <div class="dt-page-info">
-                            Showing <strong>1 – 6</strong> of <strong>1,240</strong> products • Per page: <strong>25</strong>
-                        </div>
-                        <div class="dt-page-nav">
-                            <button type="button" class="dt-btn dt-btn-pale dt-page-btn" disabled aria-label="First page"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="11 17 6 12 11 7"></polyline><polyline points="18 17 13 12 18 7"></polyline></svg></button>
-                            <button type="button" class="dt-page-btn active">1</button>
-                            <button type="button" class="dt-page-btn">2</button>
-                            <button type="button" class="dt-page-btn">3</button>
-                            <button type="button" class="dt-btn dt-btn-pale dt-page-btn" aria-label="Last page"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="13 17 18 12 13 7"></polyline><polyline points="6 17 11 12 6 7"></polyline></svg></button>
+                        <div class="dt-page-info" id="admProductsPageInfo">Showing <?= $totalProductsCount > 0 ? '1 – ' . min(25, $totalProductsCount) : '0' ?> of <?= number_format($totalProductsCount) ?> products</div>
+                        <div class="dt-page-nav" id="admProductsPageNav">
+                            <button type="button" class="dt-btn dt-btn-pale dt-page-btn" id="admProductsFirstPage" onclick="window.changeAdminProductPage('first')" aria-label="First page" disabled><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="11 17 6 12 11 7"></polyline><polyline points="18 17 13 12 18 7"></polyline></svg></button>
+                            <button type="button" class="dt-btn dt-btn-pale dt-page-btn" id="admProductsPrevPage" onclick="window.changeAdminProductPage('previous')" aria-label="Previous page" disabled><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg></button>
+                            <span class="dt-page-btn active" id="admProductsPageLabel" aria-live="polite">Page 1 of <?= max(1, (int)ceil($totalProductsCount / 25)) ?></span>
+                            <button type="button" class="dt-btn dt-btn-pale dt-page-btn" id="admProductsNextPage" onclick="window.changeAdminProductPage('next')" aria-label="Next page" <?= $totalProductsCount > 25 ? '' : 'disabled' ?>><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg></button>
+                            <button type="button" class="dt-btn dt-btn-pale dt-page-btn" id="admProductsLastPage" onclick="window.changeAdminProductPage('last')" aria-label="Last page" <?= $totalProductsCount > 25 ? '' : 'disabled' ?>><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 17 20 12 15 7"></polyline><polyline points="6 17 11 12 6 7"></polyline></svg></button>
                         </div>
                     </div>
                 </div>
@@ -1968,17 +2141,18 @@ $dashPayload = [
             <section class="adm-tab-panel" id="tab-orders">
                 <div class="adm-page-head">
                     <div class="adm-page-title-group">
-                        <h1 class="adm-page-title">Multi-Channel Orders & Consignments</h1>
-                        <p class="adm-page-subtitle">Track dispatches, print GST invoices, and notify customers via automated WhatsApp links.</p>
+                        <h1 class="adm-page-title">Orders &amp; Consignments</h1>
+                        <p class="adm-page-subtitle">Review saved order fields here. Open an order record for item details and invoice tools; WhatsApp status messages open as drafts for review before sending.</p>
                     </div>
                     <div class="adm-page-actions">
-                        <button class="adm-btn-secondary" onclick="window.exportTableToCSV('orders')">
+                        <button type="button" class="adm-btn-secondary" onclick="window.exportTableToCSV('orders')" <?= $dbLive ? '' : 'disabled aria-disabled="true" title="Order export requires a database connection"' ?>>
                             <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                             <span>Export All Orders</span>
                         </button>
                     </div>
                 </div>
 
+                <p style="margin:0 0 12px;color:#64748B;font-size:0.8rem;">Showing up to 10 latest saved orders. Open an order record for its saved items and invoice.</p>
                 <div class="adm-table-card">
                     <div class="adm-table-toolbar">
                         <div class="adm-search-box" style="max-width:320px;">
@@ -1989,18 +2163,29 @@ $dashPayload = [
                         <div class="adm-table-filters">
                             <select id="admOrderChannelFilter" class="adm-filter-select" onchange="filterOrders()">
                                 <option value="all">All Channels</option>
-                                <option value="B2C Shop">B2C Shop</option>
-                                <option value="Wholesale">Wholesale B2B</option>
-                                <option value="Reseller">Reseller</option>
-                                <option value="Retailer">Retailer</option>
+                                <option value="retail">Retail</option>
+                                <option value="wholesale">Wholesale B2B</option>
+                                <option value="reseller">Reseller</option>
+                                <option value="retailer">Retailer</option>
+                                <option value="whatsapp">WhatsApp</option>
                             </select>
 
                             <select id="admOrderStatusFilter" class="adm-filter-select" onchange="filterOrders()">
                                 <option value="all">All Statuses</option>
-                                <option value="Confirmed">Confirmed</option>
-                                <option value="Packed">Packed</option>
-                                <option value="In Transit">In Transit</option>
-                                <option value="Delivered">Delivered</option>
+                                <option value="unfulfilled">Unfulfilled</option>
+                                <option value="processing">Processing</option>
+                                <option value="dispatched">Dispatched</option>
+                                <option value="delivered">Delivered</option>
+                                <option value="cancelled">Cancelled</option>
+                                <option value="new">New</option>
+                                <option value="pending">Pending</option>
+                                <option value="confirmed">Confirmed</option>
+                                <option value="packed">Packed</option>
+                                <option value="shipped">Shipped</option>
+                                <option value="out_for_delivery">Out for delivery</option>
+                                <option value="return_initiated">Return initiated</option>
+                                <option value="returned">Returned</option>
+                                <option value="refunded">Refunded</option>
                             </select>
                         </div>
                     </div>
@@ -2012,7 +2197,7 @@ $dashPayload = [
                                     <th>Order ID & Date</th>
                                     <th>Customer & City</th>
                                     <th>Sales Channel</th>
-                                    <th>Order Items</th>
+                                    <th>Items (Order Detail)</th>
                                     <th>Amount & Payment</th>
                                     <th>Status</th>
                                     <th>Actions</th>
@@ -2034,22 +2219,27 @@ $dashPayload = [
                     <div class="adm-page-title-group">
                         <h1 class="adm-page-title">
                             <span>WhatsApp CRM & Broadcast Hub</span>
-                            <span class="adm-badge" style="background:#DCFCE7; color:#15803D; display:inline-flex; align-items:center; gap:5px;"><span class="dt-pulse-dot" style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#15803D;"></span>Connected</span>
+                            <span class="adm-badge" style="background:#FEF3C7; color:#92400E;">Broadcast dispatch unavailable</span>
                         </h1>
-                        <p class="adm-page-subtitle">Engage customers, convert wholesale catalog inquiries, and broadcast promotional campaigns.</p>
+                                <p class="adm-page-subtitle">Review saved customer contacts and prepare direct WhatsApp drafts. Outbound broadcast delivery is unavailable until a WhatsApp provider is configured.</p>
                     </div>
                 </div>
 
                 <div class="adm-wa-grid">
-                    <!-- Left: Incoming Leads & Inquiries -->
+                    <!-- Left: Saved Customer Contacts -->
                     <div class="adm-card">
                         <div class="adm-card-head">
                             <h3 class="adm-card-title">
                                 <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
-                                <span>Recent WhatsApp Inquiries</span>
+                                <span>Recent Saved Contacts</span>
                             </h3>
-                            <span class="adm-badge green">4 New Leads</span>
+                            <span class="adm-badge">
+                                <?php if ($customerReadStatus !== 'database'): ?>Contact records unavailable
+                                <?php elseif ($waContactTotal > count($dashPayload['wa_leads'])): ?>Showing <?= (int)count($dashPayload['wa_leads']) ?> of <?= (int)$waContactTotal ?> contacts
+                                <?php else: ?><?= (int)$waContactTotal ?> saved contacts<?php endif; ?>
+                            </span>
                         </div>
+                        <p style="margin:0 0 12px;color:#64748B;font-size:0.78rem;">These are customer account records, not WhatsApp inquiry history. Selecting a contact opens a WhatsApp draft for review.</p>
                         <div class="adm-wa-lead-list" id="admWaLeadsList">
                             <!-- Rendered dynamically by admin.js -->
                         </div>
@@ -2060,7 +2250,7 @@ $dashPayload = [
                         <div class="adm-card-head">
                             <h3 class="adm-card-title">
                                 <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none"><polygon points="3 11 22 2 13 21 11 13 3 11"></polygon></svg>
-                                <span>Broadcast Campaign Composer</span>
+                                <span>Sample Broadcast Composer</span>
                             </h3>
                         </div>
 
@@ -2068,49 +2258,50 @@ $dashPayload = [
                             <div class="adm-form-group">
                                 <label class="adm-form-label">Select Campaign Template</label>
                                 <select id="admBroadcastTemplate" class="adm-form-select">
-                                    <option value="catalogue">Luxury Ethnic Fresh Catalogue 2026</option>
-                                    <option value="festive">Festive Bonanza — 40% Off Wholesale</option>
-                                    <option value="wholesale_drop">Bulk Lot Price Drop Alert</option>
+                                    <option value="catalogue">Sample catalogue message</option>
+                                    <option value="festive">Sample seasonal message</option>
+                                    <option value="wholesale_drop">Sample wholesale update</option>
                                 </select>
                             </div>
 
                             <div class="adm-form-group">
                                 <label class="adm-form-label">Target Audience Group</label>
                                 <select id="admBroadcastAudience" class="adm-form-select">
-                                    <option value="all">All Contacts (1,420 Verified)</option>
-                                    <option value="wholesalers">Verified Wholesalers Only (285)</option>
-                                    <option value="resellers">Active Resellers (420)</option>
-                                    <option value="vip">VIP Retail Customers (715)</option>
+                                    <option value="all">All saved contacts</option>
+                                    <option value="wholesalers">Wholesale customers</option>
+                                    <option value="resellers">Reseller customers</option>
+                                    <option value="vip">Retail customers</option>
                                 </select>
                             </div>
 
                             <div class="adm-form-group">
-                                <label class="adm-form-label">Message Content (Dynamic Variables Supported)</label>
+                                <label class="adm-form-label">Sample message (verify every offer before use)</label>
                                 <textarea id="admBroadcastMessage" class="adm-form-textarea" rows="4">*DT BRAND'S LUXURY ETHNIC FRESH CATALOGUE*
 
 Dear {Name},
-Explore our latest 2026 Pure Silk Sarees & Designer Lehengas crafted for premium festive collections.
+Explore our latest collection: {Collection}.
 
 *View & Order Online:* https://jaihanumantex.in/shop
 
-_Special 15% VIP Discount Applied!_</textarea>
+Offer: {Verified Offer}</textarea>
                             </div>
 
-                            <!-- Live WhatsApp Bubble Preview -->
+                            <!-- Locally rendered sample message preview -->
                             <div class="adm-form-group">
-                                <label class="adm-form-label">Live WhatsApp Chat Preview</label>
+                            <label class="adm-form-label">Local message preview</label>
                                 <div class="adm-wa-preview-bubble" id="admBroadcastPreview">
-                                    <strong>DT BRAND'S LUXURY ETHNIC FRESH CATALOGUE</strong><br><br>
-                                    Dear Rajesh Kumar,<br>
-                                    Explore our latest 2026 Pure Silk Sarees &amp; Designer Lehengas crafted for premium festive collections.<br><br>
-                                    <strong>View &amp; Order Online:</strong> https://jaihanumantex.in/shop<br><br>
-                                    <em>Special 15% VIP Discount Applied!</em>
+                                    DT BRAND'S SAMPLE CATALOGUE MESSAGE<br><br>
+                                    Dear Customer Name,<br>
+                                    Explore our latest collection: {Collection}.<br><br>
+                                    View &amp; Order Online: https://jaihanumantex.in/shop<br><br>
+                                    Offer: {Verified Offer}
                                 </div>
                             </div>
 
-                            <button class="adm-btn-primary" style="justify-content:center; padding:12px;" onclick="window.launchBroadcast()">
+                            <p role="status" style="margin:0; color:#92400E; font-size:0.78rem;">Meta WhatsApp dispatch is not configured. This sample message cannot be sent from the admin dashboard.</p>
+                            <button class="adm-btn-primary" style="justify-content:center; padding:12px;" disabled aria-disabled="true" title="WhatsApp broadcast dispatch is unavailable">
                                 <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none"><polygon points="3 11 22 2 13 21 11 13 3 11"></polygon></svg>
-                                <span>Launch WhatsApp Broadcast</span>
+                                <span>Broadcast unavailable</span>
                             </button>
                         </div>
                     </div>
@@ -2123,15 +2314,27 @@ _Special 15% VIP Discount Applied!_</textarea>
             <section class="adm-tab-panel" id="tab-partners">
                 <div class="adm-page-head">
                     <div class="adm-page-title-group">
-                        <h1 class="adm-page-title">B2B Wholesalers & Reseller Network</h1>
-                        <p class="adm-page-subtitle">Verify partner KYC, review GST numbers, assign volume discount tiers, and manage commission payouts.</p>
+                        <h1 class="adm-page-title">Wholesale, Reseller &amp; Retailer Accounts</h1>
+                        <p class="adm-page-subtitle">Review saved trade account type, pricing tier, GSTIN, spend, order count, and KYC status. Use the customer CRM to edit accounts and the review queue to assess KYC documents.</p>
+                    </div>
+                    <div class="adm-page-actions">
+                        <a href="/admin/customers/pending.php" class="dt-btn dt-btn-pale" style="display:inline-flex;align-items:center;gap:6px;text-decoration:none;">Review trade KYC</a>
+                        <a href="/admin/customers/" class="dt-btn dt-btn-gold" style="display:inline-flex;align-items:center;gap:6px;text-decoration:none;">Open customer CRM</a>
                     </div>
                 </div>
 
+                <p class="adm-page-subtitle" style="margin:0 0 12px;">Showing up to 25 most recently added trade customer records. Search applies to this preview; open the customer CRM for the complete directory.</p>
                 <div class="adm-table-card">
                     <div class="adm-table-toolbar">
+                        <div class="adm-table-toolbar-left">
+                            <span class="adm-badge" style="background:#FAF5E8;color:#705114;">
+                                <?php if (empty($dashPayload['partnersAvailable'])): ?>Trade account records unavailable
+                                <?php elseif ((int)$dashPayload['partnersTotal'] > count($dashPayload['partners'])): ?>Showing <?= (int)count($dashPayload['partners']) ?> of <?= (int)$dashPayload['partnersTotal'] ?> trade accounts
+                                <?php else: ?><?= (int)$dashPayload['partnersTotal'] ?> saved trade accounts<?php endif; ?>
+                            </span>
+                        </div>
                         <div class="adm-search-box" style="max-width:320px;">
-                            <input type="text" id="admPartnerSearch" class="adm-search-input" placeholder="Search partner name, GST, phone..." style="padding-left:12px;">
+                            <input type="text" id="admPartnerSearch" class="adm-search-input" placeholder="Search this preview by name, GSTIN, or phone..." style="padding-left:12px;">
                             <button type="button" id="admPartnerSearchClear" class="adm-search-clear" aria-label="Clear Search"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
                         </div>
                     </div>
@@ -2140,12 +2343,12 @@ _Special 15% VIP Discount Applied!_</textarea>
                         <table class="adm-table">
                             <thead>
                                 <tr>
-                                    <th>Partner ID</th>
+                                    <th>Customer ID</th>
                                     <th>Business / Contact Name</th>
                                     <th>Partner Type</th>
                                     <th>Pricing Tier</th>
                                     <th>GSTIN Number</th>
-                                    <th>Total Business</th>
+                                    <th>Lifetime Spend</th>
                                     <th>KYC Status</th>
                                     <th>Actions</th>
                                 </tr>
@@ -2165,14 +2368,23 @@ _Special 15% VIP Discount Applied!_</textarea>
                 <div class="adm-page-head">
                     <div class="adm-page-title-group">
                         <h1 class="adm-page-title">Customer CRM Directory</h1>
-                        <p class="adm-page-subtitle">Complete directory of B2C and retail buyers with lifetime order history.</p>
+                        <p class="adm-page-subtitle">Recent saved retail and trade customer accounts. This dashboard previews up to 15 records; use the customer CRM for the full directory and its filters.</p>
+                    </div>
+                    <div class="adm-page-actions">
+                        <a href="/admin/customers/" class="dt-btn dt-btn-pale" style="display:inline-flex;align-items:center;gap:6px;text-decoration:none;">Open full customer CRM</a>
+                        <a href="/admin/customers/new.php" class="dt-btn dt-btn-gold" style="display:inline-flex;align-items:center;gap:6px;text-decoration:none;">Add customer</a>
                     </div>
                 </div>
 
                 <div class="adm-table-card">
                     <div class="adm-table-toolbar">
+                        <span class="adm-badge" style="background:#FAF5E8;color:#705114;">
+                            <?php if ($customerReadStatus !== 'database'): ?>Customer records unavailable
+                            <?php elseif ($customerPreviewTotal > 15): ?>Showing up to 15 of <?= (int)$customerPreviewTotal ?> saved customers
+                            <?php else: ?><?= (int)$customerPreviewTotal ?> saved customers<?php endif; ?>
+                        </span>
                         <div class="adm-search-box" style="max-width:320px;">
-                            <input type="text" id="admCustomerSearch" class="adm-search-input" placeholder="Search customer name or phone..." style="padding-left:12px;">
+                            <input type="text" id="admCustomerSearch" class="adm-search-input" placeholder="Search this preview by name, phone, email, or city..." style="padding-left:12px;">
                             <button type="button" id="admCustomerSearchClear" class="adm-search-clear" aria-label="Clear Search"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
                         </div>
                     </div>
@@ -2184,46 +2396,63 @@ _Special 15% VIP Discount Applied!_</textarea>
                                     <th>Customer Name</th>
                                     <th>Phone & Email</th>
                                     <th>City & State</th>
-                                    <th>Total Orders</th>
-                                    <th>Lifetime Value</th>
-                                    <th>Customer Tag</th>
+                                    <th>Recorded Orders</th>
+                                    <th>Saved Lifetime Spend</th>
+                                    <th>Account Type</th>
                                     <th>Direct Action</th>
                                 </tr>
                             </thead>
-                            <tbody id="admCustomersTableBody">
-                                <?php if (!empty($allCustomers)): ?>
-                                    <?php foreach (array_slice($allCustomers, 0, 15) as $cust): ?>
-                                    <?php 
-                                        $cName = htmlspecialchars($cust['name'] ?: 'Customer #' . $cust['id']);
-                                        $cPhone = htmlspecialchars($cust['phone'] ?: '-');
-                                        $cEmail = htmlspecialchars($cust['email'] ?: 'No email registered');
-                                        $cCity = htmlspecialchars(trim(($cust['city'] ?? '') . ', ' . ($cust['state'] ?? ''), ', ') ?: 'Surat, Gujarat');
+                            <tbody id="admCustomersTableBody" data-customer-read-status="<?= htmlspecialchars($customerReadStatus, ENT_QUOTES, 'UTF-8') ?>">
+                                <?php if ($customerReadStatus !== 'database'): ?>
+                                    <tr id="admCustomersEmptyState" data-empty-title="Customer records unavailable" data-empty-description="The saved customer list could not be read. Retry in the full customer CRM.">
+                                        <td colspan="7" style="text-align:center;padding:32px 16px;color:#64748B;"><strong>Customer records unavailable</strong><br>The saved customer list could not be read. Retry in the full customer CRM.</td>
+                                    </tr>
+                                <?php elseif ($customerPreview): ?>
+                                    <?php foreach (array_slice($customerPreview, 0, 15) as $cust): ?>
+                                    <?php
+                                        $customerName = trim((string)($cust['name'] ?? ''));
+                                        $waName = $customerName !== '' ? $customerName : 'Customer #' . (int)($cust['id'] ?? 0);
+                                        $cName = $waName;
+                                        $rawPhone = trim((string)($cust['phone'] ?? ''));
+                                        $cPhone = $rawPhone !== '' ? $rawPhone : 'Phone not recorded';
+                                        $cEmailRaw = trim((string)($cust['email'] ?? ''));
+                                        $cEmail = $cEmailRaw !== '' ? $cEmailRaw : 'Email not recorded';
+                                        $cityParts = array_filter([trim((string)($cust['city'] ?? '')), trim((string)($cust['state'] ?? ''))], static fn($part) => $part !== '');
+                                        $cCity = $cityParts ? implode(', ', $cityParts) : 'Location not recorded';
                                         $cOrders = (int)($cust['total_orders'] ?? 0);
                                         $cSpend = (float)($cust['lifetime_spend'] ?? 0);
-                                        $cType = strtoupper($cust['type'] ?? 'RETAIL');
-                                        $rawPhone = preg_replace('/[^0-9]/', '', (string)$cust['phone']);
-                                        if (strlen($rawPhone) === 10) $rawPhone = '91' . $rawPhone;
+                                        $cTypeRaw = strtolower(trim((string)($cust['type'] ?? '')));
+                                        $cType = $cTypeRaw !== '' ? strtoupper($cTypeRaw) : 'TYPE NOT RECORDED';
+                                        $rawPhoneForLink = preg_replace('/[^0-9]/', '', $rawPhone);
+                                        $cName = htmlspecialchars($cName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+                                        $cPhone = htmlspecialchars($cPhone, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+                                        $cEmail = htmlspecialchars($cEmail, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+                                        $cCity = htmlspecialchars($cCity, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+                                        $cType = htmlspecialchars($cType, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
                                     ?>
-                                    <tr>
+                                    <tr data-customer-row="true">
                                         <td><strong><?= $cName ?></strong></td>
-                                        <td><?= $cPhone ?><br><small style="color:#7A7266;"><?= $cEmail ?></small></td>
+                                        <td><?= $cPhone ?><br><small style="color:#64748B;"><?= $cEmail ?></small></td>
                                         <td><?= $cCity ?></td>
-                                        <td><?= $cOrders ?> Orders</td>
+                                        <td><?= $cOrders ?> recorded orders</td>
                                         <td><strong>₹<?= number_format($cSpend, 2) ?></strong></td>
-                                        <td><span class="adm-badge <?= ($cType === 'WHOLESALE' ? 'gold' : ($cType === 'RESELLER' ? 'warning' : 'info')) ?>"><?= $cType ?></span></td>
+                                        <td><span class="adm-badge <?= ($cTypeRaw === 'wholesale' ? 'gold' : (in_array($cTypeRaw, ['reseller', 'retailer'], true) ? 'warning' : 'info')) ?>"><?= $cType ?></span></td>
                                         <td>
-                                            <button type="button" class="adm-action-btn wa dt-btn dt-btn-emerald" title="WhatsApp Customer" onclick="window.openDirectWhatsApp('<?= $rawPhone ?>', 'Namaste <?= addslashes($cust['name'] ?: 'Customer') ?> ji, from DT Brand &amp; Jai Hanuman Tex...')">
-                                                <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
-                                            </button>
+                                            <div class="adm-action-btn-group">
+                                                <button type="button" class="dt-btn dt-btn-emerald dt-btn-sm" <?= $rawPhoneForLink !== '' ? 'title="Prepare WhatsApp draft" onclick="window.openDirectWhatsApp(' . htmlspecialchars(json_encode($rawPhoneForLink, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') . ', ' . htmlspecialchars(json_encode('Namaste ' . $waName . ' ji, from DT Brand & Jai Hanuman Tex...', JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') . ')"' : 'disabled aria-disabled="true" title="A saved phone number is required"' ?>>
+                                                    <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg><span>Draft</span>
+                                                </button>
+                                                <a href="/admin/customers/edit.php?id=<?= (int)($cust['id'] ?? 0) ?>" class="dt-btn dt-btn-pale dt-btn-sm" style="text-decoration:none;">Open</a>
+                                            </div>
                                         </td>
                                     </tr>
                                     <?php endforeach; ?>
+                                    <tr id="admCustomersEmptyState" style="display:none;" data-empty-title="No matching customers" data-empty-description="No customer in this dashboard preview matches the search.">
+                                        <td colspan="7" style="text-align:center;padding:32px 16px;color:#64748B;"><strong>No matching customers</strong><br>No customer in this dashboard preview matches the search.</td>
+                                    </tr>
                                 <?php else: ?>
-                                    <tr>
-                                        <td colspan="7" style="text-align:center; padding:32px 16px; color:#8C8478;">
-                                            <div style="font-weight:700; font-size:0.95rem; color:#181512; margin-bottom:4px;">No customer records registered yet</div>
-                                            <div style="font-size:0.8rem; color:#64748B;">Registered wholesale buyers, retailers, and online customers will automatically appear here.</div>
-                                        </td>
+                                    <tr id="admCustomersEmptyState" data-empty-title="No customer records saved" data-empty-description="There are no saved customer records to preview. Add a customer or use the full customer CRM.">
+                                        <td colspan="7" style="text-align:center;padding:32px 16px;color:#64748B;"><strong>No customer records saved</strong><br>There are no saved customer records to preview. Add a customer or use the full customer CRM.</td>
                                     </tr>
                                 <?php endif; ?>
                             </tbody>
@@ -2239,83 +2468,54 @@ _Special 15% VIP Discount Applied!_</textarea>
                 <div class="adm-page-head">
                     <div class="adm-page-title-group">
                         <h1 class="adm-page-title">Sales, GST & Tax Reports</h1>
-                        <p class="adm-page-subtitle">Monthly HSN-wise tax breakdowns, IGST, CGST, SGST ledgers, and exportable accounts.</p>
+                        <p class="adm-page-subtitle">Month-to-date order totals and saved GST fields. The detailed report uses recorded order values; this dashboard does not classify HSN or split GST into IGST, CGST, or SGST.</p>
+                    </div>
+                    <div class="adm-page-actions">
+                        <a href="/admin/reports/sales.php?range=mtd" class="dt-btn dt-btn-pale" style="display:inline-flex;align-items:center;gap:6px;text-decoration:none;">Open sales report</a>
+                        <a href="/admin/reports/gst.php?range=mtd" class="dt-btn dt-btn-gold" style="display:inline-flex;align-items:center;gap:6px;text-decoration:none;">Open recorded GST report</a>
                     </div>
                 </div>
 
+                <?php if ($dashboardReportDataStatus !== 'database'): ?>
+                    <p role="alert" style="margin:0 0 14px;padding:12px 14px;border:1px solid #FCD34D;border-radius:9px;background:#FFFBEB;color:#92400E;font-size:0.82rem;">Report values are unavailable because the saved order summary could not be read. Unavailable values are not zero.</p>
+                <?php endif; ?>
+
+                <p style="margin:0 0 12px;color:#64748B;font-size:0.8rem;">Period: <?= htmlspecialchars($reportPeriodStart->format('d M Y'), ENT_QUOTES, 'UTF-8') ?> to <?= htmlspecialchars($reportPeriodEnd->format('d M Y'), ENT_QUOTES, 'UTF-8') ?> (Asia/Kolkata)</p>
                 <div class="adm-kpi-grid">
                     <div class="adm-kpi-card">
                         <div class="adm-kpi-top">
-                            <span class="adm-kpi-label">Taxable Turnover</span>
+                            <span class="adm-kpi-label">Non-cancelled Orders</span>
                             <div class="adm-kpi-icon-box"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg></div>
                         </div>
-                        <div class="adm-kpi-val">₹38,96,270</div>
-                        <div class="adm-kpi-bottom"><span class="adm-kpi-subtext">Current Fiscal Month</span></div>
+                        <div class="adm-kpi-val"><?= $dashboardReportDataStatus === 'database' ? number_format($dashboardReportMetrics['order_count']) : 'N/A' ?></div>
+                        <div class="adm-kpi-bottom"><span class="adm-kpi-subtext">Saved orders in this calendar month</span></div>
                     </div>
                     <div class="adm-kpi-card">
                         <div class="adm-kpi-top">
-                            <span class="adm-kpi-label">Total GST Output (5% / 12%)</span>
+                            <span class="adm-kpi-label">Recorded Order Total</span>
                             <div class="adm-kpi-icon-box green"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg></div>
                         </div>
-                        <div class="adm-kpi-val">₹2,89,630</div>
-                        <div class="adm-kpi-bottom"><span class="adm-kpi-subtext">CGST: ₹1.44L | SGST: ₹1.44L</span></div>
+                        <div class="adm-kpi-val"><?= $dashboardReportDataStatus === 'database' ? '₹' . number_format($dashboardReportMetrics['order_total'], 2) : 'N/A' ?></div>
+                        <div class="adm-kpi-bottom"><span class="adm-kpi-subtext">Sum of saved total_amount values; not a payment collection total</span></div>
                     </div>
                     <div class="adm-kpi-card">
                         <div class="adm-kpi-top">
-                            <span class="adm-kpi-label">Integrated Tax (IGST)</span>
+                            <span class="adm-kpi-label">GST Amount Recorded</span>
                             <div class="adm-kpi-icon-box blue"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg></div>
                         </div>
-                        <div class="adm-kpi-val">₹1,00,000</div>
-                        <div class="adm-kpi-bottom"><span class="adm-kpi-subtext">Inter-state Consignments</span></div>
+                        <?php $dashboardGstHasValue = $dashboardReportDataStatus === 'database' && $dashboardReportMetrics['gst_amount_orders'] > 0 && $dashboardReportMetrics['recorded_gst_total'] !== null; ?>
+                        <div class="adm-kpi-val"><?= $dashboardGstHasValue ? '₹' . number_format($dashboardReportMetrics['recorded_gst_total'], 2) : 'N/A' ?></div>
+                        <div class="adm-kpi-bottom"><span class="adm-kpi-subtext"><?php if ($dashboardReportDataStatus !== 'database'): ?>Unavailable<?php elseif ($dashboardReportMetrics['order_count'] === 0): ?>No non-cancelled orders in this period<?php elseif (!$dashboardGstHasValue): ?>No saved GST amounts in this period<?php else: ?>Recorded on <?= number_format($dashboardReportMetrics['gst_amount_orders']) ?> of <?= number_format($dashboardReportMetrics['order_count']) ?> orders; <?= number_format($dashboardReportMetrics['gst_missing_orders']) ?> missing<?php endif; ?></span></div>
                     </div>
                 </div>
 
                 <div class="adm-table-card" style="margin-top:16px;">
-                    <div class="adm-table-toolbar">
-                        <h3 style="font-family:var(--adm-font-serif); font-size:1.05rem; font-weight:800;">HSN Code Wise Tax Breakdown</h3>
-                        <button class="adm-btn-secondary" onclick="window.exportTableToCSV('orders')">
-                            <span>Download Tax Audit CSV</span>
-                        </button>
-                    </div>
-                    <div class="adm-table-responsive">
-                        <table class="adm-table">
-                            <thead>
-                                <tr>
-                                    <th>HSN Code</th>
-                                    <th>Description</th>
-                                    <th>GST Rate</th>
-                                    <th>Total Quantity</th>
-                                    <th>Taxable Value</th>
-                                    <th>Total Tax Amount</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <tr>
-                                    <td><code>5007</code></td>
-                                    <td>Pure Silk & Handloom Sarees</td>
-                                    <td>5%</td>
-                                    <td>840 pcs</td>
-                                    <td>₹24,50,000</td>
-                                    <td><strong>₹1,22,500</strong></td>
-                                </tr>
-                                <tr>
-                                    <td><code>6204</code></td>
-                                    <td>Kurtis, Sharara Sets & Lehengas</td>
-                                    <td>5% / 12%</td>
-                                    <td>620 pcs</td>
-                                    <td>₹11,46,270</td>
-                                    <td><strong>₹1,17,130</strong></td>
-                                </tr>
-                                <tr>
-                                    <td><code>5208</code></td>
-                                    <td>Cotton Dress Materials & Unstitched Suits</td>
-                                    <td>5%</td>
-                                    <td>390 pcs</td>
-                                    <td>₹3,00,000</td>
-                                    <td><strong>₹15,000</strong></td>
-                                </tr>
-                            </tbody>
-                        </table>
+                    <div class="adm-table-toolbar" style="align-items:flex-start;">
+                        <div>
+                            <h3 style="font-family:var(--adm-font-serif);font-size:1.05rem;font-weight:800;margin:0 0 5px;">Saved Order Tax Details</h3>
+                            <p style="margin:0;color:#64748B;font-size:0.8rem;max-width:720px;">The recorded GST report groups orders by saved GST rate and amount, flags orders missing GST amounts, and exports those saved fields. HSN classification and IGST/CGST/SGST allocation are not derived here.</p>
+                        </div>
+                        <a href="/admin/reports/gst.php?range=mtd" class="dt-btn dt-btn-gold" style="text-decoration:none;">Review tax records</a>
                     </div>
                 </div>
             </section>
@@ -2326,41 +2526,50 @@ _Special 15% VIP Discount Applied!_</textarea>
             <section class="adm-tab-panel" id="tab-settings">
                 <div class="adm-page-head">
                     <div class="adm-page-title-group">
-                        <h1 class="adm-page-title">Store Profile & Gateway Settings</h1>
-                        <p class="adm-page-subtitle">Configure business details, WhatsApp CRM API credentials, and courier shipping integrations.</p>
+                        <h1 class="adm-page-title">Store Profile &amp; Integrations</h1>
+                        <p class="adm-page-subtitle">Edit the saved store profile here. Manage payment, messaging, and carrier provider settings in Integrations.</p>
                     </div>
                 </div>
 
                 <div class="adm-charts-grid">
                     <!-- Business Profile Info -->
                     <div class="adm-card">
-                        <h3 class="adm-card-title"><span style="display:inline-flex; align-items:center; gap:6px;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><rect x="4" y="2" width="16" height="20" rx="2" ry="2"></rect><line x1="9" y1="22" x2="9" y2="22.01"></line><line x1="15" y1="22" x2="15" y2="22.01"></line><line x1="9" y1="6" x2="9" y2="6.01"></line><line x1="15" y1="6" x2="15" y2="6.01"></line><line x1="9" y1="10" x2="9" y2="10.01"></line><line x1="15" y1="10" x2="15" y2="10.01"></line><line x1="9" y1="14" x2="9" y2="14.01"></line><line x1="15" y1="14" x2="15" y2="14.01"></line><line x1="9" y1="18" x2="9" y2="18.01"></line><line x1="15" y1="18" x2="15" y2="18.01"></line></svg>Brand &amp; Legal Profile</span></h3>
-                        <form onsubmit="event.preventDefault(); window.showToast('Store settings saved successfully!');" style="display:flex; flex-direction:column; gap:12px;">
+                        <h3 class="adm-card-title"><span style="display:inline-flex; align-items:center; gap:6px;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><rect x="4" y="2" width="16" height="20" rx="2" ry="2"></rect><line x1="9" y1="22" x2="9" y2="22.01"></line><line x1="15" y1="22" x2="15" y2="22.01"></line><line x1="9" y1="6" x2="9" y2="6.01"></line><line x1="15" y1="6" x2="15" y2="6.01"></line><line x1="9" y1="10" x2="9" y2="10.01"></line><line x1="15" y1="10" x2="15" y2="10.01"></line><line x1="9" y1="14" x2="9" y2="14.01"></line><line x1="15" y1="14" x2="15" y2="14.01"></line><line x1="9" y1="18" x2="9" y2="18.01"></line><line x1="15" y1="18" x2="15" y2="18.01"></line></svg>Store Profile</span></h3>
+                        <form id="admStoreSettingsForm" onsubmit="return window.saveAdminStoreSettings(event);" style="display:flex; flex-direction:column; gap:12px;">
                             <div class="adm-form-grid">
                                 <div class="adm-form-group">
-                                    <label class="adm-form-label">Brand Name</label>
-                                    <input type="text" class="adm-form-input" value="DT Brand's (Jai Hanuman Tex)">
+                                    <label class="adm-form-label" for="admSetSiteName">Store / Brand Name</label>
+                                    <input type="text" name="site_name" id="admSetSiteName" class="adm-form-input" value="<?= htmlspecialchars($admSettings['site_name'] ?? ($admSettings['store_title'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" placeholder="Not recorded" required <?= $dashboardCanSaveStoreProfile ? '' : 'disabled aria-disabled="true"' ?>>
                                 </div>
                                 <div class="adm-form-group">
-                                    <label class="adm-form-label">GSTIN Number</label>
-                                    <input type="text" class="adm-form-input" value="24AAACR4920M1Z2">
+                                    <label class="adm-form-label" for="admSetGstin">Company GSTIN</label>
+                                    <input type="text" name="company_gstin" id="admSetGstin" class="adm-form-input" maxlength="15" autocapitalize="characters" spellcheck="false" value="<?= htmlspecialchars($admSettings['company_gstin'] ?? '', ENT_QUOTES, 'UTF-8') ?>" placeholder="Not recorded" <?= $dashboardCanSaveStoreProfile ? '' : 'disabled aria-disabled="true"' ?>>
                                 </div>
                                 <div class="adm-form-group full">
-                                    <label class="adm-form-label">Registered Warehouse Address</label>
-                                    <input type="text" class="adm-form-input" value="Ring Road Textile Market, Surat, Gujarat - 395002">
+                                    <label class="adm-form-label" for="admSetAddress">Company Address</label>
+                                    <input type="text" name="company_address" id="admSetAddress" class="adm-form-input" value="<?= htmlspecialchars($admSettings['company_address'] ?? '', ENT_QUOTES, 'UTF-8') ?>" placeholder="Not recorded" <?= $dashboardCanSaveStoreProfile ? '' : 'disabled aria-disabled="true"' ?>>
                                 </div>
                                 <div class="adm-form-group">
-                                    <label class="adm-form-label">Support WhatsApp Number</label>
-                                    <input type="text" class="adm-form-input" value="+91 70463 63528">
+                                    <label class="adm-form-label" for="admSetWhatsapp">Support WhatsApp Number</label>
+                                    <input type="tel" name="whatsapp_number" id="admSetWhatsapp" class="adm-form-input" value="<?= htmlspecialchars($admSettings['whatsapp_number'] ?? '', ENT_QUOTES, 'UTF-8') ?>" placeholder="Not recorded" <?= $dashboardCanSaveStoreProfile ? '' : 'disabled aria-disabled="true"' ?>>
                                 </div>
                                 <div class="adm-form-group">
-                                    <label class="adm-form-label">Support Email</label>
-                                    <input type="email" class="adm-form-input" value="support@jaihanumantex.in">
+                                    <label class="adm-form-label" for="admSetEmail">Support Email</label>
+                                    <input type="email" name="support_email" id="admSetEmail" class="adm-form-input" value="<?= htmlspecialchars($admSettings['support_email'] ?? '', ENT_QUOTES, 'UTF-8') ?>" placeholder="Not recorded" <?= $dashboardCanSaveStoreProfile ? '' : 'disabled aria-disabled="true"' ?>>
                                 </div>
                             </div>
-                            <button type="submit" class="adm-btn-primary" style="margin-top:10px; align-self:flex-start;">
+                            <?php if ($admSettingsReadStatus !== 'database'): ?>
+                                <p role="alert" style="margin:0;color:#92400E;font-size:0.8rem;">Saved settings could not be confirmed, so this form is read-only. Check the database before editing profile values.</p>
+                            <?php elseif (!$dashboardCanSaveStoreProfile): ?>
+                                <p role="status" style="margin:0;color:#64748B;font-size:0.8rem;">Saving store settings requires an Admin or Super Admin account.</p>
+                            <?php endif; ?>
+                            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                            <button type="submit" id="admSaveStoreSettingsBtn" class="dt-btn dt-btn-gold" style="margin-top:10px; align-self:flex-start;" <?= $dashboardCanSaveStoreProfile ? '' : 'disabled aria-disabled="true" title="Saved settings and Admin permissions are required"' ?>>
                                 <span>Save Changes</span>
                             </button>
+                            <a href="/admin/settings/company.php" class="dt-btn dt-btn-pale" style="margin-top:10px;text-decoration:none;">Full company profile</a>
+                            <a href="/admin/settings/general.php" class="dt-btn dt-btn-pale" style="margin-top:10px;text-decoration:none;">General settings</a>
+                            </div>
                         </form>
                     </div>
 
@@ -2370,15 +2579,20 @@ _Special 15% VIP Discount Applied!_</textarea>
                         <div style="display:flex; flex-direction:column; gap:14px; font-size:0.82rem;">
                             <div style="padding:10px; background:#FAF5E8; border:1px solid rgba(212,175,55,0.3); border-radius:8px;">
                                 <strong style="color:#8A681F;">WhatsApp Cloud API Status</strong>
-                                <p style="font-size:0.75rem; color:#5A4210; margin-top:2px;">Webhook Connected • 99.98% Deliverability</p>
+                                <p style="font-size:0.75rem; color:#5A4210; margin-top:2px;">Provider connection and message delivery are not verified by this dashboard.</p>
                             </div>
                             <div style="padding:10px; background:#F8F6F0; border:1px solid #E5E1D7; border-radius:8px;">
-                                <strong>Logistics Partners Configured</strong>
-                                <p style="font-size:0.75rem; color:#7A7266; margin-top:2px;">Delhivery Surface, BlueDart Express, TCI Freight Cargo</p>
+                                <strong>Carrier integrations</strong>
+                                <p style="font-size:0.75rem; color:#7A7266; margin-top:2px;">No live carrier connection is verified here. Open shipping integrations to review saved provider configuration.</p>
+                                <a href="/admin/integrations/shipping.php" class="dt-btn dt-btn-pale" style="display:inline-flex;margin-top:8px;text-decoration:none;">Shipping integrations</a>
                             </div>
-                            <div style="padding:10px; background:#DCFCE7; border:1px solid #BBF7D0; border-radius:8px;">
-                                <strong style="color:#15803D;">SSL Security & Backup</strong>
-                                <p style="font-size:0.75rem; color:#166534; margin-top:2px;">256-bit Encrypted • Hourly Automated Cloud Sync</p>
+                            <div style="padding:10px; background:#FAF5E8; border:1px solid rgba(212,175,55,0.3); border-radius:8px;">
+                                <strong style="color:#8A681F;">Provider and backup status</strong>
+                                <p style="font-size:0.75rem; color:#5A4210; margin-top:2px;">This panel does not verify encryption settings, provider connectivity, or automated backup schedules. Check the dedicated system and integration tools.</p>
+                                <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+                                    <a href="/admin/integrations/" class="dt-btn dt-btn-pale" style="text-decoration:none;">Manage integrations</a>
+                                    <a href="/admin/system/backups.php" class="dt-btn dt-btn-pale" style="text-decoration:none;">Review backups</a>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -2393,15 +2607,15 @@ _Special 15% VIP Discount Applied!_</textarea>
                 <div class="adm-page-head">
                     <div class="adm-page-title-group">
                         <h1 class="adm-page-title">
-                            <span>Multi-Tier Pricing &amp; Discount Schedule</span>
-                            <span class="adm-badge gold">Live B2B &amp; B2C</span>
+                            <span>Pricing &amp; Discounts Overview</span>
+                            <span class="adm-badge gold">Per-product B2B &amp; B2C prices</span>
                         </h1>
-                        <p class="adm-page-subtitle">Configure wholesale MOQ volume tiers, reseller commission margins, and festive discount coupons.</p>
+                        <p class="adm-page-subtitle">Catalog prices are saved per product. This dashboard does not store tier rules; manage saved product prices or coupon records in their respective modules.</p>
                     </div>
                     <div class="adm-page-actions">
                         <a href="/admin/pricing/discounts.php" class="adm-btn-secondary" style="display:inline-flex; align-items:center; gap:5px;"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path><line x1="7" y1="7" x2="7.01" y2="7"></line></svg><span>Manage Coupons</span></a>
-                        <button class="adm-btn-secondary" onclick="window.exportCurrentTable('pricing_matrix')" style="display:inline-flex; align-items:center; gap:5px;"><svg viewBox="0 0 24 24" width="13" height="13" stroke="currentColor" stroke-width="2" fill="none"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg><span>Export Pricing CSV</span></button>
-                        <button class="adm-btn-primary" onclick="window.showToast('Add Price Tier Rule...')">+ Add Tier Rule</button>
+                        <button class="adm-btn-secondary" onclick="window.exportCurrentTable('pricing_matrix')" title="Downloads the product catalog CSV, including its saved price fields" style="display:inline-flex; align-items:center; gap:5px;"><svg viewBox="0 0 24 24" width="13" height="13" stroke="currentColor" stroke-width="2" fill="none"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg><span>Export Catalog CSV</span></button>
+                        <a href="/admin/products/" class="adm-btn-primary" style="text-decoration:none;">Edit Catalog Prices</a>
                     </div>
                 </div>
 
@@ -2417,24 +2631,24 @@ _Special 15% VIP Discount Applied!_</textarea>
                 <!-- 4 Pricing Summary Cards -->
                 <div class="adm-kpi-grid" style="margin-bottom:20px;">
                     <div class="adm-kpi-card">
-                        <div class="adm-kpi-top"><span class="adm-kpi-label">Active Price Tiers</span><div class="adm-kpi-icon-box gold"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path><line x1="7" y1="7" x2="7.01" y2="7"></line></svg></div></div>
-                        <div class="adm-kpi-val">4 Tiers</div>
-                        <div class="adm-kpi-bottom"><span class="adm-badge gold">B2C, Reseller, Wholesale, Bulk</span></div>
+                        <div class="adm-kpi-top"><span class="adm-kpi-label">Catalog price fields</span><div class="adm-kpi-icon-box gold"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path><line x1="7" y1="7" x2="7.01" y2="7"></line></svg></div></div>
+                        <div class="adm-kpi-val">Per product</div>
+                        <div class="adm-kpi-bottom"><span class="adm-badge gold">Customer, retail, reseller, wholesale</span></div>
                     </div>
                     <div class="adm-kpi-card">
-                        <div class="adm-kpi-top"><span class="adm-kpi-label">Average Wholesale Margin</span><div class="adm-kpi-icon-box green"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"></polyline><polyline points="17 6 23 6 23 12"></polyline></svg></div></div>
-                        <div class="adm-kpi-val">34.8%</div>
-                        <div class="adm-kpi-bottom"><span class="adm-kpi-delta up">Healthy B2B Spread</span></div>
+                        <div class="adm-kpi-top"><span class="adm-kpi-label">Average wholesale price reduction vs. retail</span><div class="adm-kpi-icon-box green"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"></polyline><polyline points="17 6 23 6 23 12"></polyline></svg></div></div>
+                        <div class="adm-kpi-val"><?= $averageWholesaleDiscountPct !== null ? number_format($averageWholesaleDiscountPct, 1) . '%' : 'Unavailable' ?></div>
+                        <div class="adm-kpi-bottom"><span class="adm-kpi-delta">Average across saved catalog price pairs</span></div>
                     </div>
                     <div class="adm-kpi-card">
-                        <div class="adm-kpi-top"><span class="adm-kpi-label">Active Coupons</span><div class="adm-kpi-icon-box purple"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 12 20 22 4 22 4 12"></polyline><rect x="2" y="7" width="20" height="5"></rect><line x1="12" y1="22" x2="12" y2="7"></line></svg></div></div>
-                        <div class="adm-kpi-val">6 Codes</div>
-                        <div class="adm-kpi-bottom"><span class="adm-badge success">FESTIVE2026 Live</span></div>
+                        <div class="adm-kpi-top"><span class="adm-kpi-label">Coupon records</span><div class="adm-kpi-icon-box purple"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 12 20 22 4 22 4 12"></polyline><rect x="2" y="7" width="20" height="5"></rect><line x1="12" y1="22" x2="12" y2="7"></line></svg></div></div>
+                        <div class="adm-kpi-val"><a href="/admin/marketing/coupons.php" style="color:inherit;">Open saved coupons</a></div>
+                        <div class="adm-kpi-bottom"><span class="adm-kpi-delta">Status is shown in Marketing &amp; Coupons</span></div>
                     </div>
                     <div class="adm-kpi-card">
-                        <div class="adm-kpi-top"><span class="adm-kpi-label">GST Tax Slabs</span><div class="adm-kpi-icon-box blue"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="4" y="2" width="16" height="20" rx="2" ry="2"></rect><line x1="9" y1="22" x2="9" y2="22.01"></line><line x1="15" y1="22" x2="15" y2="22.01"></line><line x1="9" y1="6" x2="9" y2="6.01"></line><line x1="15" y1="6" x2="15" y2="6.01"></line><line x1="9" y1="10" x2="9" y2="10.01"></line><line x1="15" y1="10" x2="15" y2="10.01"></line><line x1="9" y1="14" x2="9" y2="14.01"></line><line x1="15" y1="14" x2="15" y2="14.01"></line><line x1="9" y1="18" x2="9" y2="18.01"></line><line x1="15" y1="18" x2="15" y2="18.01"></line></svg></div></div>
-                        <div class="adm-kpi-val">5% &amp; 12%</div>
-                        <div class="adm-kpi-bottom"><span class="adm-badge info">HSN 5007 &amp; 6204</span></div>
+                        <div class="adm-kpi-top"><span class="adm-kpi-label">Tax treatment</span><div class="adm-kpi-icon-box blue"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="4" y="2" width="16" height="20" rx="2" ry="2"></rect><line x1="9" y1="22" x2="9" y2="22.01"></line><line x1="15" y1="22" x2="15" y2="22.01"></line><line x1="9" y1="6" x2="9" y2="6.01"></line><line x1="15" y1="6" x2="15" y2="6.01"></line><line x1="9" y1="10" x2="9" y2="10.01"></line><line x1="15" y1="10" x2="15" y2="10.01"></line><line x1="9" y1="14" x2="9" y2="14.01"></line><line x1="15" y1="14" x2="15" y2="14.01"></line><line x1="9" y1="18" x2="9" y2="18.01"></line><line x1="15" y1="18" x2="15" y2="18.01"></line></svg></div></div>
+                        <div class="adm-kpi-val">Not verified</div>
+                        <div class="adm-kpi-bottom"><span class="adm-kpi-delta">This overview does not read tax slab configuration</span></div>
                     </div>
                 </div>
 
@@ -2461,40 +2675,11 @@ _Special 15% VIP Discount Applied!_</textarea>
                             </thead>
                             <tbody>
                                 <tr>
-                                    <td><strong>Retail Standard</strong></td>
-                                    <td>Direct Consumers (B2C)</td>
-                                    <td>1 Piece</td>
-                                    <td>0% – 15% (MRP Base)</td>
-                                    <td>Prepaid / COD</td>
-                                    <td><span class="adm-badge success">Active</span></td>
-                                    <td><button class="adm-btn-secondary adm-btn-sm" onclick="window.showToast('Edit Tier...')">Edit</button></td>
-                                </tr>
-                                <tr>
-                                    <td><strong>Registered Reseller</strong></td>
-                                    <td>WhatsApp &amp; Instagram Resellers</td>
-                                    <td>1+ Pieces (Zero MOQ)</td>
-                                    <td>20% – 25% Off Retail</td>
-                                    <td>Instant UPI Payout</td>
-                                    <td><span class="adm-badge success">Active</span></td>
-                                    <td><button class="adm-btn-secondary adm-btn-sm" onclick="window.showToast('Edit Tier...')">Edit</button></td>
-                                </tr>
-                                <tr>
-                                    <td><strong>Wholesale Tier 1</strong></td>
-                                    <td>Verified B2B Retailers / Shops</td>
-                                    <td>8+ Pieces per Design</td>
-                                    <td>55% – 62% Off Retail</td>
-                                    <td>Bank RTGS / Net 15</td>
-                                    <td><span class="adm-badge gold">Primary B2B</span></td>
-                                    <td><button class="adm-btn-secondary adm-btn-sm" onclick="window.showToast('Edit Tier...')">Edit</button></td>
-                                </tr>
-                                <tr>
-                                    <td><strong>Bulk Mill Lots</strong></td>
-                                    <td>Master Wholesalers / Distributors</td>
-                                    <td>30+ Pieces (Full Bale)</td>
-                                    <td>65% – 70% Off Retail</td>
-                                    <td>Advance Wire Transfer</td>
-                                    <td><span class="adm-badge info">VIP Only</span></td>
-                                    <td><button class="adm-btn-secondary adm-btn-sm" onclick="window.showToast('Edit Tier...')">Edit</button></td>
+                                    <td colspan="7" style="padding:24px;text-align:center;color:#64748B;">
+                                        This dashboard does not load saved tier rules or payment terms. Open Pricing Suite for its pricing modules or edit per-product prices in the catalog.
+                                        <a href="/admin/pricing/" class="dt-btn dt-btn-pale" style="display:inline-flex;margin-left:8px;text-decoration:none;">Open pricing suite</a>
+                                        <a href="/admin/products/" class="dt-btn dt-btn-pale" style="display:inline-flex;margin-left:8px;text-decoration:none;">Open product catalog</a>
+                                    </td>
                                 </tr>
                             </tbody>
                         </table>
@@ -2510,24 +2695,27 @@ _Special 15% VIP Discount Applied!_</textarea>
                     <div class="adm-page-title-group">
                         <h1 class="adm-page-title">
                             <span>Customer Reviews &amp; Social Proof</span>
-                            <span class="adm-badge gold" style="display:inline-flex; align-items:center; gap:4px;"><svg width="11" height="11" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><span>4.9 Rating</span></span>
+                            <span class="adm-badge gold" style="display:inline-flex; align-items:center; gap:4px;"><svg width="11" height="11" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><span><?= htmlspecialchars($approvedAverageRating, ENT_QUOTES, 'UTF-8') ?><?= $approvedReviewRatingCount ? ' Rating' : '' ?></span></span>
                         </h1>
-                        <p class="adm-page-subtitle">Moderate customer reviews, pin verified photo reviews to product pages, and respond to inquiries.</p>
+                        <p class="adm-page-subtitle">Review saved customer feedback, moderation status, and store replies in the Reviews module. Verified-buyer labels reflect saved flags and are not independently checked.</p>
                     </div>
                     <div class="adm-page-actions">
-                        <a href="/admin/reviews/pending.php" class="adm-btn-secondary" style="display:inline-flex; align-items:center; gap:5px;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg><span>Pending Moderation (2)</span></a>
+                        <a href="/admin/reviews/pending.php" class="adm-btn-secondary" style="display:inline-flex; align-items:center; gap:5px;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg><span>Pending Moderation (<?= number_format($reviewCounts['pending']) ?>)</span></a>
                         <button class="adm-btn-secondary" onclick="window.exportCurrentTable('customer_reviews')" style="display:inline-flex; align-items:center; gap:5px;"><svg viewBox="0 0 24 24" width="13" height="13" stroke="currentColor" stroke-width="2" fill="none"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg><span>Export Reviews</span></button>
                     </div>
                 </div>
 
                 <div class="adm-prod-subnav-strip">
-                    <a href="/admin/reviews/" class="adm-prod-pill active"><span><svg viewBox="0 0 24 24" width="13" height="13" fill="#D4AF37" stroke="#8A681F" stroke-width="2" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>All Reviews (342)</span></a>
-                    <a href="/admin/reviews/pending.php" class="adm-prod-pill"><span><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>Pending (2)</span></a>
-                    <a href="/admin/reviews/approved.php" class="adm-prod-pill"><span><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><polyline points="20 6 9 17 4 12"></polyline></svg>Approved (338)</span></a>
-                    <a href="/admin/reviews/rejected.php" class="adm-prod-pill"><span><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><circle cx="12" cy="12" r="10"></circle><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line></svg>Rejected (2)</span></a>
+                    <a href="/admin/reviews/" class="adm-prod-pill active"><span><svg viewBox="0 0 24 24" width="13" height="13" fill="#D4AF37" stroke="#8A681F" stroke-width="2" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>All Reviews (<?= number_format($reviewTotalCount) ?>)</span></a>
+                    <a href="/admin/reviews/pending.php" class="adm-prod-pill"><span><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>Pending (<?= number_format($reviewCounts['pending']) ?>)</span></a>
+                    <a href="/admin/reviews/approved.php" class="adm-prod-pill"><span><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><polyline points="20 6 9 17 4 12"></polyline></svg>Approved (<?= number_format($reviewCounts['approved']) ?>)</span></a>
+                    <a href="/admin/reviews/rejected.php" class="adm-prod-pill"><span><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><circle cx="12" cy="12" r="10"></circle><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line></svg>Rejected / Flagged (<?= number_format($reviewCounts['rejected'] + $reviewCounts['flagged']) ?>)</span></a>
                 </div>
 
                 <div class="adm-table-card">
+                    <div style="padding:12px 16px;color:#64748B;font-size:0.8rem;">
+                        Showing up to 20 latest reviews. Open <a href="/admin/reviews/" style="color:#705114;font-weight:700;">All Reviews</a> to search, filter and moderate the full review list.
+                    </div>
                     <div class="adm-table-responsive">
                         <table class="adm-table">
                             <thead>
@@ -2545,16 +2733,17 @@ _Special 15% VIP Discount Applied!_</textarea>
                                 <?php if (!empty($allReviews)): ?>
                                     <?php foreach ($allReviews as $rev): ?>
                                     <?php
-                                        $rCust = htmlspecialchars($rev['customer_name'] ?: 'Verified Customer');
+                                        $rCust = htmlspecialchars($rev['customer_name'] ?: 'Customer (name not recorded)');
                                         $rProd = htmlspecialchars($rev['product_title'] ?: ('Product #' . $rev['product_id']));
                                         $rSku = htmlspecialchars($rev['product_sku'] ?: '-');
-                                        $rRating = number_format((float)($rev['rating'] ?? 5), 1);
-                                        $rText = htmlspecialchars($rev['review_text'] ?: 'Authentic luxury handloom weave with fine craftsmanship.');
-                                        $rDate = !empty($rev['created_at']) ? date('d M Y, h:i A', strtotime($rev['created_at'])) : 'Recent';
-                                        $rStatus = strtolower($rev['status'] ?? 'approved');
+                                        $rRating = isset($rev['rating']) && is_numeric($rev['rating']) ? number_format((float)$rev['rating'], 1) : 'Not rated';
+                                        $rText = htmlspecialchars($rev['review_text'] ?: 'No review text recorded.');
+                                        $reviewTimestamp = !empty($rev['created_at']) ? strtotime((string)$rev['created_at']) : false;
+                                        $rDate = $reviewTimestamp !== false ? date('d M Y, h:i A', $reviewTimestamp) : 'Not recorded';
+                                        $rStatus = strtolower((string)($rev['status'] ?? 'unknown'));
                                     ?>
                                     <tr>
-                                        <td><strong><?= $rCust ?></strong><br><small style="color:#7A7266;"><?= !empty($rev['verified_buyer']) ? 'Verified Buyer' : 'Customer Review' ?></small></td>
+                                        <td><strong><?= $rCust ?></strong><br><small style="color:#7A7266;"><?= !empty($rev['verified_buyer']) ? 'Verified-buyer flag on record' : 'Customer Review' ?></small></td>
                                         <td><strong><?= $rProd ?></strong><br><small style="color:#8A681F;">SKU: <?= $rSku ?></small></td>
                                         <td><span style="color:#B8860B; font-weight:800; display:inline-flex; align-items:center; gap:3px;"><svg width="11" height="11" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><?= $rRating ?></span></td>
                                         <td>"<?= $rText ?>"</td>
@@ -2562,12 +2751,9 @@ _Special 15% VIP Discount Applied!_</textarea>
                                         <td><span class="adm-badge <?= ($rStatus === 'approved' ? 'success' : ($rStatus === 'pending' ? 'warning' : 'danger')) ?>"><?= ucfirst($rStatus) ?></span></td>
                                         <td>
                                             <div class="adm-action-btn-group">
-                                                <button type="button" class="adm-action-btn dt-btn dt-btn-pale" title="Approve Review" onclick="window.showToast('Review approved successfully!')">
-                                                    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                                                </button>
-                                                <button type="button" class="adm-action-btn wa dt-btn dt-btn-emerald" title="WhatsApp Customer" onclick="window.showToast('WhatsApp appreciation queued!')">
-                                                    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
-                                                </button>
+                                                <a class="adm-action-btn dt-btn dt-btn-pale" title="Open review moderation" href="/admin/reviews/?status=<?= rawurlencode($rStatus) ?>&amp;search=<?= rawurlencode((string)($rev['customer_name'] ?? '')) ?>" style="display:inline-flex;align-items:center;justify-content:center;">
+                                                    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
+                                                </a>
                                             </div>
                                         </td>
                                     </tr>
@@ -2593,14 +2779,14 @@ _Special 15% VIP Discount Applied!_</textarea>
                 <div class="adm-page-head">
                     <div class="adm-page-title-group">
                         <h1 class="adm-page-title">
-                            <span>Warehouse Inventory &amp; Stock Hubs</span>
-                            <span class="adm-badge gold"><?= number_format($totalStockQty) ?> Total Units</span>
+                            <span>Product Stock Overview</span>
+                            <span class="adm-badge gold"><?= $dbLive ? number_format($totalStockQty) . ' Total Units' : 'Unavailable' ?></span>
                         </h1>
-                        <p class="adm-page-subtitle">Track stock allocations across Surat Central Mill Depot and Bhiwandi Logistics Hub.</p>
+                        <p class="adm-page-subtitle">Review saved product stock quantities. Warehouse locations and reserved quantities are not tracked in the current inventory data.</p>
                     </div>
                     <div class="adm-page-actions">
-                        <a href="/admin/inventory/stock-in.php" class="adm-btn-primary">+ Stock In (Procurement)</a>
-                        <button class="adm-btn-secondary" onclick="window.exportCurrentTable('inventory_stock')" style="display:inline-flex; align-items:center; gap:5px;"><svg viewBox="0 0 24 24" width="13" height="13" stroke="currentColor" stroke-width="2" fill="none"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg><span>Export Stock</span></button>
+                        <?php if ($dbLive): ?><a href="/admin/inventory/stock-in.php" class="adm-btn-primary">+ Stock In (Procurement)</a><?php else: ?><button type="button" class="adm-btn-primary" disabled title="Database connection required">Stock In Unavailable</button><?php endif; ?>
+                        <button class="adm-btn-secondary" onclick="window.exportCurrentTable('inventory_stock')" <?= $dbLive ? '' : 'disabled title="Database connection required"' ?> style="display:inline-flex; align-items:center; gap:5px;"><svg viewBox="0 0 24 24" width="13" height="13" stroke="currentColor" stroke-width="2" fill="none"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg><span>Export Stock</span></button>
                     </div>
                 </div>
 
@@ -2612,51 +2798,49 @@ _Special 15% VIP Discount Applied!_</textarea>
                     <a href="/admin/inventory/adjustment.php" class="adm-prod-pill"><span><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><line x1="12" y1="3" x2="12" y2="21"></line><polyline points="4 7 12 3 20 7"></polyline></svg>Stock Adjustment</span></a>
                 </div>
 
+                <p style="margin:0 0 12px;color:#64748B;font-size:0.8rem;"><?= $dbLive ? 'Previewing up to 15 catalogue records.' : 'Inventory records are unavailable because the database is not connected.' ?> <a href="/admin/inventory/" style="color:#705114;font-weight:700;">Open full inventory list</a>.</p>
+
                 <div class="adm-table-card">
                     <div class="adm-table-responsive">
                         <table class="adm-table">
                             <thead>
                                 <tr>
                                     <th>SKU &amp; Product</th>
-                                    <th>Primary Hub</th>
-                                    <th>In Stock</th>
-                                    <th>Reserved</th>
-                                    <th>Available to Sell</th>
+                                    <th>Recorded Stock</th>
                                     <th>Stock Health</th>
                                     <th>Action</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                <?php if (!empty($allProducts)): ?>
+                                <?php if (!$dbLive): ?>
+                                    <tr><td colspan="4" style="text-align:center;padding:32px 16px;color:#8C8478;">Inventory records are unavailable while the database is disconnected.</td></tr>
+                                <?php elseif (!empty($allProducts)): ?>
                                     <?php foreach (array_slice($allProducts, 0, 15) as $prod): ?>
                                     <?php
-                                        $pSku = htmlspecialchars($prod['sku'] ?? 'SKU-');
-                                        $pTitle = htmlspecialchars($prod['title'] ?? 'Ethnic Saree');
+                                        $pSku = htmlspecialchars((string)($prod['sku'] ?? 'SKU not recorded'), ENT_QUOTES, 'UTF-8');
+                                        $pTitle = htmlspecialchars((string)($prod['title'] ?? 'Product title not recorded'), ENT_QUOTES, 'UTF-8');
                                         $pStock = (int)($prod['stock_qty'] ?? 0);
-                                        $pHealth = ($pStock > 10) ? 'Optimal' : (($pStock > 0) ? 'Low Stock' : 'Out of Stock');
-                                        $pBadgeClass = ($pStock > 10) ? 'success' : (($pStock > 0) ? 'warning' : 'danger');
+                                        $pHealth = ($pStock > 25) ? 'In Stock' : (($pStock > 0) ? 'Low Stock' : 'Out of Stock');
+                                        $pBadgeClass = ($pStock > 25) ? 'success' : (($pStock > 0) ? 'warning' : 'danger');
                                     ?>
                                     <tr>
                                         <td><strong><?= $pSku ?></strong><br><small><?= $pTitle ?></small></td>
-                                        <td>Surat Central Depot</td>
                                         <td><strong><?= $pStock ?> units</strong></td>
-                                        <td>0 units</td>
-                                        <td><strong style="color:<?= ($pStock > 10 ? '#15803D' : '#DC2626') ?>;"><?= $pStock ?> units</strong></td>
                                         <td><span class="adm-badge <?= $pBadgeClass ?>"><?= $pHealth ?></span></td>
                                         <td>
-                                            <?php if ($pStock <= 5): ?>
-                                                <a href="/admin/inventory/stock-in.php?sku=<?= urlencode($prod['sku'] ?? '') ?>" class="adm-btn-secondary adm-btn-sm">Restock</a>
+                                            <?php if ($pStock <= 25): ?>
+                                                <a href="/admin/inventory/stock-in.php?product_id=<?= (int)$prod['id'] ?>" class="adm-btn-secondary adm-btn-sm">Record Stock In</a>
                                             <?php else: ?>
-                                                <a href="/admin/inventory/adjustment.php?sku=<?= urlencode($prod['sku'] ?? '') ?>" class="adm-btn-secondary adm-btn-sm">Adjust</a>
+                                                <a href="/admin/inventory/adjustment.php?product_id=<?= (int)$prod['id'] ?>" class="adm-btn-secondary adm-btn-sm">Adjust</a>
                                             <?php endif; ?>
                                         </td>
                                     </tr>
                                     <?php endforeach; ?>
                                 <?php else: ?>
                                     <tr>
-                                        <td colspan="7" style="text-align:center; padding:32px 16px; color:#8C8478;">
-                                            <div style="font-weight:700; font-size:0.95rem; color:#181512; margin-bottom:4px;">No products in warehouse catalog</div>
-                                            <div style="font-size:0.8rem; color:#64748B;">Add items via the product manager to begin tracking warehouse inventory.</div>
+                                        <td colspan="4" style="text-align:center; padding:32px 16px; color:#8C8478;">
+                                            <div style="font-weight:700; font-size:0.95rem; color:#181512; margin-bottom:4px;">No products in the inventory catalog</div>
+                                            <div style="font-size:0.8rem; color:#64748B;">Add products in the catalog to begin tracking saved stock quantities.</div>
                                         </td>
                                     </tr>
                                 <?php endif; ?>
@@ -2674,22 +2858,24 @@ _Special 15% VIP Discount Applied!_</textarea>
                     <div class="adm-page-title-group">
                         <h1 class="adm-page-title">
                             <span>Shipping Logistics &amp; Courier Manifests</span>
-                            <span class="adm-badge gold">19,000+ Pincodes</span>
+                            <span class="adm-badge gold">Carrier booking unavailable</span>
                         </h1>
-                        <p class="adm-page-subtitle">Manage Delhivery, BlueDart &amp; TCI Freight logistics integrations and dispatch manifests.</p>
+                        <p class="adm-page-subtitle">Review saved shipment status and prepare internal address sheets. Carrier booking and live tracking connectors are unavailable.</p>
                     </div>
                     <div class="adm-page-actions">
-                        <a href="/admin/shipping/tracking.php" class="adm-btn-secondary" style="display:inline-flex; align-items:center; gap:5px;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg><span>Live Tracking</span></a>
-                        <button class="adm-btn-primary" onclick="window.showToast('Generate Shipping Manifest...')">+ Create Manifest</button>
+                        <a href="/admin/shipping/tracking.php" class="adm-btn-secondary" style="display:inline-flex; align-items:center; gap:5px;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg><span>Saved Tracking Status</span></a>
+                        <a href="/admin/shipping/labels.php" class="adm-btn-primary" style="text-decoration:none;">Prepare Internal Address Sheet</a>
                     </div>
                 </div>
 
                 <div class="adm-prod-subnav-strip">
-                    <a href="/admin/shipping/" class="adm-prod-pill active"><span><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>Active Shipments</span></a>
+                    <a href="/admin/shipping/" class="adm-prod-pill active"><span><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>Recent Fulfillment Orders</span></a>
                     <a href="/admin/shipping/methods.php" class="adm-prod-pill"><span><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>Courier Partners</span></a>
                     <a href="/admin/shipping/rates.php" class="adm-prod-pill"><span><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>Shipping Rates</span></a>
                     <a href="/admin/shipping/tracking.php" class="adm-prod-pill"><span><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>AWB Tracking</span></a>
                 </div>
+
+                <p style="margin:0 0 12px;color:#64748B;font-size:0.8rem;">Showing up to 20 recent orders with saved tracking data or a fulfillment status. Carrier tracking is not live; missing shipment fields are shown as not recorded.</p>
 
                 <div class="adm-table-card">
                     <div class="adm-table-responsive">
@@ -2700,37 +2886,49 @@ _Special 15% VIP Discount Applied!_</textarea>
                                     <th>Order ID</th>
                                     <th>Courier Partner</th>
                                     <th>Destination</th>
-                                    <th>Weight</th>
                                     <th>Status</th>
-                                    <th>Action</th>
+                                    <th>Order</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                <?php if (!empty($shippingOrders)): ?>
+                                <?php if (!$dbLive): ?>
+                                    <tr><td colspan="6" style="text-align:center;padding:32px 16px;color:#8C8478;">Shipment records are unavailable while the database is disconnected.</td></tr>
+                                <?php elseif (!empty($shippingOrders)): ?>
                                     <?php foreach ($shippingOrders as $shp): ?>
                                     <?php
-                                        $sAwb = htmlspecialchars($shp['awb_number'] ?: ('AWB-PND-' . $shp['id']));
-                                        $sOrder = htmlspecialchars($shp['order_number'] ?: ('ORD-' . $shp['id']));
-                                        $sCourier = htmlspecialchars($shp['courier_partner'] ?: 'Delhivery Express');
-                                        $sDest = htmlspecialchars(trim(($shp['shipping_city'] ?? '') . ', ' . ($shp['shipping_state'] ?? ''), ', ') ?: 'Surat, Gujarat');
-                                        if (!empty($shp['shipping_pincode'])) $sDest .= ' (' . htmlspecialchars($shp['shipping_pincode']) . ')';
-                                        $sStatus = ucfirst($shp['fulfillment_status'] ?? ($shp['order_status'] ?? 'Processing'));
+                                        $rawAwb = trim((string)($shp['tracking_number'] ?? ''));
+                                        if ($rawAwb === '') $rawAwb = trim((string)($shp['awb_number'] ?? ''));
+                                        $sAwb = in_array(strtolower($rawAwb), ['', '—', '-', 'not recorded', 'n/a'], true) ? 'Not recorded' : $rawAwb;
+                                        $sOrder = trim((string)($shp['order_number'] ?? '')) ?: ('Order #' . (int)($shp['id'] ?? 0));
+                                        $sCourier = trim((string)($shp['courier_name'] ?? ''));
+                                        if ($sCourier === '') $sCourier = trim((string)($shp['courier_partner'] ?? ''));
+                                        $sCourier = $sCourier !== '' ? $sCourier : 'Not recorded';
+                                        $sDest = trim(implode(', ', array_filter([
+                                            trim((string)($shp['shipping_city'] ?? '')),
+                                            trim((string)($shp['shipping_state'] ?? ''))
+                                        ], static fn($part) => $part !== '')));
+                                        if ($sDest === '') $sDest = trim((string)($shp['shipping_address'] ?? ''));
+                                        $sDest = $sDest !== '' ? $sDest : 'Not recorded';
+                                        if (!empty($shp['shipping_pincode'])) $sDest .= ' (' . htmlspecialchars((string)$shp['shipping_pincode'], ENT_QUOTES, 'UTF-8') . ')';
+                                        $rawStatus = trim((string)($shp['fulfillment_status'] ?? ''));
+                                        if ($rawStatus === '') $rawStatus = trim((string)($shp['order_status'] ?? ''));
+                                        $sStatus = ucfirst($rawStatus !== '' ? $rawStatus : 'Not recorded');
+                                        $safeOrder = htmlspecialchars($sOrder, ENT_QUOTES, 'UTF-8');
                                     ?>
                                     <tr>
-                                        <td><code><?= $sAwb ?></code></td>
-                                        <td><strong><?= $sOrder ?></strong></td>
-                                        <td><?= $sCourier ?></td>
-                                        <td><?= $sDest ?></td>
-                                        <td>1.2 kg</td>
-                                        <td><span class="adm-badge <?= ($sStatus === 'Delivered' ? 'success' : ($sStatus === 'Dispatched' || $sStatus === 'Shipped' ? 'info' : 'gold')) ?>"><?= $sStatus ?></span></td>
-                                        <td><button type="button" class="adm-btn-secondary adm-btn-sm" onclick="window.sendOrderWhatsApp('<?= $sOrder ?>')">Track</button></td>
+                                        <td><code><?= htmlspecialchars($sAwb, ENT_QUOTES, 'UTF-8') ?></code></td>
+                                        <td><strong><?= $safeOrder ?></strong></td>
+                                        <td><?= htmlspecialchars($sCourier, ENT_QUOTES, 'UTF-8') ?></td>
+                                        <td><?= htmlspecialchars($sDest, ENT_QUOTES, 'UTF-8') ?></td>
+                                        <td><span class="adm-badge <?= ($sStatus === 'Delivered' ? 'success' : ($sStatus === 'Dispatched' || $sStatus === 'Shipped' ? 'info' : 'gold')) ?>"><?= htmlspecialchars($sStatus, ENT_QUOTES, 'UTF-8') ?></span></td>
+                                        <td><a href="/admin/orders/view.php?id=<?= (int)($shp['id'] ?? 0) ?>" class="adm-btn-secondary adm-btn-sm" style="text-decoration:none;">View Order</a></td>
                                     </tr>
                                     <?php endforeach; ?>
                                 <?php else: ?>
                                     <tr>
-                                        <td colspan="7" style="text-align:center; padding:32px 16px; color:#8C8478;">
-                                            <div style="font-weight:700; font-size:0.95rem; color:#181512; margin-bottom:4px;">No active shipments or manifests</div>
-                                            <div style="font-size:0.8rem; color:#64748B;">Orders marked as packed or dispatched will appear here with courier AWB tracking.</div>
+                                        <td colspan="6" style="text-align:center; padding:32px 16px; color:#8C8478;">
+                                            <div style="font-weight:700; font-size:0.95rem; color:#181512; margin-bottom:4px;">No recent fulfillment orders found</div>
+                                            <div style="font-size:0.8rem; color:#64748B;">No matching records were found in the connected database. Orders with saved tracking data or fulfillment progress will appear here.</div>
                                         </td>
                                     </tr>
                                 <?php endif; ?>
@@ -2748,12 +2946,12 @@ _Special 15% VIP Discount Applied!_</textarea>
                     <div class="adm-page-title-group">
                         <h1 class="adm-page-title">
                             <span>Payments &amp; Financial Ledger</span>
-                            <span class="adm-badge green" style="display:inline-flex; align-items:center; gap:5px;"><span class="dt-pulse-dot" style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#15803D;"></span>Gateway Active</span>
+                            <span class="adm-badge" style="background:#FEF3C7;color:#92400E;">Gateway status unverified</span>
                         </h1>
-                        <p class="adm-page-subtitle">Track incoming UPI, NetBanking, RTGS transfers, COD remittances, and reseller commission payouts.</p>
+                        <p class="adm-page-subtitle">Review saved payment transaction records here. Compare order payment state in Orders; gateway health is checked in the payment modules.</p>
                     </div>
                     <div class="adm-page-actions">
-                        <button class="adm-btn-secondary" onclick="window.exportCurrentTable('payment_transactions')" style="display:inline-flex; align-items:center; gap:5px;"><svg viewBox="0 0 24 24" width="13" height="13" stroke="currentColor" stroke-width="2" fill="none"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg><span>Export Ledger</span></button>
+                        <button class="adm-btn-secondary" onclick="window.exportCurrentTable('payment_transactions')" <?= $paymentLedgerAvailable ? '' : 'disabled title="Payment transaction ledger is unavailable"' ?> style="display:inline-flex; align-items:center; gap:5px;"><svg viewBox="0 0 24 24" width="13" height="13" stroke="currentColor" stroke-width="2" fill="none"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg><span>Export Ledger</span></button>
                     </div>
                 </div>
 
@@ -2764,6 +2962,8 @@ _Special 15% VIP Discount Applied!_</textarea>
                     <a href="/admin/payments/refunds.php" class="adm-prod-pill"><span><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><polyline points="1 4 1 10 7 10"></polyline><polyline points="23 20 23 14 17 14"></polyline><path d="M20.49 9A9 9 0 0 0 5.64 5.64L1 10m22 4l-4.64 4.36A9 9 0 0 1 3.51 15"></path></svg>Refunds</span></a>
                 </div>
 
+                <p style="margin:0 0 12px;color:#64748B;font-size:0.8rem;">Showing up to 20 latest saved payment transactions. Use Export Ledger for the full recorded transaction set.</p>
+
                 <div class="adm-table-card">
                     <div class="adm-table-responsive">
                         <table class="adm-table">
@@ -2773,7 +2973,7 @@ _Special 15% VIP Discount Applied!_</textarea>
                                     <th>Order Reference</th>
                                     <th>Customer / Business</th>
                                     <th>Payment Mode</th>
-                                    <th>Amount (₹)</th>
+                                    <th>Amount / Currency</th>
                                     <th>Status</th>
                                 </tr>
                             </thead>
@@ -2781,27 +2981,37 @@ _Special 15% VIP Discount Applied!_</textarea>
                                 <?php if (!empty($paymentTransactions)): ?>
                                     <?php foreach ($paymentTransactions as $txn): ?>
                                     <?php
-                                        $tId = htmlspecialchars($txn['utr_reference'] ?: ('TXN-' . ($txn['id'] ?? rand(10000, 99999))));
-                                        $tOrder = htmlspecialchars($txn['order_number'] ?: ('ORD-' . ($txn['id'] ?? '')));
-                                        $tCust = htmlspecialchars($txn['customer_name'] ?: 'Direct Customer');
-                                        $tMode = htmlspecialchars(ucfirst($txn['gateway'] ?? ($txn['payment_method'] ?? 'Instant UPI')));
+                                        $tReference = trim((string)($txn['gateway_payment_id'] ?? ''));
+                                        if ($tReference === '') $tReference = trim((string)($txn['utr_reference'] ?? ''));
+                                        $tId = htmlspecialchars($tReference !== '' ? $tReference : (!empty($txn['id']) ? 'Ledger #' . (int)$txn['id'] : 'Not recorded'), ENT_QUOTES, 'UTF-8');
+                                        $tOrderRaw = trim((string)($txn['order_number'] ?? ''));
+                                        $tOrder = htmlspecialchars($tOrderRaw !== '' ? $tOrderRaw : 'Not recorded', ENT_QUOTES, 'UTF-8');
+                                        $tCustRaw = trim((string)($txn['customer_name'] ?? ''));
+                                        $tCust = htmlspecialchars($tCustRaw !== '' ? $tCustRaw : 'Not recorded', ENT_QUOTES, 'UTF-8');
+                                        $tModeRaw = trim((string)($txn['gateway'] ?? ''));
+                                        if ($tModeRaw === '') $tModeRaw = trim((string)($txn['payment_method'] ?? ''));
+                                        $tMode = htmlspecialchars($tModeRaw !== '' ? ucfirst($tModeRaw) : 'Not recorded', ENT_QUOTES, 'UTF-8');
                                         $tAmt = (float)($txn['amount'] ?? 0);
-                                        $tStatus = ucfirst($txn['status'] ?? 'Captured');
+                                        $tCurrency = strtoupper(trim((string)($txn['currency'] ?? '')));
+                                        $tCurrency = $tCurrency !== '' ? $tCurrency : 'Not recorded';
+                                        $tAmountLabel = ($tCurrency === 'INR' ? '₹' : '') . number_format($tAmt, 2) . ($tCurrency === 'INR' ? '' : ' ' . $tCurrency);
+                                        $tStatusRaw = trim((string)($txn['status'] ?? ''));
+                                        $tStatus = ucfirst($tStatusRaw !== '' ? $tStatusRaw : 'Not recorded');
                                     ?>
                                     <tr>
                                         <td><code><?= $tId ?></code></td>
                                         <td><?= $tOrder ?></td>
                                         <td><?= $tCust ?></td>
                                         <td><?= $tMode ?></td>
-                                        <td><strong>₹<?= number_format($tAmt, 2) ?></strong></td>
-                                        <td><span class="adm-badge <?= (in_array(strtolower($tStatus), ['captured','settled','paid']) ? 'success' : 'warning') ?>"><?= $tStatus ?></span></td>
+                                        <td><strong><?= htmlspecialchars($tAmountLabel, ENT_QUOTES, 'UTF-8') ?></strong></td>
+                                        <td><span class="adm-badge <?= (strtolower($tStatus) === 'captured' ? 'success' : 'warning') ?>"><?= htmlspecialchars($tStatus, ENT_QUOTES, 'UTF-8') ?></span></td>
                                     </tr>
                                     <?php endforeach; ?>
                                 <?php else: ?>
                                     <tr>
                                         <td colspan="6" style="text-align:center; padding:32px 16px; color:#8C8478;">
-                                            <div style="font-weight:700; font-size:0.95rem; color:#181512; margin-bottom:4px;">No recorded payment transactions yet</div>
-                                            <div style="font-size:0.8rem; color:#64748B;">UPI transactions, gateway webhooks, and bank settlements will automatically record here.</div>
+                                            <div style="font-weight:700; font-size:0.95rem; color:#181512; margin-bottom:4px;"><?= $paymentLedgerAvailable ? 'No payment transaction rows recorded yet' : 'Payment transaction ledger is unavailable' ?></div>
+                                            <div style="font-size:0.8rem; color:#64748B;"><?= $paymentLedgerAvailable ? 'Order payment states are shown in the Orders module; they are not substituted for transaction records here.' : 'Check the database connection and payment transaction storage before relying on this ledger.' ?></div>
                                         </td>
                                     </tr>
                                 <?php endif; ?>
@@ -2818,9 +3028,9 @@ _Special 15% VIP Discount Applied!_</textarea>
                 <div class="adm-page-head">
                     <div class="adm-page-title-group">
                         <h1 class="adm-page-title">
-                            <span>Marketing &amp; Promotional Campaigns</span>
+                            <span>Marketing, Coupons &amp; Banners</span>
                         </h1>
-                        <p class="adm-page-subtitle">Run flash sales, configure festive banner sliders, and distribute WhatsApp promo codes.</p>
+                        <p class="adm-page-subtitle">Manage saved coupon codes and homepage banner content. Campaign dispatch and campaign attribution are unavailable.</p>
                     </div>
                     <div class="adm-page-actions">
                         <a href="/admin/marketing/banners.php" class="adm-btn-secondary" style="display:inline-flex; align-items:center; gap:5px;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg><span>Homepage Banners</span></a>
@@ -2829,7 +3039,7 @@ _Special 15% VIP Discount Applied!_</textarea>
                 </div>
 
                 <div class="adm-prod-subnav-strip">
-                    <a href="/admin/marketing/" class="adm-prod-pill active"><span><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>All Campaigns</span></a>
+                    <a href="/admin/marketing/" class="adm-prod-pill active"><span><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>Coupon Overview</span></a>
                     <a href="/admin/marketing/banners.php" class="adm-prod-pill"><span><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg>Banners</span></a>
                     <a href="/admin/marketing/coupons.php" class="adm-prod-pill"><span><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><rect x="2" y="6" width="20" height="12" rx="2"></rect><line x1="12" y1="6" x2="12" y2="18"></line></svg>Coupons</span></a>
                     <a href="/admin/marketing/campaigns.php" class="adm-prod-pill"><span><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>Flash Sales</span></a>
@@ -2843,27 +3053,17 @@ _Special 15% VIP Discount Applied!_</textarea>
                                     <th>Coupon Code</th>
                                     <th>Discount Value</th>
                                     <th>Min Order Value</th>
-                                    <th>Applicable Category</th>
-                                    <th>Usage Count</th>
+                                    <th>Redemptions</th>
                                     <th>Status</th>
+                                    <th>Action</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 <tr>
-                                    <td><code style="font-weight:800; color:#8A681F; font-size:0.9rem;">FESTIVE2026</code></td>
-                                    <td>15% Off (Max ₹1,500)</td>
-                                    <td>₹2,999</td>
-                                    <td>Silk Sarees &amp; Kurtis</td>
-                                    <td>148 times</td>
-                                    <td><span class="adm-badge success">Active</span></td>
-                                </tr>
-                                <tr>
-                                    <td><code style="font-weight:800; color:#8A681F; font-size:0.9rem;">B2BVIPBULK</code></td>
-                                    <td>Flat ₹3,000 Off</td>
-                                    <td>₹25,000</td>
-                                    <td>Wholesale Catalog Lots</td>
-                                    <td>42 times</td>
-                                    <td><span class="adm-badge gold">VIP B2B</span></td>
+                                    <td colspan="6" style="padding:24px;text-align:center;color:#64748B;">
+                                        Coupon records are managed in the Coupons module. This dashboard does not show a verified campaign list.
+                                        <a href="/admin/marketing/coupons.php" class="dt-btn dt-btn-pale" style="display:inline-flex;margin-left:8px;text-decoration:none;">Open saved coupons</a>
+                                    </td>
                                 </tr>
                             </tbody>
                         </table>
@@ -2880,7 +3080,7 @@ _Special 15% VIP Discount Applied!_</textarea>
                         <h1 class="adm-page-title">
                             <span>CMS &amp; Storefront Content Manager</span>
                         </h1>
-                        <p class="adm-page-subtitle">Manage homepage hero announcements, brand story, contact address, and legal policies.</p>
+                        <p class="adm-page-subtitle">Open the dedicated editors for homepage sections, About content, and contact settings. This overview does not report publication state or modification times.</p>
                     </div>
                     <div class="adm-page-actions">
                         <a href="/admin/cms/homepage.php" class="adm-btn-primary" style="display:inline-flex; align-items:center; gap:5px;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg><span>Edit Homepage Content</span></a>
@@ -2899,27 +3099,30 @@ _Special 15% VIP Discount Applied!_</textarea>
                         <table class="adm-table">
                             <thead>
                                 <tr>
-                                    <th>Page Title</th>
-                                    <th>URL Route</th>
-                                    <th>Last Updated</th>
-                                    <th>Status</th>
+                                    <th>Content Module</th>
+                                    <th>Editor Route</th>
+                                    <th>Content State</th>
                                     <th>Action</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 <tr>
-                                    <td><strong>Homepage &amp; Hero Sliders</strong></td>
-                                    <td><code>/index.php</code></td>
-                                    <td>Today, 02:00 PM</td>
-                                    <td><span class="adm-badge success">Live</span></td>
-                                    <td><a href="/admin/cms/homepage.php" class="adm-btn-secondary adm-btn-sm">Edit</a></td>
+                                    <td><strong>Homepage Sections</strong></td>
+                                    <td><code>/admin/cms/homepage.php</code></td>
+                                    <td>Check in editor</td>
+                                    <td><a href="/admin/cms/homepage.php" class="adm-btn-secondary adm-btn-sm">Open Editor</a></td>
                                 </tr>
                                 <tr>
-                                    <td><strong>About Heritage &amp; Weaving Mills</strong></td>
-                                    <td><code>/Frontend/Home/about.php</code></td>
-                                    <td>12 Aug 2026</td>
-                                    <td><span class="adm-badge success">Live</span></td>
-                                    <td><a href="/admin/cms/about.php" class="adm-btn-secondary adm-btn-sm">Edit</a></td>
+                                    <td><strong>About Content</strong></td>
+                                    <td><code>/admin/cms/about.php</code></td>
+                                    <td>Check in editor</td>
+                                    <td><a href="/admin/cms/about.php" class="adm-btn-secondary adm-btn-sm">Open Editor</a></td>
+                                </tr>
+                                <tr>
+                                    <td><strong>Contact Settings</strong></td>
+                                    <td><code>/admin/cms/contact.php</code></td>
+                                    <td>Check in editor</td>
+                                    <td><a href="/admin/cms/contact.php" class="adm-btn-secondary adm-btn-sm">Open Editor</a></td>
                                 </tr>
                             </tbody>
                         </table>
@@ -2928,16 +3131,16 @@ _Special 15% VIP Discount Applied!_</textarea>
             </section>
 
             <!-- ═══════════════════════════════════════════════════════════
-                 TAB 16: MEDIA LIBRARY & ASSET ASSETS
+                 TAB 16: MEDIA LIBRARY & ASSETS
             ════════════════════════════════════════════════════════════ -->
             <section class="adm-tab-panel" id="tab-media">
                 <div class="adm-page-head">
                     <div class="adm-page-title-group">
                         <h1 class="adm-page-title">
-                            <span>Media Library &amp; High-Res Assets</span>
-                            <span class="adm-badge gold">480 Photos</span>
+                            <span>Media Library &amp; Assets</span>
+                            <span class="adm-badge gold">Browse saved files</span>
                         </h1>
-                        <p class="adm-page-subtitle">Centralized media asset vault with WebP compression and instant CDN delivery.</p>
+                        <p class="adm-page-subtitle">Browse and upload files in the media library. This dashboard does not measure CDN caching or image optimization.</p>
                     </div>
                     <div class="adm-page-actions">
                         <a href="/admin/media/upload.php" class="adm-btn-primary" style="display:inline-flex; align-items:center; gap:5px;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg><span>Upload New Media</span></a>
@@ -2950,23 +3153,9 @@ _Special 15% VIP Discount Applied!_</textarea>
                     <a href="/admin/media/gallery.php" class="adm-prod-pill"><span><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>Gallery Folders</span></a>
                 </div>
 
-                <div class="dt-media-grid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:14px;">
-                    <div class="adm-card" style="padding:8px; text-align:center;">
-                        <img src="/assets/images/product1.png" style="width:100%; height:110px; object-fit:cover; border-radius:6px;">
-                        <div style="font-size:0.7rem; font-weight:700; margin-top:6px;">product1.png</div>
-                    </div>
-                    <div class="adm-card" style="padding:8px; text-align:center;">
-                        <img src="/assets/images/product2.png" style="width:100%; height:110px; object-fit:cover; border-radius:6px;">
-                        <div style="font-size:0.7rem; font-weight:700; margin-top:6px;">product2.png</div>
-                    </div>
-                    <div class="adm-card" style="padding:8px; text-align:center;">
-                        <img src="/assets/images/product3.png" style="width:100%; height:110px; object-fit:cover; border-radius:6px;">
-                        <div style="font-size:0.7rem; font-weight:700; margin-top:6px;">product3.png</div>
-                    </div>
-                    <div class="adm-card" style="padding:8px; text-align:center;">
-                        <img src="/assets/images/product4.png" style="width:100%; height:110px; object-fit:cover; border-radius:6px;">
-                        <div style="font-size:0.7rem; font-weight:700; margin-top:6px;">product4.png</div>
-                    </div>
+                <div class="adm-card" style="padding:22px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+                    <div style="color:#64748B;font-size:0.85rem;">The saved file list and actual asset previews are available in the Media Library.</div>
+                    <a href="/admin/media/" class="dt-btn dt-btn-pale" style="text-decoration:none;">Open Media Library</a>
                 </div>
             </section>
 
@@ -2979,7 +3168,7 @@ _Special 15% VIP Discount Applied!_</textarea>
                         <h1 class="adm-page-title">
                             <span>Notifications &amp; Alerts Dispatch</span>
                         </h1>
-                        <p class="adm-page-subtitle">Configure automated WhatsApp alerts, email receipts, and admin system triggers.</p>
+                        <p class="adm-page-subtitle">Review notification templates, provider configuration, and recorded message logs. Live dispatch status is available in the Notifications module.</p>
                     </div>
                 </div>
 
@@ -3003,18 +3192,11 @@ _Special 15% VIP Discount Applied!_</textarea>
                             </thead>
                             <tbody>
                                 <tr>
-                                    <td><strong>New Order Received</strong></td>
-                                    <td>WhatsApp + Admin Audio Chime</td>
-                                    <td>Admin &amp; Customer</td>
-                                    <td><span class="adm-badge success">Active</span></td>
-                                    <td><button class="adm-btn-secondary adm-btn-sm" onclick="window.showToast('Template editor...')">Edit</button></td>
-                                </tr>
-                                <tr>
-                                    <td><strong>Consignment Dispatched (AWB)</strong></td>
-                                    <td>WhatsApp Automated Tracking Link</td>
-                                    <td>Buyer Phone</td>
-                                    <td><span class="adm-badge success">Active</span></td>
-                                    <td><button class="adm-btn-secondary adm-btn-sm" onclick="window.showToast('Template editor...')">Edit</button></td>
+                                    <td colspan="5" style="padding:24px;text-align:center;color:#64748B;">
+                                        This overview does not load trigger or delivery records. Review saved templates, provider configuration, and recorded logs in the Notifications module.
+                                        <a href="/admin/notifications/templates.php" class="dt-btn dt-btn-pale" style="display:inline-flex;margin-left:8px;text-decoration:none;">View notification templates</a>
+                                        <a href="/admin/notifications/" class="dt-btn dt-btn-pale" style="display:inline-flex;margin-left:8px;text-decoration:none;">Open Notifications</a>
+                                    </td>
                                 </tr>
                             </tbody>
                         </table>
@@ -3031,7 +3213,7 @@ _Special 15% VIP Discount Applied!_</textarea>
                         <h1 class="adm-page-title">
                             <span>Admin Users &amp; Role-Based Access</span>
                         </h1>
-                        <p class="adm-page-subtitle">Manage staff access permissions for catalog management, order processing, and accounting.</p>
+                        <p class="adm-page-subtitle">Review staff accounts, role permissions, and audit activity in the Admin Users module.</p>
                     </div>
                     <div class="adm-page-actions">
                         <a href="/admin/users/admins.php" class="adm-btn-primary">+ Add Staff Member</a>
@@ -3058,18 +3240,11 @@ _Special 15% VIP Discount Applied!_</textarea>
                             </thead>
                             <tbody>
                                 <tr>
-                                    <td><strong>Gautam Sethi</strong></td>
-                                    <td>gautam@jaihanumantex.in</td>
-                                    <td><span class="adm-badge gold">Super Admin</span></td>
-                                    <td>Active Now</td>
-                                    <td><span class="adm-badge success">Active</span></td>
-                                </tr>
-                                <tr>
-                                    <td><strong>Surat Catalog Team</strong></td>
-                                    <td>catalog@jaihanumantex.in</td>
-                                    <td><span class="adm-badge info">Catalog Manager</span></td>
-                                    <td>Today, 11:15 AM</td>
-                                    <td><span class="adm-badge success">Active</span></td>
+                                    <td colspan="5" style="padding:24px;text-align:center;color:#64748B;">
+                                        This dashboard does not load staff accounts or login activity. Open the staff roster or permission roles to review current saved records.
+                                        <a href="/admin/users/" class="dt-btn dt-btn-pale" style="display:inline-flex;margin-left:8px;text-decoration:none;">View staff users</a>
+                                        <a href="/admin/users/roles.php" class="dt-btn dt-btn-pale" style="display:inline-flex;margin-left:8px;text-decoration:none;">View permission roles</a>
+                                    </td>
                                 </tr>
                             </tbody>
                         </table>
@@ -3085,12 +3260,12 @@ _Special 15% VIP Discount Applied!_</textarea>
                     <div class="adm-page-title-group">
                         <h1 class="adm-page-title">
                             <span>System Health, Database &amp; APIs</span>
-                            <span class="adm-badge green" style="display:inline-flex; align-items:center; gap:5px;"><span class="dt-pulse-dot" style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#15803D;"></span>All Systems Nominal</span>
+                            <span class="adm-badge" style="background:#FEF3C7;color:#92400E;">Open measured system checks</span>
                         </h1>
-                        <p class="adm-page-subtitle">Monitor server response time, MySQL database connections, and create instant backup snapshots.</p>
+                        <p class="adm-page-subtitle">View the PHP runtime and saved catalog totals here. Open system tools for measured health checks, database details, and backup history.</p>
                     </div>
                     <div class="adm-page-actions">
-                        <button class="adm-btn-primary" onclick="window.showToast('Database Backup Snapshot Created (backup_2026.sql)!')" style="display:inline-flex; align-items:center; gap:6px;"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg><span>Backup Database Now</span></button>
+                        <button type="button" class="adm-btn-primary" onclick="window.triggerDashboardDbBackup(this)" <?= $dashboardCanCreateBackup ? '' : 'disabled aria-disabled="true" title="A connected database and Super Admin role are required"' ?> style="display:inline-flex; align-items:center; gap:6px;"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg><span>Create Database Backup</span></button>
                     </div>
                 </div>
 
@@ -3104,18 +3279,18 @@ _Special 15% VIP Discount Applied!_</textarea>
                 <div class="adm-kpi-grid">
                     <div class="adm-kpi-card">
                         <div class="adm-kpi-top"><span class="adm-kpi-label">PHP Engine</span><div class="adm-kpi-icon-box purple"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg></div></div>
-                        <div class="adm-kpi-val">PHP 8.2+</div>
-                        <div class="adm-kpi-bottom"><span class="adm-badge success">OPcache Enabled</span></div>
+                        <div class="adm-kpi-val">PHP <?= htmlspecialchars(PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION, ENT_QUOTES, 'UTF-8') ?></div>
+                        <div class="adm-kpi-bottom"><span class="adm-badge success"><?= function_exists('opcache_get_status') && @opcache_get_status(false) ? 'OPcache Enabled' : 'PHP Runtime Ready' ?></span></div>
                     </div>
                     <div class="adm-kpi-card">
-                        <div class="adm-kpi-top"><span class="adm-kpi-label">Database Storage</span><div class="adm-kpi-icon-box blue"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg></div></div>
-                        <div class="adm-kpi-val">24.5 MB</div>
-                        <div class="adm-kpi-bottom"><span class="adm-badge gold">MySQL InnoDB</span></div>
+                        <div class="adm-kpi-top"><span class="adm-kpi-label">Database Size</span><div class="adm-kpi-icon-box blue"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg></div></div>
+                        <div class="adm-kpi-val"><?= htmlspecialchars($dbSizeMbLabel, ENT_QUOTES, 'UTF-8') ?></div>
+                        <div class="adm-kpi-bottom"><span class="adm-badge <?= $dbLive ? 'success' : 'gold' ?>"><?= !$dbLive ? 'Database Unavailable' : ($dbSizeAvailable ? 'Measured database size' : 'Size metadata unavailable') ?></span></div>
                     </div>
                     <div class="adm-kpi-card">
-                        <div class="adm-kpi-top"><span class="adm-kpi-label">Server Uptime</span><div class="adm-kpi-icon-box green"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg></div></div>
-                        <div class="adm-kpi-val">99.98%</div>
-                        <div class="adm-kpi-bottom"><span class="adm-kpi-delta up">Hostinger Cloud</span></div>
+                        <div class="adm-kpi-top"><span class="adm-kpi-label">Catalog Records</span><div class="adm-kpi-icon-box green"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg></div></div>
+                        <div class="adm-kpi-val"><?= (int)$totalProductsCount ?> SKUs</div>
+                        <div class="adm-kpi-bottom"><span class="adm-kpi-delta up"><?= (int)$liveOrdersCount ?> Recorded Orders</span></div>
                     </div>
                 </div>
             </section>
@@ -3201,78 +3376,7 @@ _Special 15% VIP Discount Applied!_</textarea>
     </div>
 </div>
 
-<!-- ═══════════════════════════════════════════════════════════
-     MODAL: GST INVOICE VIEW & PRINT
-════════════════════════════════════════════════════════════ -->
-<div class="adm-modal-backdrop" id="admInvoiceModal">
-    <div class="adm-modal-box" style="max-width:620px;">
-        <div class="adm-modal-head">
-            <h3 class="adm-modal-title">Tax Invoice — DT Brand's</h3>
-            <button type="button" class="adm-modal-close-btn" onclick="closeAdmModal('admInvoiceModal')" aria-label="Close"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
-        </div>
-        <div class="adm-modal-body" style="background:#FFFFFF; font-size:0.84rem;">
-            <div style="display:flex; justify-content:space-between; border-bottom:1.5px solid #8A681F; padding-bottom:12px;">
-                <div>
-                    <h2 style="font-family:var(--adm-font-serif); color:#8A681F; font-size:1.2rem;">DT BRAND'S</h2>
-                    <p style="font-size:0.72rem; color:#7A7266;">Jai Hanuman Tex • GSTIN: 24AAACR4920M1Z2<br>Ring Road, Surat, Gujarat</p>
-                </div>
-                <div style="text-align:right;">
-                    <strong>Invoice #: <span id="invOrderNumber">ORD-—</span></strong><br>
-                    <small style="color:#7A7266;">Date: <span id="invOrderDate">—</span></small>
-                </div>
-            </div>
-
-            <div style="margin-top:12px; display:flex; justify-content:space-between;">
-                <div>
-                    <strong style="color:#8A681F; font-size:0.76rem; text-transform:uppercase;">Billed To:</strong><br>
-                    <strong id="invCustomerName">Customer Name</strong><br>
-                    <span id="invCustomerPhone">—</span><br>
-                    <span id="invCustomerCity">—</span>
-                </div>
-                <div style="text-align:right;">
-                    <strong style="color:#8A681F; font-size:0.76rem; text-transform:uppercase;">Payment:</strong><br>
-                    <span>Status: <strong id="invPaymentStatus">PAID</strong></span>
-                </div>
-            </div>
-
-            <div style="margin-top:16px; border-top:1px solid #E5E1D7; padding-top:12px;">
-                <table style="width:100%; font-size:0.8rem; border-collapse:collapse;">
-                    <thead>
-                        <tr style="border-bottom:1px solid #E5E1D7; color:#7A7266; text-align:left;">
-                            <th style="padding:6px 0;">Item Description</th>
-                            <th style="padding:6px 0; text-align:right;">Amount (INR)</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <tr>
-                            <td style="padding:10px 0;" id="invItemDesc">Product Name</td>
-                            <td style="padding:10px 0; text-align:right;" id="invItemTotal">₹0.00</td>
-                        </tr>
-                    </tbody>
-                    <tfoot>
-                        <tr style="border-top:1.5px solid #8A681F; font-weight:800; font-size:0.95rem;">
-                            <td style="padding:10px 0;">Grand Total (Incl. GST):</td>
-                            <td style="padding:10px 0; text-align:right; color:#8A681F;" id="invGrandTotal">₹0.00</td>
-                        </tr>
-                    </tfoot>
-                </table>
-            </div>
-        </div>
-        <div class="adm-modal-foot">
-            <button type="button" class="adm-btn-secondary" onclick="window.print()" style="display:inline-flex; align-items:center; gap:5px;"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg><span>Print Invoice</span></button>
-            <button type="button" class="adm-btn-primary" onclick="closeAdmModal('admInvoiceModal')">Close</button>
-        </div>
-    </div>
-</div>
-
-<!--
-     Real dashboard series for the canvas charts. Before this existed,
-     renderRefSalesChart(), renderRevenueChart() and renderCategoryDoughnut() in
-     admin.js each drew from hardcoded arrays, so the Sales Analytics, Revenue
-     Analytics and Category Breakdown graphs were identical on every install and
-     contradicted the KPI numbers printed right above them.
--->
-<script>window.DT_DASH = <?php echo json_encode($dashPayload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;</script>
+<script>window.DT_DASH = <?php echo json_encode($dashPayload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE); ?>;</script>
 
 <!-- Admin JavaScript Engine -->
 <script src="/admin/assets/js/admin.js?v=<?php echo time(); ?>"></script>

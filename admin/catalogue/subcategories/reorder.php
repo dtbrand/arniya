@@ -1,8 +1,14 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling catalogue data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
- * subcategories/reorder.php — Reorder Subcategories
+ * subcategories/reorder.php — Explain unavailable subcategory ordering
  * DT Brand's & Jai Hanuman Tex
  */
 $page_title = "Reorder Subcategories";
@@ -32,13 +38,15 @@ $active_subnav = "subcategories";
             
             <div class="wp-heading-wrap" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
                 <div>
-                    <h1 class="wp-heading-inline" style="font-size:20px; font-weight:800; color:#181512; margin:0;">Reorder Subcategories</h1>
-                    <p style="font-size:12px; color:#64748b; margin:2px 0 0 0;">Move subcategories up or down within their parent categories.</p>
+                    <h1 class="wp-heading-inline" style="font-size:20px; font-weight:800; color:#181512; margin:0;">Subcategory ordering</h1>
+                    <p style="font-size:12px; color:#64748b; margin:2px 0 0 0;">Custom subcategory ordering is not available in the current database schema.</p>
                 </div>
-                <button type="button" class="dt-btn-action-sm gold" onclick="if(window.DT_CATALOGUE) window.DT_CATALOGUE.showToast('Subcategory sort order saved!')" style="height:30px; padding:0 14px; font-size:11.5px;">Save Order</button>
             </div>
-
-            <?php include_once __DIR__ . '/../components/hierarchy-tree.php'; ?>
+            <section class="dt-cat-card" style="padding:18px; max-width:760px;">
+                <p style="margin:0 0 12px; color:#334155;">The current schema stores display order for parent categories only. This screen previously sent those parent category IDs to the category reorder API, which could unexpectedly change the main category order.</p>
+                <p style="margin:0 0 16px; color:#64748b;">Subcategories are listed alphabetically within each parent category. To add manual ordering safely, the database needs a dedicated subcategory order field and matching admin controls.</p>
+                <a href="/admin/catalogue/subcategories/" class="dt-btn-action-sm pale-gold" style="height:34px; padding:0 12px; text-decoration:none;">Back to Subcategories</a>
+            </section>
 
         </main>
         <?php include_once __DIR__ . '/../../includes/adminfooter.php'; ?>

@@ -1,11 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */
-$__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
-if (is_file($__dtg)) {
-    require_once $__dtg;
-} else if (is_file(__DIR__ . '/../includes/adminguard.php')) {
-    require_once __DIR__ . '/../includes/adminguard.php';
+/* Require the admin guard before handling shipping requests. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
+require_once $__dtg;
 
 /**
  * zones.php — Geographic Shipping Zones, States, Cities & Pincodes
@@ -22,86 +22,17 @@ $active_subnav = "zones";
 
 $pdo = Database::getConnection();
 $zones = [];
-
-$defaultZones = [
-    [
-        'id' => 1,
-        'zone_code' => 'zone_a',
-        'zone_name' => 'Zone A — Gujarat Intra-State & Surat Depot',
-        'state_names' => 'Gujarat, Daman & Diu, Dadra & Nagar Haveli',
-        'city_names' => 'Surat, Ahmedabad, Vadodara, Rajkot, Bhavnagar',
-        'pincode_prefixes' => '36, 37, 38, 39',
-        'base_rate' => 40.00,
-        'per_unit_rate' => 20.00,
-        'free_threshold' => 999.00,
-        'sla' => '24–48 Hours',
-        'is_active' => 1
-    ],
-    [
-        'id' => 2,
-        'zone_code' => 'zone_b',
-        'zone_name' => 'Zone B — Tier-1 Metro Corridor',
-        'state_names' => 'Maharashtra, Delhi, Karnataka, Telangana, Tamil Nadu, West Bengal',
-        'city_names' => 'Mumbai, Delhi NCR, Bengaluru, Hyderabad, Chennai, Kolkata',
-        'pincode_prefixes' => '11, 12, 13, 40, 41, 42, 43, 44, 50, 56, 60, 70',
-        'base_rate' => 60.00,
-        'per_unit_rate' => 30.00,
-        'free_threshold' => 1499.00,
-        'sla' => '2–3 Days',
-        'is_active' => 1
-    ],
-    [
-        'id' => 3,
-        'zone_code' => 'zone_c',
-        'zone_name' => 'Zone C — Rest of India (Air / Express Surface)',
-        'state_names' => 'Rajasthan, Madhya Pradesh, Uttar Pradesh, Punjab, Haryana, Kerala, Odisha, Bihar',
-        'city_names' => 'Jaipur, Indore, Lucknow, Chandigarh, Kochi, Bhubaneswar, Patna',
-        'pincode_prefixes' => '14–17, 20–28, 30–34, 45–49, 67–69, 75–77, 80–85',
-        'base_rate' => 80.00,
-        'per_unit_rate' => 40.00,
-        'free_threshold' => 1999.00,
-        'sla' => '3–5 Days',
-        'is_active' => 1
-    ],
-    [
-        'id' => 4,
-        'zone_code' => 'zone_d',
-        'zone_name' => 'Zone D — Special Regions & Hill Tracts',
-        'state_names' => 'Assam, Meghalaya, Manipur, Mizoram, Nagaland, Tripura, Arunachal Pradesh, Jammu & Kashmir, Ladakh',
-        'city_names' => 'Guwahati, Shillong, Imphal, Srinagar, Jammu, Leh',
-        'pincode_prefixes' => '18, 19, 78, 79',
-        'base_rate' => 120.00,
-        'per_unit_rate' => 60.00,
-        'free_threshold' => 2999.00,
-        'sla' => '5–7 Days',
-        'is_active' => 1
-    ],
-    [
-        'id' => 5,
-        'zone_code' => 'wholesale_b2b',
-        'zone_name' => 'Wholesale Master B2B Bales (>20 kg)',
-        'state_names' => 'All India Freight Transport Corridors',
-        'city_names' => 'All Commercial Mill Hubs via TCI Freight / V-Trans Express',
-        'pincode_prefixes' => 'ALL (National B2B Transport)',
-        'base_rate' => 18.00,
-        'per_unit_rate' => 18.00,
-        'free_threshold' => 25000.00,
-        'sla' => '3–6 Days Regional',
-        'is_active' => 1
-    ]
-];
-
-$zones = $defaultZones;
+$zonesAvailable = false;
 if ($pdo !== null && !Database::isMockMode()) {
     try {
         $hasTable = (int)$pdo->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='shipping_zones'")->fetchColumn();
         if ($hasTable > 0) {
-            $rows = $pdo->query("SELECT * FROM `shipping_zones` ORDER BY id ASC")->fetchAll(\PDO::FETCH_ASSOC);
-            if (!empty($rows)) {
-                $zones = $rows;
-            }
+            $zones = $pdo->query("SELECT * FROM `shipping_zones` ORDER BY id ASC")->fetchAll(\PDO::FETCH_ASSOC);
+            $zonesAvailable = true;
         }
-    } catch (\Throwable $e) {}
+    } catch (\Throwable $e) {
+        error_log('Shipping zones unavailable: ' . $e->getMessage());
+    }
 }
 
 $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px; display:inline-block;"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>';
@@ -157,9 +88,9 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title" style="display:flex; align-items:center; gap:8px; margin:0;">
                         <span>Geographic Shipping Zones &amp; Coverage</span>
-                        <span class="adm-badge gold" style="font-size:0.68rem;">Pincode Mapping</span>
+                        <span class="adm-badge gold" style="font-size:0.68rem;">Saved Zone Rules</span>
                     </h1>
-                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Manage delivery zones, mapped states, key commercial city hubs, and 6-digit Indian pincode coverage.</p>
+                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Maintain internal zone notes and pricing rules. Carrier serviceability is not verified by this screen.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:8px; flex-wrap:wrap;">
                     <a href="/admin/shipping/" class="dt-btn dt-btn-pale" style="text-decoration:none; height:32px; font-size:12px; font-weight:700; display:inline-flex; align-items:center; gap:6px;">
@@ -186,8 +117,8 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"></polygon><line x1="8" y1="2" x2="8" y2="18"></line><line x1="16" y1="6" x2="16" y2="22"></line></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val"><?= count($zones) ?> Active Zones</div>
-                    <div class="adm-kpi-bottom"><span class="adm-kpi-delta up">All-India Slabs</span></div>
+                    <div class="adm-kpi-val"><?= $zonesAvailable ? count($zones) . ' Saved' : '—' ?></div>
+                    <div class="adm-kpi-bottom"><span class="adm-kpi-delta up"><?= $zonesAvailable ? 'Internal zone records' : 'Database unavailable' ?></span></div>
                 </div>
                 <div class="adm-kpi-card">
                     <div class="adm-kpi-top">
@@ -196,8 +127,8 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val">Surat (395002)</div>
-                    <div class="adm-kpi-bottom"><span class="adm-kpi-delta up">Mill District Central</span></div>
+                    <div class="adm-kpi-val">Not recorded</div>
+                    <div class="adm-kpi-bottom"><span class="adm-kpi-delta up">No dispatch origin is configured here</span></div>
                 </div>
                 <div class="adm-kpi-card">
                     <div class="adm-kpi-top">
@@ -206,8 +137,8 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val">19,000+ Codes</div>
-                    <div class="adm-kpi-bottom"><span class="adm-kpi-delta up">Delhivery + BlueDart + DTDC</span></div>
+                    <div class="adm-kpi-val">Unknown</div>
+                    <div class="adm-kpi-bottom"><span class="adm-kpi-delta up">No carrier serviceability feed</span></div>
                 </div>
                 <div class="adm-kpi-card">
                     <div class="adm-kpi-top">
@@ -216,16 +147,16 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val">TCI Bales (>20kg)</div>
-                    <div class="adm-kpi-bottom"><span class="adm-kpi-delta up">Wholesale Transport</span></div>
+                    <div class="adm-kpi-val">Not connected</div>
+                    <div class="adm-kpi-bottom"><span class="adm-kpi-delta up">No freight provider integration</span></div>
                 </div>
             </div>
 
             <!-- Instant Pincode Diagnostic Tool -->
             <div class="adm-card" style="margin-bottom:18px;">
                 <div class="adm-card-head" style="display:flex; justify-content:space-between; align-items:center;">
-                    <h3 class="adm-card-title"><span style="display:inline-flex; align-items:center; gap:6px;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>Instant Pincode Zone &amp; Serviceability Tester</span></h3>
-                    <span class="adm-badge gold">Live Route Engine</span>
+                    <h3 class="adm-card-title"><span style="display:inline-flex; align-items:center; gap:6px;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>PIN Format &amp; Carrier Availability Check</span></h3>
+                    <span class="adm-badge gold">Carrier check unavailable</span>
                 </div>
                 <div style="padding:14px 18px; background:#FAF8F4; display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
                     <div style="position:relative; width:220px;">
@@ -241,8 +172,13 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
             <div class="adm-card">
                 <div class="adm-card-head" style="display:flex; justify-content:space-between; align-items:center;">
                     <h3 class="adm-card-title"><span>Geographic Zone Architecture</span></h3>
-                    <span class="adm-badge success"><?= count($zones) ?> Zones Operational</span>
+                    <span class="adm-badge"><?= $zonesAvailable ? count($zones) . ' Saved Zones' : 'Data unavailable' ?></span>
                 </div>
+                <?php if (!$zonesAvailable): ?>
+                    <div role="status" style="padding:18px; color:#92400E; background:#FFFBEB; border:1px solid #FDE68A; border-radius:8px; margin:12px;">Shipping zone records are unavailable. Check the database connection and apply the shipping admin migration.</div>
+                <?php elseif (empty($zones)): ?>
+                    <div role="status" style="padding:18px; color:#475569;">No shipping zones have been configured.</div>
+                <?php else: ?>
                 <div class="adm-table-responsive">
                     <table class="adm-table">
                         <thead>
@@ -253,7 +189,7 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                                 <th>Pincode Prefixes</th>
                                 <th>Base Freight</th>
                                 <th>Free Threshold</th>
-                                <th>Delivery SLA</th>
+                                <th>Internal planning note</th>
                                 <th style="text-align:right;">Actions</th>
                             </tr>
                         </thead>
@@ -285,16 +221,17 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                                         </div>
                                     </td>
                                     <td>
-                                        <span class="adm-badge" style="background:#FAF5E8; color:#8A681F; font-weight:700; font-size:11px;"><?= htmlspecialchars($z['sla'] ?? '2–4 Days') ?></span>
+                                        <span class="adm-badge" style="background:#FAF5E8; color:#8A681F; font-weight:700; font-size:11px;"><?= htmlspecialchars($z['sla'] ?? 'Not recorded') ?></span>
                                     </td>
                                     <td style="text-align:right;">
-                                        <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="font-size:11px; font-weight:700;" onclick='editZoneData(<?= json_encode($z) ?>)'>Edit</button>
+                                        <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="font-size:11px; font-weight:700;" onclick='editZoneData(<?= htmlspecialchars(json_encode($z, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, "UTF-8") ?>)'>Edit</button>
                                     </td>
                                 </tr>
                             <?php endforeach; ?>
                         </tbody>
                     </table>
                 </div>
+                <?php endif; ?>
             </div>
         </main>
         <?php include_once __DIR__ . '/../includes/adminfooter.php'; ?>
@@ -334,20 +271,20 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
             <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px; margin-bottom:14px;">
                 <div>
                     <label style="display:block; font-size:12px; font-weight:700; color:#374151; margin-bottom:4px;">Base Rate (₹)</label>
-                    <input type="number" step="0.5" id="zBase" required value="50.00" style="width:100%; border:1px solid #D1D5DB; border-radius:6px; padding:7px 10px; font-size:12.5px; font-weight:700;">
+                    <input type="number" step="0.5" id="zBase" required value="" style="width:100%; border:1px solid #D1D5DB; border-radius:6px; padding:7px 10px; font-size:12.5px; font-weight:700;">
                 </div>
                 <div>
                     <label style="display:block; font-size:12px; font-weight:700; color:#374151; margin-bottom:4px;">Per-Slab (₹)</label>
-                    <input type="number" step="0.5" id="zPerUnit" required value="25.00" style="width:100%; border:1px solid #D1D5DB; border-radius:6px; padding:7px 10px; font-size:12.5px; font-weight:700;">
+                    <input type="number" step="0.5" id="zPerUnit" required value="" style="width:100%; border:1px solid #D1D5DB; border-radius:6px; padding:7px 10px; font-size:12.5px; font-weight:700;">
                 </div>
                 <div>
                     <label style="display:block; font-size:12px; font-weight:700; color:#374151; margin-bottom:4px;">Free Above (₹)</label>
-                    <input type="number" step="1" id="zFree" required value="1499" style="width:100%; border:1px solid #D1D5DB; border-radius:6px; padding:7px 10px; font-size:12.5px; font-weight:700;">
+                    <input type="number" min="0" max="99999999.99" step="0.01" id="zFree" required value="" style="width:100%; border:1px solid #D1D5DB; border-radius:6px; padding:7px 10px; font-size:12.5px; font-weight:700;">
                 </div>
             </div>
             <div style="margin-bottom:16px;">
-                <label style="display:block; font-size:12px; font-weight:700; color:#374151; margin-bottom:4px;">Delivery SLA</label>
-                <input type="text" id="zSla" required value="2–4 Days" style="width:100%; border:1px solid #D1D5DB; border-radius:6px; padding:7px 10px; font-size:12.5px;">
+                <label style="display:block; font-size:12px; font-weight:700; color:#374151; margin-bottom:4px;">Internal delivery note (not a carrier SLA)</label>
+                <input type="text" id="zSla" placeholder="Optional planning note" style="width:100%; border:1px solid #D1D5DB; border-radius:6px; padding:7px 10px; font-size:12.5px;">
             </div>
             <div style="display:flex; justify-content:flex-end; gap:8px;">
                 <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" onclick="closeZoneModal()">Cancel</button>
@@ -366,10 +303,10 @@ function openZoneModal() {
     document.getElementById('zStates').value = '';
     document.getElementById('zCities').value = '';
     document.getElementById('zPincodes').value = '';
-    document.getElementById('zBase').value = '50.00';
-    document.getElementById('zPerUnit').value = '25.00';
-    document.getElementById('zFree').value = '1499';
-    document.getElementById('zSla').value = '2–4 Days';
+    document.getElementById('zBase').value = '';
+    document.getElementById('zPerUnit').value = '';
+    document.getElementById('zFree').value = '';
+    document.getElementById('zSla').value = '';
     document.getElementById('dtZoneModal').classList.add('active');
 }
 
@@ -384,7 +321,7 @@ function editZoneData(z) {
     document.getElementById('zBase').value = z.base_rate;
     document.getElementById('zPerUnit').value = z.per_unit_rate;
     document.getElementById('zFree').value = z.free_threshold;
-    document.getElementById('zSla').value = z.sla || '2–4 Days';
+    document.getElementById('zSla').value = z.sla || '';
     document.getElementById('dtZoneModal').classList.add('active');
 }
 
@@ -407,7 +344,7 @@ function saveZone() {
         is_active: 1
     };
 
-    fetch('/api/shipping.php', {
+    window.dtAdminFetch('/api/shipping.php', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -442,8 +379,8 @@ function checkPincodeServiceability() {
     .then(function(r) { return r.json(); })
     .then(function(data) {
         if (data.success) {
-            resEl.style.color = '#15803D';
-            resEl.innerHTML = 'Serviceable: ' + data.state + ' (' + data.region + ') | Est: ' + data.estimated_days + ' Days (' + data.estimated_delivery_date + ') | Couriers: ' + data.supported_couriers.join(', ');
+            resEl.style.color = '#92400E';
+            resEl.textContent = data.message || 'PIN format is valid; carrier serviceability is not available.';
         } else {
             resEl.style.color = '#DC2626';
             resEl.innerText = data.error || 'Pincode check failed.';

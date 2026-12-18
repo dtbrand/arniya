@@ -85,7 +85,7 @@ class MigrationRunnerTest extends TestCase
     public function testIdempotentExecutionWithTestDatabase(): void
     {
         // Set up in-memory SQLite database
-        $pdo = new \PDO('sqlite::memory:');
+        $pdo = dt_test_sqlite_pdo();
         $pdo->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
 
         // Create temporary migrations folder with sample migration

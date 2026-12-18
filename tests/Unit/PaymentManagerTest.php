@@ -40,16 +40,14 @@ class PaymentManagerTest extends TestCase
      */
     private function createSqliteDatabase(): PDO
     {
-        $pdo = new PDO('sqlite::memory:');
+        $pdo = dt_test_sqlite_pdo();
         $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
         $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
 
-        if (method_exists($pdo, 'sqliteCreateFunction')) {
-            $pdo->sqliteCreateFunction('NOW', static fn() => date('Y-m-d H:i:s'));
-            $pdo->sqliteCreateFunction('now', static fn() => date('Y-m-d H:i:s'));
-            $pdo->sqliteCreateFunction('GREATEST', static fn(...$args) => max($args));
-            $pdo->sqliteCreateFunction('greatest', static fn(...$args) => max($args));
-        }
+        dt_test_sqlite_create_function($pdo, 'NOW', static fn() => date('Y-m-d H:i:s'));
+        dt_test_sqlite_create_function($pdo, 'now', static fn() => date('Y-m-d H:i:s'));
+        dt_test_sqlite_create_function($pdo, 'GREATEST', static fn(...$args) => max($args));
+        dt_test_sqlite_create_function($pdo, 'greatest', static fn(...$args) => max($args));
 
         $pdo->exec("
             CREATE TABLE payment_gateways (
@@ -347,7 +345,7 @@ class PaymentManagerTest extends TestCase
             'is_recommended' => 1,
             'config' => [
                 'upi_vpa' => 'master@icici',
-                'payee_name' => 'DT Brands Surat',
+                'upi_name' => 'DT Brands Surat',
                 'mcc' => '5691'
             ]
         ]);

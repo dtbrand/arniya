@@ -18,6 +18,12 @@
         },
 
         applyFilters: function() {
+            const start = document.getElementById('filterStartDate')?.value || '';
+            const end = document.getElementById('filterEndDate')?.value || '';
+            if (start && end && start > end) {
+                if (window.DT_ORDERS) window.DT_ORDERS.showToast('Start date must be on or before the end date.', 'warning');
+                return;
+            }
             this.closeDrawer();
             if (window.DT_ORDER_LIST) window.DT_ORDER_LIST.filterTable();
             if (window.DT_ORDERS) window.DT_ORDERS.showToast('Advanced filters applied');
@@ -26,6 +32,14 @@
         resetFilters: function() {
             const form = document.getElementById('orderFilterForm');
             if (form) form.reset();
+            const search = document.getElementById('orderSearchInput');
+            if (search) search.value = '';
+            const searchClear = document.getElementById('orderSearchClear');
+            if (searchClear) searchClear.classList.remove('visible');
+            const status = document.getElementById('statusFilterSelect');
+            if (status) status.value = 'all';
+            const payment = document.getElementById('paymentFilterSelect');
+            if (payment) payment.value = 'all';
             this.closeDrawer();
             if (window.DT_ORDER_LIST) window.DT_ORDER_LIST.filterTable();
             if (window.DT_ORDERS) window.DT_ORDERS.showToast('Filters reset to default');
@@ -49,8 +63,14 @@
 
             const startInput = document.getElementById('filterStartDate');
             const endInput = document.getElementById('filterEndDate');
-            if (startInput) startInput.value = start.toISOString().split('T')[0];
-            if (endInput) endInput.value = end.toISOString().split('T')[0];
+            const formatLocalDate = date => {
+                const year = date.getFullYear();
+                const month = String(date.getMonth() + 1).padStart(2, '0');
+                const day = String(date.getDate()).padStart(2, '0');
+                return `${year}-${month}-${day}`;
+            };
+            if (startInput) startInput.value = formatLocalDate(start);
+            if (endInput) endInput.value = formatLocalDate(end);
 
             if (window.DT_ORDERS) window.DT_ORDERS.showToast(`Date preset set to: ${preset}`);
         }

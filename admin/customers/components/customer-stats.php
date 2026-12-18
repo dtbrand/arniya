@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = __DIR__ . '/../../includes/adminguard.php'; if (!is_file($__dtg)) $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling customer data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * customer-stats.php — 8-Card Master KPI Ribbon + Flow Filter Pills
@@ -15,6 +21,7 @@ $active_filter = isset($active_filter) ? $active_filter : 'all';
 // Reuse the list the including page already read rather than reading the whole
 // customers table a second time on every page load.
 $cust_list = (isset($customersList) && is_array($customersList)) ? $customersList : CustomerManager::getAll();
+$customerReadStatus = CustomerManager::getReadStatus();
 $totalCust = count($cust_list);
 
 // Counted from the real status column. This used to read
@@ -47,6 +54,12 @@ $activePct = $totalCust > 0 ? round(($activeCust / $totalCust) * 100) : 0;
 $tradeCust = $wholesaleCust + $resellerCust;
 ?>
 
+<?php if ($customerReadStatus !== 'database'): ?>
+    <div role="alert" style="margin:0 0 14px;padding:11px 14px;border:1px solid #FCA5A5;border-radius:8px;background:#FEF2F2;color:#991B1B;font-size:13px;font-weight:700;">
+        <?= $customerReadStatus === 'query_error' ? 'Customer records could not be read because of a database query error.' : 'Customer database is unavailable. Counts and customer lists are not available.' ?>
+    </div>
+<?php else: ?>
+
 <!-- ══ 8-CARD EXECUTIVE KPI RIBBON ══ -->
 <!--
   data-filter marks the cards that act as filter tabs, and data-default-filter
@@ -77,7 +90,7 @@ $tradeCust = $wholesaleCust + $resellerCust;
         </div>
     </div>
 
-    <!-- Card 2: Active Verified -->
+    <!-- Card 2: Active account status -->
     <div class="dt-cust-kpi-card <?php echo $active_filter === 'active' ? 'active' : ''; ?>" data-filter="active" onclick="filterCustomersByStatus('active')">
         <div class="dt-cust-kpi-top">
             <span class="dt-cust-kpi-label">ACTIVE ACCOUNTS</span>
@@ -91,7 +104,7 @@ $tradeCust = $wholesaleCust + $resellerCust;
         <div class="dt-cust-kpi-val" style="color:#15803D;"><?php echo number_format($activeCust); ?></div>
         <div class="dt-cust-kpi-bot">
             <span class="dt-cust-kpi-delta"><?php echo $activePct; ?>% of shoppers</span>
-            <span style="color:#15803D; font-weight:800; display:inline-flex; align-items:center; gap:4px;"><span style="display:inline-block; width:5px; height:5px; border-radius:50%; background:currentColor;"></span>Can sign in</span>
+            <span style="color:#15803D; font-weight:800; display:inline-flex; align-items:center; gap:4px;"><span style="display:inline-block; width:5px; height:5px; border-radius:50%; background:currentColor;"></span>Saved status: active</span>
         </div>
     </div>
 
@@ -139,7 +152,7 @@ $tradeCust = $wholesaleCust + $resellerCust;
     <!-- Card 5: Resellers -->
     <div class="dt-cust-kpi-card <?php echo $active_filter === 'reseller' ? 'active' : ''; ?>" data-filter="reseller" onclick="filterCustomersByStatus('reseller')">
         <div class="dt-cust-kpi-top">
-            <span class="dt-cust-kpi-label">VIP RESELLERS</span>
+            <span class="dt-cust-kpi-label">RESELLER ACCOUNTS</span>
             <div class="dt-cust-kpi-icon purple">
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.3">
                     <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path>
@@ -148,7 +161,7 @@ $tradeCust = $wholesaleCust + $resellerCust;
         </div>
         <div class="dt-cust-kpi-val" style="color:#7E22CE;"><?php echo number_format($resellerCust); ?></div>
         <div class="dt-cust-kpi-bot">
-            <span class="dt-cust-kpi-delta">WhatsApp Partners</span>
+            <span class="dt-cust-kpi-delta">Saved account type</span>
             <span style="color:#78716C;">Active</span>
         </div>
     </div>
@@ -171,3 +184,4 @@ $tradeCust = $wholesaleCust + $resellerCust;
         </div>
     </div>
 </div>
+<?php endif; ?>

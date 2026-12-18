@@ -1,32 +1,54 @@
 <?php
-/* DT admin access guard */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) { require_once $__dtg; } elseif (is_file(__DIR__ . '/../../includes/adminguard.php')) { require_once __DIR__ . '/../../includes/adminguard.php'; }
+/* Require the admin guard before handling order data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * order-notes.php — Smart & Luxury Internal Admin Notes Component
  * DT Brand's & Jai Hanuman Tex
  */
-$existing_notes = [
-    [
-        'id' => 'note_1',
-        'author' => 'Gautam Sethi',
-        'initials' => 'GS',
-        'role' => 'Super Admin',
-        'tag' => 'Dispatch Verification',
-        'tag_class' => 'gold',
-        'time' => '11:45 AM • Today',
-        'text' => isset($order['notes']) && $order['notes'] ? $order['notes'] : 'Verified order manifest with warehouse floor. Ready for Surat central dispatch lot.'
-    ],
-    [
-        'id' => 'note_2',
-        'author' => 'Suresh Kumar',
-        'initials' => 'SK',
-        'role' => 'Warehouse Supervisor',
-        'tag' => 'QC Passed',
-        'tag_class' => 'emerald',
-        'time' => '11:35 AM • Today',
-        'text' => '100% Handloom Silk Mark certificate barcode inspected and affixed on master parcel carton.'
-    ]
-];
+$existing_notes = [];
+$noteAdmin = is_array($_SESSION['admin_user'] ?? null) ? $_SESSION['admin_user'] : [];
+$noteAdminName = trim((string)($noteAdmin['name'] ?? $noteAdmin['email'] ?? '')) ?: 'Administrator';
+$noteAdminRole = trim((string)($noteAdmin['role'] ?? $_SESSION['admin_role'] ?? 'Administrator')) ?: 'Administrator';
+$rawNotes = trim((string)($order['notes'] ?? ''));
+if ($rawNotes !== '') {
+    $decodedNotes = json_decode($rawNotes, true);
+    if (is_array($decodedNotes)) {
+        foreach ($decodedNotes as $item) {
+            if (!is_array($item) || empty($item['text'])) continue;
+            $author = (string)($item['author'] ?? 'Admin Staff');
+            $parts = preg_split('/\s+/', trim($author));
+            $initials = strtoupper(substr($parts[0] ?? 'A', 0, 1) . substr($parts[1] ?? '', 0, 1));
+            $existing_notes[] = [
+                'id' => (string)($item['id'] ?? ('note_' . (count($existing_notes) + 1))),
+                'author' => $author,
+                'initials' => $initials !== '' ? $initials : 'AD',
+                'role' => (string)($item['role'] ?? 'Admin Staff'),
+                'tag' => (string)($item['tag'] ?? 'Dispatch Verification'),
+                'tag_class' => stripos((string)($item['tag'] ?? ''), 'qc') !== false ? 'emerald' : 'gold',
+                'time' => (string)($item['time'] ?? ''),
+                'text' => (string)$item['text']
+            ];
+        }
+    } else {
+        $legacyText = trim(preg_replace('/\[(?:stock_reserved|stock_released|paid_order_cancel_refund_required|late_payment_after_cancel_refund_required|duplicate_payment_capture_refund_required|duplicate_utr_review_required)\]/', '', $rawNotes) ?? $rawNotes);
+        if ($legacyText !== '') $existing_notes[] = [
+            'id' => 'note_1',
+            'author' => 'Admin Staff',
+            'initials' => 'AD',
+            'role' => 'Staff Note',
+            'tag' => 'Order Note',
+            'tag_class' => 'gold',
+            'time' => (string)($order['date'] ?? ''),
+            'text' => $legacyText
+        ];
+    }
+}
 ?>
 <div class="dt-detail-card" style="background:#FFFFFF; border:1px solid #E2DFD7; border-radius:10px; box-shadow:0 2px 8px rgba(0,0,0,0.04); overflow:hidden;">
     <!-- Card Header -->
@@ -55,13 +77,13 @@ $existing_notes = [
         
         <!-- Notes Timeline / Thread List -->
         <div class="dt-notes-list" id="adminNotesList" style="display:flex; flex-direction:column; gap:10px;">
-            <?php foreach ($existing_notes as $n): ?>
-            <div class="dt-smart-note-card" id="<?php echo $n['id']; ?>" style="background:#FAF8F4; border:1px solid #E2DFD7; border-left:3.5px solid <?php echo ($n['tag_class'] === 'emerald') ? '#15803D' : '#8A681F'; ?>; border-radius:8px; padding:10px 12px; transition:all 0.15s ease;">
+            <?php foreach ($existing_notes as $noteIndex => $n): ?>
+            <div class="dt-smart-note-card" id="admin-note-<?= (int)$noteIndex ?>" data-note-id="<?= htmlspecialchars((string)$n['id'], ENT_QUOTES, 'UTF-8') ?>" data-author="<?= htmlspecialchars((string)$n['author'], ENT_QUOTES, 'UTF-8') ?>" data-role="<?= htmlspecialchars((string)$n['role'], ENT_QUOTES, 'UTF-8') ?>" data-tag="<?= htmlspecialchars((string)$n['tag'], ENT_QUOTES, 'UTF-8') ?>" data-time="<?= htmlspecialchars((string)$n['time'], ENT_QUOTES, 'UTF-8') ?>" style="background:#FAF8F4; border:1px solid #E2DFD7; border-left:3.5px solid <?php echo ($n['tag_class'] === 'emerald') ? '#15803D' : '#8A681F'; ?>; border-radius:8px; padding:10px 12px; transition:all 0.15s ease;">
                 <!-- Note Author Header -->
                 <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:6px; flex-wrap:wrap; gap:6px;">
                     <div style="display:flex; align-items:center; gap:8px;">
                         <div style="width:26px; height:26px; border-radius:50%; background:<?php echo ($n['tag_class'] === 'emerald') ? '#DCFCE7' : '#FAF5E8'; ?>; border:1px solid <?php echo ($n['tag_class'] === 'emerald') ? '#86EFAC' : '#D4AF37'; ?>; color:<?php echo ($n['tag_class'] === 'emerald') ? '#15803D' : '#8A681F'; ?>; font-weight:800; font-size:10px; display:flex; align-items:center; justify-content:center;">
-                            <?php echo $n['initials']; ?>
+                            <?= htmlspecialchars((string)($n['initials'] ?? ''), ENT_QUOTES, 'UTF-8') ?>
                         </div>
                         <div>
                             <div style="display:flex; align-items:center; gap:6px;">
@@ -93,7 +115,7 @@ $existing_notes = [
                         <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
                         <span>Copy</span>
                     </button>
-                    <button type="button" onclick="window.DT_ORDER_VIEW.deleteNote('<?php echo $n['id']; ?>')" class="dt-btn dt-btn-pale dt-note-util-btn" style="padding:2px 8px; font-size:10.5px; height:24px; color:#DC2626; border-color:#FECACA; display:inline-flex; align-items:center; gap:4px;" title="Delete Note">
+                    <button type="button" onclick="window.DT_ORDER_VIEW.deleteNote(<?php echo htmlspecialchars(json_encode('admin-note-' . (int)$noteIndex, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)" class="dt-btn dt-btn-pale dt-note-util-btn" style="padding:2px 8px; font-size:10.5px; height:24px; color:#DC2626; border-color:#FECACA; display:inline-flex; align-items:center; gap:4px;" title="Delete Note">
                         <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
                         <span>Delete</span>
                     </button>
@@ -137,9 +159,11 @@ $existing_notes = [
 
             <!-- Composer Actions Row -->
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; border-top:1px solid #E2DFD7; padding-top:8px;">
+                <input type="hidden" id="adminNoteActorName" value="<?= htmlspecialchars($noteAdminName, ENT_QUOTES, 'UTF-8') ?>">
+                <input type="hidden" id="adminNoteActorRole" value="<?= htmlspecialchars($noteAdminRole, ENT_QUOTES, 'UTF-8') ?>">
                 <div style="display:flex; align-items:center; gap:6px; font-size:11px; color:#64748B;">
                     <div style="width:8px; height:8px; border-radius:50%; background:#16A34A;"></div>
-                    <span>Posting as <strong>Gautam Sethi (Admin)</strong></span>
+                    <span>Posting as <strong><?= htmlspecialchars($noteAdminName, ENT_QUOTES, 'UTF-8') ?> (<?= htmlspecialchars($noteAdminRole, ENT_QUOTES, 'UTF-8') ?>)</strong></span>
                 </div>
                 <button type="button" class="dt-btn dt-btn-gold" onclick="window.DT_ORDER_VIEW.addNote()" style="height:32px; padding:0 16px; font-size:11.5px; font-weight:800; display:inline-flex; align-items:center; gap:6px;">
                     <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="#181512" stroke-width="2.5"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>

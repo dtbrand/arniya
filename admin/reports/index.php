@@ -7,18 +7,22 @@
 /* DT admin access guard */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) {
-    require_once $__dtg;
-}
+require_once $__dtg;
 
+require_once __DIR__ . '/report-filters.php';
 require_once __DIR__ . '/../../src/ReportManager.php';
 use DTBrand\ReportManager;
 
-$range = isset($_GET['range']) ? trim($_GET['range']) : 'all';
+$rangeFilter = dt_reports_normalize_filter($_GET['range'] ?? null, ['all', 'today', 'yesterday', '7d', '30d', 'mtd', 'last_month', 'ytd'], 'all');
+$range = $rangeFilter['value'];
+$invalidReportFilter = $rangeFilter['invalid'];
 $kpis = ReportManager::getSummaryKpis($range);
 $sales = ReportManager::getSalesReport($range);
+$summaryUnavailable = in_array($kpis['data_status'] ?? 'unavailable', ['unavailable', 'query_error'], true);
+$salesUnavailable = in_array($sales['data_status'] ?? 'unavailable', ['unavailable', 'query_error'], true);
 
 $page_title = "Business Intelligence & Analytics Hub";
 $active_nav = "reports";
@@ -47,13 +51,24 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php dt_reports_filter_warning($invalidReportFilter); ?>
+
+            <?php if ($summaryUnavailable): ?>
+            <div role="alert" style="margin:0 0 16px;padding:14px 16px;border:1px solid #DC2626;border-radius:10px;background:#FEF2F2;color:#991B1B;">
+                Summary metrics could not be loaded. Values are shown as unavailable; they do not mean the database contains zero records.
+            </div>
+            <?php elseif (($kpis['data_status'] ?? '') === 'demo'): ?>
+            <div role="status" style="margin:0 0 16px;padding:14px 16px;border:1px solid #D97706;border-radius:10px;background:#FFFBEB;color:#92400E;">
+                Demo figures are enabled for this test environment. They are illustrative and are not business records.
+            </div>
+            <?php endif; ?>
             
             <!-- Page Header -->
             <div class="adm-page-head">
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title">
                         <span>Business Intelligence &amp; Analytics Hub</span>
-                        <span class="dt-badge gold">Live Engine</span>
+                        <span class="dt-badge gold">Order Records</span>
                     </h1>
                     <p class="adm-page-subtitle">Unified reporting suite covering sales, orders, wholesale revenue, inventory valuation, role distribution, payments, carriers, and returns.</p>
                 </div>
@@ -98,15 +113,15 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
             <div class="dt-report-kpi-grid">
                 <div class="dt-report-kpi-card">
                     <div class="dt-report-kpi-top">
-                        <span class="dt-report-kpi-label">Gross Revenue</span>
+                        <span class="dt-report-kpi-label">Recorded Order Value</span>
                         <div class="dt-report-kpi-icon">
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
                         </div>
                     </div>
-                    <div class="dt-report-kpi-val"><?= $rupeeSvg ?> <?= number_format($kpis['gross_revenue']) ?></div>
+                    <div class="dt-report-kpi-val"><?= $summaryUnavailable ? 'N/A' : $rupeeSvg . ' ' . number_format($kpis['gross_revenue']) ?></div>
                     <div class="dt-report-kpi-sub">
-                        <span class="dt-badge emerald"><?= $kpis['total_orders'] ?> Orders</span>
-                        <span>AOV: <?= $rupeeSvg ?> <?= number_format($kpis['aov']) ?></span>
+                        <span class="dt-badge emerald"><?= $summaryUnavailable ? 'N/A' : $kpis['total_orders'] ?> Orders</span>
+                        <span>AOV: <?= $summaryUnavailable || $kpis['aov'] === null ? 'N/A' : $rupeeSvg . ' ' . number_format($kpis['aov']) ?></span>
                     </div>
                 </div>
 
@@ -117,10 +132,10 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="8" r="7"></circle><polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88"></polyline></svg>
                         </div>
                     </div>
-                    <div class="dt-report-kpi-val"><?= $rupeeSvg ?> <?= number_format($kpis['net_profit']) ?></div>
+                    <div class="dt-report-kpi-val"><?= $summaryUnavailable || $kpis['net_profit'] === null ? 'N/A' : $rupeeSvg . ' ' . number_format($kpis['net_profit']) ?></div>
                     <div class="dt-report-kpi-sub">
-                        <span class="dt-badge gold">27.0% Net Margin</span>
-                        <span>Gross: <?= $rupeeSvg ?> <?= number_format($kpis['gross_profit']) ?></span>
+                        <span class="dt-badge gold">Margin requires actual cost data</span>
+                        <span>Gross: <?= $summaryUnavailable || $kpis['gross_profit'] === null ? 'N/A' : $rupeeSvg . ' ' . number_format($kpis['gross_profit']) ?></span>
                     </div>
                 </div>
 
@@ -131,10 +146,10 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
                         </div>
                     </div>
-                    <div class="dt-report-kpi-val"><?= $rupeeSvg ?> <?= number_format($kpis['gst_collected']) ?></div>
+                    <div class="dt-report-kpi-val"><?= $summaryUnavailable ? 'N/A' : $rupeeSvg . ' ' . number_format($kpis['gst_collected']) ?></div>
                     <div class="dt-report-kpi-sub">
-                        <span class="dt-badge blue">5% Textile Rate</span>
-                        <span>GSTR-1 Ready</span>
+                        <span class="dt-badge blue">Saved GST Totals</span>
+                        <span>Rate and filing status require tax review</span>
                     </div>
                 </div>
 
@@ -145,10 +160,10 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>
                         </div>
                     </div>
-                    <div class="dt-report-kpi-val"><?= $kpis['return_rate'] ?>%</div>
+                    <div class="dt-report-kpi-val"><?= $summaryUnavailable || $kpis['return_rate'] === null ? 'N/A' : $kpis['return_rate'] . '%' ?></div>
                     <div class="dt-report-kpi-sub">
-                        <span class="dt-badge crimson"><?= $kpis['total_returns'] ?> Returns</span>
-                        <span><?= $rupeeSvg ?> <?= number_format($kpis['refund_amount']) ?></span>
+                        <span class="dt-badge crimson"><?= $summaryUnavailable ? 'N/A' : $kpis['total_returns'] ?> Returns</span>
+                        <span><?= $summaryUnavailable ? 'N/A' : 'Return-record amount: ' . $rupeeSvg . ' ' . number_format($kpis['refund_amount']) . ' · payout unverified' ?></span>
                     </div>
                 </div>
             </div>
@@ -171,11 +186,11 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                 </div>
                                 <div>
                                     <div class="dt-report-nav-title">Sales &amp; Channel Analytics</div>
-                                    <div class="dt-report-nav-desc">Breakdown of gross sales across D2C, Wholesale, Retailer, and Reseller channels.</div>
+                                    <div class="dt-report-nav-desc">Recorded order totals, order counts, and shares across known and other channels.</div>
                                 </div>
                             </div>
                             <div class="dt-report-nav-bottom">
-                                <span class="dt-report-nav-badge dt-badge gold">4 Channels</span>
+                                <span class="dt-report-nav-badge dt-badge gold">4 Channels + Other</span>
                                 <span class="dt-report-nav-arrow">View Report <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg></span>
                             </div>
                         </a>
@@ -187,12 +202,12 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="9" cy="21" r="1"></circle><circle cx="20" cy="21" r="1"></circle><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"></path></svg>
                                 </div>
                                 <div>
-                                    <div class="dt-report-nav-title">Orders Funnel &amp; Velocity</div>
-                                    <div class="dt-report-nav-desc">Fulfillment turnaround, delivery SLAs, processing stages, and cancellation rates.</div>
+                                    <div class="dt-report-nav-title">Orders Funnel &amp; Status Mix</div>
+                                    <div class="dt-report-nav-desc">Saved fulfillment/order status counts, payment status totals, and cancellation share.</div>
                                 </div>
                             </div>
                             <div class="dt-report-nav-bottom">
-                                <span class="dt-report-nav-badge dt-badge blue"><?= $kpis['total_orders'] ?> Orders</span>
+                                <span class="dt-report-nav-badge dt-badge blue"><?= $summaryUnavailable ? 'N/A' : $kpis['total_orders'] ?> Orders</span>
                                 <span class="dt-report-nav-arrow">View Report <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg></span>
                             </div>
                         </a>
@@ -205,7 +220,7 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                 </div>
                                 <div>
                                     <div class="dt-report-nav-title">Revenue &amp; P&amp;L Statement</div>
-                                    <div class="dt-report-nav-desc">Cost of Goods Sold (Raw Silk, Zari, Wages), Gross Profit, and EBITDA Net Retained surplus.</div>
+                                    <div class="dt-report-nav-desc">Recorded order revenue; cost and profit values appear only in clearly marked demo mode until ledgers exist.</div>
                                 </div>
                             </div>
                             <div class="dt-report-nav-bottom">
@@ -222,11 +237,11 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                 </div>
                                 <div>
                                     <div class="dt-report-nav-title">Product Sales Performance</div>
-                                    <div class="dt-report-nav-desc">Top sellers by units and GMV, velocity ranking (Fast vs Slow), and unit gross margins.</div>
+                                    <div class="dt-report-nav-desc">Lifetime units and recorded order item subtotals with current listed price and stock.</div>
                                 </div>
                             </div>
                             <div class="dt-report-nav-bottom">
-                                <span class="dt-report-nav-badge dt-badge gold"><?= $kpis['total_products'] ?> Products</span>
+                                <span class="dt-report-nav-badge dt-badge gold"><?= $summaryUnavailable ? 'N/A' : $kpis['total_products'] ?> Products</span>
                                 <span class="dt-report-nav-arrow">View Report <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg></span>
                             </div>
                         </a>
@@ -238,8 +253,8 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
                                 </div>
                                 <div>
-                                    <div class="dt-report-nav-title">Category Sales &amp; Margins</div>
-                                    <div class="dt-report-nav-desc">Silk Sarees, Kurtis, Lehengas, and Festive wear revenue share and volume distribution.</div>
+                                    <div class="dt-report-nav-title">Category Sales</div>
+                                    <div class="dt-report-nav-desc">Product counts and recorded order item subtotal grouped by saved category.</div>
                                 </div>
                             </div>
                             <div class="dt-report-nav-bottom">
@@ -255,29 +270,29 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
                                 </div>
                                 <div>
-                                    <div class="dt-report-nav-title">Inventory Valuation &amp; Stock</div>
-                                    <div class="dt-report-nav-desc">Stock asset valuation at wholesale cost vs retail MRP, reorder alerts, and dead stock risk.</div>
+                                    <div class="dt-report-nav-title">Inventory &amp; Stock Levels</div>
+                                    <div class="dt-report-nav-desc">Recorded stock quantities and listed-price values; recorded purchase costs where available.</div>
                                 </div>
                             </div>
                             <div class="dt-report-nav-bottom">
-                                <span class="dt-report-nav-badge dt-badge amber"><?= $kpis['low_stock_count'] ?> Low Stock</span>
+                                <span class="dt-report-nav-badge dt-badge amber"><?= $summaryUnavailable ? 'N/A' : $kpis['low_stock_count'] ?> Low Stock</span>
                                 <span class="dt-report-nav-arrow">View Report <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg></span>
                             </div>
                         </a>
 
-                        <!-- 7. Customers & LTV -->
+                        <!-- 7. Customer Order Summary -->
                         <a href="/admin/reports/customers.php" class="dt-report-nav-card">
                             <div class="dt-report-nav-top">
                                 <div class="dt-report-nav-icon-wrap">
                                     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
                                 </div>
                                 <div>
-                                    <div class="dt-report-nav-title">Customers &amp; Lifetime Value</div>
-                                    <div class="dt-report-nav-desc">Top 50 spenders, customer retention, repeat purchase rates, and geographic spread across India.</div>
+                                    <div class="dt-report-nav-title">Customer Order Summary</div>
+                                    <div class="dt-report-nav-desc">Customer records, non-cancelled order totals, and saved location fields.</div>
                                 </div>
                             </div>
                             <div class="dt-report-nav-bottom">
-                                <span class="dt-report-nav-badge dt-badge emerald"><?= $kpis['total_customers'] ?> Buyers</span>
+                                <span class="dt-report-nav-badge dt-badge emerald"><?= $summaryUnavailable ? 'N/A' : $kpis['total_customers'] ?> Buyers</span>
                                 <span class="dt-report-nav-arrow">View Report <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg></span>
                             </div>
                         </a>
@@ -290,11 +305,11 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                 </div>
                                 <div>
                                     <div class="dt-report-nav-title">Role Distribution Analytics</div>
-                                    <div class="dt-report-nav-desc">Guest vs Customer vs Retailer vs Reseller vs Wholesaler revenue and order contribution.</div>
+                                    <div class="dt-report-nav-desc">Recorded accounts and non-cancelled order totals by supported role, including unmapped values.</div>
                                 </div>
                             </div>
                             <div class="dt-report-nav-bottom">
-                                <span class="dt-report-nav-badge dt-badge gold">5 Official Roles</span>
+                                <span class="dt-report-nav-badge dt-badge gold">5 Roles + Other</span>
                                 <span class="dt-report-nav-arrow">View Report <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg></span>
                             </div>
                         </a>
@@ -306,12 +321,12 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"></rect><line x1="1" y1="10" x2="23" y2="10"></line></svg>
                                 </div>
                                 <div>
-                                    <div class="dt-report-nav-title">Payment Gateways &amp; Settlement</div>
-                                    <div class="dt-report-nav-desc">Instant UPI, Razorpay, Cashfree, COD, and wire transfer volumes, fees, and settlements.</div>
+                                    <div class="dt-report-nav-title">Payment Method Summary</div>
+                                    <div class="dt-report-nav-desc">Order totals grouped by saved payment method; gateway fees and bank settlement are not recorded here.</div>
                                 </div>
                             </div>
                             <div class="dt-report-nav-bottom">
-                                <span class="dt-report-nav-badge dt-badge emerald">Multi-Gateway</span>
+                                <span class="dt-report-nav-badge dt-badge emerald">Saved Methods</span>
                                 <span class="dt-report-nav-arrow">View Report <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg></span>
                             </div>
                         </a>
@@ -323,8 +338,8 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>
                                 </div>
                                 <div>
-                                    <div class="dt-report-nav-title">Shipping &amp; Carrier Logistics</div>
-                                    <div class="dt-report-nav-desc">Delhivery Express, BlueDart Air Cargo, and TCI Freight transit times, delivery SLAs, and RTOs.</div>
+                                    <div class="dt-report-nav-title">Shipping &amp; Carrier Summary</div>
+                                    <div class="dt-report-nav-desc">Saved carrier assignments with recorded delivery and return statuses; transit durations are unavailable.</div>
                                 </div>
                             </div>
                             <div class="dt-report-nav-bottom">
@@ -340,12 +355,12 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path><line x1="7" y1="7" x2="7.01" y2="7"></line></svg>
                                 </div>
                                 <div>
-                                    <div class="dt-report-nav-title">Coupons &amp; Discount Efficiency</div>
-                                    <div class="dt-report-nav-desc">Coupon redemption frequency, total discount disbursed, GMV generated, and campaign ROI.</div>
+                                    <div class="dt-report-nav-title">Coupons &amp; Recorded Redemptions</div>
+                                    <div class="dt-report-nav-desc">Coupon definitions and redemption-ledger counts, recorded discounts, and attributed order subtotals.</div>
                                 </div>
                             </div>
                             <div class="dt-report-nav-bottom">
-                                <span class="dt-report-nav-badge dt-badge gold">Campaign ROI</span>
+                                <span class="dt-report-nav-badge dt-badge gold">Redemption Ledger</span>
                                 <span class="dt-report-nav-arrow">View Report <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg></span>
                             </div>
                         </a>
@@ -358,11 +373,11 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                 </div>
                                 <div>
                                     <div class="dt-report-nav-title">Returns, Exchanges &amp; Refunds</div>
-                                    <div class="dt-report-nav-desc">Return rate %, refund volume, defect vs size misfit analysis, and replacement turnaround.</div>
+                                    <div class="dt-report-nav-desc">Saved return cases, reasons, statuses, and recorded case amounts.</div>
                                 </div>
                             </div>
                             <div class="dt-report-nav-bottom">
-                                <span class="dt-report-nav-badge dt-badge crimson"><?= $kpis['total_returns'] ?> Cases</span>
+                                <span class="dt-report-nav-badge dt-badge crimson"><?= $summaryUnavailable ? 'N/A' : $kpis['total_returns'] ?> Cases</span>
                                 <span class="dt-report-nav-arrow">View Report <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg></span>
                             </div>
                         </a>
@@ -386,12 +401,17 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                             <tr>
                                 <th>Sales Channel</th>
                                 <th style="text-align:center;">Orders</th>
-                                <th style="text-align:right;">Gross Revenue</th>
+                                <th style="text-align:right;">Recorded Order Value</th>
                                 <th style="text-align:right;">Average Order Value</th>
                                 <th style="text-align:center;">Revenue Share</th>
                             </tr>
                         </thead>
                         <tbody>
+                            <?php if ($salesUnavailable): ?>
+                            <tr><td colspan="5" style="padding:18px;text-align:center;color:#991B1B;">Channel sales data could not be loaded.</td></tr>
+                            <?php elseif (empty($sales['channels'])): ?>
+                            <tr><td colspan="5" style="padding:18px;text-align:center;color:#64748B;">No channel sales records found.</td></tr>
+                            <?php endif; ?>
                             <?php foreach ($sales['channels'] as $code => $ch): ?>
                             <tr>
                                 <td>
@@ -400,13 +420,13 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                 </td>
                                 <td style="text-align:center; font-weight:700;"><?= number_format($ch['count']) ?></td>
                                 <td style="text-align:right; font-weight:800; color:#111827;"><?= $rupeeSvg ?> <?= number_format($ch['revenue']) ?></td>
-                                <td style="text-align:right; color:#475569;"><?= $rupeeSvg ?> <?= number_format($ch['aov']) ?></td>
+                                <td style="text-align:right; color:#475569;"><?= $ch['aov'] === null ? 'N/A' : $rupeeSvg . ' ' . number_format($ch['aov']) ?></td>
                                 <td style="text-align:center;">
                                     <div style="display:flex; align-items:center; gap:8px; justify-content:center;">
                                         <div class="dt-progress-bar-wrap" style="width:70px;">
-                                            <div class="dt-progress-bar-fill" style="width:<?= $ch['share'] ?>%; background:<?= $ch['color'] ?>;"></div>
+                                            <div class="dt-progress-bar-fill" style="width:<?= $ch['share'] ?? 0 ?>%; background:<?= $ch['color'] ?>;"></div>
                                         </div>
-                                        <span style="font-size:0.78rem; font-weight:800;"><?= $ch['share'] ?>%</span>
+                                        <span style="font-size:0.78rem; font-weight:800;"><?= $ch['share'] === null ? 'N/A' : $ch['share'] . '%' ?></span>
                                     </div>
                                 </td>
                             </tr>

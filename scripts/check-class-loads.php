@@ -1,17 +1,42 @@
 <?php
-/** Standalone-load check: each src class must load as the ONLY include. */
-chdir(dirname(__DIR__));
+/** Standalone-load check: each src class must load as the only include. */
+declare(strict_types=1);
+
+$root = dirname(__DIR__);
+chdir($root);
 $classes = ['Database', 'ProductCatalog', 'OrderManager', 'CustomerManager', 'Auth', 'DiscountEngine', 'PricingCalculator'];
-$fail = 0;
-foreach ($classes as $c) {
-    $fqcn = 'DTBrand\\' . $c;
-    $probe = sys_get_temp_dir() . '/_load_' . $c . '.php';
-    file_put_contents($probe, '<?php
-require_once ' . var_export(dirname(__DIR__) . '/src/' . $c . '.php', true) . ';
-echo class_exists(' . var_export($fqcn, true) . ') ? "OK" : "CLASS-MISSING";
-');
-    $out = shell_exec('php ' . escapeshellarg($probe) . ' 2>&1');
-    echo $c, ': ', trim((string)$out), "\n";
-    if (trim((string)$out) !== 'OK') $fail = 1;
+$failures = [];
+
+foreach ($classes as $class) {
+    $fqcn = 'DTBrand\\' . $class;
+    $sourceFile = $root . '/src/' . $class . '.php';
+    $probe = 'require_once ' . var_export($sourceFile, true) . '; echo class_exists(' . var_export($fqcn, true) . ') ? "OK" : "CLASS-MISSING";';
+    $process = proc_open(
+        [PHP_BINARY, '-d', 'display_errors=1', '-r', $probe],
+        [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+        $pipes
+    );
+
+    if (!is_resource($process)) {
+        $output = 'Could not start PHP probe process.';
+        $exitCode = 1;
+    } else {
+        fclose($pipes[0]);
+        $stdout = stream_get_contents($pipes[1]);
+        $stderr = stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        $exitCode = proc_close($process);
+        $output = trim((string)$stdout . (string)$stderr);
+    }
+
+    $ok = $exitCode === 0 && $output === 'OK';
+    echo $class . ': ' . ($ok ? 'OK' : ($output !== '' ? $output : 'FAILED')) . "\n";
+    if (!$ok) $failures[] = $class;
 }
-exit($fail);
+
+if ($failures !== []) {
+    fwrite(STDERR, 'Standalone load failed for: ' . implode(', ', $failures) . "\n");
+    exit(1);
+}
+exit(0);

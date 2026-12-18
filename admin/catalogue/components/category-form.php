@@ -1,17 +1,24 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling catalogue data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * category-form.php — Master Category Add/Edit Form Component
  * DT Brand's & Jai Hanuman Tex
  */
 $cat = isset($category_data) ? $category_data : [
+    'id' => 0,
     'name' => '',
     'slug' => '',
     'parent' => '',
     'desc' => '',
     'short_desc' => '',
-    'image' => '/assets/images/product1.png',
+    'image' => '/assets/images/no-image.svg',
     'banner' => '',
     'display_style' => 'banner_grid',
     'active' => 1,
@@ -21,8 +28,11 @@ $cat = isset($category_data) ? $category_data : [
     'show_search' => 1,
     'show_filters' => 1
 ];
+$categoryFormDisabled = !empty($category_form_error);
 ?>
 <form onsubmit="return window.DT_CATEGORIES.saveCategoryForm(event)" class="dt-form-grid">
+    <input type="hidden" id="catId" value="<?= (int)($cat['id'] ?? 0) ?>">
+    <?php if ($categoryFormDisabled): ?><div role="alert" style="grid-column:1/-1; padding:12px; color:#991B1B; background:#FEF2F2; border:1px solid #FECACA; border-radius:6px;"><?= htmlspecialchars((string)$category_form_error, ENT_QUOTES, 'UTF-8') ?></div><?php endif; ?>
     <!-- Left 2-Col Main Section -->
     <div>
         <div class="dt-form-card">
@@ -43,31 +53,16 @@ $cat = isset($category_data) ? $category_data : [
             </div>
 
             <div class="dt-form-group">
-                <label class="dt-form-label" for="catParent">Parent Category</label>
-                <select id="catParent" class="dt-form-select">
-                    <option value="">— None (Top Level Root Category) —</option>
-                    <option value="Silk Sarees" <?php echo $cat['parent'] === 'Silk Sarees' ? 'selected' : ''; ?>>Silk Sarees</option>
-                    <option value="Bridal Lehengas" <?php echo $cat['parent'] === 'Bridal Lehengas' ? 'selected' : ''; ?>>Bridal Lehengas</option>
-                    <option value="Designer Kurtis" <?php echo $cat['parent'] === 'Designer Kurtis' ? 'selected' : ''; ?>>Designer Kurtis</option>
-                    <option value="Dress Materials" <?php echo $cat['parent'] === 'Dress Materials' ? 'selected' : ''; ?>>Dress Materials</option>
-                </select>
-            </div>
-
-            <div class="dt-form-group">
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px;">
                     <label class="dt-form-label" for="catDesc" style="margin-bottom:0;">Detailed Description</label>
-                    <button type="button" class="dt-btn-action-sm pale-gold" onclick="window.DT_CATALOGUE.generateAiCategoryDesc('catDesc', document.getElementById('catName').value)" style="height:22px; padding:0 8px; font-size:10.5px;" title="AI Auto-Generate Wholesale Description">
+                    <button type="button" class="dt-btn-action-sm pale-gold" onclick="window.DT_CATALOGUE.generateCategoryDescriptionDraft('catDesc', document.getElementById('catName').value)" style="height:22px; padding:0 8px; font-size:10.5px;" title="Generate a neutral description draft">
                         <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="#8A681F" stroke-width="2.2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
-                        <span>AI Write Description</span>
+                        <span>Draft Description</span>
                     </button>
                 </div>
                 <textarea id="catDesc" class="dt-form-textarea" rows="4" placeholder="Rich wholesale catalog description, fabric specifications, Surat depot stock info..."><?php echo htmlspecialchars($cat['desc']); ?></textarea>
             </div>
 
-            <div class="dt-form-group">
-                <label class="dt-form-label" for="catShortDesc">Short Summary / Tagline</label>
-                <input type="text" id="catShortDesc" class="dt-form-input" value="<?php echo htmlspecialchars($cat['short_desc']); ?>" placeholder="e.g. Authentic Surat Jacquard Pure Silk Weaves with Zari Border">
-            </div>
         </div>
 
         <!-- Media Assets Card -->
@@ -80,18 +75,20 @@ $cat = isset($category_data) ? $category_data : [
             <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px;">
                 <div class="dt-form-group">
                     <label class="dt-form-label">Category Thumbnail (1:1 Ratio)</label>
+                    <input type="hidden" id="catImage" value="<?= htmlspecialchars((string)($cat['image'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
                     <div class="dt-upload-zone" onclick="document.getElementById('catThumbUpload').click()">
-                        <img id="catThumbPreview" src="<?php echo $cat['image'] ? $cat['image'] : '/assets/images/product1.png'; ?>" class="dt-preview-thumb" style="margin:0 auto 8px auto; display:block;">
-                        <input type="file" id="catThumbUpload" style="display:none;" onchange="window.DT_CATALOGUE.previewImage(this, 'catThumbPreview')">
+                        <img id="catThumbPreview" data-saved-url="<?= htmlspecialchars((string)($cat['image'] ?: '/assets/images/no-image.svg'), ENT_QUOTES, 'UTF-8') ?>" src="<?= htmlspecialchars((string)($cat['image'] ?: '/assets/images/no-image.svg'), ENT_QUOTES, 'UTF-8') ?>" class="dt-preview-thumb" style="margin:0 auto 8px auto; display:block;">
+                        <input type="file" id="catThumbUpload" accept="image/jpeg,image/png,image/webp,image/gif" style="display:none;" onchange="window.DT_CATALOGUE.previewImage(this, 'catThumbPreview').then(url => { if (url) document.getElementById('catImage').value = url; })">
                         <span style="font-size:11px; font-weight:700; color:#8A681F;">Click to Upload Thumbnail</span>
                     </div>
                 </div>
 
                 <div class="dt-form-group">
                     <label class="dt-form-label">Category Hero Banner (Desktop / Mobile)</label>
+                    <input type="hidden" id="catBannerImage" value="<?= htmlspecialchars((string)($cat['banner'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
                     <div class="dt-upload-zone" onclick="document.getElementById('catBannerUpload').click()">
-                        <img id="catBannerPreview" src="/assets/images/product2.png" style="width:100%; height:60px; object-fit:cover; border-radius:4px; margin-bottom:8px; display:block;">
-                        <input type="file" id="catBannerUpload" style="display:none;" onchange="window.DT_CATALOGUE.previewImage(this, 'catBannerPreview')">
+                        <img id="catBannerPreview" data-saved-url="<?= htmlspecialchars((string)($cat['banner'] ?: '/assets/images/no-image.svg'), ENT_QUOTES, 'UTF-8') ?>" src="<?= htmlspecialchars((string)($cat['banner'] ?: '/assets/images/no-image.svg'), ENT_QUOTES, 'UTF-8') ?>" style="width:100%; height:60px; object-fit:cover; border-radius:4px; margin-bottom:8px; display:block;">
+                        <input type="file" id="catBannerUpload" accept="image/jpeg,image/png,image/webp,image/gif" style="display:none;" onchange="window.DT_CATALOGUE.previewImage(this, 'catBannerPreview').then(url => { if (url) document.getElementById('catBannerImage').value = url; })">
                         <span style="font-size:11px; font-weight:700; color:#8A681F;">Click to Upload Hero Banner</span>
                     </div>
                 </div>
@@ -110,37 +107,13 @@ $cat = isset($category_data) ? $category_data : [
 
             <div style="display:flex; flex-direction:column; gap:10px;">
                 <label style="display:flex; align-items:center; gap:8px; font-size:12px; font-weight:600; cursor:pointer;">
-                    <input type="checkbox" checked style="width:15px; height:15px;">
+                    <input type="checkbox" id="catActiveChk" <?= !empty($cat['active']) ? 'checked' : '' ?> style="width:15px; height:15px;">
                     <span>Active Status (Live on Store)</span>
                 </label>
-                <label style="display:flex; align-items:center; gap:8px; font-size:12px; font-weight:600; cursor:pointer;">
-                    <input type="checkbox" checked style="width:15px; height:15px;">
-                    <span>Featured Category (Homepage Gold Ribbon)</span>
-                </label>
-                <label style="display:flex; align-items:center; gap:8px; font-size:12px; font-weight:600; cursor:pointer;">
-                    <input type="checkbox" checked style="width:15px; height:15px;">
-                    <span>Show in Header Mega Menu</span>
-                </label>
-                <label style="display:flex; align-items:center; gap:8px; font-size:12px; font-weight:600; cursor:pointer;">
-                    <input type="checkbox" checked style="width:15px; height:15px;">
-                    <span>Show in Shop Sidebar Filters</span>
-                </label>
-            </div>
-
-            <hr style="border:none; border-top:1px solid #f1f5f9; margin:14px 0;">
-
-            <div class="dt-form-group">
-                <label class="dt-form-label">Catalogue Display Style</label>
-                <select class="dt-form-select">
-                    <option value="banner_grid">Banner + 4-Column Product Grid</option>
-                    <option value="grid">Standard High-Density Grid</option>
-                    <option value="list">Wholesale B2B Lot Table List</option>
-                    <option value="custom">Custom Brand Landing Layout</option>
-                </select>
             </div>
 
             <div style="margin-top:16px; display:flex; flex-direction:column; gap:8px;">
-                <button type="submit" class="dt-btn-action-sm gold" style="height:34px; justify-content:center; font-size:12px;">
+                <button type="submit" class="dt-btn-action-sm gold" style="height:34px; justify-content:center; font-size:12px;" <?= $categoryFormDisabled ? 'disabled' : '' ?>>
                     <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.8"><polyline points="20 6 9 17 4 12"></polyline></svg>
                     <span>Save Category</span>
                 </button>

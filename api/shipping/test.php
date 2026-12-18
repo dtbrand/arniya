@@ -19,21 +19,38 @@ require_once __DIR__ . '/../_guard.php';
 
 use DTBrand\Database;
 
-dt_api_require_admin('test courier webhook routes');
+dt_api_require_admin('test shipping courier routes');
+
+if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'POST') {
+    http_response_code(405);
+    header('Allow: POST');
+    echo json_encode(['success' => false, 'message' => 'Use POST to run the courier route probe.']);
+    exit;
+}
+dt_api_require_csrf();
 
 $allowed = ['delhivery', 'bluedart', 'tci', 'razorpay'];
-$courier = strtolower(trim((string)($_GET['courier'] ?? '')));
+$rawCourier = $_GET['courier'] ?? '';
+if (!is_string($rawCourier) || strlen($rawCourier) > 20) {
+    http_response_code(400);
+    echo json_encode(['success' => false, 'error' => 'invalid_courier', 'message' => 'Courier selector must be bounded plain text.']);
+    exit;
+}
+$courier = strtolower(trim($rawCourier));
 if (!in_array($courier, $allowed, true)) {
     http_response_code(400);
     echo json_encode(['success' => false, 'message' => 'Unknown courier. Use: ' . implode(', ', $allowed) . '.']);
     exit;
 }
 
-// Inbound webhook route for this courier, resolved from the same host the
-// admin is browsing (so the probe exercises the real public route).
-$scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
-$host = (string)($_SERVER['HTTP_HOST'] ?? 'localhost');
-$url = $scheme . '://' . $host . '/api/webhooks/' . $courier . '.php';
+// Probe the configured application origin. Never build an outbound request
+// from the incoming Host header, which an admin request can spoof.
+$appBaseUrl = trim((string)(getenv('APP_URL') ?: 'https://jaihanumantex.in'));
+$appScheme = strtolower((string)parse_url($appBaseUrl, PHP_URL_SCHEME));
+if (!filter_var($appBaseUrl, FILTER_VALIDATE_URL) || !in_array($appScheme, ['http', 'https'], true)) {
+    $appBaseUrl = 'https://jaihanumantex.in';
+}
+$url = rtrim($appBaseUrl, '/') . '/api/webhooks/' . $courier . '.php';
 
 $code = 0;
 $error = '';
@@ -47,6 +64,7 @@ if (function_exists('curl_init')) {
         CURLOPT_TIMEOUT => 10,
         CURLOPT_CUSTOMREQUEST => 'GET',
         CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
     ]);
     $body = (string)curl_exec($ch);
     $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);

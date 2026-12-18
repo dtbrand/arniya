@@ -7,12 +7,12 @@ User-agent: *
 Allow: /
 Allow: /shop
 Allow: /product/
+Allow: /collection/
 Allow: /about-us
 Allow: /contact
 Allow: /terms
 Allow: /privacy
 Allow: /shipping
-Allow: /track
 Allow: /assets/
 Allow: /sitemap.xml
 
@@ -48,4 +48,3 @@ Crawl-delay: 1
 
 # Official Dynamic Sitemaps
 Sitemap: https://jaihanumantex.in/sitemap.xml
-Sitemap: https://harmitethnic.com/sitemap.xml

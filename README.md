@@ -23,8 +23,12 @@ Targets Hostinger Business hosting and ships with a one-shot installer.
 | Static assets        | `/assets/{css,js,images}`                                     |
 | Health checks        | `/api/db_health.php`, `/health.php`                            |
 
-There is **no second tree**, **no Shared/** mirror, and **no `DT Brand/` or
-`DT Brand New/`** left over. Every byte on disk serves a real HTTP route.
+The root storefront is the canonical route tree. `Shared/` contains legacy
+and reusable account/cart/checkout partials that are still included by some
+pages; treat it as compatibility code and consolidate it only after include
+and session behavior has been verified. The repository also contains admin
+components, tests, scripts, migrations, and documentation that are not HTTP
+routes.
 
 ---
 
@@ -52,8 +56,7 @@ cannot buy at bulk rates.
 ### One-time setup
 
 1. Create (or reuse) a Hostinger Business account with PHP 8.2 + MySQL 8.0.
-2. Create the database `u602484543_demodt121` (or your own name) and a user
-   with full privileges on it.
+2. Create a dedicated database and least-privilege user for this installation.
 3. In Hostinger control panel → **Files → File Manager** (or via FTP), upload
    the unzipped tree to `/public_html/`.
 4. Upload the `.env.example` as `.env` and fill in real values. (Do **not**
@@ -88,19 +91,17 @@ public cannot re-trigger it.
   - `*/5 * * * * php /home/u602484543/domains/jaihanumantex.in/public_html/api/db_health.php >/dev/null 2>&1`
 - Point `jaihanumantex.in` and `www.jaihanumantex.in` at `/public_html/` in
   Hostinger's **Domains** panel.
-- Sign in at `https://jaihanumantex.in/admin/login.php`. The seeded
-  credentials are `admin@jaihanumantex.in` / `DtBrand@Admin2026`. Change the
-  password on first login.
+- Sign in through the provisioned administrator account. Never ship a default administrator password; create or rotate administrator credentials through the private server secret store.
 
 ---
 
 ## Local development
 
 ```bash
-git clone https://github.com/dtbrand/dtbrand-storefront.git
-cd dtbrand-storefront
+git clone https://github.com/dtbrand/arniya.git
+cd arniya
 cp .env.example .env
-# Edit .env: DB_HOST=127.0.0.1, DB_NAME=dtbrand_dev, DB_USER=root, DB_PASS=...
+# Edit .env: DB_HOST=127.0.0.1, DB_NAME=dtbrand_dev, DB_USER=YOUR_DB_USER, DB_PASS=YOUR_SECRET
 composer install
 php install.php
 php -S 0.0.0.0:8080 -t .
@@ -131,23 +132,22 @@ to legacy URLs only fire under Apache `mod_rewrite`.
 
 ---
 
-## What "real" means in this tree
+## Data integrity note
 
-There is **no demo data, no mock orders, no fake reviews and no placeholder
-products** anywhere in the production code path. If the database is
-unreachable, every page renders empty rather than fabricating rows:
+Core catalogue, order, and customer reads are intended to use database records
+and some managers return empty results when the database is unavailable.
+However, reports and system-management code still contain mock/demo fallback
+paths (tracked in `docs/audits/MASTER_MRD_PRD_CODE_AUDIT.md`). Do not treat
+those screens as production-truthful until those fallbacks are removed or
+visibly isolated from production mode. In particular:
 
 - `src/Database.php` returns `null` from `getConnection()` when MySQL is
   unreachable, and short-circuits subsequent calls via `Database::$attempted`.
 - `src/ProductCatalog::getAll()` returns `[]` (not a hardcoded fallback list)
   on a dead connection, so the storefront shows an honest empty grid.
 - `src/OrderManager::getAll()` reports an empty order list rather than
-  shipping fabricated rows; admin orders widgets show "0 orders" instead of
-  invented placeholders.
+  shipping fabricated rows.
 - `src/CustomerManager::getAll()` likewise returns `[]` on a dead database.
-
-Endpoints that genuinely cannot be finished yet log an entry in
-`AI/KNOWN_ISSUES.md` and return `HTTP 501 Not Implemented`.
 
 ---
 

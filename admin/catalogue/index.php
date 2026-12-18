@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling catalogue data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * index.php — DT Brand's Master Catalogue Management Dashboard
@@ -66,8 +72,12 @@ $active_subnav = "overview";
 
             <!-- 3. Catalogue Flow Overview Map -->
             <?php
-            $allCats = \DTBrand\ProductCatalog::getCategories();
+            $allCats = \DTBrand\ProductCatalog::getCategoriesWithDetails(false);
             $totalCats = count($allCats);
+            $activeCats = count(array_filter($allCats, static fn(array $category): bool => strtolower((string)($category['status'] ?? '')) === 'active'));
+            $allSubcategories = \DTBrand\ProductCatalog::getSubcategories(0, false);
+            $totalSubcategories = count($allSubcategories);
+            $dashboardCollectionCount = $totalCollections ?? null;
             $allProducts = \DTBrand\ProductCatalog::getAll(true);
             $totalProducts = count($allProducts);
             ?>
@@ -79,23 +89,23 @@ $active_subnav = "overview";
                 <div class="dt-cat-flow-steps">
                     <a href="/admin/catalogue/categories/" class="dt-cat-flow-step" style="text-decoration:none;">
                         <div class="dt-cat-flow-num">Step 1</div>
-                        <div class="dt-cat-flow-title"><?= $totalCats ?> Root Categories</div>
-                        <div class="dt-cat-flow-count"><?= $totalCats ?> Active Live</div>
+                        <div class="dt-cat-flow-title"><?= $totalCats ?> Categories</div>
+                        <div class="dt-cat-flow-count"><?= $activeCats ?> active · <?= max(0, $totalCats - $activeCats) ?> inactive</div>
                     </a>
                     <a href="/admin/catalogue/subcategories/" class="dt-cat-flow-step" style="text-decoration:none;">
                         <div class="dt-cat-flow-num">Step 2</div>
-                        <div class="dt-cat-flow-title"><?= $totalCats * 2 ?> Subcategories</div>
-                        <div class="dt-cat-flow-count">Fabric &amp; Weave Types</div>
+                        <div class="dt-cat-flow-title"><?= $totalSubcategories ?> Subcategories</div>
+                        <div class="dt-cat-flow-count">Saved under parent categories</div>
                     </a>
                     <a href="/admin/catalogue/collections/" class="dt-cat-flow-step" style="text-decoration:none;">
                         <div class="dt-cat-flow-num">Step 3</div>
-                        <div class="dt-cat-flow-title"><?= $totalCats ?> Curated Collections</div>
-                        <div class="dt-cat-flow-count">Festive &amp; Bridal Lines</div>
+                        <div class="dt-cat-flow-title"><?= $dashboardCollectionCount === null ? '—' : (int)$dashboardCollectionCount ?> Curated Collections</div>
+                        <div class="dt-cat-flow-count"><?= $dashboardCollectionCount === null ? 'Collection data unavailable' : 'Saved collection records' ?></div>
                     </a>
                     <a href="/admin/products/" class="dt-cat-flow-step" style="text-decoration:none;">
                         <div class="dt-cat-flow-num">Step 4</div>
                         <div class="dt-cat-flow-title"><?= $totalProducts ?> Total SKUs</div>
-                        <div class="dt-cat-flow-count">Surat Central Depot Stock</div>
+                        <div class="dt-cat-flow-count">Saved product records across statuses</div>
                     </a>
                 </div>
             </div>

@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling catalogue data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * collections/add.php — Add Collection
@@ -8,6 +14,7 @@
 $page_title = "Add Collection";
 $active_nav = "catalogue";
 $active_subnav = "collections";
+require_once __DIR__ . '/form-handler.php';
 ?>
 <!DOCTYPE html>
 <html lang="en">

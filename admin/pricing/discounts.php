@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before changing pricing. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * discounts.php — Coupon / Promo Code Manager
@@ -97,7 +103,7 @@ $amSuper = strtolower((string)($_SESSION['admin_user']['role'] ?? '')) === 'supe
                                     <td><span class="adm-badge <?= ($cp['status'] ?? '') === 'active' ? 'success' : '' ?>"><?= htmlspecialchars(ucfirst((string)($cp['status'] ?? 'active'))) ?></span></td>
                                     <td style="text-align:right;">
                                         <?php if ($amSuper): ?>
-                                        <button class="adm-btn-secondary adm-btn-sm" onclick="toggleCoupon(<?= $cid ?>, '<?= htmlspecialchars((string)($cp['status'] ?? 'active')) ?>', this)">
+                                        <button class="adm-btn-secondary adm-btn-sm" onclick="toggleCoupon(<?= $cid ?>, <?php echo htmlspecialchars(json_encode((string)($cp['status'] ?? 'active'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, this)">
                                             <?= (($cp['status'] ?? '') === 'active') ? 'Deactivate' : 'Activate' ?>
                                         </button>
                                         <?php else: ?>
@@ -175,7 +181,7 @@ function submitCoupon() {
     params.append('discount_value', value);
     params.append('min_order_value', document.getElementById('cpMin').value || 0);
     params.append('max_discount', document.getElementById('cpMax').value || 0);
-    fetch('/api/coupons.php', { method: 'POST', body: params, credentials: 'same-origin' })
+    window.dtAdminFetch('/api/coupons.php', { method: 'POST', body: params, credentials: 'same-origin' })
         .then(function (r) { return r.json(); })
         .then(function (d) {
             if (d && d.success === false) { showToastSafe(d.message || 'Save failed'); return; }
@@ -190,7 +196,7 @@ function toggleCoupon(id, current, btn) {
     params.append('action', 'update');
     params.append('id', id);
     params.append('status', next);
-    fetch('/api/coupons.php', { method: 'POST', body: params, credentials: 'same-origin' })
+    window.dtAdminFetch('/api/coupons.php', { method: 'POST', body: params, credentials: 'same-origin' })
         .then(function (r) { return r.json(); })
         .then(function (d) {
             if (d && d.success === false) { showToastSafe(d.message || 'Update failed'); return; }

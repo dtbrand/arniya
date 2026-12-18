@@ -25,6 +25,53 @@ require_once __DIR__ . '/Auth.php';
 class CartManager
 {
     /**
+     * Resolve the checkout freight rate and free-shipping threshold.
+     * Saved admin overrides take precedence; config/shipping.php remains the
+     * runtime fallback for installations with no saved override.
+     */
+    public static function getShippingRatesForRole(string $userRole = 'customer'): array
+    {
+        $shipCfgFile = dirname(__DIR__) . '/config/shipping.php';
+        $shipCfg = is_file($shipCfgFile) ? require $shipCfgFile : [];
+        if (!is_array($shipCfg)) $shipCfg = [];
+
+        $role = strtolower(trim($userRole));
+        if ($role === 'wholesaler') $role = 'wholesale';
+        $isTradeUser = in_array($role, ['wholesale', 'retailer'], true);
+
+        $saved = [];
+        $pdo = Database::getConnection();
+        if ($pdo !== null && !Database::isMockMode()) {
+            try {
+                $stmt = $pdo->query("SELECT key_name, `value` FROM settings WHERE key_name IN ('free_shipping_threshold', 'flat_shipping_retail', 'flat_shipping_trade')");
+                foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+                    $saved[(string)$row['key_name']] = trim((string)($row['value'] ?? ''));
+                }
+            } catch (\Throwable $e) {
+                error_log('Checkout shipping settings read failed: ' . $e->getMessage());
+            }
+        }
+
+        $configuredStandardRate = max(0.0, (float)($shipCfg['standard_rate'] ?? 150.0));
+        $configuredFreeAt = max(0.0, (float)($shipCfg['free_shipping_threshold'] ?? 0.0));
+        $resolveMoney = static function (string $key, float $fallback) use ($saved): float {
+            if (!array_key_exists($key, $saved) || $saved[$key] === '' || !is_numeric($saved[$key])) return $fallback;
+            $value = (float)$saved[$key];
+            return is_finite($value) && $value >= 0 && $value <= 10000000 ? $value : $fallback;
+        };
+
+        $retailRate = $resolveMoney('flat_shipping_retail', $configuredStandardRate);
+        $tradeRate = $resolveMoney('flat_shipping_trade', $retailRate);
+        $freeAt = $resolveMoney('free_shipping_threshold', $configuredFreeAt);
+
+        return [
+            'standard_rate' => $isTradeUser ? $tradeRate : $retailRate,
+            'free_shipping_threshold' => $freeAt,
+            'is_trade_user' => $isTradeUser
+        ];
+    }
+
+    /**
      * Authoritatively validate and recalculate a cart bag
      *
      * @param array $rawItems Raw items submitted by the browser
@@ -71,9 +118,9 @@ class CartManager
                 continue;
             }
 
-            // 2. Check product status (stale / draft / inactive / deleted handling)
-            $productStatus = strtolower((string)($p['status'] ?? 'active'));
-            if ($productStatus !== 'active') {
+            // 2. Check product status (stale / draft / out_of_stock / inactive / deleted handling)
+            $productStatus = strtolower((string)($p['status'] ?? 'in_stock'));
+            if (!in_array($productStatus, ['active', 'in_stock', 'low_stock'], true)) {
                 $errors[] = "'{$p['name']}' is currently unavailable ({$productStatus}). Please remove it from your cart.";
                 $allValid = false;
                 continue;
@@ -186,6 +233,17 @@ class CartManager
                     }
                 }
 
+                if ($reqVarId > 0 && !$matchedVariant) {
+                    $errors[] = "Selected variant for '{$p['name']}' is no longer available. Please refresh your bag.";
+                    $allValid = false;
+                    continue;
+                }
+                if ($reqVarId <= 0 && !empty($variants) && !$matchedVariant) {
+                    $errors[] = "Selected color and size for '{$p['name']}' are not available. Please choose a listed variant.";
+                    $allValid = false;
+                    continue;
+                }
+
                 // Check disabled variant status if variant was matched
                 if ($matchedVariant) {
                     $vStatus = strtolower((string)($matchedVariant['status'] ?? 'active'));
@@ -267,13 +325,11 @@ class CartManager
             }
         }
 
-        // 9. Shipping Freight Calculation (from config/shipping.php)
-        $shipCfgFile = dirname(__DIR__) . '/config/shipping.php';
-        $shipCfg = is_file($shipCfgFile) ? require $shipCfgFile : [];
-        if (!is_array($shipCfg)) { $shipCfg = []; }
-
-        $shipRate = max(0.0, (float)($shipCfg['standard_rate'] ?? 150.0));
-        $shipFreeAt = max(0.0, (float)($shipCfg['free_shipping_threshold'] ?? 0.0));
+        // 9. Shipping freight calculation uses the admin's saved checkout
+        // overrides, falling back to the established runtime config.
+        $shippingSettings = self::getShippingRatesForRole($role);
+        $shipRate = (float)$shippingSettings['standard_rate'];
+        $shipFreeAt = (float)$shippingSettings['free_shipping_threshold'];
         $qualifiesFree = ($shipFreeAt > 0 && $subtotalMoney->toFloat() >= $shipFreeAt);
         $shippingRate = ($subtotalMoney->toPaise() <= 0 || $qualifiesFree) ? 0.0 : $shipRate;
         $shippingMoney = Money::fromFloat($shippingRate);
@@ -315,5 +371,309 @@ class CartManager
             'errors'                  => $errors,
             'warnings'                => $warnings
         ];
+    }
+
+    /**
+     * Ensure `cart_items` table exists with variant_id and lot_type columns (idempotent)
+     */
+    public static function ensureCartSchema(\PDO $pdo): void
+    {
+        static $checked = false;
+        if ($checked) {
+            return;
+        }
+        $checked = true;
+
+        try {
+            $driver = $pdo->getAttribute(\PDO::ATTR_DRIVER_NAME);
+            if ($driver === 'sqlite') {
+                $pdo->exec("
+                    CREATE TABLE IF NOT EXISTS cart_items (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        customer_id INTEGER NULL,
+                        session_id TEXT NOT NULL,
+                        product_id INTEGER NOT NULL,
+                        variant_id INTEGER NULL,
+                        color TEXT NULL,
+                        size TEXT NULL,
+                        lot_type TEXT NOT NULL DEFAULT 'single',
+                        quantity INTEGER NOT NULL DEFAULT 1,
+                        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                    )
+                ");
+                return;
+            }
+
+            $colsStmt = $pdo->query("SHOW COLUMNS FROM `cart_items`");
+            $cols = $colsStmt ? $colsStmt->fetchAll(\PDO::FETCH_COLUMN, 0) : [];
+            if (!in_array('variant_id', $cols, true)) {
+                $pdo->exec("ALTER TABLE `cart_items` ADD COLUMN `variant_id` INT(11) NULL AFTER `product_id`");
+            }
+            if (!in_array('lot_type', $cols, true)) {
+                $pdo->exec("ALTER TABLE `cart_items` ADD COLUMN `lot_type` VARCHAR(24) NOT NULL DEFAULT 'single' AFTER `size`");
+            }
+        } catch (\Throwable $e) {
+            error_log('[CartManager::ensureCartSchema] ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Load raw persisted cart rows for a logged-in customer or guest session
+     */
+    public static function getStoredItems(int $customerId, string $sessionId): array
+    {
+        if (session_status() === PHP_SESSION_NONE) {
+            Auth::initSession();
+        }
+        $sid = $sessionId !== '' ? $sessionId : session_id();
+        $pdo = Database::getConnection();
+
+        if ($pdo !== null && !Database::isMockMode()) {
+            try {
+                self::ensureCartSchema($pdo);
+                if ($customerId > 0) {
+                    $stmt = $pdo->prepare("SELECT product_id, variant_id, color, size, lot_type, quantity FROM `cart_items` WHERE `customer_id` = ? ORDER BY `id` ASC");
+                    $stmt->execute([$customerId]);
+                } else {
+                    $stmt = $pdo->prepare("SELECT product_id, variant_id, color, size, lot_type, quantity FROM `cart_items` WHERE (`customer_id` IS NULL OR `customer_id` = 0) AND `session_id` = ? ORDER BY `id` ASC");
+                    $stmt->execute([$sid]);
+                }
+                $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+                return array_map(static function (array $r): array {
+                    return [
+                        'id'         => (int)$r['product_id'],
+                        'product_id' => (int)$r['product_id'],
+                        'variant_id' => !empty($r['variant_id']) ? (int)$r['variant_id'] : null,
+                        'color'      => (string)($r['color'] ?? ''),
+                        'size'       => (string)($r['size'] ?? ''),
+                        'lot_type'   => (string)($r['lot_type'] ?? 'single'),
+                        'qty'        => max(1, (int)($r['quantity'] ?? 1)),
+                    ];
+                }, $rows);
+            } catch (\Throwable $e) {
+                error_log('[CartManager::getStoredItems] ' . $e->getMessage());
+            }
+        }
+
+        return is_array($_SESSION['cart_items'] ?? null) ? $_SESSION['cart_items'] : [];
+    }
+
+    /**
+     * Normalize & deduplicate incoming cart items by (product_id, variant_id, color, size, lot_type)
+     */
+    private static function normalizeForStorage(array $items): array
+    {
+        $merged = [];
+        foreach ($items as $item) {
+            if (!is_array($item)) {
+                continue;
+            }
+            $pid = (int)($item['product_id'] ?? ($item['id'] ?? 0));
+            if ($pid <= 0) {
+                continue;
+            }
+            $vid = !empty($item['variant_id']) ? (int)$item['variant_id'] : null;
+            $color = substr(trim((string)($item['color'] ?? '')), 0, 50);
+            $size = substr(trim((string)($item['size'] ?? '')), 0, 50);
+            $lotRaw = strtolower(trim((string)($item['lot_type'] ?? ($item['selling_type'] ?? ($item['product_type'] ?? 'single')))));
+            $lotType = ($lotRaw === 'full_set' || $lotRaw === 'set') ? 'full_set' : 'single';
+            $qty = max(1, (int)($item['qty'] ?? ($item['quantity'] ?? 1)));
+
+            $key = $pid . '|' . ($vid ?? '0') . '|' . strtolower($color) . '|' . strtolower($size) . '|' . $lotType;
+            if (isset($merged[$key])) {
+                $merged[$key]['quantity'] += $qty;
+            } else {
+                $merged[$key] = [
+                    'product_id' => $pid,
+                    'variant_id' => $vid,
+                    'color'      => $color,
+                    'size'       => $size,
+                    'lot_type'   => $lotType,
+                    'quantity'   => $qty,
+                ];
+            }
+        }
+        return array_values($merged);
+    }
+
+    /**
+     * Replace a customer's or guest session's persisted `cart_items` rows cleanly
+     */
+    public static function saveCartItems(int $customerId, string $sessionId, array $items): bool
+    {
+        if (session_status() === PHP_SESSION_NONE) {
+            Auth::initSession();
+        }
+        $sid = $sessionId !== '' ? $sessionId : session_id();
+        $normalized = self::normalizeForStorage($items);
+
+        $_SESSION['cart_items'] = array_map(static function (array $r): array {
+            return [
+                'id'         => $r['product_id'],
+                'product_id' => $r['product_id'],
+                'variant_id' => $r['variant_id'],
+                'color'      => $r['color'],
+                'size'       => $r['size'],
+                'lot_type'   => $r['lot_type'],
+                'qty'        => $r['quantity'],
+            ];
+        }, $normalized);
+
+        $pdo = Database::getConnection();
+        if ($pdo === null || Database::isMockMode()) {
+            return true;
+        }
+
+        try {
+            self::ensureCartSchema($pdo);
+            $pdo->beginTransaction();
+            if ($customerId > 0) {
+                $pdo->prepare("DELETE FROM `cart_items` WHERE `customer_id` = ?")->execute([$customerId]);
+            } else {
+                $pdo->prepare("DELETE FROM `cart_items` WHERE (`customer_id` IS NULL OR `customer_id` = 0) AND `session_id` = ?")->execute([$sid]);
+            }
+
+            if (!empty($normalized)) {
+                $ins = $pdo->prepare("
+                    INSERT INTO `cart_items` (`customer_id`, `session_id`, `product_id`, `variant_id`, `color`, `size`, `lot_type`, `quantity`)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ");
+                $cidVal = $customerId > 0 ? $customerId : null;
+                foreach ($normalized as $row) {
+                    $ins->execute([
+                        $cidVal,
+                        $sid,
+                        $row['product_id'],
+                        $row['variant_id'],
+                        $row['color'],
+                        $row['size'],
+                        $row['lot_type'],
+                        $row['quantity'],
+                    ]);
+                }
+            }
+            $pdo->commit();
+            return true;
+        } catch (\Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            error_log('[CartManager::saveCartItems] ' . $e->getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Add or update a single item in persisted `cart_items`
+     */
+    public static function addOrUpdateItem(int $customerId, string $sessionId, array $item, bool $increment = true): bool
+    {
+        $pid = (int)($item['product_id'] ?? ($item['id'] ?? 0));
+        if ($pid <= 0) {
+            return false;
+        }
+        $existing = self::getStoredItems($customerId, $sessionId);
+        $vid = !empty($item['variant_id']) ? (int)$item['variant_id'] : null;
+        $color = strtolower(trim((string)($item['color'] ?? '')));
+        $size = strtolower(trim((string)($item['size'] ?? '')));
+        $lotRaw = strtolower(trim((string)($item['lot_type'] ?? ($item['selling_type'] ?? 'single'))));
+        $lotType = ($lotRaw === 'full_set' || $lotRaw === 'set') ? 'full_set' : 'single';
+        $qty = max(0, (int)($item['qty'] ?? ($item['quantity'] ?? 1)));
+
+        $found = false;
+        foreach ($existing as $idx => $row) {
+            $sameProd = (int)$row['product_id'] === $pid;
+            $sameVar = ($vid && $row['variant_id'])
+                ? ((int)$row['variant_id'] === $vid)
+                : ((int)($row['variant_id'] ?? 0) === (int)($vid ?? 0)
+                    && strtolower((string)($row['color'] ?? '')) === $color
+                    && strtolower((string)($row['size'] ?? '')) === $size
+                    && strtolower((string)($row['lot_type'] ?? 'single')) === $lotType);
+            if ($sameProd && $sameVar) {
+                $found = true;
+                if ($qty <= 0 && !$increment) {
+                    unset($existing[$idx]);
+                } else {
+                    $existing[$idx]['qty'] = $increment ? ((int)$row['qty'] + max(1, $qty)) : max(1, $qty);
+                }
+                break;
+            }
+        }
+        if (!$found && $qty > 0) {
+            $item['qty'] = $qty;
+            $existing[] = $item;
+        }
+        return self::saveCartItems($customerId, $sessionId, array_values($existing));
+    }
+
+    /**
+     * Remove a specific item (or all variants of a product) from persisted `cart_items`
+     */
+    public static function removeItem(int $customerId, string $sessionId, int $productId, ?int $variantId = null, string $color = '', string $size = ''): bool
+    {
+        if ($productId <= 0) {
+            return false;
+        }
+        $existing = self::getStoredItems($customerId, $sessionId);
+        $targetColor = strtolower(trim($color));
+        $targetSize = strtolower(trim($size));
+
+        $filtered = array_values(array_filter($existing, static function (array $row) use ($productId, $variantId, $targetColor, $targetSize): bool {
+            if ((int)$row['product_id'] !== $productId) {
+                return true;
+            }
+            if ($variantId !== null && (int)($row['variant_id'] ?? 0) !== $variantId) {
+                return true;
+            }
+            if ($targetColor !== '' && strtolower((string)($row['color'] ?? '')) !== $targetColor) {
+                return true;
+            }
+            if ($targetSize !== '' && strtolower((string)($row['size'] ?? '')) !== $targetSize) {
+                return true;
+            }
+            return false;
+        }));
+
+        return self::saveCartItems($customerId, $sessionId, $filtered);
+    }
+
+    /**
+     * Clear all persisted cart items for a customer or guest session
+     */
+    public static function clearCart(int $customerId, string $sessionId): bool
+    {
+        return self::saveCartItems($customerId, $sessionId, []);
+    }
+
+    /**
+     * Merge guest session cart rows into authenticated customer cart on login/register
+     */
+    public static function mergeGuestCartToCustomer(string $guestSessionId, int $customerId, ?array $extraLocalItems = null): array
+    {
+        if ($customerId <= 0) {
+            return [];
+        }
+        if (session_status() === PHP_SESSION_NONE) {
+            Auth::initSession();
+        }
+        $guestItems = $guestSessionId !== '' ? self::getStoredItems(0, $guestSessionId) : [];
+        $customerItems = self::getStoredItems($customerId, session_id());
+        $combined = array_merge($customerItems, $guestItems);
+        if (is_array($extraLocalItems) && !empty($extraLocalItems)) {
+            $combined = array_merge($combined, $extraLocalItems);
+        }
+
+        self::saveCartItems($customerId, session_id(), $combined);
+        if ($guestSessionId !== '') {
+            $pdo = Database::getConnection();
+            if ($pdo !== null && !Database::isMockMode()) {
+                try {
+                    $pdo->prepare("DELETE FROM `cart_items` WHERE (`customer_id` IS NULL OR `customer_id` = 0) AND `session_id` = ?")->execute([$guestSessionId]);
+                } catch (\Throwable $e) {
+                    error_log('[CartManager::mergeGuestCartToCustomer cleanup] ' . $e->getMessage());
+                }
+            }
+        }
+        return self::getStoredItems($customerId, session_id());
     }
 }

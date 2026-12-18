@@ -1,9 +1,12 @@
 <?php
 require_once __DIR__ . '/_shared.php';
-/* DT admin access guard (auto-inserted) */ 
-$__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; 
-if (is_file($__dtg)) require_once $__dtg;
-
+/* Require the admin guard before reading or saving settings. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 /**
  * payment.php — Master Multi-Gateway Payment Control Studio
  * DT Brand's & Jai Hanuman Tex
@@ -12,16 +15,19 @@ if (is_file($__dtg)) require_once $__dtg;
 
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/PaymentManager.php';
+require_once __DIR__ . '/../../src/AdminSecurityManager.php';
 
 use DTBrand\PaymentManager;
 use DTBrand\Database;
+use DTBrand\AdminSecurityManager;
 
 $page_title = "Payment Gateways & Checkout Studio";
 $active_nav = "payments";
 $active_subnav = "gateways";
 
 $gateways = PaymentManager::getAllGateways(false);
-$activeTab = $_GET['tab'] ?? 'upi';
+$requestedTab = (string)($_GET['tab'] ?? 'upi');
+$activeTab = in_array($requestedTab, ['upi', 'razorpay', 'cashfree', 'cod', 'whatsapp'], true) ? $requestedTab : 'upi';
 
 $upiGate = $gateways['direct_upi'] ?? [];
 $upiCfg = $upiGate['config'] ?? [];
@@ -37,6 +43,25 @@ $codCfg = $codGate['config'] ?? [];
 
 $waGate = $gateways['whatsapp_pay'] ?? [];
 $waCfg = $waGate['config'] ?? [];
+$paymentConfigReadStatus = 'unavailable';
+$paymentPdo = Database::getConnection();
+if ($paymentPdo !== null && !Database::isMockMode()) {
+    try {
+        $paymentRows = (int)$paymentPdo->query('SELECT COUNT(*) FROM `payment_gateways`')->fetchColumn();
+        $paymentConfigReadStatus = $paymentRows > 0 ? 'database' : 'empty';
+    } catch (\Throwable $e) {
+        $paymentConfigReadStatus = 'query_error';
+        error_log('Payment settings page could not read gateway configuration: ' . $e->getMessage());
+    }
+}
+$paymentCanManage = AdminSecurityManager::checkCurrentPermission('integrations', 'manage_integrations');
+$paymentStorageCanSave = in_array($paymentConfigReadStatus, ['database', 'empty'], true);
+$paymentCanSave = $paymentCanManage && $paymentStorageCanSave;
+$upiPreviewUri = 'upi://pay?' . http_build_query([
+    'pa' => (string)($upiCfg['upi_vpa'] ?? '917046363528@okaxis'),
+    'pn' => (string)($upiCfg['upi_name'] ?? "DT Brand's & Jai Hanuman Tex"),
+    'cu' => 'INR',
+], '', '&', PHP_QUERY_RFC3986);
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -179,25 +204,37 @@ $waCfg = $waGate['config'] ?? [];
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title">
                         <span>Payment Gateways &amp; Checkout Studio</span>
-                        <span class="adm-badge gold">Production Live</span>
+                        <span class="adm-badge gold">Gateway mode shown per provider</span>
                     </h1>
-                    <p class="adm-page-subtitle">Configure Instant Direct UPI, Dynamic QR Studio, Razorpay, Cashfree, COD &amp; WhatsApp Pay.</p>
+            <p class="adm-page-subtitle">Configure direct UPI details, Razorpay, Cashfree, COD, and WhatsApp Pay settings.</p>
                 </div>
                 <div class="adm-page-actions">
-                    <button type="button" class="dt-btn dt-btn-pale" onclick="simulateTestWebhook('direct_upi')" style="display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:700; height:34px; padding:0 12px;">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"></path></svg>
-                        <span>Simulate Test Webhook</span>
-                    </button>
+                    <span role="status" style="display:inline-flex; align-items:center; font-size:12px; color:#64748B;">Webhook simulation is unavailable; no test payment is written to the ledger.</span>
                     <a href="/admin/payments/" class="dt-btn dt-btn-pale" style="text-decoration:none; display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:700; height:34px; padding:0 12px;">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"></rect><line x1="1" y1="10" x2="23" y2="10"></line></svg>
                         <span>View Ledger &amp; Settlements</span>
                     </a>
-                    <a href="/checkout.php" target="_blank" class="dt-btn dt-btn-gold" style="text-decoration:none; display:inline-flex; align-items:center; gap:6px; font-size:12.5px; font-weight:800; height:34px; padding:0 14px;">
+                    <a href="/checkout.php" target="_blank" rel="noopener noreferrer" class="dt-btn dt-btn-gold" style="text-decoration:none; display:inline-flex; align-items:center; gap:6px; font-size:12.5px; font-weight:800; height:34px; padding:0 14px;">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
                         <span>Preview Storefront Checkout</span>
                     </a>
                 </div>
             </div>
+
+            <?php if ($paymentConfigReadStatus === 'empty'): ?>
+            <div role="status" style="margin:0 0 16px;padding:12px 15px;border:1px solid #FDE68A;border-radius:9px;background:#FFFBEB;color:#78350F;font-size:13px;font-weight:700;">
+                The payment settings table is reachable but has no saved gateway rows. Displayed values are unsaved defaults; saving an individual gateway will create its row.
+            </div>
+            <?php elseif (!$paymentStorageCanSave): ?>
+            <div role="alert" style="margin:0 0 16px;padding:12px 15px;border:1px solid #FECACA;border-radius:9px;background:#FEF2F2;color:#991B1B;font-size:13px;font-weight:700;">
+                Payment settings could not be read from persistent storage. Displayed values may be defaults and editing is disabled until the database table is available.
+            </div>
+            <?php endif; ?>
+            <?php if (!$paymentCanManage): ?>
+            <div role="status" style="margin:0 0 16px;padding:12px 15px;border:1px solid #CBD5E1;border-radius:9px;background:#F8FAFC;color:#475569;font-size:13px;font-weight:700;">
+                Read-only: configuring payment credentials requires the Integrations permission.
+            </div>
+            <?php endif; ?>
 
             <!-- Tab Navigation Strip -->
             <div class="dt-pay-tab-nav" id="paymentTabsNav">
@@ -223,6 +260,7 @@ $waCfg = $waGate['config'] ?? [];
                 </button>
             </div>
 
+            <fieldset id="paymentGatewayForms" <?= $paymentCanSave ? '' : 'disabled aria-disabled="true"' ?> style="border:0;padding:0;margin:0;min-width:0;width:100%;<?= $paymentCanSave ? '' : 'opacity:0.68;' ?>">
             <!-- ══════════════════════════════════════════════════
                  TAB 1: INSTANT UPI & DYNAMIC QR STUDIO
             ══════════════════════════════════════════════════ -->
@@ -233,9 +271,9 @@ $waCfg = $waGate['config'] ?? [];
                             <div>
                                 <h3 class="adm-card-title" style="display:inline-flex; align-items:center; gap:8px;">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#D4AF37" stroke-width="2.2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"></path></svg>
-        <span>Instant Direct UPI &amp; Dynamic QR Studio</span>
+                                <span>Direct UPI Payment Settings</span>
     </h3>
-                                <p style="font-size:12px; color:#64748B; margin-top:3px;">Auto-opens Google Pay, PhonePe, Paytm, BHIM, CRED on mobile. Generates dynamic real-time QR on desktop with 0% processing fee.</p>
+                                <p style="font-size:12px; color:#64748B; margin-top:3px;">Saved UPI payee details. Checkout can generate the order QR locally and requires a submitted UTR for manual payment review; fees follow provider terms.</p>
                             </div>
                             <div style="display:flex; align-items:center; gap:12px;">
                                 <label style="display:flex; align-items:center; gap:6px; font-size:12px; font-weight:700; color:#1F2937;">
@@ -263,11 +301,6 @@ $waCfg = $waGate['config'] ?? [];
                             </div>
 
                             <div class="adm-form-group">
-                                <label class="adm-form-label">Backup / Secondary UPI ID</label>
-                                <input type="text" class="adm-form-input" name="config[backup_vpa]" value="<?= htmlspecialchars($upiCfg['backup_vpa'] ?? 'dtbrands@icici') ?>" placeholder="e.g. dtbrands@icici">
-                            </div>
-
-                            <div class="adm-form-group">
                                 <label class="adm-form-label">NPCI Merchant Category Code (MCC)</label>
                                 <input type="text" class="adm-form-input" name="config[mcc]" value="<?= htmlspecialchars($upiCfg['mcc'] ?? '5691') ?>" placeholder="5691 (Apparel / Textiles)">
                             </div>
@@ -275,16 +308,13 @@ $waCfg = $waGate['config'] ?? [];
                             <div class="adm-form-group" style="grid-column: 1 / -1; display:flex; flex-wrap:wrap; gap:20px; padding:12px; background:#F8FAFC; border-radius:8px; border:1px solid #E2E8F0;">
                                 <label style="display:flex; align-items:center; gap:8px; font-size:13px; font-weight:600; cursor:pointer;">
                                     <input type="checkbox" name="config[auto_open_app]" value="1" <?= !empty($upiCfg['auto_open_app']) ? 'checked' : '' ?>>
-                                    <span>Auto-open GPay / PhonePe / Paytm on mobile click</span>
+                                    <span>Open a UPI app automatically on supported mobile devices</span>
                                 </label>
                                 <label style="display:flex; align-items:center; gap:8px; font-size:13px; font-weight:600; cursor:pointer;">
                                     <input type="checkbox" name="config[dynamic_qr]" value="1" <?= !empty($upiCfg['dynamic_qr']) ? 'checked' : '' ?>>
-                                    <span>Render Dynamic QR Matrix on Desktop</span>
+                                    <span>Show a locally generated, order-specific QR code</span>
                                 </label>
-                                <label style="display:flex; align-items:center; gap:8px; font-size:13px; font-weight:600; cursor:pointer;">
-                                    <input type="checkbox" name="config[require_utr]" value="1" <?= !empty($upiCfg['require_utr']) ? 'checked' : '' ?>>
-                                    <span>Ask customer for 12-digit UTR confirmation</span>
-                                </label>
+                                <span role="status" style="font-size:12px;color:#475569;">UTR submission is required by the current manual UPI review flow.</span>
                                 <label style="display:flex; align-items:center; gap:8px; font-size:13px; font-weight:600; cursor:pointer;">
                                     <input type="checkbox" name="is_recommended" value="1" <?= !empty($upiGate['is_recommended']) ? 'checked' : '' ?>>
                                     <span style="color:#8A681F; display:inline-flex; align-items:center; gap:5px;">
@@ -295,14 +325,16 @@ $waCfg = $waGate['config'] ?? [];
                             </div>
                         </div>
 
-                        <!-- Live UPI Preview & QR Simulator -->
+                        <!-- Local UPI intent payload preview; do not send merchant data to a third-party QR service. -->
                         <div style="margin: 0 18px 18px; padding: 16px; background: #FAF9F5; border: 1px solid #D4AF37; border-radius: 10px; display: flex; gap: 20px; align-items: center; flex-wrap: wrap;">
-                            <div style="width: 110px; height: 110px; background: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 8px; display: flex; align-items: center; justify-content: center; padding: 6px;">
-                                <img src="https://api.qrserver.com/v1/create-qr-code/?size=100x100&data=upi%3A%2F%2Fpay%3Fpa%3D<?= urlencode($upiCfg['upi_vpa'] ?? '917046363528@okaxis') ?>%26pn%3DDT%20Brands%26cu%3DINR" alt="Live QR Preview" style="width: 100%; height: 100%;">
+                            <div style="width: 110px; height: 110px; background: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 8px; display: flex; flex-direction:column; align-items: center; justify-content: center; gap:7px; color:#705114;">
+                                <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"></rect><path d="M2 9h20M6 15h4"></path></svg>
+                                <strong style="font-size:12px;">UPI</strong>
                             </div>
                             <div style="flex: 1; min-width: 240px;">
-                                <h4 style="margin: 0 0 4px; font-size: 0.9rem; color: #8A681F;">Live Dynamic QR Preview</h4>
-                                <p style="margin: 0 0 8px; font-size: 0.78rem; color: #5A5348;">This QR code automatically calculates the exact order amount with DT Brand's VPA on customer checkout.</p>
+                                <h4 style="margin: 0 0 4px; font-size: 0.9rem; color: #8A681F;">Static UPI Intent Payload Preview</h4>
+                                <p style="margin: 0 0 8px; font-size: 0.78rem; color: #5A5348;">This preview contains the payee and currency only. It has no order reference or amount and is not a payable order QR.</p>
+                                <code style="display:block;max-width:100%;overflow-wrap:anywhere;padding:8px;background:#fff;border:1px solid #E2E8F0;border-radius:6px;color:#334155;font-size:11px;"><?= htmlspecialchars($upiPreviewUri, ENT_QUOTES, 'UTF-8') ?></code>
                                 <div style="display: flex; gap: 8px; flex-wrap: wrap;">
                                     <span style="background: #E8F5E9; color: #15803D; padding: 3px 8px; border-radius: 4px; font-size: 0.72rem; font-weight: 700;">Google Pay</span>
                                     <span style="background: #EDE7F6; color: #673AB7; padding: 3px 8px; border-radius: 4px; font-size: 0.72rem; font-weight: 700;">PhonePe</span>
@@ -357,12 +389,12 @@ $waCfg = $waGate['config'] ?? [];
 
                             <div class="adm-form-group">
                                 <label class="adm-form-label">Razorpay Key Secret</label>
-                                <input type="password" class="adm-form-input" name="config[key_secret]" value="<?= htmlspecialchars($rzpCfg['key_secret'] ?? (getenv('RAZORPAY_KEY_SECRET') ?: '')) ?>" placeholder="••••••••••••••••">
+                                <input type="password" class="adm-form-input" name="config[key_secret]" value="" autocomplete="new-password" placeholder="<?= !empty($rzpCfg['key_secret']) || getenv('RAZORPAY_KEY_SECRET') ? 'Saved; leave blank to keep current secret' : 'Enter Razorpay Key Secret' ?>">
                             </div>
 
                             <div class="adm-form-group">
                                 <label class="adm-form-label">Razorpay Webhook Secret</label>
-                                <input type="password" class="adm-form-input" name="config[webhook_secret]" value="<?= htmlspecialchars($rzpCfg['webhook_secret'] ?? (getenv('RAZORPAY_WEBHOOK_SECRET') ?: '')) ?>" placeholder="Webhook Secret for HMAC verification">
+                                <input type="password" class="adm-form-input" name="config[webhook_secret]" value="" autocomplete="new-password" placeholder="<?= !empty($rzpCfg['webhook_secret']) || getenv('RAZORPAY_WEBHOOK_SECRET') ? 'Saved; leave blank to keep current secret' : 'Webhook Secret for HMAC verification' ?>">
                             </div>
 
                             <div class="adm-form-group" style="grid-column: 1 / -1;">
@@ -415,17 +447,17 @@ $waCfg = $waGate['config'] ?? [];
 
                             <div class="adm-form-group">
                                 <label class="adm-form-label">Cashfree App ID (Client ID)</label>
-                                <input type="text" class="adm-form-input" name="config[app_id]" value="<?= htmlspecialchars($cfCfg['app_id'] ?? '') ?>" placeholder="e.g. 123456abcdef...">
+                                <input type="text" class="adm-form-input" name="config[app_id]" value="<?= htmlspecialchars($cfCfg['app_id'] ?? (getenv('CASHFREE_APP_ID') ?: '')) ?>" placeholder="e.g. 123456abcdef...">
                             </div>
 
                             <div class="adm-form-group">
                                 <label class="adm-form-label">Cashfree Secret Key</label>
-                                <input type="password" class="adm-form-input" name="config[secret_key]" value="<?= htmlspecialchars($cfCfg['secret_key'] ?? '') ?>" placeholder="••••••••••••••••">
+                                <input type="password" class="adm-form-input" name="config[secret_key]" value="" autocomplete="new-password" placeholder="<?= !empty($cfCfg['secret_key']) || getenv('CASHFREE_SECRET_KEY') ? 'Saved or configured; leave blank to keep current secret' : 'Enter Cashfree Secret Key' ?>">
                             </div>
 
                             <div class="adm-form-group">
                                 <label class="adm-form-label">Cashfree Webhook Secret</label>
-                                <input type="password" class="adm-form-input" name="config[webhook_secret]" value="<?= htmlspecialchars($cfCfg['webhook_secret'] ?? '') ?>" placeholder="Webhook Signature Verification Secret">
+                                <input type="password" class="adm-form-input" name="config[webhook_secret]" value="" autocomplete="new-password" placeholder="<?= !empty($cfCfg['webhook_secret']) ? 'Saved; leave blank to keep current secret' : 'Webhook Signature Verification Secret' ?>">
                             </div>
 
                             <div class="adm-form-group" style="grid-column: 1 / -1;">
@@ -470,25 +502,22 @@ $waCfg = $waGate['config'] ?? [];
                         <div class="adm-form-grid" style="padding:18px;">
                             <div class="adm-form-group">
                                 <label class="adm-form-label">COD Extra Handling Fee (₹)</label>
-                                <input type="number" min="0" step="1" class="adm-form-input" name="config[handling_fee]" value="<?= htmlspecialchars($codCfg['handling_fee'] ?? '0') ?>" placeholder="0 for Free COD">
+                                <input type="number" min="0" max="10000000" step="0.01" class="adm-form-input" name="config[handling_fee]" value="<?= htmlspecialchars($codCfg['handling_fee'] ?? '0') ?>" placeholder="0 for Free COD">
                                 <span style="font-size:11px; color:#64748B;">Additional courier collection fee added to order total.</span>
                             </div>
 
                             <div class="adm-form-group">
                                 <label class="adm-form-label">Minimum Order Value for COD (₹)</label>
-                                <input type="number" min="0" step="1" class="adm-form-input" name="config[min_order]" value="<?= htmlspecialchars($codCfg['min_order'] ?? '299') ?>" placeholder="299">
+                                <input type="number" min="0" max="10000000" step="0.01" class="adm-form-input" name="config[min_order]" value="<?= htmlspecialchars($codCfg['min_order'] ?? '299') ?>" placeholder="299">
                             </div>
 
                             <div class="adm-form-group">
                                 <label class="adm-form-label">Maximum Order Value for COD (₹)</label>
-                                <input type="number" min="0" step="1" class="adm-form-input" name="config[max_order]" value="<?= htmlspecialchars($codCfg['max_order'] ?? '25000') ?>" placeholder="25000">
+                                <input type="number" min="0" max="10000000" step="0.01" class="adm-form-input" name="config[max_order]" value="<?= htmlspecialchars($codCfg['max_order'] ?? '25000') ?>" placeholder="25000">
                             </div>
 
                             <div class="adm-form-group" style="grid-column: 1 / -1; display:flex; gap:20px; padding:12px; background:#F8FAFC; border-radius:8px; border:1px solid #E2E8F0;">
-                                <label style="display:flex; align-items:center; gap:8px; font-size:13px; font-weight:600; cursor:pointer;">
-                                    <input type="checkbox" name="config[verify_otp]" value="1" <?= !empty($codCfg['verify_otp']) ? 'checked' : '' ?>>
-                                    <span>Require WhatsApp / Phone Verification before confirming COD</span>
-                                </label>
+                                <span role="status" style="font-size:12px;color:#475569;">Phone or WhatsApp OTP verification is not connected. COD eligibility uses the server-checked order limits above.</span>
                             </div>
                         </div>
                     </div>
@@ -544,12 +573,14 @@ $waCfg = $waGate['config'] ?? [];
                 </form>
             </div>
 
+            </fieldset>
         </main>
         <?php include_once __DIR__ . '/../includes/adminfooter.php'; ?>
     </div>
 </div>
 
 <script>
+window.DT_PAYMENT_SETTINGS_CAN_SAVE = <?= json_encode($paymentCanSave) ?>;
 function switchPayTab(tabId) {
     document.querySelectorAll('.dt-pay-tab-btn').forEach(btn => btn.classList.remove('active'));
     document.querySelectorAll('.dt-pay-tab-pane').forEach(pane => pane.classList.remove('active'));
@@ -580,43 +611,12 @@ function copyText(text, btn) {
     });
 }
 
-function simulateTestWebhook(gateway) {
-    if (typeof window.dtShowConfirmModal === 'function') {
-        window.dtShowConfirmModal({
-            title: 'Simulate Webhook Delivery',
-            message: 'Trigger simulated payment capture webhook for <strong>' + gateway.toUpperCase() + '</strong> (Test Amount: ₹2,499.00)?',
-            confirmText: 'Trigger Webhook',
-            onConfirm: function() {
-                executeWebhookSimulation(gateway);
-            }
-        });
-    } else {
-        executeWebhookSimulation(gateway);
-    }
-}
-
-function executeWebhookSimulation(gateway) {
-    if (typeof window.showToast === 'function') window.showToast('Dispatching test webhook simulation...', 'info');
-    fetch('/api/payment/test_webhook.php', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ gateway: gateway, amount: 2499.00 })
-    })
-    .then(r => r.json())
-    .then(data => {
-        if (data.success) {
-            if (typeof window.showToast === 'function') window.showToast(`Success: ${data.message} | Order: ${data.order_number} | Tx ID: ${data.transaction_id}`, 'success');
-        } else {
-            if (typeof window.showToast === 'function') window.showToast('Simulation error: ' + (data.error || 'Failed'), 'error');
-        }
-    })
-    .catch(err => {
-        if (typeof window.showToast === 'function') window.showToast('Communication error: ' + err.message, 'error');
-    });
-}
-
 function saveGatewayForm(e, gatewayKey) {
     e.preventDefault();
+    if (!window.DT_PAYMENT_SETTINGS_CAN_SAVE) {
+        if (typeof window.showToast === 'function') window.showToast('Payment settings are read-only for this account or while persistent storage is unavailable.', 'error');
+        return;
+    }
     const form = document.getElementById('form-' + gatewayKey);
     const formData = new FormData(form);
     
@@ -638,9 +638,6 @@ function saveGatewayForm(e, gatewayKey) {
     if (gatewayKey === 'direct_upi') {
         payload.config.auto_open_app = form.querySelector('input[name="config[auto_open_app]"]')?.checked ? 1 : 0;
         payload.config.dynamic_qr = form.querySelector('input[name="config[dynamic_qr]"]')?.checked ? 1 : 0;
-        payload.config.require_utr = form.querySelector('input[name="config[require_utr]"]')?.checked ? 1 : 0;
-    } else if (gatewayKey === 'cod') {
-        payload.config.verify_otp = form.querySelector('input[name="config[verify_otp]"]')?.checked ? 1 : 0;
     } else if (gatewayKey === 'whatsapp_pay') {
         payload.config.auto_upi_link = form.querySelector('input[name="config[auto_upi_link]"]')?.checked ? 1 : 0;
     }
@@ -652,7 +649,7 @@ function saveGatewayForm(e, gatewayKey) {
 
     fetch('/api/payment/admin_save.php', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.DT_ADMIN_CSRF_TOKEN || '' },
         body: JSON.stringify(payload)
     })
     .then(r => r.json())

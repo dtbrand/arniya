@@ -1,19 +1,7 @@
 <?php
 /**
- * api/users.php — Admin & Staff Account Management API
- * DT Brand's & Jai Hanuman Tex
- *
- * Backs admin/users/. The roster pages were hardcoded (Gautam Sethi +
- * "Surat Dispatch Manager" literals, KPIs like "2 Accounts / 4 Accounts /
- * 2FA Active" from nowhere) and the Invite/Edit buttons only raised toasts.
- * The `users` table already exists (Auth::adminLogin authenticates against
- * it) — this endpoint makes it manageable.
- *
- * Writes are super-admin-only: an 'admin' or 'staff' login must not be able
- * to promote itself or delete the owner. Reads are admin-session gated.
- *
- * Actions (POST): create | update | delete | reset_password
- * Action (GET):   list (default)
+ * api/users.php — Compatibility API for administrative account management.
+ * Mutations share AdminSecurityManager's validation, audit, and session cleanup.
  */
 
 require_once __DIR__ . '/cors.php';
@@ -25,238 +13,179 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'OPTIONS') {
 }
 
 require_once __DIR__ . '/../src/Database.php';
+require_once __DIR__ . '/../src/AdminSecurityManager.php';
 require_once __DIR__ . '/_guard.php';
 
+use DTBrand\AdminSecurityManager;
 use DTBrand\Database;
 
 dt_api_require_admin('manage admin users');
 
-// Only a super_admin may change account records.
-if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
-    $sessionRole = strtolower((string)($_SESSION['admin_user']['role'] ?? ''));
-    if ($sessionRole !== 'super_admin') {
-        http_response_code(403);
-        echo json_encode(['success' => false, 'message' => 'Only a Super Admin may create, edit or delete staff accounts.']);
-        exit;
-    }
+$method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+if (!in_array($method, ['GET', 'POST'], true)) {
+    http_response_code(405);
+    header('Allow: GET, POST, OPTIONS');
+    echo json_encode(['success' => false, 'error' => 'method_not_allowed', 'message' => 'Use GET or POST for this endpoint.']);
+    exit;
+}
+if ($method === 'POST') {
+    dt_api_require_csrf($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null, $_POST);
 }
 
-$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
-$action = $_POST['action'] ?? $_GET['action'] ?? 'list';
-$pdo = Database::getConnection();
+$rawAction = $method === 'POST' ? ($_POST['action'] ?? '') : ($_GET['action'] ?? 'list');
+if (!is_string($rawAction)) {
+    http_response_code(400);
+    echo json_encode(['success' => false, 'error' => 'invalid_action', 'message' => 'Action must be plain text.']);
+    exit;
+}
+$action = strtolower(trim($rawAction));
+$sessionRole = strtolower((string)($_SESSION['admin_user']['role'] ?? $_SESSION['admin_role'] ?? ''));
+$currentAdminId = (int)($_SESSION['admin_user']['id'] ?? $_SESSION['admin_user_id'] ?? $_SESSION['admin_id'] ?? ($_SESSION['admin']['id'] ?? 0));
+$adminName = (string)($_SESSION['admin_user']['name'] ?? 'Administrator');
+$manager = AdminSecurityManager::getInstance();
 
-if ($pdo === null || Database::isMockMode()) {
-    http_response_code(503);
-    echo json_encode(['success' => false, 'error' => 'database_unavailable', 'message' => 'The database is unreachable, so the request was not processed.']);
+if ($method === 'GET') {
+    if ($action !== 'list') {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => 'invalid_action', 'message' => 'GET supports only the list action.']);
+        exit;
+    }
+    if (Database::getConnection() === null || Database::isMockMode()) {
+        http_response_code(503);
+        echo json_encode(['success' => false, 'error' => 'database_unavailable', 'message' => 'The account roster requires persistent database storage.']);
+        exit;
+    }
+    $accounts = $manager->getAdminUsers();
+    if ($manager->getReadStatus('admin_users') !== 'database') {
+        http_response_code(503);
+        echo json_encode(['success' => false, 'error' => 'account_data_unavailable', 'message' => 'The account roster could not be read from persistent storage.']);
+        exit;
+    }
+    $superAdmins = 0;
+    $staff = 0;
+    $activeLast24h = 0;
+    foreach ($accounts as $account) {
+        if (($account['role'] ?? '') === 'super_admin') $superAdmins++;
+        else $staff++;
+        if (!empty($account['last_login']) && strtotime((string)$account['last_login']) > time() - 86400) $activeLast24h++;
+    }
+    echo json_encode([
+        'success' => true,
+        'count' => count($accounts),
+        'super_admins' => $superAdmins,
+        'staff' => $staff,
+        'active_last_24h' => $activeLast24h,
+        'data' => $accounts,
+    ]);
     exit;
 }
 
-// Self-heal the table on installs that predate the migration (same DDL Auth uses).
-try {
-    $pdo->exec("CREATE TABLE IF NOT EXISTS `users` (
-        `id` INT AUTO_INCREMENT PRIMARY KEY,
-        `name` VARCHAR(150) NOT NULL,
-        `email` VARCHAR(150) NOT NULL UNIQUE,
-        `phone` VARCHAR(20) DEFAULT NULL,
-        `password_hash` VARCHAR(255) NOT NULL,
-        `role` ENUM('super_admin', 'admin', 'manager', 'staff') DEFAULT 'admin',
-        `status` ENUM('active', 'inactive') DEFAULT 'active',
-        `last_login` TIMESTAMP NULL DEFAULT NULL,
-        `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-} catch (\Throwable $e) {
-    // If the table truly cannot be created the queries below will report it.
-}
-
-$validRoles = ['super_admin', 'admin', 'manager', 'staff'];
-
-if ($method === 'POST' && $action === 'create') {
-    $name = trim((string)($_POST['name'] ?? ''));
-    $email = strtolower(trim((string)($_POST['email'] ?? '')));
-    $phone = trim((string)($_POST['phone'] ?? ''));
-    $role = strtolower(trim((string)($_POST['role'] ?? 'staff')));
-    $password = (string)($_POST['password'] ?? '');
-
-    if ($name === '' || $email === '' || strlen($password) < 8) {
-        http_response_code(400);
-        echo json_encode(['success' => false, 'message' => 'Name, email and a password of at least 8 characters are required.']);
-        exit;
-    }
-    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-        http_response_code(400);
-        echo json_encode(['success' => false, 'message' => 'That email address is not valid.']);
-        exit;
-    }
-    if (!in_array($role, $validRoles, true)) {
-        http_response_code(400);
-        echo json_encode(['success' => false, 'message' => 'Unknown role.']);
-        exit;
-    }
-
-    $dup = Database::fetchOne('SELECT id FROM users WHERE email = ? LIMIT 1', [$email]);
-    if ($dup) {
-        http_response_code(409);
-        echo json_encode(['success' => false, 'message' => 'An account with that email already exists.']);
-        exit;
-    }
-
-    try {
-        $stmt = $pdo->prepare("INSERT INTO users (name, email, phone, password_hash, role, status, created_at) VALUES (?, ?, ?, ?, ?, 'active', NOW())");
-        $stmt->execute([$name, $email, $phone !== '' ? $phone : null, password_hash($password, PASSWORD_BCRYPT), $role]);
-        echo json_encode(['success' => true, 'id' => (int)$pdo->lastInsertId(), 'message' => "Account '{$name}' created with role {$role}."]);
-    } catch (\Throwable $e) {
-        http_response_code(500);
-        echo json_encode(['success' => false, 'message' => 'Database error: ' . $e->getMessage()]);
-    }
+if ($sessionRole !== 'super_admin') {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'error' => 'forbidden', 'message' => 'Only a Super Admin may change staff accounts.']);
     exit;
 }
 
-if ($method === 'POST' && $action === 'update') {
-    $id = (int)($_POST['id'] ?? 0);
-    if ($id <= 0) {
+$id = filter_var($_POST['id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+$result = null;
+if ($action === 'create') {
+    $result = $manager->createAdminUser($_POST, $adminName);
+} elseif ($action === 'update') {
+    if ($id === false || $id === null) {
         http_response_code(400);
-        echo json_encode(['success' => false, 'message' => 'Account id is required.']);
+        echo json_encode(['success' => false, 'error' => 'invalid_id', 'message' => 'A valid account id is required.']);
         exit;
     }
-
-    $row = Database::fetchOne('SELECT id, role FROM users WHERE id = ? LIMIT 1', [$id]);
-    if (!$row) {
-        http_response_code(404);
-        echo json_encode(['success' => false, 'message' => 'No such account.']);
+    $hasStatus = array_key_exists('status', $_POST);
+    $hasProfileFields = count(array_intersect(['name', 'email', 'phone', 'role'], array_keys($_POST))) > 0;
+    if ($hasStatus && $hasProfileFields) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => 'separate_updates_required', 'message' => 'Update account details and status in separate requests. No changes were made.']);
         exit;
     }
-
-    $sets = [];
-    $params = [];
-    $name = trim((string)($_POST['name'] ?? ''));
-    if ($name !== '') { $sets[] = 'name = ?'; $params[] = $name; }
-    $role = strtolower(trim((string)($_POST['role'] ?? '')));
-    if ($role !== '') {
-        if (!in_array($role, $validRoles, true)) {
+    if ($hasStatus) {
+        if (!is_string($_POST['status'])) {
             http_response_code(400);
-            echo json_encode(['success' => false, 'message' => 'Unknown role.']);
+            echo json_encode(['success' => false, 'error' => 'invalid_input', 'message' => 'Status must be plain text.']);
             exit;
         }
-        // Never let the last super_admin be demoted by this endpoint.
-        if ($row['role'] === 'super_admin' && $role !== 'super_admin') {
-            $cnt = Database::fetchOne("SELECT COUNT(*) AS c FROM users WHERE role = 'super_admin' AND status = 'active'");
-            if ((int)($cnt['c'] ?? 0) <= 1) {
-                http_response_code(409);
-                echo json_encode(['success' => false, 'message' => 'Cannot demote the only Super Admin account.']);
-                exit;
-            }
+        if ((int)$id === $currentAdminId && strtolower(trim($_POST['status'])) === 'inactive') {
+            http_response_code(409);
+            echo json_encode(['success' => false, 'error' => 'self_deactivation', 'message' => 'You cannot deactivate your own signed-in account.']);
+            exit;
         }
-        $sets[] = 'role = ?'; $params[] = $role;
-    }
-    $status = strtolower(trim((string)($_POST['status'] ?? '')));
-    if ($status !== '') {
-        if (!in_array($status, ['active', 'inactive'], true)) {
+        $result = $manager->setUserStatus((int)$id, $_POST['status'], $adminName);
+    } else {
+        if (!$hasProfileFields) {
             http_response_code(400);
-            echo json_encode(['success' => false, 'message' => 'Unknown status.']);
+            echo json_encode(['success' => false, 'error' => 'no_changes', 'message' => 'Provide at least one account detail to update.']);
             exit;
         }
-        if ($id === (int)($_SESSION['admin_user']['id'] ?? 0) && $status === 'inactive') {
+        $accounts = $manager->getAdminUsers();
+        if ($manager->getReadStatus('admin_users') !== 'database') {
+            http_response_code(503);
+            echo json_encode(['success' => false, 'error' => 'account_data_unavailable', 'message' => 'The account could not be safely updated because the current record could not be read.']);
+            exit;
+        }
+        $existing = null;
+        foreach ($accounts as $account) {
+            if ((int)($account['id'] ?? 0) === (int)$id) { $existing = $account; break; }
+        }
+        if ($existing === null) {
+            http_response_code(404);
+            echo json_encode(['success' => false, 'error' => 'not_found', 'message' => 'No such account.']);
+            exit;
+        }
+        $profile = [];
+        foreach (['name', 'email', 'phone', 'role'] as $field) {
+            $profile[$field] = array_key_exists($field, $_POST) ? $_POST[$field] : (string)($existing[$field] ?? '');
+        }
+        if (!is_string($profile['role'])) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_role', 'message' => 'Role must be plain text.']);
+            exit;
+        }
+        if ((int)$id === $currentAdminId && strtolower(trim((string)$profile['role'])) !== 'super_admin') {
             http_response_code(409);
-            echo json_encode(['success' => false, 'message' => 'You cannot deactivate your own signed-in account.']);
+            echo json_encode(['success' => false, 'error' => 'self_role_change', 'message' => 'You cannot remove your own Super Admin role. Use another active Super Admin account to change ownership.']);
             exit;
         }
-        $sets[] = 'status = ?'; $params[] = $status;
+        $result = $manager->updateAdminUser((int)$id, $profile, $adminName);
+        if (!empty($result['success'])) $result['id'] = (int)$id;
     }
-
-    if (empty($sets)) {
+} elseif ($action === 'reset_password') {
+    if ($id === false || $id === null || !is_string($_POST['password'] ?? null)) {
         http_response_code(400);
-        echo json_encode(['success' => false, 'message' => 'Nothing to update.']);
+        echo json_encode(['success' => false, 'error' => 'invalid_input', 'message' => 'A valid account id and password are required.']);
         exit;
     }
-    $params[] = $id;
-    try {
-        $stmt = $pdo->prepare('UPDATE users SET ' . implode(', ', $sets) . ' WHERE id = ?');
-        $stmt->execute($params);
-        echo json_encode(['success' => true, 'id' => $id, 'message' => 'Account updated.']);
-    } catch (\Throwable $e) {
-        http_response_code(500);
-        echo json_encode(['success' => false, 'message' => 'Database error: ' . $e->getMessage()]);
-    }
-    exit;
-}
-
-if ($method === 'POST' && $action === 'reset_password') {
-    $id = (int)($_POST['id'] ?? 0);
-    $password = (string)($_POST['password'] ?? '');
-    if ($id <= 0 || strlen($password) < 8) {
+    $result = $manager->resetUserPassword((int)$id, $_POST['password'], $adminName);
+} elseif ($action === 'delete') {
+    if ($id === false || $id === null) {
         http_response_code(400);
-        echo json_encode(['success' => false, 'message' => 'Account id and a password of at least 8 characters are required.']);
+        echo json_encode(['success' => false, 'error' => 'invalid_id', 'message' => 'A valid account id is required.']);
         exit;
     }
-    try {
-        $stmt = $pdo->prepare('UPDATE users SET password_hash = ? WHERE id = ?');
-        $stmt->execute([password_hash($password, PASSWORD_BCRYPT), $id]);
-        echo json_encode(['success' => true, 'id' => $id, 'message' => 'Password reset. Share it with the staff member over a secure channel.']);
-    } catch (\Throwable $e) {
-        http_response_code(500);
-        echo json_encode(['success' => false, 'message' => 'Database error: ' . $e->getMessage()]);
-    }
-    exit;
-}
-
-if ($method === 'POST' && $action === 'delete') {
-    $id = (int)($_POST['id'] ?? 0);
-    if ($id <= 0) {
-        http_response_code(400);
-        echo json_encode(['success' => false, 'message' => 'Account id is required.']);
-        exit;
-    }
-    if ($id === (int)($_SESSION['admin_user']['id'] ?? 0)) {
+    if ((int)$id === $currentAdminId) {
         http_response_code(409);
-        echo json_encode(['success' => false, 'message' => 'You cannot delete your own signed-in account.']);
+        echo json_encode(['success' => false, 'error' => 'self_delete', 'message' => 'You cannot delete your own signed-in account.']);
         exit;
     }
-    $row = Database::fetchOne('SELECT id, role FROM users WHERE id = ? LIMIT 1', [$id]);
-    if (!$row) {
-        http_response_code(404);
-        echo json_encode(['success' => false, 'message' => 'No such account.']);
-        exit;
-    }
-    if ($row['role'] === 'super_admin') {
-        $cnt = Database::fetchOne("SELECT COUNT(*) AS c FROM users WHERE role = 'super_admin' AND status = 'active'");
-        if ((int)($cnt['c'] ?? 0) <= 1) {
-            http_response_code(409);
-            echo json_encode(['success' => false, 'message' => 'Cannot delete the only Super Admin account.']);
-            exit;
-        }
-    }
-    try {
-        $stmt = $pdo->prepare('DELETE FROM users WHERE id = ?');
-        $stmt->execute([$id]);
-        echo json_encode(['success' => true, 'id' => $id, 'message' => 'Account deleted.']);
-    } catch (\Throwable $e) {
-        http_response_code(500);
-        echo json_encode(['success' => false, 'message' => 'Database error: ' . $e->getMessage()]);
-    }
+    $result = $manager->deleteAdminUser((int)$id, $adminName);
+    if (!empty($result['success'])) $result['id'] = (int)$id;
+} else {
+    http_response_code(400);
+    echo json_encode(['success' => false, 'error' => 'invalid_action', 'message' => 'Choose create, update, reset_password, or delete.']);
     exit;
 }
 
-// GET list — real rows only, no invented roster.
-$accounts = Database::query(
-    "SELECT id, name, email, phone, role, status, last_login, created_at
-     FROM users ORDER BY (role = 'super_admin') DESC, id ASC"
-);
-
-$totalAccounts = count($accounts);
-$superAdmins = 0;
-$staff = 0;
-$activeLast24h = 0;
-foreach ($accounts as $a) {
-    if ($a['role'] === 'super_admin') $superAdmins++;
-    else $staff++;
-    if (!empty($a['last_login']) && strtotime((string)$a['last_login']) > (time() - 86400)) $activeLast24h++;
+if (!is_array($result) || empty($result['success'])) {
+    $error = (string)($result['error'] ?? '');
+    $message = strtolower((string)($result['message'] ?? ''));
+    if ($error === 'storage_unavailable') http_response_code(503);
+    elseif ($error === 'duplicate_email' || str_contains($message, 'last remaining') || str_contains($message, 'sole remaining') || str_contains($message, 'last active')) http_response_code(409);
+    elseif (str_contains($message, 'not found')) http_response_code(404);
+    elseif ($error === 'invalid_input') http_response_code(400);
+    elseif (str_contains($message, 'could not')) http_response_code(500);
 }
-
-echo json_encode([
-    'success' => true,
-    'count' => $totalAccounts,
-    'super_admins' => $superAdmins,
-    'staff' => $staff,
-    'active_last_24h' => $activeLast24h,
-    'data' => $accounts,
-]);
+echo json_encode($result ?? ['success' => false, 'message' => 'The account action did not return a result.']);

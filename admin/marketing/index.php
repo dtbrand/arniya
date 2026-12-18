@@ -1,11 +1,11 @@
 <?php
-/* DT admin access guard (hardened fallback) */
-$__dtg1 = __DIR__ . '/../includes/adminguard.php';
-$__dtg2 = __DIR__ . '/../../admin/includes/adminguard.php';
-$__dtg3 = (isset($_SERVER['DOCUMENT_ROOT']) && $_SERVER['DOCUMENT_ROOT']) ? $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php' : '';
-if (is_file($__dtg1)) { require_once $__dtg1; }
-elseif (is_file($__dtg2)) { require_once $__dtg2; }
-elseif ($__dtg3 && is_file($__dtg3)) { require_once $__dtg3; }
+/* Require the admin guard before handling any marketing request. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * index.php - DT Brand's Admin Marketing Module
@@ -16,6 +16,7 @@ require_once __DIR__ . '/../../src/Database.php';
 use DTBrand\Database;
 
 $pdo = Database::getConnection();
+$couponActionResult = 'failed';
 
 // Handle Coupon CRUD
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
@@ -28,34 +29,43 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         $val = (float)($_POST['discount_value'] ?? 10);
         $min = (float)($_POST['min_order_value'] ?? $_POST['min_order_amount'] ?? 0);
         $maxDiscount = (float)($_POST['max_discount'] ?? 0);
-        if (!empty($code) && $pdo !== null && !Database::isMockMode()) {
+        if (in_array($rawType, ['percentage', 'flat', 'fixed'], true)
+            && preg_match('/^[A-Z0-9_-]{2,50}$/', $code) && is_finite($val) && is_finite($min) && is_finite($maxDiscount)
+            && $val > 0 && ($type !== 'percentage' || $val <= 100) && $min >= 0 && $maxDiscount >= 0
+            && $pdo !== null && !Database::isMockMode()) {
             try {
-                // Matches the live `arniya` schema exactly, so it can never create
-                // a divergent table if it somehow runs before the migrator.
-                $pdo->exec("CREATE TABLE IF NOT EXISTS `coupons` (
-                    `id` INT AUTO_INCREMENT PRIMARY KEY,
-                    `code` VARCHAR(50) NOT NULL UNIQUE,
-                    `discount_type` ENUM('percentage','flat') DEFAULT 'percentage',
-                    `discount_value` DECIMAL(10,2) NOT NULL,
-                    `min_order_value` DECIMAL(10,2) DEFAULT 0.00,
-                    `max_discount` DECIMAL(10,2) DEFAULT 0.00,
-                    `status` ENUM('active','expired') DEFAULT 'active'
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
                 $stmt = $pdo->prepare("INSERT INTO `coupons` (`code`, `discount_type`, `discount_value`, `min_order_value`, `max_discount`, `status`) VALUES (?, ?, ?, ?, ?, 'active') ON DUPLICATE KEY UPDATE discount_type = VALUES(discount_type), discount_value = VALUES(discount_value), min_order_value = VALUES(min_order_value), max_discount = VALUES(max_discount), status = 'active'");
                 $stmt->execute([$code, $type, $val, $min, $maxDiscount]);
-            } catch (\Exception $e) {}
+                $couponActionResult = 'saved';
+            } catch (\Throwable $e) {
+                $couponActionResult = 'failed';
+            }
+        } elseif (!in_array($rawType, ['percentage', 'flat', 'fixed'], true)
+            || !preg_match('/^[A-Z0-9_-]{2,50}$/', $code) || !is_finite($val) || !is_finite($min) || !is_finite($maxDiscount)
+            || $val <= 0 || ($type === 'percentage' && $val > 100) || $min < 0 || $maxDiscount < 0) {
+            $couponActionResult = 'invalid';
+        } else {
+            $couponActionResult = 'unavailable';
         }
-        header('Location: /admin/marketing/?success=1');
+        header('Location: /admin/marketing/?result=' . $couponActionResult);
         exit;
     }
     if ($_POST['action'] === 'delete_coupon') {
         $id = (int)($_POST['id'] ?? 0);
         if ($id > 0 && $pdo !== null && !Database::isMockMode()) {
             try {
-                $pdo->prepare("DELETE FROM coupons WHERE id = ?")->execute([$id]);
-            } catch (\Exception $e) {}
+                $stmt = $pdo->prepare("DELETE FROM coupons WHERE id = ?");
+                $stmt->execute([$id]);
+                $couponActionResult = $stmt->rowCount() > 0 ? 'deleted' : 'not_found';
+            } catch (\Throwable $e) {
+                $couponActionResult = 'failed';
+            }
+        } elseif ($id <= 0) {
+            $couponActionResult = 'invalid';
+        } else {
+            $couponActionResult = 'unavailable';
         }
-        header('Location: /admin/marketing/?deleted=1');
+        header('Location: /admin/marketing/?result=' . $couponActionResult);
         exit;
     }
 }
@@ -65,6 +75,7 @@ $active_nav = "marketing";
 
 $couponsList = [];
 $totalRedemptions = 0;
+$couponListError = false;
 
 if ($pdo !== null && !Database::isMockMode()) {
     try {
@@ -73,10 +84,12 @@ if ($pdo !== null && !Database::isMockMode()) {
         foreach ($couponsList as $c) {
             $totalRedemptions += (int)($c['times_used'] ?? 0);
         }
-    } catch (\Exception $e) {}
+    } catch (\Throwable $e) {
+        $couponListError = true;
+    }
 }
 
-if (empty($couponsList)) {
+if (Database::isMockMode()) {
     $couponsList = [
         [
             'id' => 1,
@@ -109,7 +122,17 @@ if (empty($couponsList)) {
     $totalRedemptions = 482;
 }
 
-$activeCouponsCount = count($couponsList);
+$activeCouponsCount = count(array_filter($couponsList, static function (array $coupon): bool {
+    return strtolower((string)($coupon['status'] ?? 'active')) === 'active';
+}));
+$couponNotice = [
+    'saved' => ['Coupon saved successfully.', 'success'],
+    'deleted' => ['Coupon deleted successfully.', 'success'],
+    'not_found' => ['That coupon was not found; it may already have been removed.', 'warning'],
+    'invalid' => ['Check the coupon code and discount values, then try again.', 'warning'],
+    'unavailable' => ['Coupon changes require a live database connection.', 'error'],
+    'failed' => ['The coupon change failed. Check the database connection and coupon table, then try again.', 'error'],
+][(string)($_GET['result'] ?? '')] ?? null;
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -140,6 +163,20 @@ $activeCouponsCount = count($couponsList);
                     <a href="/admin" class="adm-btn-secondary dt-btn dt-btn-pale"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-right:4px;"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>Back to Main Console</a>
                 </div>
             </div>
+
+            <?php if ($couponNotice !== null): ?>
+                <?php $noticeStyle = $couponNotice[1] === 'success'
+                    ? 'background:#ECFDF5;border:1px solid #86EFAC;color:#166534;'
+                    : ($couponNotice[1] === 'warning'
+                        ? 'background:#FFFBEB;border:1px solid #FCD34D;color:#92400E;'
+                        : 'background:#FEF2F2;border:1px solid #FCA5A5;color:#991B1B;'); ?>
+                <div role="status" style="<?= $noticeStyle ?>padding:12px 14px;border-radius:8px;margin-bottom:16px;font-weight:600;">
+                    <?= htmlspecialchars($couponNotice[0], ENT_QUOTES, 'UTF-8') ?>
+                </div>
+            <?php endif; ?>
+            <?php if ($couponListError): ?>
+                <div role="alert" style="background:#FEF2F2;border:1px solid #FCA5A5;color:#991B1B;padding:12px 14px;border-radius:8px;margin-bottom:16px;font-weight:600;">Coupons could not be loaded from the database. Demo coupons are hidden until the connection is restored.</div>
+            <?php endif; ?>
 
             <!-- KPI Metric Cards -->
             <div class="adm-kpi-grid">
@@ -218,6 +255,11 @@ $activeCouponsCount = count($couponsList);
                             </tr>
                         </thead>
                         <tbody>
+                            <?php if (empty($couponsList)): ?>
+                                <tr><td colspan="6" style="text-align:center;padding:24px;color:#64748B;">
+                                    <?= $couponListError ? 'Coupon records are unavailable.' : 'No coupons have been created yet.' ?>
+                                </td></tr>
+                            <?php endif; ?>
                             <?php foreach ($couponsList as $cp): ?>
                                 <?php
                                 $dVal = ($cp['discount_type'] ?? '') === 'percentage'
@@ -235,8 +277,9 @@ $activeCouponsCount = count($couponsList);
                                     <td><span class="adm-badge success"><?= ucfirst($status) ?></span></td>
                                     <td>
                                         <div style="display:flex; gap:6px;">
-                                            <button type="button" class="adm-btn-secondary adm-btn-sm" onclick="navigator.clipboard.writeText('<?= htmlspecialchars($cp['code'] ?? '') ?>'); window.showToast('Copied coupon code <?= htmlspecialchars($cp['code'] ?? '') ?>!');">Copy</button>
-                                            <form method="POST" style="margin:0; display:inline;" onsubmit="return confirm('Permanently delete coupon <?= htmlspecialchars($cp['code'] ?? '') ?>?');">
+                                            <button type="button" class="adm-btn-secondary adm-btn-sm" onclick="navigator.clipboard.writeText(<?php echo htmlspecialchars(json_encode((string)($cp['code'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>); window.showToast(<?php echo htmlspecialchars(json_encode((string)('Copied coupon code ' . (string)($cp['code'] ?? '') . '!'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>);">Copy</button>
+                                            <form method="POST" style="margin:0; display:inline;" onsubmit="return confirm('Permanently delete this coupon? This action cannot be undone.');">
+                                                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                                                 <input type="hidden" name="action" value="delete_coupon">
                                                 <input type="hidden" name="id" value="<?= (int)$cp['id'] ?>">
                                                 <button type="submit" class="adm-btn-secondary adm-btn-sm" style="color:#DC2626; border-color:#FECACA; background:#FEF2F2;">Delete</button>
@@ -259,6 +302,7 @@ $activeCouponsCount = count($couponsList);
     <div style="background:#fff; border:2px solid #D4AF37; border-radius:12px; width:95%; max-width:440px; padding:20px; box-shadow:0 20px 50px rgba(0,0,0,0.4);">
         <h3 style="font-size:1.15rem; font-weight:800; color:#111827; margin:0 0 14px 0;">Create New Promo Coupon</h3>
         <form method="POST" style="display:flex; flex-direction:column; gap:12px;">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
             <input type="hidden" name="action" value="create_coupon">
             <div>
                 <label style="display:block; font-size:12px; font-weight:700; color:#181512; margin-bottom:4px;">Coupon Code (Uppercase)</label>

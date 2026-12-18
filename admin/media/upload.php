@@ -1,7 +1,13 @@
 <?php
 declare(strict_types=1);
 
-/* DT admin access guard */ $__dtg = ($_SERVER['DOCUMENT_ROOT'] ?? '') . '/admin/includes/adminguard.php'; if (is_file($__dtg)) { require_once $__dtg; } elseif (is_file(__DIR__ . '/../includes/adminguard.php')) { require_once __DIR__ . '/../includes/adminguard.php'; }
+/* Require the admin guard before handling media requests. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * upload.php - Real media uploader for the admin media module.
@@ -189,7 +195,7 @@ $active_subnav = 'upload';
                             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
                             <span>Browse Files</span>
                         </button>
-                        <input type="file" id="dtMediaInput" hidden multiple accept="image/*,video/mp4">
+                        <input type="file" id="dtMediaInput" hidden multiple accept="image/jpeg,image/png,image/webp,image/gif,video/mp4">
                     </div>
                 </section>
 
@@ -240,28 +246,46 @@ function dtUploadOne(file) {
     row.querySelector('.dt-upload-name').textContent = file.name;
     dtUploadResults.prepend(row);
 
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'video/mp4'];
+    const maxBytes = file.type === 'video/mp4' ? 25 * 1024 * 1024 : 10 * 1024 * 1024;
+    if (!allowedTypes.includes(file.type) || file.size < 1 || file.size > maxBytes) {
+        const message = !allowedTypes.includes(file.type)
+            ? 'Choose JPG, PNG, WebP, GIF, or MP4.'
+            : 'The file is empty or exceeds the size limit.';
+        row.classList.add('err');
+        row.querySelector('.dt-upload-message').textContent = message;
+        dtUploadToast(file.name + ': ' + message, true);
+        return;
+    }
+
     const formData = new FormData();
     formData.append('file', file);
 
-    fetch('/api/upload.php', {
+    window.dtAdminFetch('/api/upload.php', {
         method: 'POST',
         body: formData,
         credentials: 'same-origin',
         headers: { 'X-Requested-With': 'XMLHttpRequest' }
     }).then(function (response) {
-        return response.json().then(function (payload) {
-            if (!response.ok || !payload.success) {
-                throw new Error(payload.message || 'Upload failed.');
+        return response.json().catch(function () { return null; }).then(function (payload) {
+            if (!response.ok || !payload || payload.success !== true) {
+                throw new Error((payload && payload.message) || ('Upload failed (HTTP ' + response.status + ').'));
             }
-            return payload;
+            const uploadedUrl = new URL(String(payload.url || ''), window.location.origin);
+            if (uploadedUrl.origin !== window.location.origin
+                || !['http:', 'https:'].includes(uploadedUrl.protocol)
+                || !uploadedUrl.pathname.startsWith('/assets/images/uploads/')) {
+                throw new Error('The server returned an invalid media URL.');
+            }
+            return { uploadedUrl: uploadedUrl };
         });
-    }).then(function (payload) {
+    }).then(function (result) {
         row.classList.add('ok');
-        row.querySelector('.dt-upload-message').textContent = payload.url || 'Uploaded successfully.';
+        row.querySelector('.dt-upload-message').textContent = result.uploadedUrl.pathname;
         row.querySelector('.dt-upload-actions').innerHTML =
-            '<a class="dt-btn dt-btn-dark" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"></path><circle cx="12" cy="12" r="3"></circle></svg><span>View</span></a>' +
+            '<a class="dt-btn dt-btn-dark" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"></path><circle cx="12" cy="12" r="3"></circle></svg><span>View</span></a>' +
             '<a class="dt-btn dt-btn-pale" href="/admin/media/gallery.php"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg><span>Gallery</span></a>';
-        row.querySelector('.dt-upload-actions a').href = payload.url;
+        row.querySelector('.dt-upload-actions a').href = result.uploadedUrl.href;
         dtUploadToast('Uploaded ' + file.name + '.', false);
     }).catch(function (error) {
         row.classList.add('err');

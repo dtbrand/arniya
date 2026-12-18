@@ -29,6 +29,7 @@
     var PREVIEW_LIMIT = 25;
 
     var rows = Array.isArray(window.dtSegmentRows) ? window.dtSegmentRows : [];
+    var orderHistoryAvailable = window.dtSegmentOrderHistoryAvailable === true;
     var lastMatches = rows.slice();
 
     function toast(msg) {
@@ -109,12 +110,15 @@
         if (c.ordering === 'never' && Number(r.orders) !== 0) return false;
 
         if (c.dormantDays !== null && c.dormantDays > 0) {
-            var t = parseTs(r.last);
+            if (!orderHistoryAvailable) return false;
+            var t = r.last_ts === null || r.last_ts === undefined ? NaN : Number(r.last_ts) * 1000;
             // A customer with no order at all has not ordered in any window, so
             // they belong in a dormancy cohort rather than being excluded.
-            if (!isNaN(t) && t >= (Date.now() - c.dormantDays * 86400000)) return false;
+            var asOfMs = Number(window.dtSegmentAsOfMs) || Date.now();
+            if (!isNaN(t) && t >= (asOfMs - c.dormantDays * 86400000)) return false;
         }
 
+        if (c.extra === 'vip' && !(/vip/i.test(String(r.tier)) || Number(r.spend) >= 25000)) return false;
         if (c.extra === 'gstin' && String(r.gstin).trim() === '') return false;
         if (c.extra === 'balance' && Number(r.balance) <= 0) return false;
         if (c.extra === 'email' && String(r.email).trim() === '') return false;
@@ -136,6 +140,7 @@
         if (c.ordering === 'never') parts.push('never ordered');
         if (c.dormantDays !== null && c.dormantDays > 0) parts.push('no order in ' + c.dormantDays + ' days');
         if (c.extra === 'gstin') parts.push('GSTIN on file');
+        if (c.extra === 'vip') parts.push('VIP tier or spend ≥ ₹25,000');
         if (c.extra === 'balance') parts.push('outstanding balance > 0');
         if (c.extra === 'email') parts.push('email on file');
         return parts;
@@ -145,6 +150,12 @@
         var body = document.getElementById('dtSegPreviewBody');
         var note = document.getElementById('dtSegPreviewNote');
         if (!body) return;
+
+        if (!orderHistoryAvailable && num('dtSegDormantDays') !== null && num('dtSegDormantDays') > 0) {
+            body.innerHTML = '<tr><td colspan="7" style="padding:26px 16px; text-align:center; color:#7F1D1D; font-size:0.82rem;">Order history is unavailable, so this dormancy result cannot be confirmed.</td></tr>';
+            if (note) note.textContent = '';
+            return;
+        }
 
         if (!rows.length) {
             body.innerHTML = '<tr><td colspan="7" style="padding:26px 16px; text-align:center; color:#78716C; font-size:0.82rem;">'
@@ -223,7 +234,7 @@
     // Presets fill the same controls an admin would set by hand, so the count
     // they advertise and the count they produce are the same number.
     var PRESETS = {
-        vip:     { dtSegMinSpend: '25000' },
+        vip:     { dtSegExtra: 'vip' },
         repeat:  { dtSegMinOrders: '3' },
         never:   { dtSegOrdering: 'never' },
         dormant: { dtSegDormantDays: '60' },
@@ -234,6 +245,10 @@
     window.applySegmentPreset = function (key) {
         var preset = PRESETS[key];
         if (!preset) return;
+        if (key === 'dormant' && !orderHistoryAvailable) {
+            toast('Dormancy cannot be calculated because order history is unavailable.');
+            return;
+        }
         window.resetSegmentCriteria();
 
         // The state list is built from the states customers actually have, so
@@ -269,6 +284,7 @@
     // shift every following column.
     function csvCell(v) {
         var s = String(v == null ? '' : v);
+        if (/^(?:[\t\r]|[\s\x00-\x1F]*[=+@-])/.test(s)) s = "'" + s;
         return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
     }
 

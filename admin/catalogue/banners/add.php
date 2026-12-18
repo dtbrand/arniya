@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling catalogue data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * banners/add.php — Add Banner with Multi-Size & Mobile Engine
@@ -29,18 +35,18 @@ $active_subnav = "banners";
     <div class="adm-main">
         <?php include_once __DIR__ . '/../../includes/adminheader.php'; ?>
         <main class="adm-content" style="padding: 14px 18px; width: 100%; max-width: 100%; box-sizing: border-box;">
-            
+
             <div class="wp-heading-wrap" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
                 <div>
                     <h1 class="wp-heading-inline" style="font-size:20px; font-weight:800; color:#181512; margin:0;">Add New Banner</h1>
-                    <p style="font-size:12px; color:#64748b; margin:2px 0 0 0;">Configure responsive multi-size banners for desktop screens and mobile smartphones.</p>
+                    <p style="font-size:12px; color:#64748b; margin:2px 0 0 0;">Create a banner with desktop and optional mobile images, copy, placement, priority, and status.</p>
                 </div>
                 <div style="display:flex; gap:6px;">
                     <a href="/admin/catalogue/banners/" class="dt-btn-action-sm pale-gold" style="height:30px; padding:0 12px; font-size:11.5px; text-decoration:none;">Back to Banners</a>
                 </div>
             </div>
 
-            <form onsubmit="if(window.DT_CATALOGUE) window.DT_CATALOGUE.showToast('New Banner successfully published live!'); return false;" class="dt-form-grid">
+            <form id="addBannerForm" onsubmit="return window.saveNewBannerForm(event)" class="dt-form-grid">
                 <!-- Left 2-Col Main Form -->
                 <div>
                     <!-- 1. Banner Copy & Links -->
@@ -50,9 +56,9 @@ $active_subnav = "banners";
                                 <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="#8A681F" stroke-width="2.2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg>
                                 <span>Banner Content &amp; Headlines</span>
                             </h4>
-                            <button type="button" class="dt-btn-action-sm pale-gold" onclick="window.DT_CATALOGUE.generateAiBannerCopy()" style="height:24px; padding:0 8px; font-size:10.5px;" title="AI Generate Catchy Headlines and CTA">
+                            <button type="button" class="dt-btn-action-sm pale-gold" onclick="window.DT_CATALOGUE.generateBannerCopyDraft()" style="height:24px; padding:0 8px; font-size:10.5px;" title="Generate a neutral banner copy draft">
                                 <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="#8A681F" stroke-width="2.2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
-                                <span>AI Generate Copy</span>
+                                <span>Draft Copy</span>
                             </button>
                         </div>
 
@@ -89,30 +95,12 @@ $active_subnav = "banners";
                         <div style="margin-bottom:16px; padding-bottom:14px; border-bottom:1px solid #f1f5f9;">
                             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
                                 <label class="dt-form-label" style="margin:0; display:flex; align-items:center; gap:6px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg><span>Desktop Banner Asset</span></label>
-                                <span class="dt-size-pill desktop">Recommended: 1920 × 600 px (16:5)</span>
+                                <span class="dt-size-pill desktop">Recommended image: 1920 × 600 px</span>
                             </div>
-                            <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:8px;">
-                                <div class="dt-form-group" style="margin-bottom:0;">
-                                    <label class="dt-form-label" style="font-size:10.5px; color:#64748b;">Desktop Aspect Ratio</label>
-                                    <select class="dt-form-select" id="deskRatioSelect" onchange="window.DT_CATALOGUE.updateBannerRatio('desk', this.value)">
-                                        <option value="16-5" selected>1920 × 600 px (16:5 — Wide Hero Slider)</option>
-                                        <option value="4-1">1920 × 450 px (4:1 — Category Top Strip)</option>
-                                        <option value="12-5">1200 × 500 px (12:5 — Content Section)</option>
-                                        <option value="1-1">1080 × 1080 px (1:1 — Square Grid Card)</option>
-                                    </select>
-                                </div>
-                                <div class="dt-form-group" style="margin-bottom:0;">
-                                    <label class="dt-form-label" style="font-size:10.5px; color:#64748b;">Desktop Text Alignment</label>
-                                    <select class="dt-form-select">
-                                        <option value="left" selected>Left Aligned Content</option>
-                                        <option value="center">Center Aligned Content</option>
-                                        <option value="right">Right Aligned Content</option>
-                                    </select>
-                                </div>
-                            </div>
+
                             <div class="dt-upload-zone" onclick="document.getElementById('deskBannerUpload').click()" style="padding:12px;">
-                                <img id="deskBannerPreview" src="/assets/images/product1.png" style="width:100%; height:90px; object-fit:cover; border-radius:4px; margin-bottom:6px; border:1px solid #e2e8f0;">
-                                <input type="file" id="deskBannerUpload" style="display:none;" onchange="window.DT_CATALOGUE.previewImage(this, 'deskBannerPreview')">
+                                <img id="deskBannerPreview" data-saved-url="/assets/images/no-image.svg" src="/assets/images/no-image.svg" alt="Desktop banner upload preview" style="width:100%; height:90px; object-fit:cover; border-radius:4px; margin-bottom:6px; border:1px solid #e2e8f0;">
+                                <input type="file" id="deskBannerUpload" accept="image/jpeg,image/png,image/webp,image/gif" style="display:none;" onchange="window.DT_CATALOGUE.previewImage(this, 'deskBannerPreview')">
                                 <span style="font-size:11px; font-weight:700; color:#8A681F;">Click to Upload / Change Desktop Banner Image</span>
                             </div>
                         </div>
@@ -121,31 +109,12 @@ $active_subnav = "banners";
                         <div>
                             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
                                 <label class="dt-form-label" style="margin:0; display:flex; align-items:center; gap:6px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect><line x1="12" y1="18" x2="12.01" y2="18"></line></svg><span>Mobile Smartphone Banner Asset</span></label>
-                                <span class="dt-size-pill mobile" id="mobileSizeTag">Selected: 1080 × 520 px (2:1)</span>
+                                <span class="dt-size-pill mobile" id="mobileSizeTag">Recommended: 1080 × 520 px (2:1)</span>
                             </div>
-                            <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:8px;">
-                                <div class="dt-form-group" style="margin-bottom:0;">
-                                    <label class="dt-form-label" style="font-size:10.5px; color:#64748b;">Mobile Aspect Ratio</label>
-                                    <select class="dt-form-select" id="mobileRatioSelect" onchange="window.DT_CATALOGUE.updateBannerRatio('mobile', this.value)">
-                                        <option value="1080-520" selected>1080 × 520 px (2:1 — Meesho &amp; Flipkart App Style)</option>
-                                        <option value="1080-600">1080 × 600 px (16:9 — Standard Mobile Landscape)</option>
-                                        <option value="4-5">1080 × 1350 px (4:5 — High-Impact Phone Hero)</option>
-                                        <option value="1-1">1080 × 1080 px (1:1 — Clean Square Carousel)</option>
-                                        <option value="9-16">1080 × 1920 px (9:16 — Full Screen Mobile Story)</option>
-                                        <option value="2-1">750 × 320 px (2.3:1 — Compact Mobile Header Strip)</option>
-                                    </select>
-                                </div>
-                                <div class="dt-form-group" style="margin-bottom:0;">
-                                    <label class="dt-form-label" style="font-size:10.5px; color:#64748b;">Mobile Behavior</label>
-                                    <select class="dt-form-select">
-                                        <option value="custom" selected>Use Dedicated Mobile Image</option>
-                                        <option value="autocrop">Auto-Center Crop from Desktop</option>
-                                    </select>
-                                </div>
-                            </div>
+
                             <div class="dt-upload-zone" onclick="document.getElementById('mobileBannerUpload').click()" style="padding:12px;">
-                                <img id="mobileBannerPreview" src="/assets/images/product2.png" style="width:100%; max-width:240px; height:110px; object-fit:cover; border-radius:6px; margin:0 auto 6px auto; display:block; border:1px solid #e2e8f0;">
-                                <input type="file" id="mobileBannerUpload" style="display:none;" onchange="window.DT_CATALOGUE.previewImage(this, 'mobileBannerPreview')">
+                                <img id="mobileBannerPreview" data-saved-url="/assets/images/no-image.svg" src="/assets/images/no-image.svg" alt="Mobile banner upload preview" style="width:100%; max-width:240px; height:110px; object-fit:cover; border-radius:6px; margin:0 auto 6px auto; display:block; border:1px solid #e2e8f0;">
+                                <input type="file" id="mobileBannerUpload" accept="image/jpeg,image/png,image/webp,image/gif" style="display:none;" onchange="window.DT_CATALOGUE.previewImage(this, 'mobileBannerPreview')">
                                 <span style="font-size:11px; font-weight:700; color:#8A681F;">Click to Upload Dedicated Mobile Banner Image</span>
                             </div>
                         </div>
@@ -163,36 +132,26 @@ $active_subnav = "banners";
 
                         <div class="dt-form-group">
                             <label class="dt-form-label">Banner Slot Position</label>
-                            <select class="dt-form-select">
-                                <option selected>Homepage Main Top Hero Slider</option>
-                                <option>Category Page Header Banner</option>
-                                <option>Collection Spotlight Banner</option>
-                                <option>Cart &amp; Checkout Top Offer Strip</option>
-                                <option>WhatsApp Catalog Promo Card</option>
-                                <option>Bottom Footer Promotional Ribbon</option>
-                            </select>
-                        </div>
-
-                        <div class="dt-form-group">
-                            <label class="dt-form-label">Device Visibility</label>
-                            <select class="dt-form-select">
-                                <option selected>All Devices (Responsive Auto-Switch)</option>
-                                <option>Desktop &amp; Tablet Only</option>
-                                <option>Mobile Only (Smartphones)</option>
+                            <select class="dt-form-select" id="bannerPlacement">
+                                <option value="hero_slider" selected>Homepage Main Top Hero Slider</option>
+                                <option value="category_header">Category Page Header Banner</option>
+                                <option value="collection_spotlight">Collection Spotlight Banner</option>
+                                <option value="checkout_offer">Cart &amp; Checkout Top Offer Strip</option>
+                                <option value="whatsapp_catalog">WhatsApp Catalog Promo Card</option>
+                                <option value="footer_ribbon">Bottom Footer Promotional Ribbon</option>
                             </select>
                         </div>
 
                         <div class="dt-form-group">
                             <label class="dt-form-label">Sort Priority Order</label>
-                            <input type="number" class="dt-form-input" value="1" min="1" max="99">
+                            <input type="number" id="bannerPriority" class="dt-form-input" value="1" min="1" max="99">
                         </div>
 
                         <div class="dt-form-group">
                             <label class="dt-form-label">Status</label>
-                            <select class="dt-form-select">
-                                <option selected>Active (Visible Live)</option>
-                                <option>Scheduled</option>
-                                <option>Draft / Hidden</option>
+                            <select class="dt-form-select" id="bannerStatus">
+                                <option value="active" selected>Active (Visible Live)</option>
+                                <option value="inactive">Draft / Hidden</option>
                             </select>
                         </div>
 
@@ -213,8 +172,11 @@ $active_subnav = "banners";
                         </div>
 
                         <!-- Desktop View Container -->
-                        <div id="prevBoxDesk" style="display:none; width:100%; border:1px solid #e2e8f0; border-radius:6px; overflow:hidden; background:#181512;">
-                            <img src="/assets/images/product1.png" id="liveDeskImg" style="width:100%; height:90px; object-fit:cover; display:block;">
+                        <div id="prevBoxDesk" style="display:none; position:relative; width:100%; border:1px solid #e2e8f0; border-radius:6px; overflow:hidden; background:#181512;">
+                            <img src="/assets/images/no-image.svg" id="liveDeskImg" alt="Banner image preview" style="width:100%; height:90px; object-fit:cover; display:block;">
+                            <div style="position:absolute; inset:0; display:flex; flex-direction:column; justify-content:center; align-items:flex-start; gap:4px; padding:14px; color:#fff; background:linear-gradient(90deg,rgba(17,24,39,.78),rgba(17,24,39,.08));">
+                                <strong id="bannerPreviewTitleDesk">Banner title</strong><span id="bannerPreviewSubtitleDesk"></span><span id="bannerPreviewCtaDesk" style="padding:4px 9px; border-radius:4px; background:#D4AF37; color:#111827;">Explore</span>
+                            </div>
                         </div>
 
                         <!-- Authentic Mobile Phone View Container -->
@@ -226,7 +188,7 @@ $active_subnav = "banners";
                                     <span style="font-size:8px; background:#D4AF37; color:#181512; padding:1px 4px; border-radius:3px;">SURAT B2B</span>
                                 </div>
                                 <div class="dt-mobile-banner-slot" id="mobBannerSlot">
-                                    <img src="/assets/images/product2.png" id="liveMobImg" alt="Mobile Banner">
+                                    <img src="/assets/images/no-image.svg" id="liveMobImg" alt="Mobile banner image preview">
                                 </div>
                                 <div class="dt-mobile-banner-dots">
                                     <span class="dt-mobile-dot active"></span>
@@ -234,17 +196,9 @@ $active_subnav = "banners";
                                     <span class="dt-mobile-dot"></span>
                                 </div>
                                 <div class="dt-mobile-mini-body">
-                                    <div style="font-size:9px; font-weight:800; color:#181512; margin-bottom:4px; display:flex; align-items:center; gap:3px;"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#EA580C" stroke-width="2.2"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"></path></svg><span>SURAT READY STOCK LOTS</span></div>
-                                    <div class="dt-mobile-mini-grid">
-                                        <div class="dt-mobile-mini-card">
-                                            <img src="/assets/images/product1.png">
-                                            <div style="font-size:8px; font-weight:700; color:#15803D;">₹2,850 <small style="color:#64748b;">(Wholesale)</small></div>
-                                        </div>
-                                        <div class="dt-mobile-mini-card">
-                                            <img src="/assets/images/product3.png">
-                                            <div style="font-size:8px; font-weight:700; color:#15803D;">₹3,200 <small style="color:#64748b;">(Wholesale)</small></div>
-                                        </div>
-                                    </div>
+                                    <strong id="bannerPreviewTitleMob" style="font-size:10px; color:#181512;">Banner title</strong>
+                                    <p id="bannerPreviewSubtitleMob" style="font-size:8px; color:#64748b; margin:4px 0;"></p>
+                                    <span id="bannerPreviewCtaMob" style="display:inline-block; padding:3px 7px; border-radius:4px; background:#D4AF37; color:#111827; font-size:8px;">Explore</span>
                                 </div>
                             </div>
                         </div>
@@ -258,5 +212,51 @@ $active_subnav = "banners";
 </div>
 
 <script src="/admin/catalogue/assets/js/catalogue.js?v=<?php echo time(); ?>"></script>
+<script>
+window.saveNewBannerForm = async function(e) {
+    if (e) e.preventDefault();
+    if (!await window.DT_CATALOGUE.waitForImageUploads(['deskBannerPreview', 'mobileBannerPreview'])) return false;
+    var form = e ? e.target : document.getElementById('addBannerForm');
+    var slot = document.getElementById('bannerPlacement')?.value || 'hero_slider';
+    var statusVal = document.getElementById('bannerStatus')?.value || 'active';
+    var priInput = document.getElementById('bannerPriority');
+    var desktopImage = document.getElementById('deskBannerPreview')?.getAttribute('src') || '';
+    var mobileImage = document.getElementById('mobileBannerPreview')?.getAttribute('src') || '';
+    if (!desktopImage || desktopImage === '/assets/images/no-image.svg') {
+        if (window.DT_CATALOGUE) window.DT_CATALOGUE.showToast('Upload a desktop banner image before saving.');
+        return false;
+    }
+    if (mobileImage === '/assets/images/no-image.svg') mobileImage = '';
+    window.dtAdminFetch('/api/content.php', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            action: 'save_banner',
+            id: 0,
+            title: document.getElementById('bannerTitle')?.value.trim() || '',
+            subtitle: document.getElementById('bannerSubtitle')?.value.trim() || '',
+            cta_text: document.getElementById('bannerCta')?.value.trim() || 'Explore',
+            cta_link: document.getElementById('bannerLink')?.value.trim() || '/shop',
+            placement: slot,
+            display_order: priInput ? Number(priInput.value || 1) : 1,
+            status: statusVal,
+            image: desktopImage,
+            image_mobile: mobileImage
+        })
+    })
+    .then(function(r) { return r.json(); })
+    .then(function(res) {
+        if (!res || !res.success) {
+            if (window.DT_CATALOGUE) window.DT_CATALOGUE.showToast((res && res.message) || 'Failed to publish banner.');
+            return;
+        }
+        if (window.DT_CATALOGUE) window.DT_CATALOGUE.showToast(res.message || 'New Banner published live in MariaDB!');
+        setTimeout(function() { window.location.href = '/admin/catalogue/banners/'; }, 600);
+    })
+    .catch(function() { if (window.DT_CATALOGUE) window.DT_CATALOGUE.showToast('Network error saving banner.'); });
+    return false;
+};
+</script>
 </body>
 </html>

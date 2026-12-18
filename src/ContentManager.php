@@ -20,6 +20,12 @@ class ContentManager
     private static array $mockTemplates = [];
     private static array $mockSocial = [];
 
+    private static function demoContentAllowed(): bool
+    {
+        $environment = strtolower(trim((string)(getenv('APP_ENV') ?: 'production')));
+        return in_array($environment, ['local', 'development', 'testing'], true);
+    }
+
     // ─────────────────────────────────────────────────────────────
     // 1. BANNERS & HERO SLIDERS
     // ─────────────────────────────────────────────────────────────
@@ -46,38 +52,81 @@ class ContentManager
             $onlyActive = $param2;
         }
 
-        // Normalize placement names (hero -> hero_slider, promo_strip -> promo_banner)
-        $mappedType = $type;
-        if ($type === 'hero') $mappedType = 'hero_slider';
-        if ($type === 'promo_strip') $mappedType = 'promo_banner';
+        $mappedType = $type === null ? null : self::normalizeBannerType($type);
 
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
-            return self::getFallbackBanners($mappedType, $onlyActive);
+            if (!self::demoContentAllowed()) return [];
+            $rows = !empty(self::$mockBanners) ? array_values(self::$mockBanners) : self::getFallbackBanners(null, false);
+            $rows = array_values(array_filter($rows, static function (array $row) use ($mappedType, $onlyActive): bool {
+                $rowType = self::normalizeBannerType((string)($row['placement'] ?? ($row['banner_type'] ?? '')));
+                $active = strtolower((string)($row['status'] ?? 'active')) === 'active';
+                return ($mappedType === null || $rowType === $mappedType)
+                    && (!$onlyActive || $active);
+            }));
+            foreach ($rows as &$row) {
+                $image = $row['image_url'] ?? ($row['image'] ?? '');
+                $link = $row['cta_url'] ?? ($row['cta_link'] ?? ($row['link_url'] ?? '/shop'));
+                $row['image'] = $row['image'] ?? $image;
+                $row['image_url'] = $image;
+                $row['cta_url'] = $link;
+                $row['cta_link'] = $row['cta_link'] ?? $link;
+                $row['link_url'] = $row['link_url'] ?? $link;
+                $row['placement'] = self::normalizeBannerType((string)($row['placement'] ?? ($row['banner_type'] ?? 'hero_slider')));
+                $row['badge_text'] = $row['badge_text'] ?? ($row['badge'] ?? '');
+                $row['button_text'] = $row['button_text'] ?? ($row['cta_text'] ?? 'Explore Now');
+            }
+            unset($row);
+            return $rows;
         }
 
         try {
-            $where = [];
-            $params = [];
-
-            if ($onlyActive) {
-                $where[] = "`status` = 'active'";
-            }
-            if (!empty($mappedType)) {
-                $where[] = "(`banner_type` = :type OR `placement` = :type)";
-                $params[':type'] = $mappedType;
-            }
-
-            $whereSql = !empty($where) ? "WHERE " . implode(" AND ", $where) : "";
-            $stmt = $db->prepare("SELECT * FROM `banners` {$whereSql} ORDER BY `display_order` ASC, `id` DESC");
-            $stmt->execute($params);
+            $statusWhere = $onlyActive ? "WHERE `status` = 'active'" : '';
+            $stmt = $db->query("SELECT * FROM `banners` {$statusWhere} ORDER BY `display_order` ASC, `id` DESC");
             $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
-
-            return !empty($rows) ? $rows : self::getFallbackBanners($mappedType, $onlyActive);
+            if (!empty($rows)) {
+                $filteredRows = [];
+                foreach ($rows as &$r) {
+                    $rowType = self::normalizeBannerType((string)($r['placement'] ?? ''));
+                    if ($rowType === '') $rowType = self::normalizeBannerType((string)($r['banner_type'] ?? ''));
+                    if ($mappedType !== null && $rowType !== $mappedType) continue;
+                    $imgVal = $r['image_url'] ?? ($r['image'] ?? '');
+                    $ctaLinkVal = $r['cta_url'] ?? ($r['cta_link'] ?? '/shop.php');
+                    $r['image'] = $r['image'] ?? $imgVal;
+                    $r['image_url'] = $imgVal;
+                    $r['cta_url'] = $ctaLinkVal;
+                    $r['cta_link'] = $r['cta_link'] ?? $ctaLinkVal;
+                    $r['link_url'] = $r['link_url'] ?? $ctaLinkVal;
+                    $r['placement'] = $r['placement'] ?? ($r['banner_type'] ?? 'hero_slider');
+                    $r['badge_text'] = $r['badge_text'] ?? ($r['badge'] ?? '');
+                    $r['button_text'] = $r['button_text'] ?? ($r['cta_text'] ?? 'Explore Now');
+                    $filteredRows[] = $r;
+                }
+                unset($r);
+                return $filteredRows;
+            }
+            return [];
         } catch (\Throwable $e) {
             error_log("ContentManager::getBanners error: " . $e->getMessage());
-            return self::getFallbackBanners($mappedType, $onlyActive);
+            return [];
         }
+    }
+
+    private static function normalizeBannerType(string $value): string
+    {
+        $normalized = strtolower(trim($value));
+        $normalized = trim((string)preg_replace('/[^a-z0-9]+/', '_', $normalized), '_');
+        $aliases = [
+            'hero' => 'hero_slider',
+            'homepage_main_top_hero_slider' => 'hero_slider',
+            'promo_strip' => 'promo_banner',
+            'cart_checkout_top_offer_strip' => 'checkout_offer',
+            'category_page_header_banner' => 'category_header',
+            'collection_spotlight_banner' => 'collection_spotlight',
+            'whatsapp_catalog_promo_card' => 'whatsapp_catalog',
+            'bottom_footer_promotional_ribbon' => 'footer_ribbon',
+        ];
+        return $aliases[$normalized] ?? $normalized;
     }
 
     public static function getHeroSliders(bool $onlyActive = true): array
@@ -89,6 +138,22 @@ class ContentManager
     {
         $db = Database::getConnection();
         $id = (int)($data['id'] ?? 0);
+        if ($id > 0) {
+            $existing = [];
+            if ($db !== null && !Database::isMockMode()) {
+                try {
+                    $existingStmt = $db->prepare('SELECT * FROM `banners` WHERE `id` = :id LIMIT 1');
+                    $existingStmt->execute([':id' => $id]);
+                    $existing = $existingStmt->fetch(PDO::FETCH_ASSOC) ?: [];
+                } catch (\Throwable $e) {
+                    return 0;
+                }
+            } else {
+                $existing = self::$mockBanners[$id] ?? [];
+            }
+            if (!$existing) return 0;
+            $data = array_merge($existing, $data);
+        }
         $type = $data['placement'] ?? $data['banner_type'] ?? 'hero_slider';
         if ($type === 'hero') $type = 'hero_slider';
         if ($type === 'promo_strip') $type = 'promo_banner';
@@ -106,6 +171,7 @@ class ContentManager
         $order = (int)($data['display_order'] ?? 1);
 
         if ($db === null || Database::isMockMode()) {
+            if (!self::demoContentAllowed()) return 0;
             $newId = $id > 0 ? $id : (count(self::$mockBanners) + 1);
             $normalized = [
                 'id' => $newId,
@@ -137,14 +203,17 @@ class ContentManager
                 $stmt = $db->prepare("
                     UPDATE `banners` SET
                         `banner_type` = :type,
+                        `placement` = :placement,
                         `title` = :title,
                         `subtitle` = :subtitle,
                         `tagline` = :tagline,
                         `badge` = :badge,
                         `image` = :image,
+                        `image_url` = :image_url,
                         `image_mobile` = :image_mobile,
                         `bg_color` = :bg_color,
                         `cta_text` = :cta_text,
+                        `cta_link` = :cta_link,
                         `cta_url` = :cta_url,
                         `status` = :status,
                         `display_order` = :order,
@@ -152,30 +221,30 @@ class ContentManager
                     WHERE `id` = :id
                 ");
                 $stmt->execute([
-                    ':type' => $type, ':title' => $title, ':subtitle' => $subtitle,
-                    ':tagline' => $tagline, ':badge' => $badge, ':image' => $image,
+                    ':type' => $type, ':placement' => $type, ':title' => $title, ':subtitle' => $subtitle,
+                    ':tagline' => $tagline, ':badge' => $badge, ':image' => $image, ':image_url' => $image,
                     ':image_mobile' => $imageMobile, ':bg_color' => $bgColor,
-                    ':cta_text' => $ctaText, ':cta_url' => $ctaUrl, ':status' => $status,
+                    ':cta_text' => $ctaText, ':cta_link' => $ctaUrl, ':cta_url' => $ctaUrl, ':status' => $status,
                     ':order' => $order, ':id' => $id
                 ]);
                 return $id;
             } else {
                 $stmt = $db->prepare("
                     INSERT INTO `banners` (
-                        `banner_type`, `title`, `subtitle`, `tagline`, `badge`,
-                        `image`, `image_mobile`, `bg_color`, `cta_text`, `cta_url`,
+                        `banner_type`, `placement`, `title`, `subtitle`, `tagline`, `badge`,
+                        `image`, `image_url`, `image_mobile`, `bg_color`, `cta_text`, `cta_link`, `cta_url`,
                         `status`, `display_order`, `created_at`
                     ) VALUES (
-                        :type, :title, :subtitle, :tagline, :badge,
-                        :image, :image_mobile, :bg_color, :cta_text, :cta_url,
+                        :type, :placement, :title, :subtitle, :tagline, :badge,
+                        :image, :image_url, :image_mobile, :bg_color, :cta_text, :cta_link, :cta_url,
                         :status, :order, NOW()
                     )
                 ");
                 $stmt->execute([
-                    ':type' => $type, ':title' => $title, ':subtitle' => $subtitle,
-                    ':tagline' => $tagline, ':badge' => $badge, ':image' => $image,
+                    ':type' => $type, ':placement' => $type, ':title' => $title, ':subtitle' => $subtitle,
+                    ':tagline' => $tagline, ':badge' => $badge, ':image' => $image, ':image_url' => $image,
                     ':image_mobile' => $imageMobile, ':bg_color' => $bgColor,
-                    ':cta_text' => $ctaText, ':cta_url' => $ctaUrl, ':status' => $status,
+                    ':cta_text' => $ctaText, ':cta_link' => $ctaUrl, ':cta_url' => $ctaUrl, ':status' => $status,
                     ':order' => $order
                 ]);
                 return (int)$db->lastInsertId();
@@ -201,13 +270,15 @@ class ContentManager
     {
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
+            if (!self::demoContentAllowed()) return false;
+            if (!isset(self::$mockBanners[$id])) return false;
             unset(self::$mockBanners[$id]);
             return true;
         }
 
         try {
             $stmt = $db->prepare("DELETE FROM `banners` WHERE `id` = :id");
-            return $stmt->execute([':id' => $id]);
+            return $stmt->execute([':id' => $id]) && $stmt->rowCount() === 1;
         } catch (\Throwable $e) {
             return false;
         }
@@ -221,6 +292,7 @@ class ContentManager
     {
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
+            if (!self::demoContentAllowed()) return [];
             $sections = !empty(self::$mockSections) ? array_values(self::$mockSections) : self::getFallbackHomepageSections($onlyActive);
             if ($onlyActive) {
                 $sections = array_filter($sections, fn($s) => (int)($s['is_active'] ?? 1) === 1);
@@ -233,9 +305,10 @@ class ContentManager
             $sql = "SELECT * FROM `homepage_sections` " . ($onlyActive ? "WHERE `is_active` = 1 " : "") . "ORDER BY `display_order` ASC";
             $stmt = $db->query($sql);
             $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
-            return !empty($rows) ? $rows : self::getFallbackHomepageSections($onlyActive);
+            return $rows;
         } catch (\Throwable $e) {
-            return self::getFallbackHomepageSections($onlyActive);
+            error_log("ContentManager::getHomepageSections error: " . $e->getMessage());
+            return [];
         }
     }
 
@@ -243,6 +316,7 @@ class ContentManager
     {
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
+            if (!self::demoContentAllowed()) return false;
             $id = (int)($data['id'] ?? (count(self::$mockSections) + 1));
             self::$mockSections[$sectionKey] = array_merge($data, ['id' => $id, 'section_key' => $sectionKey]);
             return true;
@@ -288,13 +362,14 @@ class ContentManager
     {
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
+            if (!self::demoContentAllowed()) return false;
             foreach (self::$mockSections as $k => $sec) {
                 if ((int)($sec['id'] ?? 0) === $id) {
                     self::$mockSections[$k] = array_merge($sec, $data);
                     return true;
                 }
             }
-            return true;
+            return false;
         }
 
         try {
@@ -316,10 +391,64 @@ class ContentManager
 
     public static function reorderHomepageSections(array $orderMap): bool
     {
+        $success = true;
         foreach ($orderMap as $id => $order) {
-            self::updateHomepageSection((int)$id, ['display_order' => (int)$order]);
+            if (!self::updateHomepageSection((int)$id, ['display_order' => (int)$order])) $success = false;
         }
-        return true;
+        return $success;
+    }
+
+    /**
+     * Saved storefront navigation. Null means no saved menu exists, while an
+     * empty array means an administrator intentionally saved an empty menu.
+     */
+    public static function getStoreNavigationMenu(): ?array
+    {
+        $db = Database::getConnection();
+        if ($db === null || Database::isMockMode()) {
+            return null;
+        }
+        try {
+            $stmt = $db->prepare("SELECT `value` FROM `settings` WHERE `key_name` = ? LIMIT 1");
+            $stmt->execute(['store_navigation_menu']);
+            $raw = $stmt->fetchColumn();
+            if ($raw === false) {
+                return null;
+            }
+            $items = json_decode((string)$raw, true);
+            if (!is_array($items)) {
+                return [];
+            }
+            $menu = [];
+            foreach ($items as $item) {
+                if (!is_array($item) || !is_string($item['label'] ?? null) || !is_string($item['url'] ?? null)) {
+                    continue;
+                }
+                $label = trim($item['label']);
+                $url = trim($item['url']);
+                $urlParts = parse_url($url);
+                $safeLocalPath = str_starts_with($url, '/') && !str_starts_with($url, '//')
+                    && is_array($urlParts) && !preg_match('#(?:^|/)\.\.(?:/|$)#', (string)($urlParts['path'] ?? ''));
+                $safeExternalUrl = is_array($urlParts)
+                    && in_array(strtolower((string)($urlParts['scheme'] ?? '')), ['http', 'https'], true)
+                    && !empty($urlParts['host']) && !isset($urlParts['user']) && !isset($urlParts['pass'])
+                    && filter_var($url, FILTER_VALIDATE_URL) !== false;
+                $safeAnchor = str_starts_with($url, '#') && !preg_match('/[\\x00-\\x20\\x7F\\\\]/', $url);
+                if ($label === '' || mb_strlen($label) > 100 || $url === '' || mb_strlen($url) > 500
+                    || preg_match('/[\\x00-\\x1F\\x7F]/', $label) || preg_match('/[\\x00-\\x20\\x7F\\\\]/', $url)
+                    || (!$safeLocalPath && !$safeExternalUrl && !$safeAnchor)) {
+                    continue;
+                }
+                $menu[] = [
+                    'label' => $label,
+                    'url' => $url,
+                    'is_child' => !empty($item['is_child']),
+                ];
+            }
+            return $menu;
+        } catch (\Throwable $e) {
+            return null;
+        }
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -330,6 +459,7 @@ class ContentManager
     {
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
+            if (!self::demoContentAllowed()) return [];
             $cols = !empty(self::$mockCollections) ? array_values(self::$mockCollections) : self::getFallbackCollections($onlyActive);
             if ($onlyActive) {
                 $cols = array_filter($cols, fn($c) => ($c['status'] ?? 'active') === 'active' || (int)($c['is_active'] ?? 1) === 1);
@@ -341,9 +471,24 @@ class ContentManager
             $sql = "SELECT * FROM `curated_collections` " . ($onlyActive ? "WHERE `is_active` = 1 " : "") . "ORDER BY `display_order` ASC";
             $stmt = $db->query($sql);
             $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
-            return !empty($rows) ? $rows : self::getFallbackCollections($onlyActive);
+            // A connected database with no saved rows is authoritative. Showing
+            // demo collections here made storefront and API results look real.
+            foreach ($rows as &$row) {
+                $row['status'] = ((int)($row['is_active'] ?? 0) === 1) ? 'active' : 'inactive';
+                $row['description'] = (string)($row['description'] ?? ($row['tagline'] ?? ''));
+                $ids = $row['product_ids_json'] ?? ($row['product_ids'] ?? []);
+                if (is_string($ids)) {
+                    $ids = json_decode($ids, true);
+                }
+                $row['item_count'] = is_array($ids)
+                    ? count(array_unique(array_filter(array_map('intval', $ids), static fn(int $id): bool => $id > 0)))
+                    : 0;
+            }
+            unset($row);
+            return $rows;
         } catch (\Throwable $e) {
-            return self::getFallbackCollections($onlyActive);
+            // Do not disguise schema or connection failures as live content.
+            return [];
         }
     }
 
@@ -362,17 +507,48 @@ class ContentManager
     {
         $db = Database::getConnection();
         $id = (int)($data['id'] ?? 0);
+        $providedData = $data;
+        $existing = [];
+        if ($id > 0) {
+            if ($db !== null && !Database::isMockMode()) {
+                try {
+                    $existingStmt = $db->prepare('SELECT * FROM `curated_collections` WHERE `id` = :id LIMIT 1');
+                    $existingStmt->execute([':id' => $id]);
+                    $existing = $existingStmt->fetch(PDO::FETCH_ASSOC) ?: [];
+                } catch (\Throwable $e) {
+                    return 0;
+                }
+            } else {
+                $existing = self::$mockCollections[$id] ?? [];
+            }
+            if (!$existing) return 0;
+            $data = array_merge($existing, $data);
+        }
         $title = trim((string)($data['title'] ?? ''));
         $slug = trim((string)($data['slug'] ?? strtolower(preg_replace('/[^a-z0-9]+/i', '-', $title))));
         $tagline = trim((string)($data['tagline'] ?? $data['description'] ?? ''));
         $image = trim((string)($data['image_url'] ?? ''));
         $badge = trim((string)($data['badge'] ?? ''));
         $order = (int)($data['display_order'] ?? 1);
-        $active = isset($data['is_active']) ? (int)$data['is_active'] : (($data['status'] ?? 'active') === 'active' ? 1 : 0);
+        if (array_key_exists('is_active', $providedData)) {
+            $active = (int)$providedData['is_active'];
+        } elseif (array_key_exists('status', $providedData)) {
+            $active = (($providedData['status'] ?? 'active') === 'active') ? 1 : 0;
+        } else {
+            $active = (int)($data['is_active'] ?? 1);
+        }
         $itemCount = (int)($data['item_count'] ?? 0);
-        $productIds = is_array($data['product_ids'] ?? null) ? json_encode($data['product_ids']) : '[]';
+        $rawProductIds = $data['product_ids'] ?? ($data['product_ids_json'] ?? []);
+        if (is_string($rawProductIds)) {
+            $rawProductIds = json_decode($rawProductIds, true);
+        }
+        $productIdsList = is_array($rawProductIds)
+            ? array_values(array_unique(array_filter(array_map('intval', $rawProductIds), static fn(int $productId): bool => $productId > 0)))
+            : [];
+        $productIds = json_encode($productIdsList, JSON_UNESCAPED_SLASHES);
 
         if ($db === null || Database::isMockMode()) {
+            if (!self::demoContentAllowed()) return 0;
             $newId = $id > 0 ? $id : (count(self::$mockCollections) + 1);
             $normalized = array_merge($data, [
                 'id' => $newId,
@@ -383,6 +559,8 @@ class ContentManager
                 'image_url' => $image,
                 'display_order' => $order,
                 'item_count' => $itemCount,
+                'product_ids' => $productIdsList,
+                'product_ids_json' => $productIds,
                 'status' => $active === 1 ? 'active' : 'inactive',
                 'is_active' => $active
             ]);
@@ -438,6 +616,7 @@ class ContentManager
     {
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
+            if (!self::demoContentAllowed()) return false;
             unset(self::$mockCollections[$id]);
             return true;
         }
@@ -458,6 +637,7 @@ class ContentManager
     {
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
+            if (!self::demoContentAllowed()) return [];
             return self::$mockCuratedLists[$listType] ?? [1, 2, 3];
         }
 
@@ -465,16 +645,22 @@ class ContentManager
             $stmt = $db->prepare("SELECT `product_id` FROM `curated_product_lists` WHERE `list_type` = :lt AND `is_active` = 1 ORDER BY `sort_order` ASC");
             $stmt->execute([':lt' => $listType]);
             $ids = $stmt->fetchAll(PDO::FETCH_COLUMN);
-            return !empty($ids) ? array_map('intval', $ids) : [1, 2, 3];
+            return array_map('intval', $ids ?: []);
         } catch (\Throwable $e) {
-            return [1, 2, 3];
+            error_log("ContentManager::getCuratedProductIds error: " . $e->getMessage());
+            return [];
         }
     }
 
-    public static function getCuratedProducts(string $listType, bool $onlyActive = true): array
+    public static function getCuratedProducts(string $listType, bool $onlyActive = true, string $role = 'guest'): array
     {
         $ids = self::getCuratedProductIds($listType);
-        $allProducts = ProductCatalog::getAll(true);
+        $db = Database::getConnection();
+        $isMock = $db === null || Database::isMockMode();
+        $normalizedRole = strtolower(trim($role));
+        $allProducts = $normalizedRole === 'admin' && !$onlyActive
+            ? ProductCatalog::getAll(true)
+            : ProductCatalog::getForRole($normalizedRole);
 
         $results = [];
         $catalogMap = [];
@@ -485,8 +671,8 @@ class ContentManager
         foreach ($ids as $pid) {
             if (isset($catalogMap[$pid])) {
                 $results[] = $catalogMap[$pid];
-            } else {
-                // Return synthetic mock item if ID not in current catalog
+            } elseif ($isMock && self::demoContentAllowed()) {
+                // Synthetic records keep offline development and tests usable.
                 $results[] = [
                     'id' => $pid,
                     'name' => 'Royal Paithani Silk Saree #' . $pid,
@@ -507,6 +693,7 @@ class ContentManager
     {
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
+            if (!self::demoContentAllowed()) return false;
             self::$mockCuratedLists[$listType] = array_map('intval', $productIds);
             return true;
         }
@@ -558,6 +745,7 @@ class ContentManager
 
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
+            if (!self::demoContentAllowed()) return [];
             $anns = !empty(self::$mockAnnouncements) ? array_values(self::$mockAnnouncements) : self::getFallbackAnnouncements();
             if ($onlyActive) {
                 $anns = array_filter($anns, fn($a) => ($a['status'] ?? 'active') === 'active' || (int)($a['is_active'] ?? 1) === 1);
@@ -583,9 +771,15 @@ class ContentManager
             $stmt = $db->prepare($sql);
             $stmt->execute($params);
             $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
-            return !empty($rows) ? $rows : self::getFallbackAnnouncements();
+            foreach ($rows as &$row) {
+                $row['status'] = ((int)($row['is_active'] ?? 1) === 1) ? 'active' : 'inactive';
+                $row['is_marquee'] = (int)($row['is_marquee'] ?? 1);
+            }
+            unset($row);
+            return $rows;
         } catch (\Throwable $e) {
-            return self::getFallbackAnnouncements();
+            error_log("ContentManager::getAnnouncements error: " . $e->getMessage());
+            return [];
         }
     }
 
@@ -593,6 +787,23 @@ class ContentManager
     {
         $db = Database::getConnection();
         $id = (int)($data['id'] ?? 0);
+        $providedData = $data;
+        if ($id > 0) {
+            $existing = [];
+            if ($db !== null && !Database::isMockMode()) {
+                try {
+                    $existingStmt = $db->prepare('SELECT * FROM `announcements` WHERE `id` = :id LIMIT 1');
+                    $existingStmt->execute([':id' => $id]);
+                    $existing = $existingStmt->fetch(PDO::FETCH_ASSOC) ?: [];
+                } catch (\Throwable $e) {
+                    return 0;
+                }
+            } else {
+                $existing = self::$mockAnnouncements[$id] ?? [];
+            }
+            if (!$existing) return 0;
+            $data = array_merge($existing, $data);
+        }
         $title = trim((string)($data['title'] ?? ''));
         $msg = trim((string)($data['message'] ?? ''));
         $link = trim((string)($data['link_url'] ?? ''));
@@ -600,10 +811,17 @@ class ContentManager
         $bgColor = trim((string)($data['bg_color'] ?? '#8A681F'));
         $textColor = trim((string)($data['text_color'] ?? '#FFFFFF'));
         $isMarquee = isset($data['is_marquee']) ? (int)$data['is_marquee'] : 1;
-        $isActive = isset($data['is_active']) ? (int)$data['is_active'] : (($data['status'] ?? 'active') === 'active' ? 1 : 0);
+        if (array_key_exists('is_active', $providedData)) {
+            $isActive = (int)$providedData['is_active'];
+        } elseif (array_key_exists('status', $providedData)) {
+            $isActive = (($providedData['status'] ?? 'active') === 'active') ? 1 : 0;
+        } else {
+            $isActive = (int)($data['is_active'] ?? 1);
+        }
         $order = (int)($data['display_order'] ?? 1);
 
         if ($db === null || Database::isMockMode()) {
+            if (!self::demoContentAllowed()) return 0;
             $newId = $id > 0 ? $id : (count(self::$mockAnnouncements) + 1);
             $normalized = array_merge($data, [
                 'id' => $newId,
@@ -668,6 +886,7 @@ class ContentManager
     {
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
+            if (!self::demoContentAllowed()) return false;
             unset(self::$mockAnnouncements[$id]);
             return true;
         }
@@ -688,6 +907,7 @@ class ContentManager
     {
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
+            if (!self::demoContentAllowed()) return [];
             return self::$mockSeo[$pageRoute] ?? self::getFallbackSeo($pageRoute);
         }
 
@@ -695,9 +915,10 @@ class ContentManager
             $stmt = $db->prepare("SELECT * FROM `seo_metadata` WHERE `page_route` = :route LIMIT 1");
             $stmt->execute([':route' => $pageRoute]);
             $row = $stmt->fetch(PDO::FETCH_ASSOC);
-            return $row ?: self::getFallbackSeo($pageRoute);
+            return $row ?: (self::demoContentAllowed() ? self::getFallbackSeo($pageRoute) : []);
         } catch (\Throwable $e) {
-            return self::getFallbackSeo($pageRoute);
+            error_log("ContentManager::getSeoMetadata error: " . $e->getMessage());
+            return self::demoContentAllowed() ? self::getFallbackSeo($pageRoute) : [];
         }
     }
 
@@ -705,6 +926,7 @@ class ContentManager
     {
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
+            if (!self::demoContentAllowed()) return false;
             self::$mockSeo[$pageRoute] = array_merge($data, ['page_route' => $pageRoute]);
             return true;
         }
@@ -751,6 +973,7 @@ class ContentManager
     {
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
+            if (!self::demoContentAllowed()) return [];
             $all = !empty(self::$mockTemplates) ? array_values(self::$mockTemplates) : self::getFallbackTemplates();
             if (!empty($channel)) {
                 $all = array_filter($all, fn($t) => ($t['channel'] ?? '') === $channel);
@@ -763,32 +986,46 @@ class ContentManager
                 $stmt = $db->prepare("SELECT * FROM `share_templates` WHERE `channel` = :ch AND `is_active` = 1");
                 $stmt->execute([':ch' => $channel]);
                 $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
-                return !empty($rows) ? $rows : self::getFallbackTemplates($channel);
             } else {
                 $stmt = $db->query("SELECT * FROM `share_templates` ORDER BY `id` ASC");
                 $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
-                return !empty($rows) ? $rows : self::getFallbackTemplates();
             }
+            if (!empty($rows)) {
+                foreach ($rows as &$r) {
+                    $r['content_body'] = $r['content_body'] ?? ($r['template_body'] ?? '');
+                    $r['template_body'] = $r['template_body'] ?? $r['content_body'];
+                    $r['status'] = ((int)($r['is_active'] ?? 1) === 1) ? 'active' : 'inactive';
+                }
+                unset($r);
+            }
+            return $rows;
         } catch (\Throwable $e) {
-            return self::getFallbackTemplates($channel);
+            error_log("ContentManager::getShareTemplates error: " . $e->getMessage());
+            return [];
         }
     }
 
     public static function getShareTemplateByKey(string $templateKey): ?array
     {
+        $templateKey = trim($templateKey);
+        if ($templateKey === '') return null;
         $all = self::getShareTemplates();
         foreach ($all as $t) {
-            if (($t['template_key'] ?? '') === $templateKey) {
+            $isActive = array_key_exists('is_active', $t)
+                ? (int)$t['is_active'] === 1
+                : strtolower((string)($t['status'] ?? 'active')) === 'active';
+            if ($isActive && (string)($t['template_key'] ?? '') === $templateKey) {
                 return $t;
             }
         }
-        return !empty($all) ? reset($all) : null;
+        return null;
     }
 
     public static function saveShareTemplate(string $channel, string $title, string $templateBody): bool
     {
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
+            if (!self::demoContentAllowed()) return false;
             $id = count(self::$mockTemplates) + 1;
             self::$mockTemplates[$channel] = [
                 'id' => $id,
@@ -826,6 +1063,7 @@ class ContentManager
 
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
+            if (!self::demoContentAllowed()) return 0;
             $id = count(self::$mockTemplates) + 1;
             self::$mockTemplates[$id] = [
                 'id' => $id,
@@ -856,10 +1094,12 @@ class ContentManager
     {
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
+            if (!self::demoContentAllowed()) return false;
             if (isset(self::$mockTemplates[$id])) {
                 self::$mockTemplates[$id] = array_merge(self::$mockTemplates[$id], $data);
+                return true;
             }
-            return true;
+            return false;
         }
 
         try {
@@ -882,6 +1122,7 @@ class ContentManager
     {
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
+            if (!self::demoContentAllowed()) return false;
             unset(self::$mockTemplates[$id]);
             return true;
         }
@@ -907,9 +1148,12 @@ class ContentManager
     {
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
+            if (!self::demoContentAllowed()) return [];
             $channels = !empty(self::$mockSocial) ? array_values(self::$mockSocial) : self::getFallbackSocial();
             if ($onlyActive) {
-                $channels = array_filter($channels, fn($c) => ($c['status'] ?? 'active') === 'active' || (int)($c['is_active'] ?? 1) === 1);
+                $channels = array_filter($channels, static fn($c) => array_key_exists('is_active', $c)
+                    ? (int)$c['is_active'] === 1
+                    : strtolower((string)($c['status'] ?? 'active')) === 'active');
             }
             return array_values($channels);
         }
@@ -918,23 +1162,67 @@ class ContentManager
             $sql = "SELECT * FROM `social_channels` " . ($onlyActive ? "WHERE `is_active` = 1 " : "") . "ORDER BY `sort_order` ASC";
             $stmt = $db->query($sql);
             $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
-            return !empty($rows) ? $rows : self::getFallbackSocial();
+            foreach ($rows as &$row) {
+                $row['channel_key'] = $row['channel_key'] ?? ($row['platform'] ?? '');
+                $row['handle'] = $row['handle'] ?? '';
+                $row['title'] = $row['title'] ?? ($row['display_name'] ?? '');
+                $rawUrl = $row['url'] ?? ($row['account_url'] ?? '');
+                $row['url'] = self::isValidSocialChannelUrl($rawUrl) ? trim($rawUrl) : '';
+                $row['display_order'] = (int)($row['display_order'] ?? ($row['sort_order'] ?? 0));
+                $row['status'] = ((int)($row['is_active'] ?? 1) === 1) ? 'active' : 'inactive';
+            }
+            unset($row);
+            return $rows;
         } catch (\Throwable $e) {
-            return self::getFallbackSocial();
+            error_log("ContentManager::getSocialChannels error: " . $e->getMessage());
+            return [];
         }
+    }
+
+    /** Allow only bounded public HTTP(S) URLs for saved social channel links. */
+    public static function isValidSocialChannelUrl(mixed $value): bool
+    {
+        if (!is_string($value)) return false;
+        $url = trim($value);
+        if ($url === '' || strlen($url) > 255 || preg_match('/[\x00-\x20\x7F\\\\]/', $url)) return false;
+        $parts = parse_url($url);
+        return is_array($parts)
+            && in_array(strtolower((string)($parts['scheme'] ?? '')), ['http', 'https'], true)
+            && !empty($parts['host'])
+            && !isset($parts['user']) && !isset($parts['pass'])
+            && filter_var($url, FILTER_VALIDATE_URL) !== false;
     }
 
     public static function createSocialChannel(array $data): int
     {
         $db = Database::getConnection();
-        $key = trim((string)($data['channel_key'] ?? $data['platform'] ?? 'custom'));
-        $title = trim((string)($data['title'] ?? $data['display_name'] ?? 'Social'));
-        $handle = trim((string)($data['handle'] ?? ''));
-        $url = trim((string)($data['url'] ?? $data['account_url'] ?? ''));
-        $icon = trim((string)($data['icon_svg'] ?? $data['icon_key'] ?? $key));
-        $order = (int)($data['display_order'] ?? $data['sort_order'] ?? 1);
+        $rawKey = $data['channel_key'] ?? $data['platform'] ?? 'custom';
+        $rawTitle = $data['title'] ?? $data['display_name'] ?? 'Social';
+        $rawHandle = $data['handle'] ?? '';
+        $rawUrl = $data['url'] ?? $data['account_url'] ?? '';
+        $rawOrder = $data['display_order'] ?? $data['sort_order'] ?? 1;
+        $rawStatus = $data['status'] ?? 'active';
+        $rawIcon = $data['icon_key'] ?? $rawKey;
+        $validOrder = (is_int($rawOrder) && $rawOrder >= 0 && $rawOrder <= 999)
+            || (is_string($rawOrder) && preg_match('/^(?:0|[1-9][0-9]{0,2})$/D', $rawOrder));
+        if (!is_string($rawKey) || !preg_match('/^[a-z][a-z0-9_-]{0,49}$/D', trim($rawKey))
+            || !is_string($rawTitle) || trim($rawTitle) === '' || strlen(trim($rawTitle)) > 100
+            || !is_string($rawHandle) || strlen(trim($rawHandle)) > 100
+            || !self::isValidSocialChannelUrl($rawUrl) || !$validOrder
+            || !is_string($rawStatus) || !in_array($rawStatus, ['active', 'inactive'], true)
+            || !is_string($rawIcon) || !preg_match('/^[a-z][a-z0-9_-]{0,49}$/D', trim($rawIcon))) {
+            return 0;
+        }
+        $key = trim($rawKey);
+        $title = trim($rawTitle);
+        $handle = trim($rawHandle);
+        $url = trim($rawUrl);
+        $icon = trim($rawIcon);
+        $order = (int)$rawOrder;
+        $isActive = $rawStatus === 'active' ? 1 : 0;
 
         if ($db === null || Database::isMockMode()) {
+            if (!self::demoContentAllowed()) return 0;
             $id = count(self::$mockSocial) + 1;
             self::$mockSocial[$id] = [
                 'id' => $id,
@@ -949,20 +1237,20 @@ class ContentManager
                 'icon_key' => $icon,
                 'display_order' => $order,
                 'sort_order' => $order,
-                'status' => 'active',
-                'is_active' => 1
+                'status' => $rawStatus,
+                'is_active' => $isActive
             ];
             return $id;
         }
 
         try {
             $stmt = $db->prepare("
-                INSERT INTO `social_channels` (`channel_key`, `platform`, `display_name`, `handle`, `account_url`, `icon_key`, `is_active`, `sort_order`, `created_at`)
-                VALUES (:k, :p, :n, :h, :u, :i, 1, :ord, NOW())
+                INSERT INTO `social_channels` (`platform`, `display_name`, `handle`, `account_url`, `icon_key`, `is_active`, `sort_order`)
+                VALUES (:p, :n, :h, :u, :i, :act, :ord)
             ");
             $stmt->execute([
-                ':k' => $key, ':p' => $key, ':n' => $title, ':h' => $handle,
-                ':u' => $url, ':i' => $icon, ':ord' => $order
+                ':p' => $key, ':n' => $title, ':h' => $handle,
+                ':u' => $url, ':i' => $icon, ':act' => $isActive, ':ord' => $order
             ]);
             return (int)$db->lastInsertId();
         } catch (\Throwable $e) {
@@ -972,12 +1260,31 @@ class ContentManager
 
     public static function updateSocialChannel(int $id, array $data): bool
     {
+        if ($id <= 0 || array_diff(array_keys($data), ['title', 'handle', 'url', 'display_order', 'status'])) return false;
+        if (array_key_exists('title', $data) && (!is_string($data['title']) || trim($data['title']) === '' || strlen(trim($data['title'])) > 100)) return false;
+        if (array_key_exists('handle', $data) && (!is_string($data['handle']) || strlen(trim($data['handle'])) > 100)) return false;
+        if (array_key_exists('url', $data) && !self::isValidSocialChannelUrl($data['url'])) return false;
+        if (array_key_exists('status', $data) && (!is_string($data['status']) || !in_array($data['status'], ['active', 'inactive'], true))) return false;
+        if (array_key_exists('display_order', $data)) {
+            $rawOrder = $data['display_order'];
+            if (!(is_int($rawOrder) && $rawOrder >= 0 && $rawOrder <= 999)
+                && !(is_string($rawOrder) && preg_match('/^(?:0|[1-9][0-9]{0,2})$/D', $rawOrder))) return false;
+        }
+        foreach (['title', 'handle', 'url'] as $textField) {
+            if (array_key_exists($textField, $data)) $data[$textField] = trim($data[$textField]);
+        }
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
+            if (!self::demoContentAllowed()) return false;
             if (isset(self::$mockSocial[$id])) {
-                self::$mockSocial[$id] = array_merge(self::$mockSocial[$id], $data);
+                $channel = array_merge(self::$mockSocial[$id], $data);
+                if (isset($data['title'])) $channel['display_name'] = $data['title'];
+                if (isset($data['url'])) $channel['account_url'] = $data['url'];
+                if (isset($data['display_order'])) $channel['sort_order'] = (int)$data['display_order'];
+                if (isset($data['status'])) $channel['is_active'] = $data['status'] === 'active' ? 1 : 0;
+                self::$mockSocial[$id] = $channel;
             }
-            return true;
+            return isset(self::$mockSocial[$id]);
         }
 
         try {
@@ -993,7 +1300,7 @@ class ContentManager
             }
 
             if (empty($fields)) return true;
-            $sql = "UPDATE `social_channels` SET " . implode(", ", $fields) . ", `updated_at` = NOW() WHERE `id` = :id";
+            $sql = "UPDATE `social_channels` SET " . implode(", ", $fields) . ", `updated_at` = CURRENT_TIMESTAMP WHERE `id` = :id";
             $stmt = $db->prepare($sql);
             return $stmt->execute($params);
         } catch (\Throwable $e) {
@@ -1005,6 +1312,7 @@ class ContentManager
     {
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
+            if (!self::demoContentAllowed()) return false;
             unset(self::$mockSocial[$id]);
             return true;
         }

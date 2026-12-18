@@ -1,11 +1,11 @@
 <?php
-/* DT admin access guard (hardened fallback) */
-$__dtg1 = __DIR__ . '/../includes/adminguard.php';
-$__dtg2 = __DIR__ . '/../../admin/includes/adminguard.php';
-$__dtg3 = (isset($_SERVER['DOCUMENT_ROOT']) && $_SERVER['DOCUMENT_ROOT']) ? $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php' : '';
-if (is_file($__dtg1)) { require_once $__dtg1; }
-elseif (is_file($__dtg2)) { require_once $__dtg2; }
-elseif ($__dtg3 && is_file($__dtg3)) { require_once $__dtg3; }
+/* Require the admin guard before handling any marketing request. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * usage.php - DT Brand's Admin Coupon Redemptions & Usage Ledger
@@ -18,20 +18,17 @@ use DTBrand\Database;
 // Direct CSV Export
 if (isset($_GET['export']) && $_GET['export'] === 'csv') {
     $pdo = Database::getConnection();
-    $usages = [];
-    if ($pdo !== null && !Database::isMockMode()) {
-        try {
-            $stmt = $pdo->query("SELECT * FROM coupon_usages ORDER BY id DESC LIMIT 500");
-            $usages = $stmt->fetchAll(\PDO::FETCH_ASSOC);
-        } catch (\Throwable $e) {}
+    if ($pdo === null || Database::isMockMode()) {
+        http_response_code(503);
+        header('Content-Type: text/plain; charset=utf-8');
+        exit('Coupon usage export is unavailable until live ledger data can be read.');
     }
-
-    if (empty($usages)) {
-        $usages = [
-            ['id' => 1, 'coupon_code' => 'FESTIVE25', 'order_number' => 'DT-ORD-90281', 'customer_name' => 'Meera Ben', 'customer_phone' => '9825100000', 'order_subtotal' => 4500.00, 'discount_amount' => 1125.00, 'channel' => 'customer', 'created_at' => '2026-09-10 14:20:00'],
-            ['id' => 2, 'coupon_code' => 'VIPRESELLER', 'order_number' => 'DT-ORD-90280', 'customer_name' => 'Pooja Fashion Hub', 'customer_phone' => '917046363528', 'order_subtotal' => 8900.00, 'discount_amount' => 1335.00, 'channel' => 'reseller', 'created_at' => '2026-09-09 11:15:00'],
-            ['id' => 3, 'coupon_code' => 'B2BWHOLESALE', 'order_number' => 'DT-ORD-90278', 'customer_name' => 'Surat Saree Depot', 'customer_phone' => '9825000000', 'order_subtotal' => 35000.00, 'discount_amount' => 1000.00, 'channel' => 'wholesaler', 'created_at' => '2026-09-08 17:45:00'],
-        ];
+    try {
+        $expectedCount = (int)$pdo->query('SELECT COUNT(*) FROM coupon_usages')->fetchColumn();
+    } catch (\Throwable $e) {
+        http_response_code(503);
+        header('Content-Type: text/plain; charset=utf-8');
+        exit('Coupon usage export is unavailable until live ledger data can be read.');
     }
 
     header('Content-Type: text/csv; charset=utf-8');
@@ -43,24 +40,35 @@ if (isset($_GET['export']) && $_GET['export'] === 'csv') {
 
     $sanitize = static function ($v) {
         $str = (string)$v;
-        if (isset($str[0]) && in_array($str[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
+        if ($str !== '' && preg_match('/^(?:[\t\r]|[\s\x00-\x1F]*[=+@-])/', $str)) {
             return "'" . $str;
         }
         return $str;
     };
 
-    foreach ($usages as $u) {
-        fputcsv($fp, [
-            $u['id'],
-            $sanitize($u['coupon_code']),
-            $sanitize($u['order_number']),
-            $sanitize($u['customer_name']),
-            $sanitize($u['customer_phone']),
-            number_format((float)($u['order_subtotal'] ?? 0), 2, '.', ''),
-            number_format((float)($u['discount_amount'] ?? 0), 2, '.', ''),
-            $sanitize(strtoupper($u['channel'] ?? 'CUSTOMER')),
-            $u['created_at'] ?? ''
-        ]);
+    $exportedCount = 0;
+    try {
+        for ($offset = 0; $offset < $expectedCount; $offset += 500) {
+            $stmt = $pdo->prepare("SELECT * FROM coupon_usages ORDER BY id DESC LIMIT 500 OFFSET {$offset}");
+            $stmt->execute();
+            $batch = $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+            foreach ($batch as $u) {
+                fputcsv($fp, [
+                    $u['id'] ?? '', $sanitize($u['coupon_code'] ?? ''), $sanitize($u['order_number'] ?? ''),
+                    $sanitize($u['customer_name'] ?? ''), $sanitize($u['customer_phone'] ?? ''),
+                    number_format((float)($u['order_subtotal'] ?? 0), 2, '.', ''),
+                    number_format((float)($u['discount_amount'] ?? 0), 2, '.', ''),
+                    $sanitize(strtoupper($u['channel'] ?? 'CUSTOMER')), $u['created_at'] ?? ''
+                ]);
+            }
+            $exportedCount += count($batch);
+            if (count($batch) < min(500, $expectedCount - $offset)) break;
+        }
+    } catch (\Throwable $e) {
+        error_log('Coupon usage CSV export failed mid-stream: ' . $e->getMessage());
+    }
+    if ($exportedCount !== $expectedCount) {
+        fputcsv($fp, ['EXPORT INCOMPLETE', '', '', '', '', '', '', '', 'Expected ' . $expectedCount . ' records; exported ' . $exportedCount . '. Retry after checking coupon usage storage.']);
     }
     fclose($fp);
     exit;
@@ -73,19 +81,24 @@ $pdo = Database::getConnection();
 $usages = [];
 $totalSavingsDisbursed = 0.0;
 $totalRedemptions = 0;
+$usageLoadError = false;
 
 if ($pdo !== null && !Database::isMockMode()) {
     try {
+        $summaryStmt = $pdo->query('SELECT COUNT(*) AS total_redemptions, COALESCE(SUM(discount_amount), 0) AS total_savings FROM coupon_usages');
+        $summary = $summaryStmt->fetch(\PDO::FETCH_ASSOC) ?: [];
+        $totalRedemptions = (int)($summary['total_redemptions'] ?? 0);
+        $totalSavingsDisbursed = (float)($summary['total_savings'] ?? 0);
         $stmt = $pdo->query("SELECT * FROM coupon_usages ORDER BY id DESC LIMIT 100");
         $usages = $stmt->fetchAll(\PDO::FETCH_ASSOC);
-        foreach ($usages as $u) {
-            $totalSavingsDisbursed += (float)($u['discount_amount'] ?? 0);
-            $totalRedemptions++;
-        }
-    } catch (\Throwable $e) {}
+    } catch (\Throwable $e) {
+        $usageLoadError = true;
+    }
+} elseif (!Database::isMockMode()) {
+    $usageLoadError = true;
 }
 
-if (empty($usages)) {
+if (Database::isMockMode()) {
     $usages = [
         ['id' => 1, 'coupon_code' => 'FESTIVE25', 'order_number' => 'DT-ORD-90281', 'customer_name' => 'Meera Ben', 'customer_phone' => '9825100000', 'order_subtotal' => 4500.00, 'discount_amount' => 1125.00, 'channel' => 'customer', 'created_at' => '2026-09-10 14:20:00'],
         ['id' => 2, 'coupon_code' => 'VIPRESELLER', 'order_number' => 'DT-ORD-90280', 'customer_name' => 'Pooja Fashion Hub', 'customer_phone' => '917046363528', 'order_subtotal' => 8900.00, 'discount_amount' => 1335.00, 'channel' => 'reseller', 'created_at' => '2026-09-09 11:15:00'],
@@ -149,21 +162,34 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title" style="display:flex; align-items:center; gap:8px; margin:0;">
                         <span>Coupon Usage &amp; Redemptions Ledger</span>
-                        <span class="adm-badge gold"><?= count($usages) ?> Redemptions</span>
+                        <span class="adm-badge gold"><?= $usageLoadError ? 'N/A' : number_format($totalRedemptions) ?> Redemptions</span>
                     </h1>
                     <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Section 26: Real-time record of all coupon redemptions, buyer orders, and verified discount deductions.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:8px;">
-                    <a href="/admin/marketing/usage.php?export=csv" class="dt-btn dt-btn-pale" style="text-decoration:none; height:34px; font-size:12px; font-weight:700; display:inline-flex; align-items:center; gap:6px;">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-                        <span>Export CSV</span>
-                    </a>
+                    <?php if (!Database::isMockMode() && !$usageLoadError && !empty($usages)): ?>
+                        <button type="button" onclick="window.dtDownloadCsv('/admin/marketing/usage.php?export=csv', 'coupon_usage_ledger.csv')" class="dt-btn dt-btn-pale" style="height:34px; font-size:12px; font-weight:700; display:inline-flex; align-items:center; gap:6px;">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                            <span>Export CSV</span>
+                        </button>
+                    <?php else: ?>
+                        <button type="button" class="dt-btn dt-btn-pale" disabled aria-disabled="true" title="Live coupon redemption rows are required for export" style="height:34px; font-size:12px; font-weight:700; display:inline-flex; align-items:center; gap:6px; opacity:.55; cursor:not-allowed;">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                            <span>Export CSV</span>
+                        </button>
+                    <?php endif; ?>
                     <a href="/admin/marketing/coupons.php" class="dt-btn dt-btn-gold" style="text-decoration:none; height:34px; font-size:12px; font-weight:800; display:inline-flex; align-items:center; gap:6px;">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#111827" stroke-width="2.5"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
                         <span>Coupons Studio</span>
                     </a>
                 </div>
             </div>
+
+            <?php if (Database::isMockMode()): ?>
+                <div role="status" style="background:#FFFBEB;border:1px solid #FCD34D;color:#92400E;padding:11px 14px;border-radius:8px;margin-bottom:16px;font-weight:600;">Demo redemption records are shown. CSV export is disabled because these are not live ledger entries.</div>
+            <?php elseif ($usageLoadError): ?>
+                <div role="alert" style="background:#FEF2F2;border:1px solid #FCA5A5;color:#991B1B;padding:11px 14px;border-radius:8px;margin-bottom:16px;font-weight:600;">Coupon usage records could not be loaded from the database.</div>
+            <?php endif; ?>
 
             <!-- Tabs -->
             <div class="dt-nav-tabs">
@@ -196,8 +222,9 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#B8860B" stroke-width="2.2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
                         <span>Audited Coupon Redemptions</span>
                     </h3>
-                    <span class="adm-badge" style="background:#DCFCE7; color:#15803D; font-weight:700;">Total Saved: <?= $rupeeSvg . ' ' . number_format($totalSavingsDisbursed, 2) ?></span>
+                    <span class="adm-badge" style="background:#DCFCE7; color:#15803D; font-weight:700;">Total Recorded Discounts: <?= $usageLoadError ? 'N/A' : $rupeeSvg . ' ' . number_format($totalSavingsDisbursed, 2) ?></span>
                 </div>
+                <div style="padding:0 18px 10px;color:#64748B;font-size:12px;">Showing the latest <?= number_format(count($usages)) ?> of <?= $usageLoadError ? 'an unavailable total' : number_format($totalRedemptions) . ' recorded redemptions' ?>.</div>
                 <div class="adm-table-responsive">
                     <table class="adm-table">
                         <thead>
@@ -213,6 +240,9 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                             </tr>
                         </thead>
                         <tbody>
+                            <?php if (empty($usages)): ?>
+                                <tr><td colspan="8" style="text-align:center;padding:24px;color:#64748B;">No coupon redemptions found.</td></tr>
+                            <?php endif; ?>
                             <?php foreach ($usages as $u): ?>
                                 <tr>
                                     <td><span style="font-weight:700; color:#64748B;">#<?= $u['id'] ?></span></td>

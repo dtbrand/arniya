@@ -37,7 +37,7 @@ PHP/MySQL/Apache tree deployed on Hostinger.
 
 ## 3. Database Architecture
 
-- **Database:** `u602484543_demodt121` (MySQL, utf8mb4) — 25 forward-only migrations.
+- **Database:** `[REDACTED_DATABASE]` (MySQL, utf8mb4) — 25 forward-only migrations.
 - **Core tables:** `products` (tiered price matrix: retail / wholesale / reseller),
   `categories`, `subcategories`, `brands`, `attributes`, `product_media`,
   `product_variants`, `product_reviews`, `orders`, `order_items`,

@@ -13,6 +13,38 @@ class AdminSecurityManager
 {
     private static ?AdminSecurityManager $instance = null;
     private ?\PDO $pdo = null;
+    private string $activeSessionsReadStatus = 'unknown';
+    private string $rolePermissionsReadStatus = 'unknown';
+    private array $readStatuses = [];
+
+    public function getActiveSessionsReadStatus(): string
+    {
+        return $this->activeSessionsReadStatus;
+    }
+
+    public function getRolePermissionsReadStatus(): string
+    {
+        return $this->rolePermissionsReadStatus;
+    }
+
+    public function getReadStatus(string $resource): string
+    {
+        return $this->readStatuses[$resource] ?? 'unknown';
+    }
+
+    public const ADMIN_ROLES = ['super_admin', 'admin', 'manager', 'catalog_staff', 'support_staff', 'staff'];
+
+    private static function isBoundedUtf8Text($value, int $maxLength): bool
+    {
+        if (!is_string($value) || preg_match('//u', $value) !== 1) return false;
+        $length = function_exists('mb_strlen') ? mb_strlen($value, 'UTF-8') : preg_match_all('/./us', $value);
+        return is_int($length) && $length <= $maxLength;
+    }
+
+    private static function isValidSessionId(string $sessionId): bool
+    {
+        return strlen($sessionId) >= 1 && strlen($sessionId) <= 128 && preg_match('/\A[!-~]+\z/D', $sessionId) === 1;
+    }
 
     /**
      * Supported modules in the admin console.
@@ -66,10 +98,10 @@ class AdminSecurityManager
             'orders'        => ['view', 'create', 'edit', 'export', 'approve', 'refund'],
             'customers'     => ['view', 'create', 'edit', 'export', 'approve'],
             'inventory'     => ['view', 'adjust_stock', 'export', 'import'],
-            'payments'      => ['view', 'export', 'refund'],
+            'payments'      => ['view', 'export', 'refund', 'approve'],
             'shipping'      => ['view', 'edit', 'export'],
             'coupons'       => ['view', 'create', 'edit', 'delete', 'publish'],
-            'reviews'       => ['view', 'approve', 'delete'],
+            'reviews'       => ['view', 'view_logs', 'approve', 'delete'],
             'marketing'     => ['view', 'create', 'edit', 'publish'],
             'notifications' => ['view', 'create', 'edit'],
             'integrations'  => ['view'],
@@ -105,7 +137,10 @@ class AdminSecurityManager
             'shipping'      => ['view'],
             'reviews'       => ['view', 'approve'],
             'reports'       => ['view']
-        ]
+        ],
+        // Legacy staff accounts start with no module permissions; a Super Admin
+        // can grant narrowly scoped capabilities through the matrix studio.
+        'staff' => []
     ];
 
     public function __construct(?\PDO $pdo = null)
@@ -238,28 +273,35 @@ class AdminSecurityManager
         $action = strtolower(trim($action));
 
         // 1. Super-Admin explicit bypass
-        if ($role === 'super_admin' || $role === 'owner') {
+        if ($role === 'super_admin') {
             return true;
         }
 
-        // 2. Query live database role permissions if table populated
+        // 2. A saved role matrix is authoritative for that role. This allows
+        // administrators to revoke a baseline permission as well as grant one.
         if ($this->pdo !== null && !Database::isMockMode()) {
             try {
-                $stmt = $this->pdo->prepare(
-                    "SELECT 1 FROM admin_role_permissions 
-                     WHERE role_slug = ? AND module = ? AND action = ? 
-                     LIMIT 1"
+                $roleStmt = $this->pdo->prepare(
+                    "SELECT COUNT(*) FROM admin_role_permissions WHERE role_slug = ?"
                 );
-                $stmt->execute([$role, $module, $action]);
-                if ($stmt->fetchColumn()) {
-                    return true;
+                $roleStmt->execute([$role]);
+                if ((int)$roleStmt->fetchColumn() > 0) {
+                    $stmt = $this->pdo->prepare(
+                        "SELECT 1 FROM admin_role_permissions
+                         WHERE role_slug = ? AND module = ? AND action = ?
+                         LIMIT 1"
+                    );
+                    $stmt->execute([$role, $module, $action]);
+                    return (bool)$stmt->fetchColumn();
                 }
             } catch (\Throwable $e) {
-                // Fall through to in-memory matrix
+                // A live permission store failure must not silently grant the
+                // broader in-memory baseline.
+                return false;
             }
         }
 
-        // 3. In-memory baseline evaluation
+        // 3. In-memory baseline for installations without saved assignments.
         if (isset(self::DEFAULT_MATRIX[$role])) {
             $roleRules = self::DEFAULT_MATRIX[$role];
             if (isset($roleRules['*']) && in_array('*', $roleRules['*'], true)) {
@@ -279,12 +321,15 @@ class AdminSecurityManager
     public static function checkCurrentPermission(string $module, string $action): bool
     {
         if (session_status() === PHP_SESSION_NONE) {
-            @session_start();
-        }
-
-        // Allow all in CLI
-        if (php_sapi_name() === 'cli') {
-            return true;
+            $sessionConfig = dirname(__DIR__) . '/config/session.php';
+            if (is_file($sessionConfig)) {
+                require_once $sessionConfig;
+            }
+            if (function_exists('dt_session_start')) {
+                dt_session_start();
+            } else {
+                @session_start();
+            }
         }
 
         $role = strtolower((string)($_SESSION['admin_user']['role'] ?? $_SESSION['admin_role'] ?? ''));
@@ -303,6 +348,7 @@ class AdminSecurityManager
         $role = strtolower(trim($role));
 
         if ($role === 'super_admin') {
+            $this->rolePermissionsReadStatus = 'immutable';
             $all = [];
             foreach (self::MODULES as $mod => $name) {
                 foreach (array_keys(self::ACTIONS) as $act) {
@@ -313,6 +359,7 @@ class AdminSecurityManager
         }
 
         $perms = [];
+        $hasSavedMatrix = false;
         if ($this->pdo !== null && !Database::isMockMode()) {
             try {
                 $stmt = $this->pdo->prepare(
@@ -320,14 +367,20 @@ class AdminSecurityManager
                 );
                 $stmt->execute([$role]);
                 while ($row = $stmt->fetch(\PDO::FETCH_ASSOC)) {
+                    $hasSavedMatrix = true;
+                    if (($row['module'] ?? '') === '__none__') continue;
                     $perms[$row['module']][] = $row['action'];
                 }
+                $this->rolePermissionsReadStatus = 'database';
             } catch (\Throwable $e) {
-                $perms = [];
+                $this->rolePermissionsReadStatus = 'query_error';
+                return [];
             }
+        } else {
+            $this->rolePermissionsReadStatus = Database::isMockMode() ? 'demo' : 'unavailable';
         }
 
-        if (empty($perms) && isset(self::DEFAULT_MATRIX[$role])) {
+        if (!$hasSavedMatrix && empty($perms) && isset(self::DEFAULT_MATRIX[$role])) {
             return self::DEFAULT_MATRIX[$role];
         }
 
@@ -344,7 +397,31 @@ class AdminSecurityManager
             return ['success' => false, 'message' => 'Super Admin always retains unrestricted access across all modules.'];
         }
 
-        if ($this->pdo !== null && !Database::isMockMode()) {
+        if (!in_array($role, self::ADMIN_ROLES, true)) {
+            return ['success' => false, 'message' => 'Choose a supported administrative role.'];
+        }
+
+        $normalized = [];
+        foreach ($assignments as $module => $acts) {
+            if (!is_string($module) || !isset(self::MODULES[$module]) || !is_array($acts)) {
+                return ['success' => false, 'message' => 'The permission matrix contains an unsupported module.'];
+            }
+            foreach ($acts as $action) {
+                if (!is_string($action) || !isset(self::ACTIONS[$action])) {
+                    return ['success' => false, 'message' => 'The permission matrix contains an unsupported action.'];
+                }
+                $normalized[$module][$action] = true;
+            }
+        }
+        foreach ($normalized as $module => $actionSet) {
+            $normalized[$module] = array_keys($actionSet);
+        }
+
+        if ($this->pdo === null || Database::isMockMode()) {
+            return ['success' => false, 'error' => 'storage_unavailable', 'message' => 'Permissions were not saved because persistent database storage is unavailable.'];
+        }
+
+        if ($this->pdo !== null) {
             try {
                 $this->pdo->beginTransaction();
 
@@ -356,12 +433,17 @@ class AdminSecurityManager
                 );
 
                 $count = 0;
-                foreach ($assignments as $mod => $acts) {
+                foreach ($normalized as $mod => $acts) {
                     if (!is_array($acts)) continue;
                     foreach ($acts as $act) {
                         $ins->execute([$role, $mod, $act]);
                         $count++;
                     }
+                }
+                // Keep an explicit empty assignment distinguishable from a
+                // role that has never had a custom matrix saved.
+                if ($count === 0) {
+                    $ins->execute([$role, '__none__', '__none__']);
                 }
 
                 $this->pdo->commit();
@@ -380,11 +462,12 @@ class AdminSecurityManager
                 if ($this->pdo->inTransaction()) {
                     $this->pdo->rollBack();
                 }
-                return ['success' => false, 'message' => 'Failed to save permissions: ' . $e->getMessage()];
+                error_log('Admin role permission update failed: ' . $e->getMessage());
+                return ['success' => false, 'message' => 'Permissions could not be saved. Please retry.'];
             }
         }
 
-        return ['success' => true, 'message' => "Permissions matrix updated for {$role} (in-memory mode).", 'count' => count($assignments)];
+        return ['success' => false, 'error' => 'storage_unavailable', 'message' => 'Permissions were not saved because persistent database storage is unavailable.'];
     }
 
     /**
@@ -408,12 +491,14 @@ class AdminSecurityManager
     public function getAdminUsers(): array
     {
         if ($this->pdo !== null && !Database::isMockMode()) {
+            $this->expireStaleAdminSessions();
             try {
-                $users = Database::query(
+                $stmt = $this->pdo->query(
                     "SELECT id, name, email, phone, role, status, last_login, created_at
                      FROM users 
                      ORDER BY (role = 'super_admin') DESC, id ASC"
                 );
+                $users = $stmt->fetchAll(\PDO::FETCH_ASSOC);
 
                 // Attach active session counts
                 foreach ($users as &$u) {
@@ -429,12 +514,17 @@ class AdminSecurityManager
                     $u['timeago'] = self::formatTimeAgo($u['last_login']);
                 }
                 unset($u);
+                $this->readStatuses['admin_users'] = 'database';
                 return $users;
             } catch (\Throwable $e) {
-                // Fall back
+                $this->readStatuses['admin_users'] = 'query_error';
+                error_log('Admin account roster read failed: ' . $e->getMessage());
+                return [];
             }
         }
 
+        $this->readStatuses['admin_users'] = Database::isMockMode() ? 'demo' : 'unavailable';
+        if ($this->readStatuses['admin_users'] !== 'demo') return [];
         // Mock fallback roster
         return [
             [
@@ -481,31 +571,46 @@ class AdminSecurityManager
      */
     public function createAdminUser(array $data, string $createdBy = 'Super Admin'): array
     {
-        $name = trim((string)($data['name'] ?? ''));
-        $email = strtolower(trim((string)($data['email'] ?? '')));
-        $phone = trim((string)($data['phone'] ?? ''));
-        $role = strtolower(trim((string)($data['role'] ?? 'staff')));
-        $password = (string)($data['password'] ?? '');
-
-        if ($name === '' || $email === '' || strlen($password) < 8) {
-            return ['success' => false, 'message' => 'Name, valid email, and a password of at least 8 characters are required.'];
+        $nameValue = $data['name'] ?? '';
+        $emailValue = $data['email'] ?? '';
+        $phoneValue = $data['phone'] ?? '';
+        $roleValue = $data['role'] ?? 'staff';
+        $password = $data['password'] ?? '';
+        if (!is_string($nameValue) || !is_string($emailValue) || !is_string($phoneValue)
+            || !is_string($roleValue) || !is_string($password)) {
+            return ['success' => false, 'error' => 'invalid_input', 'message' => 'Account fields must be plain text.'];
         }
+        $name = trim($nameValue);
+        $email = strtolower(trim($emailValue));
+        $phone = trim($phoneValue);
+        $role = strtolower(trim($roleValue));
 
+        if ($name === '' || $email === '' || strlen($password) < 8 || strlen($password) > 72 || trim($password) === '') {
+            return ['success' => false, 'error' => 'invalid_input', 'message' => 'Name, valid email, and a non-blank password of 8 to 72 bytes are required.'];
+        }
+        if (!self::isBoundedUtf8Text($name, 150) || !self::isBoundedUtf8Text($email, 150) || !self::isBoundedUtf8Text($phone, 20)) {
+            return ['success' => false, 'error' => 'invalid_input', 'message' => 'Name and email must be at most 150 characters; phone must be at most 20 characters.'];
+        }
         if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-            return ['success' => false, 'message' => 'Please provide a valid email address.'];
+            return ['success' => false, 'error' => 'invalid_input', 'message' => 'Please provide a valid email address.'];
+        }
+        if (!in_array($role, self::ADMIN_ROLES, true)) {
+            return ['success' => false, 'error' => 'invalid_input', 'message' => 'Choose a supported administrative role.'];
         }
 
         if ($this->pdo !== null && !Database::isMockMode()) {
+            $ownsTransaction = false;
             try {
                 $dup = Database::fetchOne('SELECT id FROM users WHERE email = ? LIMIT 1', [$email]);
                 if ($dup) {
-                    return ['success' => false, 'message' => 'An account with that email address already exists.'];
+                    return ['success' => false, 'error' => 'duplicate_email', 'message' => 'An account with that email address already exists.'];
                 }
 
                 $hash = password_hash($password, PASSWORD_BCRYPT);
+                $createdAt = $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? 'CURRENT_TIMESTAMP' : 'NOW()';
                 $ins = $this->pdo->prepare(
                     "INSERT INTO users (name, email, phone, password_hash, role, status, created_at)
-                     VALUES (?, ?, ?, ?, ?, 'active', NOW())"
+                     VALUES (?, ?, ?, ?, ?, 'active', {$createdAt})"
                 );
                 $ins->execute([$name, $email, $phone, $hash, $role]);
                 $newId = (int)$this->pdo->lastInsertId();
@@ -521,11 +626,12 @@ class AdminSecurityManager
 
                 return ['success' => true, 'message' => "Account '{$name}' created successfully.", 'id' => $newId];
             } catch (\Throwable $e) {
-                return ['success' => false, 'message' => 'Failed to create user account: ' . $e->getMessage()];
+                error_log('Admin account creation failed: ' . $e->getMessage());
+                return ['success' => false, 'message' => 'The account could not be created. Please verify the details and retry.'];
             }
         }
 
-        return ['success' => true, 'message' => "Account '{$name}' created successfully (mock mode).", 'id' => rand(10, 99)];
+        return ['success' => false, 'error' => 'storage_unavailable', 'message' => 'The account was not created because persistent database storage is unavailable.'];
     }
 
     /**
@@ -537,28 +643,61 @@ class AdminSecurityManager
             return ['success' => false, 'message' => 'Invalid user ID.'];
         }
 
-        $name = trim((string)($data['name'] ?? ''));
-        $email = strtolower(trim((string)($data['email'] ?? '')));
-        $phone = trim((string)($data['phone'] ?? ''));
-        $role = strtolower(trim((string)($data['role'] ?? '')));
+        $nameValue = $data['name'] ?? '';
+        $emailValue = $data['email'] ?? '';
+        $phoneValue = $data['phone'] ?? '';
+        $roleValue = $data['role'] ?? '';
+        if (!is_string($nameValue) || !is_string($emailValue) || !is_string($phoneValue) || !is_string($roleValue)) {
+            return ['success' => false, 'error' => 'invalid_input', 'message' => 'Account fields must be plain text.'];
+        }
+        $name = trim($nameValue);
+        $email = strtolower(trim($emailValue));
+        $phone = trim($phoneValue);
+        $role = strtolower(trim($roleValue));
 
         if ($name === '' || $email === '') {
-            return ['success' => false, 'message' => 'Name and email are required.'];
+            return ['success' => false, 'error' => 'invalid_input', 'message' => 'Name and email are required.'];
+        }
+        if (!self::isBoundedUtf8Text($name, 150) || !self::isBoundedUtf8Text($email, 150) || !self::isBoundedUtf8Text($phone, 20)) {
+            return ['success' => false, 'error' => 'invalid_input', 'message' => 'Name and email must be at most 150 characters; phone must be at most 20 characters.'];
+        }
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            return ['success' => false, 'error' => 'invalid_input', 'message' => 'Please provide a valid email address.'];
+        }
+        if ($role !== '' && !in_array($role, self::ADMIN_ROLES, true)) {
+            return ['success' => false, 'error' => 'invalid_input', 'message' => 'Choose a supported administrative role.'];
         }
 
         if ($this->pdo !== null && !Database::isMockMode()) {
+            $ownsTransaction = false;
             try {
-                $existing = Database::fetchOne('SELECT * FROM users WHERE id = ? LIMIT 1', [$id]);
+                if (!$this->pdo->inTransaction()) {
+                    $this->pdo->beginTransaction();
+                    $ownsTransaction = true;
+                }
+                $driver = $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME);
+                $lockClause = $driver === 'mysql' ? ' FOR UPDATE' : '';
+                $existingStmt = $this->pdo->prepare('SELECT * FROM users WHERE id = ? LIMIT 1' . $lockClause);
+                $existingStmt->execute([$id]);
+                $existing = $existingStmt->fetch(\PDO::FETCH_ASSOC);
                 if (!$existing) {
+                    if ($ownsTransaction) $this->pdo->rollBack();
                     return ['success' => false, 'message' => 'User account not found.'];
+                }
+
+                $emailOwnerStmt = $this->pdo->prepare('SELECT id FROM users WHERE email = ? AND id <> ? LIMIT 1');
+                $emailOwnerStmt->execute([$email, $id]);
+                if ($emailOwnerStmt->fetchColumn() !== false) {
+                    if ($ownsTransaction) $this->pdo->rollBack();
+                    return ['success' => false, 'error' => 'duplicate_email', 'message' => 'Another account already uses that email address.'];
                 }
 
                 // Protect last super admin demotion
                 if ($existing['role'] === 'super_admin' && $role !== '' && $role !== 'super_admin') {
-                    $otherSupers = (int)$this->pdo->query(
-                        "SELECT COUNT(*) FROM users WHERE role = 'super_admin' AND id != {$id} AND status = 'active'"
-                    )->fetchColumn();
-                    if ($otherSupers === 0) {
+                    $supersStmt = $this->pdo->query("SELECT id FROM users WHERE role = 'super_admin' AND status = 'active' ORDER BY id{$lockClause}");
+                    $otherSuperIds = array_filter(array_map('intval', $supersStmt->fetchAll(\PDO::FETCH_COLUMN)), static fn(int $superId): bool => $superId !== $id);
+                    if (count($otherSuperIds) === 0) {
+                        if ($ownsTransaction) $this->pdo->rollBack();
                         return ['success' => false, 'message' => 'Cannot demote the last remaining Super Admin account.'];
                     }
                 }
@@ -568,6 +707,14 @@ class AdminSecurityManager
                     "UPDATE users SET name = ?, email = ?, phone = ?, role = ? WHERE id = ?"
                 );
                 $upd->execute([$name, $email, $phone, $newRole, $id]);
+
+                if (strtolower((string)$existing['role']) !== $newRole) {
+                    // A role change must take effect on already signed-in devices too.
+                    if ($this->revokeAllOtherSessions($id, '', $updatedBy) === null) {
+                        throw new \RuntimeException('Could not revoke sessions after role change.');
+                    }
+                }
+                if ($ownsTransaction) $this->pdo->commit();
 
                 $this->recordSecurityEvent(
                     'role_changed',
@@ -580,11 +727,13 @@ class AdminSecurityManager
 
                 return ['success' => true, 'message' => "Account details for '{$name}' updated successfully."];
             } catch (\Throwable $e) {
-                return ['success' => false, 'message' => 'Failed to update account: ' . $e->getMessage()];
+                if ($ownsTransaction && $this->pdo->inTransaction()) $this->pdo->rollBack();
+                error_log('Admin account update failed: ' . $e->getMessage());
+                return ['success' => false, 'message' => 'The account could not be updated. Please retry.'];
             }
         }
 
-        return ['success' => true, 'message' => "Account details updated (mock mode)."];
+        return ['success' => false, 'error' => 'storage_unavailable', 'message' => 'Account details were not updated because persistent database storage is unavailable.'];
     }
 
     /**
@@ -592,21 +741,50 @@ class AdminSecurityManager
      */
     public function toggleUserStatus(int $id, string $updatedBy = 'Super Admin'): array
     {
+        return $this->changeUserStatus($id, null, $updatedBy);
+    }
+
+    /** Set account status explicitly without a read-then-toggle race. */
+    public function setUserStatus(int $id, string $status, string $updatedBy = 'Super Admin'): array
+    {
+        $status = strtolower(trim($status));
+        if (!in_array($status, ['active', 'inactive'], true)) {
+            return ['success' => false, 'error' => 'invalid_input', 'message' => 'Choose active or inactive status.'];
+        }
+        return $this->changeUserStatus($id, $status, $updatedBy);
+    }
+
+    private function changeUserStatus(int $id, ?string $requestedStatus, string $updatedBy): array
+    {
         if ($this->pdo !== null && !Database::isMockMode()) {
+            $ownsTransaction = false;
             try {
-                $u = Database::fetchOne('SELECT id, name, role, status FROM users WHERE id = ? LIMIT 1', [$id]);
+                if (!$this->pdo->inTransaction()) {
+                    $this->pdo->beginTransaction();
+                    $ownsTransaction = true;
+                }
+                $driver = $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME);
+                $lockClause = $driver === 'mysql' ? ' FOR UPDATE' : '';
+                $userStmt = $this->pdo->prepare('SELECT id, name, role, status FROM users WHERE id = ? LIMIT 1' . $lockClause);
+                $userStmt->execute([$id]);
+                $u = $userStmt->fetch(\PDO::FETCH_ASSOC);
                 if (!$u) {
+                    if ($ownsTransaction) $this->pdo->rollBack();
                     return ['success' => false, 'message' => 'User account not found.'];
                 }
 
-                $newStatus = ($u['status'] === 'active') ? 'inactive' : 'active';
+                $newStatus = $requestedStatus ?? (($u['status'] === 'active') ? 'inactive' : 'active');
+                if ($newStatus === $u['status']) {
+                    if ($ownsTransaction) $this->pdo->rollBack();
+                    return ['success' => true, 'status' => $newStatus, 'message' => "Account is already '{$newStatus}'."];
+                }
 
                 // Prevent deactivating the last active super admin
                 if ($u['role'] === 'super_admin' && $newStatus === 'inactive') {
-                    $otherSupers = (int)$this->pdo->query(
-                        "SELECT COUNT(*) FROM users WHERE role = 'super_admin' AND id != {$id} AND status = 'active'"
-                    )->fetchColumn();
-                    if ($otherSupers === 0) {
+                    $supersStmt = $this->pdo->query("SELECT id FROM users WHERE role = 'super_admin' AND status = 'active' ORDER BY id{$lockClause}");
+                    $otherSuperIds = array_filter(array_map('intval', $supersStmt->fetchAll(\PDO::FETCH_COLUMN)), static fn(int $superId): bool => $superId !== $id);
+                    if (count($otherSuperIds) === 0) {
+                        if ($ownsTransaction) $this->pdo->rollBack();
                         return ['success' => false, 'message' => 'Cannot deactivate the sole remaining Super Admin account.'];
                     }
                 }
@@ -616,8 +794,11 @@ class AdminSecurityManager
 
                 // If deactivating, revoke all active sessions
                 if ($newStatus === 'inactive') {
-                    $this->revokeAllOtherSessions($id, '', $updatedBy);
+                    if ($this->revokeAllOtherSessions($id, '', $updatedBy) === null) {
+                        throw new \RuntimeException('Could not revoke sessions after deactivation.');
+                    }
                 }
+                if ($ownsTransaction) $this->pdo->commit();
 
                 $this->recordSecurityEvent(
                     'account_deactivated',
@@ -630,11 +811,13 @@ class AdminSecurityManager
 
                 return ['success' => true, 'status' => $newStatus, 'message' => "Account status changed to '{$newStatus}'."];
             } catch (\Throwable $e) {
-                return ['success' => false, 'message' => 'Failed to update status: ' . $e->getMessage()];
+                if ($ownsTransaction && $this->pdo->inTransaction()) $this->pdo->rollBack();
+                error_log('Admin account status update failed: ' . $e->getMessage());
+                return ['success' => false, 'message' => 'The account status could not be updated. Please retry.'];
             }
         }
 
-        return ['success' => true, 'status' => 'active', 'message' => 'Status updated (mock mode).'];
+        return ['success' => false, 'error' => 'storage_unavailable', 'message' => 'Account status was not changed because persistent database storage is unavailable.'];
     }
 
     /**
@@ -642,23 +825,31 @@ class AdminSecurityManager
      */
     public function resetUserPassword(int $id, string $newPassword, string $updatedBy = 'Super Admin'): array
     {
-        if (strlen($newPassword) < 8) {
-            return ['success' => false, 'message' => 'New password must be at least 8 characters long.'];
+        if ($id <= 0 || strlen($newPassword) < 8 || strlen($newPassword) > 72 || trim($newPassword) === '') {
+            return ['success' => false, 'error' => 'invalid_input', 'message' => 'Choose an account and a non-blank password of 8 to 72 bytes.'];
         }
 
         if ($this->pdo !== null && !Database::isMockMode()) {
+            $ownsTransaction = false;
             try {
                 $u = Database::fetchOne('SELECT id, name, email FROM users WHERE id = ? LIMIT 1', [$id]);
                 if (!$u) {
                     return ['success' => false, 'message' => 'User account not found.'];
                 }
 
+                if (!$this->pdo->inTransaction()) {
+                    $this->pdo->beginTransaction();
+                    $ownsTransaction = true;
+                }
                 $hash = password_hash($newPassword, PASSWORD_BCRYPT);
                 $up = $this->pdo->prepare("UPDATE users SET password_hash = ? WHERE id = ?");
                 $up->execute([$hash, $id]);
 
                 // Terminate all existing sessions to enforce re-authentication
-                $this->revokeAllOtherSessions($id, '', $updatedBy);
+                if ($this->revokeAllOtherSessions($id, '', $updatedBy) === null) {
+                    throw new \RuntimeException('Could not revoke sessions after password reset.');
+                }
+                if ($ownsTransaction) $this->pdo->commit();
 
                 $this->recordSecurityEvent(
                     'password_changed',
@@ -671,11 +862,13 @@ class AdminSecurityManager
 
                 return ['success' => true, 'message' => "Password reset successfully for '{$u['name']}'."];
             } catch (\Throwable $e) {
-                return ['success' => false, 'message' => 'Failed to reset password: ' . $e->getMessage()];
+                if ($ownsTransaction && $this->pdo->inTransaction()) $this->pdo->rollBack();
+                error_log('Admin password reset failed: ' . $e->getMessage());
+                return ['success' => false, 'message' => 'The password could not be reset. Please retry.'];
             }
         }
 
-        return ['success' => true, 'message' => 'Password reset successfully (mock mode).'];
+        return ['success' => false, 'error' => 'storage_unavailable', 'message' => 'Password was not reset because persistent database storage is unavailable.'];
     }
 
     /**
@@ -684,25 +877,38 @@ class AdminSecurityManager
     public function deleteAdminUser(int $id, string $deletedBy = 'Super Admin'): array
     {
         if ($this->pdo !== null && !Database::isMockMode()) {
+            $ownsTransaction = false;
             try {
-                $u = Database::fetchOne('SELECT id, name, role FROM users WHERE id = ? LIMIT 1', [$id]);
+                if (!$this->pdo->inTransaction()) {
+                    $this->pdo->beginTransaction();
+                    $ownsTransaction = true;
+                }
+                $driver = $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME);
+                $lockClause = $driver === 'mysql' ? ' FOR UPDATE' : '';
+                $userStmt = $this->pdo->prepare('SELECT id, name, role FROM users WHERE id = ? LIMIT 1' . $lockClause);
+                $userStmt->execute([$id]);
+                $u = $userStmt->fetch(\PDO::FETCH_ASSOC);
                 if (!$u) {
+                    if ($ownsTransaction) $this->pdo->rollBack();
                     return ['success' => false, 'message' => 'User account not found.'];
                 }
 
                 if ($u['role'] === 'super_admin') {
-                    $otherSupers = (int)$this->pdo->query(
-                        "SELECT COUNT(*) FROM users WHERE role = 'super_admin' AND id != {$id} AND status = 'active'"
-                    )->fetchColumn();
-                    if ($otherSupers === 0) {
+                    $supersStmt = $this->pdo->query("SELECT id FROM users WHERE role = 'super_admin' AND status = 'active' ORDER BY id{$lockClause}");
+                    $otherSuperIds = array_filter(array_map('intval', $supersStmt->fetchAll(\PDO::FETCH_COLUMN)), static fn(int $superId): bool => $superId !== $id);
+                    if (count($otherSuperIds) === 0) {
+                        if ($ownsTransaction) $this->pdo->rollBack();
                         return ['success' => false, 'message' => 'Cannot delete the only Super Admin account.'];
                     }
                 }
 
+                if ($this->revokeAllOtherSessions($id, '', $deletedBy) === null) {
+                    throw new \RuntimeException('Could not revoke sessions before account deletion.');
+                }
                 $del = $this->pdo->prepare("DELETE FROM users WHERE id = ?");
                 $del->execute([$id]);
-
-                $this->revokeAllOtherSessions($id, '', $deletedBy);
+                if ($del->rowCount() < 1) throw new \RuntimeException('Account deletion did not affect a row.');
+                if ($ownsTransaction) $this->pdo->commit();
 
                 $this->recordSecurityEvent(
                     'account_deactivated',
@@ -715,11 +921,13 @@ class AdminSecurityManager
 
                 return ['success' => true, 'message' => "Account '{$u['name']}' deleted successfully."];
             } catch (\Throwable $e) {
-                return ['success' => false, 'message' => 'Failed to delete account: ' . $e->getMessage()];
+                if ($ownsTransaction && $this->pdo->inTransaction()) $this->pdo->rollBack();
+                error_log('Admin account deletion failed: ' . $e->getMessage());
+                return ['success' => false, 'message' => 'The account could not be deleted. Please retry.'];
             }
         }
 
-        return ['success' => true, 'message' => 'Account deleted successfully (mock mode).'];
+        return ['success' => false, 'error' => 'storage_unavailable', 'message' => 'The account was not deleted because persistent database storage is unavailable.'];
     }
 
     /**
@@ -727,16 +935,20 @@ class AdminSecurityManager
      */
     public function getRoles(): array
     {
-        $roleCounts = ['super_admin' => 0, 'admin' => 0, 'manager' => 0, 'catalog_staff' => 0, 'support_staff' => 0];
+        $roleCounts = ['super_admin' => 0, 'admin' => 0, 'manager' => 0, 'catalog_staff' => 0, 'support_staff' => 0, 'staff' => 0];
 
         if ($this->pdo !== null && !Database::isMockMode()) {
             try {
                 foreach ($this->pdo->query("SELECT role, COUNT(*) as c FROM users GROUP BY role") as $r) {
                     $roleCounts[$r['role']] = (int)$r['c'];
                 }
+                $this->readStatuses['roles'] = 'database';
             } catch (\Throwable $e) {
-                // Ignore
+                $this->readStatuses['roles'] = 'query_error';
+                error_log('Admin role counts read failed: ' . $e->getMessage());
             }
+        } else {
+            $this->readStatuses['roles'] = Database::isMockMode() ? 'demo' : 'unavailable';
         }
 
         return [
@@ -779,6 +991,14 @@ class AdminSecurityManager
                 'scope' => 'Customer Care (Orders Read, Customer Lookup, Review Moderation)',
                 'user_count' => $roleCounts['support_staff'] ?? 0,
                 'is_system' => false
+            ],
+            [
+                'slug' => 'staff',
+                'name' => 'Restricted Staff',
+                'description' => 'Legacy-compatible staff role with no module access until a Super Admin assigns specific permissions.',
+                'scope' => 'No module access by default',
+                'user_count' => $roleCounts['staff'],
+                'is_system' => true
             ]
         ];
     }
@@ -790,39 +1010,109 @@ class AdminSecurityManager
     /**
      * Record a new active admin session.
      */
-    public function recordSession(int $userId, string $name, string $role, string $sessionId, string $ip, string $userAgent): void
+    public function recordSession(int $userId, string $name, string $role, string $sessionId, string $ip, string $userAgent): bool
     {
         if ($this->pdo === null || Database::isMockMode()) {
-            return;
+            return false;
         }
 
         try {
             $device = self::detectDeviceType($userAgent);
-            $stmt = $this->pdo->prepare(
-                "INSERT INTO admin_sessions (session_id, user_id, user_name, role, ip_address, user_agent, device_type, status, last_activity, created_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, 'active', NOW(), NOW())
-                 ON DUPLICATE KEY UPDATE 
-                    `user_name` = VALUES(`user_name`),
-                    `role` = VALUES(`role`),
-                    `ip_address` = VALUES(`ip_address`),
-                    `user_agent` = VALUES(`user_agent`),
-                    `device_type` = VALUES(`device_type`),
-                    `status` = 'active',
-                    `last_activity` = NOW()"
-            );
+            $driver = $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME);
+            $sql = $driver === 'sqlite'
+                ? "INSERT INTO admin_sessions (session_id,user_id,user_name,role,ip_address,user_agent,device_type,status,last_activity,created_at) VALUES (?,?,?,?,?,? ,?,'active',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) ON CONFLICT(session_id) DO UPDATE SET user_name=excluded.user_name,role=excluded.role,ip_address=excluded.ip_address,user_agent=excluded.user_agent,device_type=excluded.device_type,status='active',last_activity=CURRENT_TIMESTAMP"
+                : "INSERT INTO admin_sessions (session_id, user_id, user_name, role, ip_address, user_agent, device_type, status, last_activity, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', NOW(), NOW()) ON DUPLICATE KEY UPDATE `user_name` = VALUES(`user_name`), `role` = VALUES(`role`), `ip_address` = VALUES(`ip_address`), `user_agent` = VALUES(`user_agent`), `device_type` = VALUES(`device_type`), `status` = 'active', `last_activity` = NOW()";
+            $stmt = $this->pdo->prepare($sql);
             $stmt->execute([$sessionId, $userId, $name, $role, $ip, $userAgent, $device]);
+            return true;
         } catch (\Throwable $e) {
             error_log('Record session error: ' . $e->getMessage());
+            return false;
+        }
+    }
+
+    /** Validate the current admin session against persisted user and revocation state. */
+    public static function validateCurrentAdminSession(): bool
+    {
+        $sessionConfig = dirname(__DIR__) . '/config/session.php';
+        if (is_file($sessionConfig)) require_once $sessionConfig;
+        if (function_exists('dt_session_start')) {
+            dt_session_start();
+        } elseif (session_status() === PHP_SESSION_NONE && !(PHP_SAPI === 'cli' && !empty($_SESSION))) {
+            @session_start();
+        }
+        $pdo = Database::getConnection();
+        // Admin authentication depends on the persisted account status, current
+        // role, and revocation state. A PHP session alone is not sufficient when
+        // that source of truth is unavailable.
+        if ($pdo === null || Database::isMockMode()) return false;
+
+        $admin = is_array($_SESSION['admin_user'] ?? null) ? $_SESSION['admin_user'] : [];
+        $userId = (int)($admin['id'] ?? $_SESSION['admin_user_id'] ?? $_SESSION['admin_id'] ?? 0);
+        $role = strtolower((string)($admin['role'] ?? $_SESSION['admin_role'] ?? ''));
+        $sessionId = session_id();
+        if ($userId <= 0 || $sessionId === '' || !in_array($role, self::ADMIN_ROLES, true)) return false;
+
+        try {
+            $userStmt = $pdo->prepare('SELECT `name`, `role`, `status` FROM `users` WHERE `id` = ? LIMIT 1');
+            $userStmt->execute([$userId]);
+            $user = $userStmt->fetch(\PDO::FETCH_ASSOC);
+            if (!$user || strtolower((string)$user['status']) !== 'active' || strtolower((string)$user['role']) !== $role) return false;
+
+            $sessionStmt = $pdo->prepare('SELECT `role`, `status` FROM `admin_sessions` WHERE `session_id` = ? AND `user_id` = ? LIMIT 1');
+            $sessionStmt->execute([$sessionId, $userId]);
+            $record = $sessionStmt->fetch(\PDO::FETCH_ASSOC);
+            if ($record && (strtolower((string)$record['status']) !== 'active' || strtolower((string)$record['role']) !== $role)) return false;
+            if (!$record) {
+                $manager = self::getInstance();
+                $recorded = $manager->recordSession(
+                    $userId,
+                    (string)($admin['name'] ?? $user['name'] ?? 'Administrator'),
+                    $role,
+                    $sessionId,
+                    (string)($_SERVER['REMOTE_ADDR'] ?? '127.0.0.1'),
+                    (string)($_SERVER['HTTP_USER_AGENT'] ?? '')
+                );
+                if (!$recorded) return false;
+            }
+
+            $touch = $pdo->prepare("UPDATE `admin_sessions` SET `last_activity` = CURRENT_TIMESTAMP WHERE `session_id` = ? AND `user_id` = ? AND `status` = 'active'");
+            $touch->execute([$sessionId, $userId]);
+            return true;
+        } catch (\Throwable $e) {
+            error_log('Admin session validation failed: ' . $e->getMessage());
+            return false;
         }
     }
 
     /**
      * Retrieve list of active admin sessions.
      */
+    private function expireStaleAdminSessions(): bool
+    {
+        if ($this->pdo === null || Database::isMockMode()) return false;
+        try {
+            $driver = $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME);
+            $idleSeconds = defined('DT_SESSION_IDLE_TIMEOUT_SECONDS') ? max(1, (int)DT_SESSION_IDLE_TIMEOUT_SECONDS) : 7200;
+            $cutoff = $driver === 'mysql'
+                ? "(last_activity IS NULL OR last_activity < DATE_SUB(CURRENT_TIMESTAMP, INTERVAL {$idleSeconds} SECOND))"
+                : "(last_activity IS NULL OR datetime(last_activity) < datetime('now', '-{$idleSeconds} seconds'))";
+            $stmt = $this->pdo->prepare("UPDATE admin_sessions SET status = 'expired' WHERE status = 'active' AND {$cutoff}");
+            $stmt->execute();
+            return true;
+        } catch (\Throwable $e) {
+            error_log('Stale admin session cleanup failed: ' . $e->getMessage());
+            return false;
+        }
+    }
+
     public function getActiveSessions(?int $userId = null): array
     {
         if ($this->pdo !== null && !Database::isMockMode()) {
             try {
+                if (!$this->expireStaleAdminSessions()) {
+                    throw new \RuntimeException('Stale admin sessions could not be expired.');
+                }
                 $sql = "SELECT id, session_id, user_id, user_name, role, ip_address, user_agent, device_type, location, status, last_activity, created_at
                         FROM admin_sessions 
                         WHERE status = 'active'";
@@ -842,23 +1132,29 @@ class AdminSecurityManager
                     $r['is_current'] = ($r['session_id'] === $currentSessionId);
                     $r['timeago'] = self::formatTimeAgo($r['last_activity']);
                     $r['browser'] = self::detectBrowser($r['user_agent']);
+                    unset($r['session_id']);
                 }
                 unset($r);
+                $this->activeSessionsReadStatus = 'database';
                 return $rows;
             } catch (\Throwable $e) {
-                // Fall through
+                $this->activeSessionsReadStatus = 'query_error';
+                error_log('AdminSecurityManager::getActiveSessions failed to read active sessions: ' . $e->getMessage());
+                return [];
             }
+        } else {
+            $this->activeSessionsReadStatus = Database::isMockMode() ? 'demo' : 'unavailable';
         }
 
+        if ($this->activeSessionsReadStatus !== 'demo') return [];
         // Mock fallback active sessions
         return [
             [
                 'id' => 1,
-                'session_id' => 'sess_' . substr(md5('current'), 0, 16),
                 'user_id' => 1,
                 'user_name' => 'DT Brand Admin',
                 'role' => 'super_admin',
-                'ip_address' => '147.93.99.134',
+                'ip_address' => '192.0.2.1',
                 'user_agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/128.0.0.0',
                 'device_type' => 'desktop',
                 'location' => 'Surat, Gujarat, IN',
@@ -871,7 +1167,6 @@ class AdminSecurityManager
             ],
             [
                 'id' => 2,
-                'session_id' => 'sess_' . substr(md5('mobile'), 0, 16),
                 'user_id' => 2,
                 'user_name' => 'Surat Operations Dispatch',
                 'role' => 'manager',
@@ -894,36 +1189,62 @@ class AdminSecurityManager
      */
     public function revokeSession(string $sessionId, string $revokedBy = 'Super Admin'): bool
     {
-        if ($this->pdo !== null && !Database::isMockMode()) {
-            try {
-                $stmt = $this->pdo->prepare(
-                    "UPDATE admin_sessions SET status = 'revoked' WHERE session_id = ?"
-                );
-                $stmt->execute([$sessionId]);
+        if (!self::isValidSessionId($sessionId) || $this->pdo === null || Database::isMockMode()) return false;
+        try {
+            $stmt = $this->pdo->prepare(
+                "UPDATE admin_sessions SET status = 'revoked' WHERE session_id = ? AND status = 'active'"
+            );
+            $stmt->execute([$sessionId]);
+            if ($stmt->rowCount() < 1) return false;
 
-                $this->recordSecurityEvent(
-                    'session_revoked',
-                    'warning',
-                    "Admin session '{$sessionId}' was revoked by {$revokedBy}",
-                    ['session_id' => $sessionId],
-                    null,
-                    $revokedBy
-                );
-                return true;
-            } catch (\Throwable $e) {
-                return false;
-            }
+            $this->recordSessionRevocationEvent($sessionId, $revokedBy);
+            return true;
+        } catch (\Throwable $e) {
+            error_log('Admin session revocation failed: ' . $e->getMessage());
+            return false;
         }
-        return true;
+    }
+
+    /** Revoke by the non-secret database row id used by the admin page. */
+    public function revokeSessionByRecordId(int $recordId, string $revokedBy = 'Super Admin'): bool
+    {
+        if ($recordId <= 0 || $this->pdo === null || Database::isMockMode()) return false;
+        try {
+            $lookup = $this->pdo->prepare("SELECT session_id FROM admin_sessions WHERE id = ? AND status = 'active' LIMIT 1");
+            $lookup->execute([$recordId]);
+            $sessionId = $lookup->fetchColumn();
+            if (!is_string($sessionId) || !self::isValidSessionId($sessionId)) return false;
+            $update = $this->pdo->prepare("UPDATE admin_sessions SET status = 'revoked' WHERE id = ? AND status = 'active'");
+            $update->execute([$recordId]);
+            if ($update->rowCount() < 1) return false;
+            $this->recordSessionRevocationEvent($sessionId, $revokedBy);
+            return true;
+        } catch (\Throwable $e) {
+            error_log('Admin session record revocation failed: ' . $e->getMessage());
+            return false;
+        }
+    }
+
+    private function recordSessionRevocationEvent(string $sessionId, string $revokedBy): void
+    {
+        $fingerprint = hash('sha256', $sessionId);
+        $this->recordSecurityEvent(
+            'session_revoked',
+            'warning',
+            "Admin session fingerprint {$fingerprint} was revoked by {$revokedBy}",
+            ['session_fingerprint' => $fingerprint],
+            null,
+            $revokedBy
+        );
     }
 
     /**
      * Terminate all other sessions for a given user.
      */
-    public function revokeAllOtherSessions(int $userId, string $keepSessionId = '', string $revokedBy = 'Super Admin'): int
+    public function revokeAllOtherSessions(int $userId, string $keepSessionId = '', string $revokedBy = 'Super Admin'): ?int
     {
-        if ($this->pdo !== null && !Database::isMockMode()) {
-            try {
+        if ($userId <= 0 || $this->pdo === null || Database::isMockMode()) return null;
+        try {
                 $sql = "UPDATE admin_sessions SET status = 'revoked' WHERE user_id = ? AND status = 'active'";
                 $params = [$userId];
                 if ($keepSessionId !== '') {
@@ -945,11 +1266,38 @@ class AdminSecurityManager
                     );
                 }
                 return $affected;
-            } catch (\Throwable $e) {
-                return 0;
-            }
+        } catch (\Throwable $e) {
+            error_log('Admin bulk session revocation failed: ' . $e->getMessage());
+            return null;
         }
-        return 1;
+    }
+
+    /** Revoke every other active administrator session while preserving the caller. */
+    public function revokeAllOtherAdminSessions(string $keepSessionId, string $revokedBy = 'Super Admin', int $actorId = 0): ?int
+    {
+        if ($keepSessionId === '' || $this->pdo === null || Database::isMockMode()) return null;
+        try {
+            if (!$this->expireStaleAdminSessions()) return null;
+            $stmt = $this->pdo->prepare(
+                "UPDATE admin_sessions SET status = 'revoked' WHERE status = 'active' AND session_id != ?"
+            );
+            $stmt->execute([$keepSessionId]);
+            $affected = $stmt->rowCount();
+            if ($affected > 0) {
+                $this->recordSecurityEvent(
+                    'session_revoked',
+                    'warning',
+                    "Revoked {$affected} active administrator sessions across all accounts",
+                    ['scope' => 'all_admins_except_current', 'revoked_count' => $affected],
+                    $actorId > 0 ? $actorId : null,
+                    $revokedBy
+                );
+            }
+            return $affected;
+        } catch (\Throwable $e) {
+            error_log('Global admin session revocation failed: ' . $e->getMessage());
+            return null;
+        }
     }
 
     /**
@@ -989,13 +1337,19 @@ class AdminSecurityManager
     ): void {
         $ip = $ip ?? ($_SERVER['REMOTE_ADDR'] ?? '127.0.0.1');
         $userAgent = $userAgent ?? ($_SERVER['HTTP_USER_AGENT'] ?? 'CLI / Test');
-        $status = $success ? 'success' : ($reason === 'inactive' ? 'account_inactive' : ($reason === 'user_not_found' ? 'user_not_found' : 'failed_password'));
+        $status = $success ? 'success' : match ($reason) {
+            'inactive' => 'account_inactive',
+            'user_not_found' => 'user_not_found',
+            'rate_limited' => 'rate_limited',
+            default => 'failed_password'
+        };
 
         if ($this->pdo !== null && !Database::isMockMode()) {
             try {
+                $createdAt = $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? 'CURRENT_TIMESTAMP' : 'NOW()';
                 $stmt = $this->pdo->prepare(
                     "INSERT INTO admin_login_audit (user_id, attempted_identity, ip_address, user_agent, status, failure_reason, created_at)
-                     VALUES (?, ?, ?, ?, ?, ?, NOW())"
+                     VALUES (?, ?, ?, ?, ?, ?, {$createdAt})"
                 );
                 $stmt->execute([$userId, $identity, $ip, $userAgent, $status, $reason]);
             } catch (\Throwable $e) {
@@ -1009,7 +1363,8 @@ class AdminSecurityManager
      */
     public function getLoginAudit(array $filters = []): array
     {
-        $limit = max(1, min(100, (int)($filters['limit'] ?? 50)));
+        $limit = max(1, min(500, (int)($filters['limit'] ?? 50)));
+        $offset = max(0, (int)($filters['offset'] ?? 0));
         $status = trim((string)($filters['status'] ?? ''));
         $search = trim((string)($filters['search'] ?? ''));
 
@@ -1029,7 +1384,7 @@ class AdminSecurityManager
                     $params[] = "%{$search}%";
                 }
 
-                $sql .= " ORDER BY id DESC LIMIT {$limit}";
+                $sql .= " ORDER BY id DESC LIMIT {$limit} OFFSET {$offset}";
                 $stmt = $this->pdo->prepare($sql);
                 $stmt->execute($params);
                 $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
@@ -1039,19 +1394,24 @@ class AdminSecurityManager
                     $r['browser'] = self::detectBrowser($r['user_agent']);
                 }
                 unset($r);
+                $this->readStatuses['login_audit'] = 'database';
                 return $rows;
             } catch (\Throwable $e) {
-                // Fall through
+                $this->readStatuses['login_audit'] = 'query_error';
+                error_log('Admin login audit read failed: ' . $e->getMessage());
+                return [];
             }
         }
 
+        $this->readStatuses['login_audit'] = Database::isMockMode() ? 'demo' : 'unavailable';
+        if ($this->readStatuses['login_audit'] !== 'demo') return [];
         // Mock fallback rows
         return [
             [
                 'id' => 101,
                 'user_id' => 1,
                 'attempted_identity' => 'admin@dtbrand.in',
-                'ip_address' => '147.93.99.134',
+                'ip_address' => '192.0.2.1',
                 'user_agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/128.0.0.0',
                 'status' => 'success',
                 'failure_reason' => null,
@@ -1086,6 +1446,43 @@ class AdminSecurityManager
         ];
     }
 
+    /** Count filtered persisted records for pagination without loading the full ledger. */
+    public function countAuditRecords(string $type, array $filters = []): ?int
+    {
+        if (!in_array($type, ['login', 'events'], true)) return null;
+        $resource = $type === 'events' ? 'security_events' : 'login_audit';
+        if ($this->pdo === null || Database::isMockMode()) {
+            $this->readStatuses[$resource] = Database::isMockMode() ? 'demo' : 'unavailable';
+            return null;
+        }
+
+        $params = [];
+        if ($type === 'events') {
+            $sql = 'SELECT COUNT(*) FROM security_events WHERE 1=1';
+            $severity = trim((string)($filters['severity'] ?? ''));
+            $category = trim((string)($filters['category'] ?? ''));
+            if ($severity !== '' && $severity !== 'all') { $sql .= ' AND severity = ?'; $params[] = $severity; }
+            if ($category !== '' && $category !== 'all') { $sql .= ' AND category = ?'; $params[] = $category; }
+        } else {
+            $sql = 'SELECT COUNT(*) FROM admin_login_audit WHERE 1=1';
+            $status = trim((string)($filters['status'] ?? ''));
+            $search = trim((string)($filters['search'] ?? ''));
+            if ($status !== '' && $status !== 'all') { $sql .= ' AND status = ?'; $params[] = $status; }
+            if ($search !== '') { $sql .= ' AND (attempted_identity LIKE ? OR ip_address LIKE ?)'; $params[] = "%{$search}%"; $params[] = "%{$search}%"; }
+        }
+
+        try {
+            $stmt = $this->pdo->prepare($sql);
+            $stmt->execute($params);
+            $this->readStatuses[$resource] = 'database';
+            return (int)$stmt->fetchColumn();
+        } catch (\Throwable $e) {
+            $this->readStatuses[$resource] = 'query_error';
+            error_log('Admin audit record count failed: ' . $e->getMessage());
+            return null;
+        }
+    }
+
     /**
      * Get aggregate login statistics.
      */
@@ -1100,12 +1497,14 @@ class AdminSecurityManager
 
         if ($this->pdo !== null && !Database::isMockMode()) {
             try {
+                $driver = $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME);
+                $since24h = $driver === 'sqlite' ? "datetime('now', '-24 hours')" : 'DATE_SUB(NOW(), INTERVAL 24 HOUR)';
                 $q = $this->pdo->query(
-                    "SELECT 
+                    "SELECT
                         COUNT(*) as total,
-                        SUM(CASE WHEN status = 'success' AND created_at >= DATE_SUB(NOW(), INTERVAL 24 HOUR) THEN 1 ELSE 0 END) as s24,
-                        SUM(CASE WHEN status != 'success' AND created_at >= DATE_SUB(NOW(), INTERVAL 24 HOUR) THEN 1 ELSE 0 END) as f24,
-                        COUNT(DISTINCT CASE WHEN created_at >= DATE_SUB(NOW(), INTERVAL 24 HOUR) THEN ip_address ELSE NULL END) as ip24
+                        COALESCE(SUM(CASE WHEN status = 'success' AND created_at >= {$since24h} THEN 1 ELSE 0 END), 0) as s24,
+                        COALESCE(SUM(CASE WHEN status != 'success' AND created_at >= {$since24h} THEN 1 ELSE 0 END), 0) as f24,
+                        COUNT(DISTINCT CASE WHEN created_at >= {$since24h} THEN ip_address ELSE NULL END) as ip24
                      FROM admin_login_audit"
                 )->fetch(\PDO::FETCH_ASSOC);
 
@@ -1115,12 +1514,17 @@ class AdminSecurityManager
                     $stats['failed_24h'] = (int)($q['f24'] ?? 0);
                     $stats['unique_ips_24h'] = (int)($q['ip24'] ?? 0);
                 }
+                $this->readStatuses['login_stats'] = 'database';
             } catch (\Throwable $e) {
-                // Fallback
+                $this->readStatuses['login_stats'] = 'query_error';
+                error_log('Admin login statistics read failed: ' . $e->getMessage());
+                return $stats;
             }
+        } else {
+            $this->readStatuses['login_stats'] = Database::isMockMode() ? 'demo' : 'unavailable';
         }
 
-        if ($stats['total'] === 0) {
+        if ($this->readStatuses['login_stats'] === 'demo') {
             $stats = [
                 'total' => 142,
                 'success_24h' => 18,
@@ -1154,9 +1558,10 @@ class AdminSecurityManager
 
         if ($this->pdo !== null && !Database::isMockMode()) {
             try {
+                $createdAt = $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? 'CURRENT_TIMESTAMP' : 'NOW()';
                 $stmt = $this->pdo->prepare(
                     "INSERT INTO security_events (category, severity, actor_id, actor_name, description, metadata_json, ip_address, user_agent, created_at)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())"
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, {$createdAt})"
                 );
                 $stmt->execute([$category, $severity, $actorId, $actorName ?? 'system', $description, $metaJson, $ip, $userAgent]);
             } catch (\Throwable $e) {
@@ -1170,7 +1575,8 @@ class AdminSecurityManager
      */
     public function getSecurityEvents(array $filters = []): array
     {
-        $limit = max(1, min(100, (int)($filters['limit'] ?? 50)));
+        $limit = max(1, min(500, (int)($filters['limit'] ?? 50)));
+        $offset = max(0, (int)($filters['offset'] ?? 0));
         $severity = trim((string)($filters['severity'] ?? ''));
         $category = trim((string)($filters['category'] ?? ''));
 
@@ -1189,7 +1595,7 @@ class AdminSecurityManager
                     $params[] = $category;
                 }
 
-                $sql .= " ORDER BY id DESC LIMIT {$limit}";
+                $sql .= " ORDER BY id DESC LIMIT {$limit} OFFSET {$offset}";
                 $stmt = $this->pdo->prepare($sql);
                 $stmt->execute($params);
                 $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
@@ -1199,12 +1605,17 @@ class AdminSecurityManager
                     $r['meta'] = !empty($r['metadata_json']) ? json_decode($r['metadata_json'], true) : [];
                 }
                 unset($r);
+                $this->readStatuses['security_events'] = 'database';
                 return $rows;
             } catch (\Throwable $e) {
-                // Fall through
+                $this->readStatuses['security_events'] = 'query_error';
+                error_log('Admin security event read failed: ' . $e->getMessage());
+                return [];
             }
         }
 
+        $this->readStatuses['security_events'] = Database::isMockMode() ? 'demo' : 'unavailable';
+        if ($this->readStatuses['security_events'] !== 'demo') return [];
         // Mock fallback rows
         return [
             [
@@ -1214,7 +1625,7 @@ class AdminSecurityManager
                 'actor_id' => 1,
                 'actor_name' => 'DT Brand Admin',
                 'description' => 'Master Administrator authenticated via secure console',
-                'ip_address' => '147.93.99.134',
+                'ip_address' => '192.0.2.1',
                 'created_at' => date('Y-m-d H:i:s', time() - 900),
                 'timeago' => '15 min ago',
                 'meta' => []
@@ -1226,7 +1637,7 @@ class AdminSecurityManager
                 'actor_id' => 1,
                 'actor_name' => 'DT Brand Admin',
                 'description' => 'Granular Role-Permission matrix initialized and calibrated',
-                'ip_address' => '147.93.99.134',
+                'ip_address' => '192.0.2.1',
                 'created_at' => date('Y-m-d H:i:s', time() - 3600),
                 'timeago' => '1 hour ago',
                 'meta' => ['modules' => 14, 'actions' => 16]
@@ -1276,6 +1687,10 @@ class AdminSecurityManager
         }
         if ($superCount > 1) $hasMultipleSupers = true;
 
+        $dataLive = $this->getReadStatus('admin_users') === 'database'
+            && $this->activeSessionsReadStatus === 'database'
+            && $this->getReadStatus('login_stats') === 'database';
+
         return [
             'total_staff'        => count($users),
             'active_staff'       => $activeStaff,
@@ -1284,6 +1699,7 @@ class AdminSecurityManager
             'failed_attempts_24h'=> $loginStats['failed_24h'],
             'health_score'       => max(60, $score),
             'super_admin_count'  => $superCount,
+            'data_live'          => $dataLive,
             'status_label'       => $score >= 90 ? 'Optimal' : ($score >= 75 ? 'Guarded' : 'Elevated Threat')
         ];
     }
@@ -1295,38 +1711,60 @@ class AdminSecurityManager
     /**
      * Export login audit or security event logs to RFC-4180 CSV with formula sanitization.
      */
-    public function exportAuditCsv(string $type = 'login'): string
+    public function exportAuditCsv(string $type = 'login', array $filters = []): string
     {
+        if (!in_array($type, ['login', 'events'], true)) return '';
+        if ($this->pdo === null || Database::isMockMode()) return '';
         $output = fopen('php://temp', 'r+');
-
+        $status = trim((string)($filters['status'] ?? ''));
+        $search = trim((string)($filters['search'] ?? ''));
+        $category = trim((string)($filters['category'] ?? ''));
+        $severity = trim((string)($filters['severity'] ?? ''));
         if ($type === 'events') {
-            $events = $this->getSecurityEvents(['limit' => 500]);
-            fputcsv($output, ['Event ID', 'Category', 'Severity', 'Actor', 'Description', 'Client IP', 'Timestamp']);
-            foreach ($events as $e) {
-                fputcsv($output, [
-                    self::sanitizeCsvValue((string)$e['id']),
-                    self::sanitizeCsvValue((string)$e['category']),
-                    self::sanitizeCsvValue((string)$e['severity']),
-                    self::sanitizeCsvValue((string)$e['actor_name']),
-                    self::sanitizeCsvValue((string)$e['description']),
-                    self::sanitizeCsvValue((string)$e['ip_address']),
-                    self::sanitizeCsvValue((string)$e['created_at'])
-                ]);
-            }
+            $countSql = 'SELECT COUNT(*) FROM security_events WHERE 1=1';
+            $countParams = [];
+            if ($severity !== '' && $severity !== 'all') { $countSql .= ' AND severity = ?'; $countParams[] = $severity; }
+            if ($category !== '' && $category !== 'all') { $countSql .= ' AND category = ?'; $countParams[] = $category; }
         } else {
-            $logins = $this->getLoginAudit(['limit' => 500]);
-            fputcsv($output, ['Record ID', 'Attempted Identity', 'Status', 'Failure Reason', 'Client IP', 'Browser / Agent', 'Timestamp']);
-            foreach ($logins as $l) {
-                fputcsv($output, [
-                    self::sanitizeCsvValue((string)$l['id']),
-                    self::sanitizeCsvValue((string)$l['attempted_identity']),
-                    self::sanitizeCsvValue((string)$l['status']),
-                    self::sanitizeCsvValue((string)($l['failure_reason'] ?? 'N/A')),
-                    self::sanitizeCsvValue((string)$l['ip_address']),
-                    self::sanitizeCsvValue((string)($l['browser'] ?? $l['user_agent'])),
-                    self::sanitizeCsvValue((string)$l['created_at'])
-                ]);
+            $countSql = 'SELECT COUNT(*) FROM admin_login_audit WHERE 1=1';
+            $countParams = [];
+            if ($status !== '' && $status !== 'all') { $countSql .= ' AND status = ?'; $countParams[] = $status; }
+            if ($search !== '') { $countSql .= ' AND (attempted_identity LIKE ? OR ip_address LIKE ?)'; $countParams[] = "%{$search}%"; $countParams[] = "%{$search}%"; }
+        }
+        try {
+            $countStmt = $this->pdo->prepare($countSql);
+            $countStmt->execute($countParams);
+            $expectedCount = (int)$countStmt->fetchColumn();
+        } catch (\Throwable $e) {
+            error_log('Admin audit export count failed: ' . $e->getMessage());
+            fclose($output);
+            return '';
+        }
+        if ($type === 'events') {
+            fputcsv($output, ['Event ID', 'Category', 'Severity', 'Actor', 'Description', 'Client IP', 'Timestamp'], ',', '"', '');
+        } else {
+            fputcsv($output, ['Record ID', 'Attempted Identity', 'Status', 'Failure Reason', 'Client IP', 'Browser / Agent', 'Timestamp'], ',', '"', '');
+        }
+        $exportedCount = 0;
+        for ($offset = 0; $offset < $expectedCount; $offset += 500) {
+            $pageFilters = $filters;
+            $pageFilters['limit'] = 500;
+            $pageFilters['offset'] = $offset;
+            $rows = $type === 'events' ? $this->getSecurityEvents($pageFilters) : $this->getLoginAudit($pageFilters);
+            if ($this->getReadStatus($type === 'events' ? 'security_events' : 'login_audit') !== 'database') break;
+            foreach ($rows as $row) {
+                if ($type === 'events') {
+                    $values = [$row['id'] ?? '', $row['category'] ?? '', $row['severity'] ?? '', $row['actor_name'] ?? '', $row['description'] ?? '', $row['ip_address'] ?? '', $row['created_at'] ?? ''];
+                } else {
+                    $values = [$row['id'] ?? '', $row['attempted_identity'] ?? '', $row['status'] ?? '', $row['failure_reason'] ?? 'N/A', $row['ip_address'] ?? '', $row['browser'] ?? ($row['user_agent'] ?? ''), $row['created_at'] ?? ''];
+                }
+                fputcsv($output, array_map(static fn($value): string => self::sanitizeCsvValue((string)$value), $values), ',', '"', '');
             }
+            $exportedCount += count($rows);
+            if (count($rows) < min(500, $expectedCount - $offset)) break;
+        }
+        if ($exportedCount !== $expectedCount) {
+            fputcsv($output, ['EXPORT INCOMPLETE', 'Expected ' . $expectedCount . ' records; exported ' . $exportedCount . '. Retry after checking audit storage.'], ',', '"', '');
         }
 
         rewind($output);
@@ -1340,7 +1778,7 @@ class AdminSecurityManager
      */
     public static function sanitizeCsvValue(string $val): string
     {
-        if (preg_match('/^[=+\-@\t\r]/', $val)) {
+        if (preg_match('/^(?:[\t\r]|[\s\x00-\x1F]*[=+@-])/', $val)) {
             return "'" . $val;
         }
         return $val;

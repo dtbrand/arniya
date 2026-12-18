@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = __DIR__ . '/../../includes/adminguard.php'; if (!is_file($__dtg)) $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling customer data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * customer-addresses.php — Customer Shipping & Billing Address Management
@@ -24,13 +30,16 @@ if (isset($dossierCustomer) && is_array($dossierCustomer)) {
 }
 
 $addrRows = [];
+$addrReadStatus = $dossierAddressesStatus ?? 'unavailable';
 $pdo = Database::getConnection();
-if (!empty($dossierAddresses) && is_array($dossierAddresses)) {
+if (isset($dossierAddresses) && is_array($dossierAddresses)) {
     $addrRows = $dossierAddresses;
 } elseif ($addrCustId > 0 && $pdo !== null && !Database::isMockMode()) {
     try {
-        $addrRows = Auth::getCustomerAddresses($addrCustId);
+        $addrRows = Auth::getCustomerAddresses($addrCustId, $addrReadStatus);
     } catch (\Throwable $e) {
+        error_log('Admin customer address pane read failed: ' . $e->getMessage());
+        $addrReadStatus = 'query_error';
         $addrRows = [];
     }
 }
@@ -323,10 +332,12 @@ if (!empty($dossierAddresses) && is_array($dossierAddresses)) {
             </p>
         </div>
 
+        <?php if (!in_array($addrReadStatus, ['unavailable', 'query_error'], true)): ?>
         <button type="button" class="dt-btn dt-btn-gold" onclick="openAdminAddAddressModal(<?php echo (int)$addrCustId; ?>)" style="padding:7px 15px; font-size:0.78rem; font-weight:800; display:inline-flex; align-items:center; gap:6px;">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
             <span>+ Add Address</span>
         </button>
+        <?php endif; ?>
     </div>
 
     <?php if (count($addrRows) === 0): ?>
@@ -334,11 +345,16 @@ if (!empty($dossierAddresses) && is_array($dossierAddresses)) {
             <div class="dt-cust-empty-icon">
                 <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
             </div>
-            <h4 class="dt-cust-empty-title">No Saved Addresses Found</h4>
-            <p class="dt-cust-empty-sub">This customer does not have any saved addresses in the database yet.</p>
-            <button type="button" class="dt-btn dt-btn-gold" onclick="openAdminAddAddressModal(<?php echo (int)$addrCustId; ?>)" style="margin-top:10px;">
-                + Add Registered Address
-            </button>
+            <?php if (in_array($addrReadStatus, ['unavailable', 'query_error'], true)): ?>
+                <h4 class="dt-cust-empty-title">Address Book Unavailable</h4>
+                <p class="dt-cust-empty-sub">Saved addresses could not be confirmed because the database is unavailable or returned an error. Try again later.</p>
+            <?php else: ?>
+                <h4 class="dt-cust-empty-title">No Saved Addresses Found</h4>
+                <p class="dt-cust-empty-sub">This customer does not have any saved addresses in the database yet.</p>
+                <button type="button" class="dt-btn dt-btn-gold" onclick="openAdminAddAddressModal(<?php echo (int)$addrCustId; ?>)" style="margin-top:10px;">
+                    + Add Registered Address
+                </button>
+            <?php endif; ?>
         </div>
     <?php else: ?>
     <div class="dt-cust-address-grid">
@@ -375,7 +391,7 @@ if (!empty($dossierAddresses) && is_array($dossierAddresses)) {
                 'gstin' => $custGstin
             ]), ENT_QUOTES, 'UTF-8');
         ?>
-        <div class="dt-addr-card <?php echo $cardClass; ?>" id="dtAdminAddrCard-<?php echo $addrId; ?>">
+        <div class="dt-addr-card <?php echo $cardClass; ?>" id="dtAdminAddrCard-<?php echo (int)$addrId; ?>">
             <div>
                 <div class="dt-addr-head">
                     <?php if ($isBilling): ?>
@@ -434,21 +450,21 @@ if (!empty($dossierAddresses) && is_array($dossierAddresses)) {
                 </button>
 
                 <?php if (!$isDefaultShipping): ?>
-                    <button type="button" class="dt-addr-act-btn ship-default" onclick="setCustomerDefaultShipping(<?php echo $addrId; ?>, <?php echo (int)$addrCustId; ?>)">
+                    <button type="button" class="dt-addr-act-btn ship-default" onclick="setCustomerDefaultShipping(<?php echo (int)$addrId; ?>, <?php echo (int)$addrCustId; ?>)">
                         <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"></polyline></svg>
                         <span>Set Default Shipping</span>
                     </button>
                 <?php endif; ?>
 
                 <?php if (!$isBilling): ?>
-                    <button type="button" class="dt-addr-act-btn bill-default" onclick="setCustomerDefaultBilling(<?php echo $addrId; ?>, <?php echo (int)$addrCustId; ?>)">
+                    <button type="button" class="dt-addr-act-btn bill-default" onclick="setCustomerDefaultBilling(<?php echo (int)$addrId; ?>, <?php echo (int)$addrCustId; ?>)">
                         <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
                         <span>Set as Billing</span>
                     </button>
                 <?php endif; ?>
 
                 <?php if (count($addrRows) > 1): ?>
-                    <button type="button" class="dt-addr-act-btn del" onclick="deleteCustomerAddress(<?php echo $addrId; ?>, <?php echo (int)$addrCustId; ?>)">
+                    <button type="button" class="dt-addr-act-btn del" onclick="deleteCustomerAddress(<?php echo (int)$addrId; ?>, <?php echo (int)$addrCustId; ?>)">
                         <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
                         <span>Delete</span>
                     </button>
@@ -527,6 +543,7 @@ if (!empty($dossierAddresses) && is_array($dossierAddresses)) {
                     <div class="dt-adm-field-group">
                         <label class="dt-adm-field-label" for="dtAdminAddrState">State / Union Territory *</label>
                         <select id="dtAdminAddrState" class="dt-adm-field-select" required>
+                            <option value="" disabled selected>Select a state or union territory</option>
                             <option value="Gujarat">Gujarat (24)</option>
                             <option value="Maharashtra">Maharashtra (27)</option>
                             <option value="Delhi">Delhi (07)</option>

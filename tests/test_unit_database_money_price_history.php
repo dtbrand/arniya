@@ -77,6 +77,12 @@ assertTest('Database engine supports beginTransaction', method_exists(Database::
 assertTest('Database engine supports commit', method_exists(Database::class, 'commit'));
 assertTest('Database engine supports rollBack', method_exists(Database::class, 'rollBack'));
 assertTest('Database engine supports inTransaction', method_exists(Database::class, 'inTransaction'));
+$databaseSource = (string)file_get_contents(__DIR__ . '/../src/Database.php');
+assertTest('Database loader fills missing .env values even when one DB variable is already exported',
+    !str_contains($databaseSource, "if (!getenv('DB_DATABASE') && !getenv('DB_NAME'))")
+    && str_contains($databaseSource, 'Load every missing setting from .env while preserving host-provided')
+    && str_contains($databaseSource, '$existingValue === false || $existingValue === \'\'')
+);
 
 // -------------------------------------------------------------
 // 3. Section 42: Money Storage & Exact Arithmetic
@@ -214,6 +220,17 @@ assertTest('getAllHistory returns paginated ledger with metadata',
     isset($ledger['total_items']) &&
     isset($ledger['total_pages']) &&
     $ledger['current_page'] === 1
+);
+assertTest('getAllHistory identifies its data source for fail-closed exports',
+    isset($ledger['available'], $ledger['source']) &&
+    (($ledger['source'] === 'mock' && $ledger['available'] === false) || ($ledger['source'] === 'database' && $ledger['available'] === true))
+);
+$priceHistoryPage = (string)file_get_contents(__DIR__ . '/../admin/pricing/history.php');
+assertTest('Price history CSV requires live data and verifies complete buffered exports',
+    str_contains($priceHistoryPage, "\$batch['source'] ?? '') !== 'database'") &&
+    str_contains($priceHistoryPage, 'php://temp/maxmemory:5242880') &&
+    str_contains($priceHistoryPage, '$exportedCount !== $expectedCount') &&
+    str_contains($priceHistoryPage, 'window.dtDownloadCsv(')
 );
 
 // KPI stats

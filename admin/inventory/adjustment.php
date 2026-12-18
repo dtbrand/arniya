@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) { require_once $__dtg; } elseif (is_file(__DIR__ . '/../includes/adminguard.php')) { require_once __DIR__ . '/../includes/adminguard.php'; }
+/* Require the admin guard before handling inventory requests. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * adjustment.php - DT Brand's Admin Inventory Stock Reconciliation
@@ -7,6 +13,7 @@
  */
 require_once __DIR__ . '/../../src/ProductCatalog.php';
 require_once __DIR__ . '/../../src/Database.php';
+require_once __DIR__ . '/components/variant-data.php';
 
 use DTBrand\ProductCatalog;
 
@@ -14,6 +21,11 @@ $page_title = "Inventory Stock Reconciliation";
 $active_nav = "inventory";
 $active_subnav = "adjustment";
 $products = ProductCatalog::getAll(true);
+$requestedProductId = filter_var($_GET['product_id'] ?? 0, FILTER_VALIDATE_INT);
+$requestedProductId = ($requestedProductId !== false && $requestedProductId > 0) ? $requestedProductId : 0;
+$rawRequestedVariantId = $_GET['variant_id'] ?? '';
+$requestedVariantId = is_string($rawRequestedVariantId) && preg_match('/^[1-9][0-9]{0,9}$/D', $rawRequestedVariantId)
+    ? $rawRequestedVariantId : '';
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -48,9 +60,9 @@ $products = ProductCatalog::getAll(true);
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title" style="display:flex; align-items:center; gap:8px; margin:0;">
                         <span>Inventory Stock Reconciliation</span>
-                        <span class="adm-badge gold" style="font-size:0.68rem;">Depot Physical Audit</span>
+                        <span class="adm-badge gold" style="font-size:0.68rem;">Stock Reconciliation</span>
                     </h1>
-                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Manually balance and reconcile SKU inventory levels following physical warehouse cycle counts.</p>
+                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Record a verified correction to one variant or the product-level balance. Enter the observed discrepancy and an audit reason; the authenticated admin is recorded in the ledger.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:8px;">
                     <a href="/admin/inventory/" class="dt-btn dt-btn-pale" style="text-decoration:none; height:32px; font-size:12px; font-weight:700; display:inline-flex; align-items:center; gap:6px;">
@@ -67,7 +79,7 @@ $products = ProductCatalog::getAll(true);
             <div class="adm-card" style="max-width:800px;">
                 <div class="adm-card-head" style="display:flex; justify-content:space-between; align-items:center;">
                     <h3 class="adm-card-title"><span style="display:inline-flex; align-items:center; gap:6px;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect><path d="M9 14l2 2 4-4"></path></svg>Physical Stock Audit Form</span></h3>
-                    <span class="adm-badge" style="background:#FAF5E8; color:#8A681F; border:1px solid #D4AF37; font-weight:800; font-size:11.5px;">Direct DB Reconciliation</span>
+                    <span class="adm-badge" style="background:#FAF5E8; color:#8A681F; border:1px solid #D4AF37; font-weight:800; font-size:11.5px;">Inventory Ledger Movement</span>
                 </div>
                 <form id="stockAdjustmentForm" onsubmit="handleStockAdjustment(event)" style="padding:18px 20px;">
                     <div class="dt-stock-grid">
@@ -75,19 +87,24 @@ $products = ProductCatalog::getAll(true);
                             <label class="adm-form-label" style="font-weight:700; font-size:0.75rem; color:#181512; margin-bottom:4px; display:block;">Select Saree SKU / Product *</label>
                             <select id="adjustProductSelect" class="adm-form-select" required style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; font-weight:600; padding:0 10px;">
                                 <?php foreach ($products as $p): ?>
-                                    <option value="<?= $p['id'] ?>" data-sku="<?= htmlspecialchars($p['sku'] ?? '') ?>" data-title="<?= htmlspecialchars($p['title'] ?? '') ?>">
-                                        <?= htmlspecialchars($p['sku'] ?? 'SKU') ?> — <?= htmlspecialchars($p['title'] ?? 'Product') ?> (Avail: <?= $p['stock_qty'] ?? 0 ?>)
+                                    <option value="<?= (int)$p['id'] ?>" <?= (int)$p['id'] === $requestedProductId ? 'selected' : '' ?> data-sku="<?= htmlspecialchars((string)($p['sku'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" data-title="<?= htmlspecialchars((string)($p['title'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" data-variants="<?= dt_inventory_variants_attribute($p['variants'] ?? []) ?>">
+                                        <?= htmlspecialchars((string)($p['sku'] ?? 'SKU'), ENT_QUOTES, 'UTF-8') ?> — <?= htmlspecialchars((string)($p['title'] ?? 'Product'), ENT_QUOTES, 'UTF-8') ?> (Avail: <?= (int)($p['stock_qty'] ?? 0) ?>)
                                     </option>
                                 <?php endforeach; ?>
                             </select>
                         </div>
                         <div class="adm-form-group">
+                            <label class="adm-form-label" for="adjustVariantSelect" style="font-weight:700; font-size:0.75rem; color:#181512; margin-bottom:4px; display:block;">Stock level to reconcile *</label>
+                            <select id="adjustVariantSelect" class="adm-form-select" style="width:100%; min-height:38px; border:1.5px solid #EAE5D9; border-radius:8px; font-weight:600; padding:6px 10px;"></select>
+                            <small id="adjustVariantNote" style="display:block; margin-top:5px; color:#64748B;"></small>
+                        </div>
+                        <div class="adm-form-group">
                             <label class="adm-form-label" style="font-weight:700; font-size:0.75rem; color:#181512; margin-bottom:4px; display:block;">Adjustment Quantity (+ or -) *</label>
-                            <input type="number" id="adjustQty" class="adm-form-input" value="5" required style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; font-weight:700; padding:0 12px; box-sizing:border-box;">
+                            <input type="number" id="adjustQty" class="adm-form-input" required style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; font-weight:700; padding:0 12px; box-sizing:border-box;">
                         </div>
                         <div class="adm-form-group" style="grid-column:1 / -1;">
-                            <label class="adm-form-label" style="font-weight:700; font-size:0.75rem; color:#181512; margin-bottom:4px; display:block;">Audit Reason / Observation Note</label>
-                            <input type="text" id="adjustReasonInput" class="adm-form-input" value="Physical count discrepancy audit at Surat Hub" style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; font-weight:600; padding:0 12px; box-sizing:border-box;">
+                            <label class="adm-form-label" style="font-weight:700; font-size:0.75rem; color:#181512; margin-bottom:4px; display:block;">Audit Reason / Observation Note *</label>
+                            <input type="text" id="adjustReasonInput" class="adm-form-input" maxlength="255" required placeholder="Describe the verified stock discrepancy" style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; font-weight:600; padding:0 12px; box-sizing:border-box;">
                         </div>
                     </div>
                     
@@ -112,8 +129,21 @@ function handleStockAdjustment(e) {
     const id = select.value;
     const selectedOpt = select.options[select.selectedIndex];
     const title = selectedOpt.getAttribute('data-title') || 'Product';
-    const qty = parseInt(document.getElementById('adjustQty').value) || 0;
+    const variantSelect = document.getElementById('adjustVariantSelect');
+    const variantId = variantSelect && /^[1-9][0-9]{0,9}$/.test(variantSelect.value) ? variantSelect.value : '';
+    if (variantSelect?.required && !variantSelect.value) {
+        if (typeof window.showToast === 'function') window.showToast('Select the audited variant or product-level stock.', 'error');
+        return;
+    }
+    const qty = Number(document.getElementById('adjustQty').value);
     const reason = document.getElementById('adjustReasonInput').value || 'Physical audit reconciliation';
+    const button = e.submitter;
+    const originalButton = button ? button.innerHTML : '';
+    if (!Number.isInteger(qty) || qty === 0) {
+        if (typeof window.showToast === 'function') window.showToast('Enter a non-zero whole-number stock adjustment.', 'error');
+        return;
+    }
+    if (button) { button.disabled = true; button.textContent = 'Saving adjustment...'; }
 
     const params = new URLSearchParams();
     params.append('action', 'adjust_stock');
@@ -121,27 +151,23 @@ function handleStockAdjustment(e) {
     params.append('adjustment', qty);
     params.append('reason', reason);
     params.append('movement_type', 'adjustment');
+    if (variantId) params.append('variant_id', variantId);
 
-    fetch('/api/products.php', { method: 'POST', body: params })
-        .then(res => res.json())
-        .then(data => {
-            if (typeof window.showToast === 'function') {
-                window.showToast(`Stock reconciled (${qty > 0 ? '+' : ''}${qty} pcs) for "${title}" in MySQL ledger!`);
-            }
-            setTimeout(() => {
-                window.location.href = '/admin/inventory/ledger.php';
-            }, 600);
+    window.dtAdminFetch('/api/products.php', { method: 'POST', body: params })
+        .then(async res => ({ res, data: await res.json() }))
+        .then(({ res, data }) => {
+            if (!res.ok || !data.success) throw new Error(data.message || 'Stock adjustment was not saved.');
+            if (typeof window.showToast === 'function') window.showToast(data.message || `Stock adjusted for "${title}".`, 'success');
+            setTimeout(() => { window.location.href = '/admin/inventory/ledger.php'; }, 600);
         })
-        .catch(() => {
-            if (typeof window.showToast === 'function') {
-                window.showToast(`Stock adjusted (${qty > 0 ? '+' : ''}${qty} pcs)!`);
-            }
-            setTimeout(() => {
-                window.location.href = '/admin/inventory/ledger.php';
-            }, 600);
+        .catch(error => {
+            if (button) { button.disabled = false; button.innerHTML = originalButton; }
+            if (typeof window.showToast === 'function') window.showToast(error.message || 'Stock adjustment failed. No success was confirmed.', 'error');
         });
 }
 </script>
+<script src="/admin/inventory/assets/variant-stock-picker.js?v=1"></script>
+<script>window.dtInventoryVariantStockPicker({ productSelectId: 'adjustProductSelect', variantSelectId: 'adjustVariantSelect', noteId: 'adjustVariantNote', initialVariantId: <?= json_encode($requestedVariantId) ?> });</script>
 <script src="/admin/assets/js/admin.js?v=<?php echo time(); ?>"></script>
 </body>
 </html>

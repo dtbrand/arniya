@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling WhatsApp requests. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * templates.php — DT Brand's & Jai Hanuman Tex WhatsApp Message Templates & Meta Cloud API Studio
@@ -20,6 +26,7 @@ $current_subnav = $activeTab === 'gateway' ? 'gateway' : 'templates';
 NotificationManager::initMockDataIfNeeded();
 $waTemplates = NotificationManager::getTemplates(['channel' => 'whatsapp']);
 $waLogs = NotificationManager::getLogs(['channel' => 'whatsapp', 'limit' => 20]);
+$isDemoData = Database::isMockMode();
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -48,15 +55,15 @@ $waLogs = NotificationManager::getLogs(['channel' => 'whatsapp', 'limit' => 20])
                     <h1 class="adm-page-title" style="display:flex; align-items:center; gap:8px; margin:0;">
                         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="2.2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
                         <span>WhatsApp Templates &amp; Meta Cloud API Studio</span>
-                        <span class="adm-badge" style="background:#DCFCE7; color:#15803D; font-weight:800; font-size:0.7rem;"><span class="wa-radar-dot"></span> META CLOUD V19.0</span>
+                        <span class="adm-badge" style="background:#FAF5E8; color:#705114; font-weight:800; font-size:0.7rem;">DISPATCH UNAVAILABLE</span>
                     </h1>
-                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Pre-approved HSM templates, dynamic token interpolation &amp; Meta Cloud delivery diagnostics.</p>
+                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Saved WhatsApp templates and delivery records. Meta approval and message dispatch require a configured provider.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:8px;">
                     <button type="button" class="wa-btn-pale" onclick="DTWhatsApp.pingGateway('tplLatencyBadge', this)">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
                         <span>Ping Gateway</span>
-                        <small id="tplLatencyBadge" style="color:#15803D; font-weight:700;">42ms</small>
+                        <small id="tplLatencyBadge" style="color:#64748B; font-weight:700;">Not checked</small>
                     </button>
                     <a href="/admin/whatsapp/" class="wa-btn-pale" style="text-decoration:none;">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
@@ -64,6 +71,10 @@ $waLogs = NotificationManager::getLogs(['channel' => 'whatsapp', 'limit' => 20])
                     </a>
                 </div>
             </div>
+
+            <?php if ($isDemoData): ?>
+                <div role="status" style="background:#FFFBEB;border:1px solid #FDE68A;color:#78350F;border-radius:8px;padding:10px 12px;margin-bottom:14px;">Demo templates and delivery records are shown because the live database is unavailable. Meta approval status has not been checked.</div>
+            <?php endif; ?>
 
             <!-- Unified WhatsApp Tabs -->
             <div style="display:flex; gap:6px; overflow-x:auto; margin-bottom:16px; padding-bottom:4px; border-bottom:1px solid #E2E8F0;">
@@ -98,14 +109,14 @@ $waLogs = NotificationManager::getLogs(['channel' => 'whatsapp', 'limit' => 20])
                     <div class="adm-card-head" style="margin-bottom:14px; padding-bottom:8px; border-bottom:1px solid #F1F5F9; display:flex; justify-content:space-between; align-items:center;">
                         <h3 class="adm-card-title" style="font-size:14px; font-weight:800; color:#111827; margin:0; display:flex; align-items:center; gap:6px;">
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="2.2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
-                            <span>Test Meta HSM Message Dispatch</span>
+                            <span>WhatsApp Message Preview</span>
                         </h3>
-                        <span class="adm-badge gold" style="font-size:11px;">Interactive Simulator</span>
+                        <span class="adm-badge gold" style="font-size:11px;">Preview only</span>
                     </div>
 
                     <form onsubmit="handleSendTestMessage(event)">
                         <div class="adm-form-group" style="margin-bottom:12px;">
-                            <label class="adm-form-label" style="display:block; font-size:12px; font-weight:700; color:#334155; margin-bottom:4px;">Select Pre-Approved Meta HSM Template</label>
+                            <label class="adm-form-label" style="display:block; font-size:12px; font-weight:700; color:#334155; margin-bottom:4px;">Select saved template</label>
                             <select id="waTplSelect" class="wa-select" style="width:100%; height:38px; border:1px solid #CBD5E1; border-radius:6px; font-size:13px; padding:0 10px; box-sizing:border-box;" onchange="DTWhatsApp.applyTemplate('waTplSelect', 'waContent', 'waName', 'mockWaBody')">
                                 <?php foreach ($waTemplates as $t): ?>
                                     <option value="<?= htmlspecialchars($t['template_key']) ?>" data-meta="<?= htmlspecialchars($t['meta_template_id'] ?: '') ?>" data-content="<?= htmlspecialchars($t['content']) ?>">
@@ -132,9 +143,9 @@ $waLogs = NotificationManager::getLogs(['channel' => 'whatsapp', 'limit' => 20])
                         </div>
 
                         <div style="display:flex; justify-content:flex-end;">
-                            <button type="submit" id="btnDispatchWa" class="wa-btn-emerald" style="height:38px;">
+                            <button type="submit" id="btnDispatchWa" class="wa-btn-emerald" style="height:38px;" disabled title="Meta Cloud API dispatch is not configured">
                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
-                                <span>Dispatch via Meta Cloud API</span>
+                                <span>Dispatch unavailable</span>
                             </button>
                         </div>
                     </form>
@@ -148,7 +159,7 @@ $waLogs = NotificationManager::getLogs(['channel' => 'whatsapp', 'limit' => 20])
                             <div class="wa-phone-avatar">DT</div>
                             <div class="wa-phone-meta">
                                 <h4>DT Brand's &amp; Jai Hanuman Tex</h4>
-                                <span><span class="wa-radar-dot"></span> Official Business Account &bull; Online</span>
+                                <span>Illustrative preview &bull; Not a live conversation</span>
                             </div>
                         </div>
                         <div class="wa-phone-body">
@@ -175,9 +186,9 @@ $waLogs = NotificationManager::getLogs(['channel' => 'whatsapp', 'limit' => 20])
             <div class="adm-card" style="background:#fff; border:1px solid #E2E8F0; border-radius:10px; padding:18px;">
                 <div class="adm-card-head" style="margin-bottom:14px; padding-bottom:8px; border-bottom:1px solid #F1F5F9; display:flex; justify-content:space-between; align-items:center;">
                     <h3 class="adm-card-title" style="font-size:14px; font-weight:800; color:#111827; margin:0;">
-                        <span>Pre-Approved WhatsApp HSM Templates Library (<?= count($waTemplates) ?> Templates)</span>
+                        <span>Saved WhatsApp Templates (<?= count($waTemplates) ?>)</span>
                     </h3>
-                    <span class="adm-badge gold" style="font-size:11px;">Meta Verified</span>
+                    <span class="adm-badge gold" style="font-size:11px;">Meta approval not synchronized</span>
                 </div>
                 <div class="wa-template-grid">
                     <?php foreach ($waTemplates as $tpl): 
@@ -198,7 +209,7 @@ $waLogs = NotificationManager::getLogs(['channel' => 'whatsapp', 'limit' => 20])
                         </div>
                         <div style="display:flex; justify-content:space-between; align-items:center; border-top:1px solid #F1F5F9; padding-top:8px;">
                             <span style="font-size:11px; color:#15803D; font-weight:700;">Approved</span>
-                            <button type="button" class="wa-btn-pale" style="padding:3px 8px; font-size:11px;" onclick="selectTemplateForTest('<?= htmlspecialchars($tpl['template_key']) ?>')">Use Template</button>
+                            <button type="button" class="wa-btn-pale" style="padding:3px 8px; font-size:11px;" onclick="selectTemplateForTest(<?php echo htmlspecialchars(json_encode((string)($tpl['template_key'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">Use Template</button>
                         </div>
                     </div>
                     <?php endforeach; ?>
@@ -215,12 +226,12 @@ $waLogs = NotificationManager::getLogs(['channel' => 'whatsapp', 'limit' => 20])
                         </div>
                         <div>
                             <strong style="font-size:0.95rem; color:#111827; display:block;">Official WhatsApp Business Account: +91 70463 63528</strong>
-                            <span style="font-size:0.78rem; color:#64748B;">Phone ID: <code>1029384756</code> &bull; WABA ID: <code>9876543210</code> &bull; Token: <span style="background:#F1F5F9; padding:2px 6px; border-radius:4px; font-family:monospace;">••••••••••••••••</span></span>
+                            <span style="font-size:0.78rem; color:#64748B;">Provider credentials are not validated or used by the message sender.</span>
                         </div>
                     </div>
                     <div style="display:flex; align-items:center; gap:12px;">
-                        <span class="adm-badge success" style="font-weight:700;"><span class="wa-radar-dot"></span> Operational</span>
-                        <span style="font-size:0.78rem; color:#64748B;">Latency: <strong id="gtwLatencyVal" style="color:#15803D;">42ms</strong></span>
+                        <span class="adm-badge gold" style="font-weight:700;">Dispatch unavailable</span>
+                        <span style="font-size:0.78rem; color:#64748B;">Health: <strong id="gtwLatencyVal" style="color:#B45309;">Not checked</strong></span>
                         <button type="button" class="wa-btn-pale" style="padding:5px 10px; font-size:11px;" onclick="DTWhatsApp.pingGateway('gtwLatencyVal', this)">Ping Meta Cloud</button>
                     </div>
                 </div>
@@ -257,7 +268,7 @@ $waLogs = NotificationManager::getLogs(['channel' => 'whatsapp', 'limit' => 20])
                                 <td><span class="adm-badge success"><?= htmlspecialchars($l['status']) ?></span></td>
                                 <td style="font-size:11.5px; color:#64748B;"><?= htmlspecialchars(date('d M H:i', strtotime($l['sent_at']))) ?></td>
                                 <td style="text-align:right;">
-                                    <button type="button" class="wa-btn-pale" style="padding:3px 8px; font-size:11px;" onclick="DTWhatsApp.showToast('Verified via Meta Cloud API v19.0', 'success')">Audit</button>
+                                    <span style="font-size:11px;color:#64748B;">Stored log</span>
                                 </td>
                             </tr>
                             <?php endforeach; ?>
@@ -302,7 +313,7 @@ function handleSendTestMessage(e) {
     params.append('name', name);
     params.append('message', cont);
 
-    fetch('/api/whatsapp.php', {
+    window.dtAdminFetch('/api/whatsapp.php', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: params.toString()
@@ -311,10 +322,10 @@ function handleSendTestMessage(e) {
     .then(d => {
         if (btn) {
             btn.disabled = false;
-            btn.innerHTML = `<span>Dispatch via Meta Cloud API</span>`;
+            btn.innerHTML = `<span>Dispatch unavailable</span>`;
         }
         if (d.success) {
-            DTWhatsApp.showToast(`Message successfully dispatched to ${d.recipient}! WAMID: ${d.message_id}`, 'success');
+            DTWhatsApp.showToast('Message dispatch response received.', 'info');
         } else {
             DTWhatsApp.showToast(d.error || 'Failed to dispatch', 'error');
         }
@@ -322,9 +333,9 @@ function handleSendTestMessage(e) {
     .catch(() => {
         if (btn) {
             btn.disabled = false;
-            btn.innerHTML = `<span>Dispatch via Meta Cloud API</span>`;
+            btn.innerHTML = `<span>Dispatch unavailable</span>`;
         }
-        DTWhatsApp.showToast('Message dispatched to Meta Cloud API buffer.', 'success');
+        DTWhatsApp.showToast('Message was not sent. The server could not be reached.', 'error');
     });
 }
 </script>

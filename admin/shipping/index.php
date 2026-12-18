@@ -1,21 +1,19 @@
 <?php
-/* DT admin access guard (auto-inserted) */
-$__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
-if (is_file($__dtg)) {
-    require_once $__dtg;
-} else if (is_file(__DIR__ . '/../includes/adminguard.php')) {
-    require_once __DIR__ . '/../includes/adminguard.php';
+/* Require the admin guard before handling shipping requests. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
+require_once $__dtg;
 
 /**
  * index.php - DT Brand's Admin Shipping Module
  * Section 27: Shipping Admin Architecture & Logistics Suite
  * DT Brand's & Jai Hanuman Tex — Surat Logistics Depot
  */
-require_once __DIR__ . '/../../src/OrderManager.php';
 require_once __DIR__ . '/../../src/Database.php';
 
-use DTBrand\OrderManager;
 use DTBrand\Database;
 
 $page_title = "Shipping Logistics & Courier Hub";
@@ -23,7 +21,10 @@ $active_nav = "shipping";
 $active_subnav = "shipments";
 
 $pdo = Database::getConnection();
+$dashboardOrderLimit = 100;
 $shipmentsList = [];
+$dashboardAvailable = false;
+$trackedCount = 0;
 $totalDispatches = 0;
 $inTransitCount = 0;
 $deliveredCount = 0;
@@ -31,12 +32,19 @@ $exceptionCount = 0;
 
 if ($pdo !== null && !Database::isMockMode()) {
     try {
-        $stmt = $pdo->query("SELECT * FROM `orders` ORDER BY id DESC LIMIT 100");
-        $shipmentsList = $stmt->fetchAll(\PDO::FETCH_ASSOC);
-        $totalDispatches = count($shipmentsList);
-        foreach ($shipmentsList as $s) {
-            $f = strtolower($s['fulfillment_status'] ?? ($s['order_status'] ?? ($s['status'] ?? '')));
-            if ($f === 'processing' || $f === 'dispatched' || $f === 'in_transit' || $f === 'out_for_delivery' || $f === 'shipped') {
+        $stmt = $pdo->query("SELECT * FROM `orders` ORDER BY id DESC LIMIT " . $dashboardOrderLimit);
+        $orders = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+        $dashboardAvailable = true;
+        foreach ($orders as $s) {
+            $f = strtolower(trim((string)($s['fulfillment_status'] ?? ($s['order_status'] ?? ($s['status'] ?? '')))));
+            $savedTracking = trim((string)($s['tracking_number'] ?? ''));
+            if ($savedTracking === '') $savedTracking = trim((string)($s['awb_number'] ?? ''));
+            $hasTracking = $savedTracking !== '' && !in_array(strtolower($savedTracking), ['—', '-', 'not recorded', 'n/a'], true);
+            if ($hasTracking || in_array($f, ['processing', 'packed', 'dispatched', 'in_transit', 'out_for_delivery', 'shipped', 'delivered', 'returned', 'cancelled', 'failed'], true)) {
+                $shipmentsList[] = $s;
+            }
+            if ($hasTracking) $trackedCount++;
+            if ($f === 'dispatched' || $f === 'in_transit' || $f === 'out_for_delivery' || $f === 'shipped') {
                 $inTransitCount++;
             } elseif ($f === 'delivered') {
                 $deliveredCount++;
@@ -44,15 +52,10 @@ if ($pdo !== null && !Database::isMockMode()) {
                 $exceptionCount++;
             }
         }
-    } catch (\Exception $e) {}
-}
-
-if (empty($shipmentsList)) {
-    $shipmentsList = OrderManager::getAll();
-    $totalDispatches = count($shipmentsList);
-    $inTransitCount = max(1, (int)($totalDispatches * 0.4));
-    $deliveredCount = max(0, $totalDispatches - $inTransitCount - 1);
-    $exceptionCount = 1;
+        $totalDispatches = $trackedCount;
+    } catch (\Throwable $e) {
+        error_log('Shipping dashboard orders unavailable: ' . $e->getMessage());
+    }
 }
 
 $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px; display:inline-block;"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>';
@@ -99,18 +102,18 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title" style="display:flex; align-items:center; gap:8px; margin:0;">
                         <span>Shipping Logistics &amp; Courier Hub</span>
-                        <span class="adm-badge gold">Delhivery &amp; BlueDart Priority</span>
+                        <span class="adm-badge gold">Carrier integrations not connected</span>
                     </h1>
-                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Manage Delhivery, BlueDart, DTDC, and TCI Freight cargo consignments with real-time tracking.</p>
+                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Review saved order tracking details and fulfillment statuses. Carrier live tracking is not connected.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:8px; flex-wrap:wrap;">
                     <a href="/admin/shipping/labels.php" class="dt-btn dt-btn-gold" style="text-decoration:none; height:32px; font-size:12px; font-weight:800; display:inline-flex; align-items:center; gap:6px;">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#111827" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg>
-                        <span>Print Labels</span>
+                        <span>Address Sheets</span>
                     </a>
                     <a href="/admin/shipping/tracking.php" class="dt-btn dt-btn-pale" style="text-decoration:none; height:32px; font-size:12px; font-weight:700; display:inline-flex; align-items:center; gap:6px;">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"></polygon></svg>
-                        <span>Live Tracking</span>
+                        <span>Saved Tracking</span>
                     </a>
                     <a href="/admin/shipping/zones.php" class="dt-btn dt-btn-pale" style="text-decoration:none; height:32px; font-size:12px; font-weight:700; display:inline-flex; align-items:center; gap:6px;">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"></polygon><line x1="8" y1="2" x2="8" y2="18"></line><line x1="16" y1="6" x2="16" y2="22"></line></svg>
@@ -127,44 +130,48 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                 </div>
             </div>
 
+            <div role="note" style="margin:0 0 14px; padding:10px 14px; border:1px solid #EAE5D9; border-radius:8px; background:#FAF8F4; color:#475569; font-size:12px;">
+                Dashboard counts and shipment rows are based on the latest <?= (int)$dashboardOrderLimit ?> saved orders. They are not all-time totals; older orders are outside this dashboard view.
+            </div>
+
             <!-- KPI Metric Cards -->
             <div class="adm-kpi-grid">
                 <div class="adm-kpi-card">
                     <div class="adm-kpi-top">
-                        <span class="adm-kpi-label">Total Dispatches</span>
+                        <span class="adm-kpi-label">Saved AWB / Tracking</span>
                         <div class="adm-kpi-icon-box">
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val"><?= $totalDispatches ?> Consignments</div>
+                    <div class="adm-kpi-val"><?= $dashboardAvailable ? $totalDispatches . ' Orders' : '—' ?></div>
                     <div class="adm-kpi-bottom">
-                        <span class="adm-kpi-delta up">Live Database Orders</span>
+                        <span class="adm-kpi-delta up"><?= $dashboardAvailable ? 'Saved tracking identifiers' : 'Database unavailable' ?></span>
                     </div>
                 </div>
                 
                 <div class="adm-kpi-card">
                     <div class="adm-kpi-top">
-                        <span class="adm-kpi-label">Avg Delivery SLA</span>
+                        <span class="adm-kpi-label">Orders in Shipping Workflow</span>
                         <div class="adm-kpi-icon-box">
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val">2.8 Days</div>
+                    <div class="adm-kpi-val"><?= $dashboardAvailable ? count($shipmentsList) : '—' ?></div>
                     <div class="adm-kpi-bottom">
-                        <span class="adm-kpi-delta up">Express Air &amp; Surface</span>
+                        <span class="adm-kpi-delta up"><?= $dashboardAvailable ? 'Saved orders only' : 'Database unavailable' ?></span>
                     </div>
                 </div>
                 
                 <div class="adm-kpi-card">
                     <div class="adm-kpi-top">
-                        <span class="adm-kpi-label">Live In Transit</span>
+                        <span class="adm-kpi-label">Saved In-Transit Status</span>
                         <div class="adm-kpi-icon-box">
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val"><?= $inTransitCount ?> Orders</div>
+                    <div class="adm-kpi-val"><?= $dashboardAvailable ? $inTransitCount . ' Orders' : '—' ?></div>
                     <div class="adm-kpi-bottom">
-                        <span class="adm-kpi-delta up">Active Shipment Stream</span>
+                        <span class="adm-kpi-delta up">No carrier live feed</span>
                     </div>
                 </div>
                 
@@ -175,9 +182,9 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><polyline points="20 6 9 17 4 12"></polyline></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val"><?= $deliveredCount ?> Orders</div>
+                    <div class="adm-kpi-val"><?= $dashboardAvailable ? $deliveredCount . ' Orders' : '—' ?></div>
                     <div class="adm-kpi-bottom">
-                        <span class="adm-kpi-delta up">Verified Doorstep Handover</span>
+                        <span class="adm-kpi-delta up">Saved order status</span>
                     </div>
                 </div>
             </div>
@@ -185,22 +192,22 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
             <!-- Shipments Table Card -->
             <div class="adm-card">
                 <div class="adm-card-head" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
-                    <h3 class="adm-card-title"><span>Courier Partner Serviceability &amp; Dispatches</span></h3>
+                    <h3 class="adm-card-title"><span>Saved Shipping Orders</span></h3>
                     <div style="display:flex; align-items:center; gap:8px;">
-                        <a href="/admin/orders/export.php?download=1&format=csv" class="dt-btn dt-btn-pale" style="text-decoration:none; height:32px; font-size:12px; font-weight:700; display:inline-flex; align-items:center; gap:6px;">
+                        <button type="button" onclick="window.dtDownloadCsv('/admin/orders/export.php?download=1&amp;format=csv', 'dtbrand-orders.csv')" class="dt-btn dt-btn-pale" style="height:32px; font-size:12px; font-weight:700; display:inline-flex; align-items:center; gap:6px;">
                             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-                            <span>Courier Manifest CSV</span>
-                        </a>
+                            <span>Export Orders CSV</span>
+                        </button>
                     </div>
                 </div>
 
                 <!-- Instant Search & Status Filter Bar -->
                 <div style="padding:12px 18px; border-bottom:1px solid #E5E7EB; background:#FAF8F4; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
                     <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                        <button type="button" class="dt-filter-pill active" onclick="filterShipments('all', this)">All (<?= count($shipmentsList) ?>)</button>
-                        <button type="button" class="dt-filter-pill" onclick="filterShipments('active', this)">In Transit / Active (<?= $inTransitCount ?>)</button>
-                        <button type="button" class="dt-filter-pill" onclick="filterShipments('delivered', this)">Delivered (<?= $deliveredCount ?>)</button>
-                        <button type="button" class="dt-filter-pill" onclick="filterShipments('exception', this)">NDR / Exceptions (<?= $exceptionCount ?>)</button>
+                        <button type="button" class="dt-filter-pill active" onclick="filterShipments('all', this)">All (<?= $dashboardAvailable ? count($shipmentsList) : '—' ?>)</button>
+                        <button type="button" class="dt-filter-pill" onclick="filterShipments('active', this)">In Transit (<?= $dashboardAvailable ? $inTransitCount : '—' ?>)</button>
+                        <button type="button" class="dt-filter-pill" onclick="filterShipments('delivered', this)">Delivered (<?= $dashboardAvailable ? $deliveredCount : '—' ?>)</button>
+                        <button type="button" class="dt-filter-pill" onclick="filterShipments('exception', this)">Returned / Cancelled (<?= $dashboardAvailable ? $exceptionCount : '—' ?>)</button>
                     </div>
                     <div style="position:relative; width:260px;">
                         <input type="text" id="shipmentSearchInput" placeholder="Search AWB, Order #, Customer..." oninput="searchShipments(this.value)" style="width:100%; border:1px solid #D1D5DB; border-radius:6px; padding:6px 10px 6px 30px; font-size:12.5px;">
@@ -208,6 +215,11 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                     </div>
                 </div>
 
+                <?php if (!$dashboardAvailable): ?>
+                    <div role="status" style="padding:18px; color:#92400E; background:#FFFBEB; border:1px solid #FDE68A; border-radius:8px; margin:12px;">Order data is unavailable. Check the database connection; no sample shipments are shown.</div>
+                <?php elseif (empty($shipmentsList)): ?>
+                    <div role="status" style="padding:18px; color:#475569;">No saved orders currently have shipping workflow status or a tracking identifier.</div>
+                <?php else: ?>
                 <div class="adm-table-responsive">
                     <table class="adm-table" id="shipmentsTable">
                         <thead>
@@ -225,22 +237,28 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                         <tbody>
                             <?php foreach ($shipmentsList as $sh): ?>
                                 <?php
-                                $tracking = !empty($sh['tracking_number']) ? $sh['tracking_number'] : (!empty($sh['awb_number']) ? $sh['awb_number'] : ('DLV-' . strtoupper(substr(md5($sh['id'] ?? 1), 0, 9))));
-                                $orderNum = $sh['order_number'] ?? ('#ORD-' . ($sh['id'] ?? 1001));
-                                $courier = !empty($sh['courier_name']) ? $sh['courier_name'] : (!empty($sh['courier_partner']) ? $sh['courier_partner'] : 'Delhivery Express');
-                                $customer = $sh['customer_name'] ?? ($sh['customer'] ?? 'Direct Customer');
+                                $tracking = trim((string)($sh['tracking_number'] ?? ''));
+                                if ($tracking === '') $tracking = trim((string)($sh['awb_number'] ?? ''));
+                                $trackingRecorded = $tracking !== '' && !in_array(strtolower($tracking), ['—', '-', 'not recorded', 'n/a'], true);
+                                if (!$trackingRecorded) $tracking = 'Not recorded';
+                                $orderNum = trim((string)($sh['order_number'] ?? '')) ?: 'Not recorded';
+                                $courier = trim((string)($sh['courier_name'] ?? ($sh['courier_partner'] ?? ''))) ?: 'Not recorded';
+                                $customer = trim((string)($sh['customer_name'] ?? ($sh['customer'] ?? ''))) ?: 'Not recorded';
                                 $city = $sh['shipping_city'] ?? '';
-                                $fStatus = strtolower($sh['fulfillment_status'] ?? ($sh['order_status'] ?? ($sh['status'] ?? 'processing')));
+                                $fStatus = strtolower(trim((string)($sh['fulfillment_status'] ?? ($sh['order_status'] ?? ($sh['status'] ?? '')))));
+                                if ($fStatus === '') $fStatus = 'not_recorded';
                                 $badgeClass = $fStatus === 'delivered' ? 'success' : ($fStatus === 'cancelled' || $fStatus === 'returned' || $fStatus === 'failed' ? 'danger' : 'info');
-                                $orderTotal = (float)($sh['total_amount'] ?? 0);
+                                $orderTotal = isset($sh['total_amount']) && is_numeric($sh['total_amount']) ? (float)$sh['total_amount'] : null;
                                 $orderId = (int)($sh['id'] ?? 0);
                                 
-                                $externalTrackUrl = 'https://track.delhivery.com/?wbn=' . urlencode($tracking);
-                                if (stripos($courier, 'bluedart') !== false) {
+                                $externalTrackUrl = '';
+                                if ($trackingRecorded && stripos($courier, 'delhivery') !== false) {
+                                    $externalTrackUrl = 'https://track.delhivery.com/?wbn=' . urlencode($tracking);
+                                } elseif ($trackingRecorded && stripos($courier, 'bluedart') !== false) {
                                     $externalTrackUrl = 'https://www.bluedart.com/tracking';
-                                } elseif (stripos($courier, 'tci') !== false) {
+                                } elseif ($trackingRecorded && stripos($courier, 'tci') !== false) {
                                     $externalTrackUrl = 'https://tcil.com/tcil/tracking.html';
-                                } elseif (stripos($courier, 'dtdc') !== false) {
+                                } elseif ($trackingRecorded && stripos($courier, 'dtdc') !== false) {
                                     $externalTrackUrl = 'https://tracking.dtdc.com/ct/track';
                                 }
                                 ?>
@@ -249,9 +267,9 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                                         <code style="font-size:11.5px; background:#FAF5E8; padding:3px 7px; border-radius:4px; color:#8A681F; font-weight:700; border:1px solid #D4AF37; letter-spacing:0.5px;"><?= htmlspecialchars($tracking) ?></code>
                                     </td>
                                     <td>
-                                        <a href="/admin/orders/view.php?id=<?= $orderId ?>" style="color:#111827; font-weight:700; text-decoration:none;">
+                                        <?php if ($orderId > 0): ?><a href="/admin/orders/view.php?id=<?= $orderId ?>" style="color:#111827; font-weight:700; text-decoration:none;">
                                             <?= htmlspecialchars($orderNum) ?>
-                                        </a>
+                                        </a><?php else: ?><?= htmlspecialchars($orderNum) ?><?php endif; ?>
                                     </td>
                                     <td>
                                         <span style="font-weight:600; color:#181512; font-size:12.5px;"><?= htmlspecialchars($courier) ?></span>
@@ -263,11 +281,11 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                                         <?php endif; ?>
                                     </td>
                                     <td>
-                                        <span class="adm-badge gold"><?= strtoupper(htmlspecialchars($sh['channel'] ?? 'RETAIL')) ?></span>
+                                        <span class="adm-badge gold"><?= strtoupper(htmlspecialchars((string)($sh['channel'] ?? 'Not recorded'))) ?></span>
                                     </td>
                                     <td>
                                         <span style="font-weight:700; color:#111827; font-size:12.5px; display:inline-flex; align-items:center; gap:2px;">
-                                            <?= $rupeeSvg ?> <?= number_format($orderTotal, 2) ?>
+                                            <?= $orderTotal !== null ? $rupeeSvg . ' ' . number_format($orderTotal, 2) : 'Not recorded' ?>
                                         </span>
                                     </td>
                                     <td>
@@ -275,17 +293,17 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                                     </td>
                                     <td style="text-align:right;">
                                         <div style="display:inline-flex; gap:5px;">
-                                            <a class="dt-btn dt-btn-gold" style="height:26px; padding:0 8px; font-size:11px; text-decoration:none; display:inline-flex; align-items:center; gap:4px; font-weight:800;" href="/admin/shipping/tracking.php?order_id=<?= $orderId ?>&awb=<?= urlencode($tracking) ?>">
+                                            <a class="dt-btn dt-btn-gold" style="height:26px; padding:0 8px; font-size:11px; text-decoration:none; display:inline-flex; align-items:center; gap:4px; font-weight:800;" href="/admin/shipping/tracking.php?order_id=<?= $orderId ?>&awb=<?= urlencode($trackingRecorded ? $tracking : '') ?>">
                                                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#111827" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"></polygon></svg>
-                                                <span>Live Hub</span>
+                                                <span>Saved Status</span>
                                             </a>
-                                            <a class="dt-btn dt-btn-pale" style="height:26px; padding:0 8px; font-size:11px; text-decoration:none; display:inline-flex; align-items:center; gap:4px; font-weight:700;" href="/admin/shipping/labels.php?order_id=<?= $orderId ?>" title="Generate 4x6 Thermal Label">
+                                            <a class="dt-btn dt-btn-pale" style="height:26px; padding:0 8px; font-size:11px; text-decoration:none; display:inline-flex; align-items:center; gap:4px; font-weight:700;" href="/admin/shipping/labels.php?order_id=<?= $orderId ?>" title="Open internal address sheet">
                                                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg>
-                                                <span>Label</span>
+                                                <span>Address sheet</span>
                                             </a>
-                                            <a class="dt-btn dt-btn-pale" style="height:26px; padding:0 6px; font-size:11px; text-decoration:none; display:inline-flex; align-items:center;" target="_blank" rel="noopener" title="Open Courier Partner Tracking" href="<?= htmlspecialchars($externalTrackUrl) ?>">
+                                            <?php if ($externalTrackUrl !== ''): ?><a class="dt-btn dt-btn-pale" style="height:26px; padding:0 6px; font-size:11px; text-decoration:none; display:inline-flex; align-items:center;" target="_blank" rel="noopener" title="Open external carrier tracking page" href="<?= htmlspecialchars($externalTrackUrl) ?>">
                                                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
-                                            </a>
+                                            </a><?php else: ?><span class="adm-badge" title="Tracking link unavailable without a saved AWB and known carrier">No carrier link</span><?php endif; ?>
                                         </div>
                                     </td>
                                 </tr>
@@ -293,6 +311,7 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                         </tbody>
                     </table>
                 </div>
+                <?php endif; ?>
             </div>
         </main>
         <?php include_once __DIR__ . '/../includes/adminfooter.php'; ?>
@@ -324,7 +343,7 @@ function applyShipmentFilters() {
         if (activeStatusFilter === 'all') {
             statusMatch = true;
         } else if (activeStatusFilter === 'active') {
-            statusMatch = (status === 'processing' || status === 'dispatched' || status === 'in_transit' || status === 'out_for_delivery' || status === 'shipped');
+            statusMatch = (status === 'dispatched' || status === 'in_transit' || status === 'out_for_delivery' || status === 'shipped');
         } else if (activeStatusFilter === 'delivered') {
             statusMatch = (status === 'delivered');
         } else if (activeStatusFilter === 'exception') {

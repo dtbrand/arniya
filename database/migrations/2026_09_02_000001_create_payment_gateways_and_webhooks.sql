@@ -10,8 +10,8 @@ CREATE TABLE IF NOT EXISTS `payment_gateways` (
     `gateway_key` VARCHAR(50) NOT NULL UNIQUE,
     `name` VARCHAR(100) NOT NULL,
     `description` VARCHAR(255) NULL,
-    `is_active` TINYINT(1) NOT NULL DEFAULT 1,
-    `is_test_mode` TINYINT(1) NOT NULL DEFAULT 0,
+    `is_active` TINYINT(1) NOT NULL DEFAULT 0,
+    `is_test_mode` TINYINT(1) NOT NULL DEFAULT 1,
     `is_recommended` TINYINT(1) NOT NULL DEFAULT 0,
     `config_json` LONGTEXT NULL,
     `sort_order` INT NOT NULL DEFAULT 0,
@@ -82,9 +82,9 @@ VALUES
 (
     'razorpay',
     'Razorpay Online Payments',
-    'Cards, Net Banking (50+ Banks), UPI, Wallets, PayLater & EMI',
-    1,
+    'Requires server credentials and a successful test before activation.',
     0,
+    1,
     0,
     '{"key_id":"","key_secret":"","webhook_secret":"","auto_capture":true,"theme_color":"#8A681F"}',
     2
@@ -92,9 +92,9 @@ VALUES
 (
     'cashfree',
     'Cashfree Payment Gateway',
-    'Fast checkout via Cashfree PG, Instant UPI Intent & Netbanking',
-    1,
+    'Requires server credentials and a successful test before activation.',
     0,
+    1,
     0,
     '{"app_id":"","secret_key":"","webhook_secret":"","theme_color":"#8A681F"}',
     3

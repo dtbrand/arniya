@@ -7,18 +7,18 @@
 /* DT admin access guard */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) {
-    require_once $__dtg;
-}
+require_once $__dtg;
 
 require_once __DIR__ . '/../../src/ReportManager.php';
 use DTBrand\ReportManager;
 
 $inv = ReportManager::getInventoryReport();
+$reportUnavailable = in_array($inv['data_status'] ?? 'unavailable', ['unavailable', 'query_error'], true);
 
-$page_title = "Inventory Valuation & Stock Turn";
+$page_title = "Inventory Valuation & Stock Levels";
 $active_nav = "reports";
 $current_subnav = "inventory";
 
@@ -44,14 +44,20 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+
+            <?php if ($reportUnavailable): ?>
+            <div role="alert" style="margin:0 0 16px;padding:14px 16px;border:1px solid #DC2626;border-radius:10px;background:#FEF2F2;color:#991B1B;">Inventory data could not be loaded. Values are unavailable, not zero stock.</div>
+            <?php elseif (($inv['data_status'] ?? '') === 'demo'): ?>
+            <div role="status" style="margin:0 0 16px;padding:14px 16px;border:1px solid #D97706;border-radius:10px;background:#FFFBEB;color:#92400E;">Demo figures are enabled for this test environment and are not inventory records.</div>
+            <?php endif; ?>
             
             <div class="adm-page-head">
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title">
-                        <span>Inventory Valuation &amp; Stock Turn</span>
+                        <span>Inventory Valuation &amp; Stock Levels</span>
                         <span class="dt-badge amber">Asset Audit</span>
                     </h1>
-                    <p class="adm-page-subtitle">Real-time asset audit balancing physical warehouse units in Surat against wholesale acquisition cost and expected retail liquidation value.</p>
+                    <p class="adm-page-subtitle">Current product stock quantities and listed-price value. Purchase cost and physical warehouse counts are not recorded in this report source.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:10px; align-items:center;">
                     <a href="/admin/reports/" class="dt-btn dt-btn-pale">
@@ -69,27 +75,27 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
             <div class="dt-report-kpi-grid">
                 <div class="dt-report-kpi-card">
                     <div class="dt-report-kpi-top">
-                        <span class="dt-report-kpi-label">Wholesale Cost Valuation</span>
+                        <span class="dt-report-kpi-label">Purchase Cost Valuation</span>
                         <div class="dt-report-kpi-icon">
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
                         </div>
                     </div>
-                    <div class="dt-report-kpi-val"><?= $rupeeSvg ?> <?= number_format($inv['cost_valuation']) ?></div>
+                    <div class="dt-report-kpi-val"><?= $reportUnavailable || $inv['cost_valuation'] === null ? 'N/A' : $rupeeSvg . ' ' . number_format($inv['cost_valuation']) ?></div>
                     <div class="dt-report-kpi-sub">
-                        <span class="dt-badge gold"><?= number_format($inv['total_units']) ?> Total Units</span>
+                        <span class="dt-badge gold"><?= $reportUnavailable ? 'N/A' : number_format($inv['total_units']) ?> Total Units</span>
                     </div>
                 </div>
 
                 <div class="dt-report-kpi-card">
                     <div class="dt-report-kpi-top">
-                        <span class="dt-report-kpi-label">Retail MRP Valuation</span>
+                        <span class="dt-report-kpi-label">Listed Price Valuation</span>
                         <div class="dt-report-kpi-icon">
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="8" r="7"></circle><polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88"></polyline></svg>
                         </div>
                     </div>
-                    <div class="dt-report-kpi-val"><?= $rupeeSvg ?> <?= number_format($inv['retail_valuation']) ?></div>
+                    <div class="dt-report-kpi-val"><?= $reportUnavailable ? 'N/A' : $rupeeSvg . ' ' . number_format($inv['retail_valuation']) ?></div>
                     <div class="dt-report-kpi-sub">
-                        <span class="dt-badge emerald"><?= $inv['margin_potential_pct'] ?>% Margin Potential</span>
+                        <span class="dt-badge emerald"><?= $reportUnavailable ? 'N/A' : ($inv['margin_potential_pct'] === null ? 'Cost data required' : $inv['margin_potential_pct'] . '% Margin Potential') ?></span>
                     </div>
                 </div>
 
@@ -100,10 +106,10 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
                         </div>
                     </div>
-                    <div class="dt-report-kpi-val"><?= number_format($inv['in_stock_count']) ?> Healthy</div>
+                    <div class="dt-report-kpi-val"><?= $reportUnavailable ? 'N/A' : number_format($inv['in_stock_count']) ?> Healthy</div>
                     <div class="dt-report-kpi-sub">
-                        <span class="dt-badge amber"><?= $inv['low_stock_count'] ?> Low Stock</span>
-                        <span class="dt-badge crimson"><?= $inv['out_of_stock_count'] ?> Out of Stock</span>
+                        <span class="dt-badge amber"><?= $reportUnavailable ? 'N/A' : $inv['low_stock_count'] ?> Low Stock</span>
+                        <span class="dt-badge crimson"><?= $reportUnavailable ? 'N/A' : $inv['out_of_stock_count'] ?> Out of Stock</span>
                     </div>
                 </div>
             </div>
@@ -113,7 +119,7 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                 <div class="dt-report-table-header">
                     <div class="dt-report-table-title">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path></svg>
-                        <span>Inventory Ledger &amp; Valuation Sheet</span>
+                        <span>Product Stock &amp; Listed Price Ledger</span>
                     </div>
                 </div>
                 <div class="adm-table-responsive" style="overflow-x:auto;">
@@ -122,16 +128,20 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                             <tr>
                                 <th>SKU &amp; Product Title</th>
                                 <th>Category</th>
-                                <th style="text-align:center;">Warehouse Stock</th>
-                                <th style="text-align:right;">Unit Cost</th>
-                                <th style="text-align:right;">Unit Retail</th>
+                                <th style="text-align:center;">Recorded Stock</th>
+                                <th style="text-align:right;">Recorded Unit Cost</th>
+                                <th style="text-align:right;">Listed Unit Price</th>
                                 <th style="text-align:right;">Total Cost Value</th>
                                 <th style="text-align:right;">Total Retail Value</th>
                                 <th style="text-align:center;">Health Status</th>
                             </tr>
                         </thead>
                         <tbody>
-                            <?php foreach ($inv['ledger'] as $row): 
+                            <?php if ($reportUnavailable): ?>
+                            <tr><td colspan="8" style="padding:18px;text-align:center;color:#991B1B;">Inventory data unavailable.</td></tr>
+                            <?php elseif (empty($inv['ledger'])): ?>
+                            <tr><td colspan="8" style="padding:18px;text-align:center;color:#64748B;">No product inventory records were found.</td></tr>
+                            <?php else: foreach ($inv['ledger'] as $row):
                                 $badgeClass = 'emerald';
                                 if ($row['status'] === 'Low Stock') $badgeClass = 'amber';
                                 elseif ($row['status'] === 'Out of Stock') $badgeClass = 'crimson';
@@ -145,15 +155,15 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                     <span class="dt-badge blue"><?= htmlspecialchars($row['category']) ?></span>
                                 </td>
                                 <td style="text-align:center; font-weight:800; font-size:0.95rem;"><?= number_format($row['stock']) ?></td>
-                                <td style="text-align:right; color:#64748B;"><?= $rupeeSvg ?> <?= number_format($row['cost_price']) ?></td>
+                                <td style="text-align:right; color:#64748B;"><?= $row['cost_price'] === null ? 'N/A' : $rupeeSvg . ' ' . number_format($row['cost_price']) ?></td>
                                 <td style="text-align:right; font-weight:700; color:#111827;"><?= $rupeeSvg ?> <?= number_format($row['retail_price']) ?></td>
-                                <td style="text-align:right; font-weight:800; color:#B45309;"><?= $rupeeSvg ?> <?= number_format($row['total_cost_value']) ?></td>
+                                <td style="text-align:right; font-weight:800; color:#B45309;"><?= $row['total_cost_value'] === null ? 'N/A' : $rupeeSvg . ' ' . number_format($row['total_cost_value']) ?></td>
                                 <td style="text-align:right; font-weight:800; color:#15803D;"><?= $rupeeSvg ?> <?= number_format($row['total_retail_value']) ?></td>
                                 <td style="text-align:center;">
                                     <span class="dt-badge <?= $badgeClass ?>"><?= htmlspecialchars($row['status']) ?></span>
                                 </td>
                             </tr>
-                            <?php endforeach; ?>
+                            <?php endforeach; endif; ?>
                         </tbody>
                     </table>
                 </div>

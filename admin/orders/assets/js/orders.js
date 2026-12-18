@@ -19,8 +19,9 @@
             
             toast.innerHTML = `
                 <span style="display:inline-block; width:8px; height:8px; border-radius:50%; background:#16A34A; box-shadow:0 0 8px #16A34A;"></span>
-                <span>${message}</span>
+                <span></span>
             `;
+            toast.querySelector('span:last-child').textContent = String(message == null ? '' : message);
             document.body.appendChild(toast);
 
             setTimeout(() => {

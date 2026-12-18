@@ -1,25 +1,29 @@
 <?php
 /**
- * shipping.php — DT Brand's & Jai Hanuman Tex Shipping & Carrier Logistics SLA
+ * shipping.php — DT Brand's & Jai Hanuman Tex Shipping & Carrier Summary
  * Section 33: Reports / Analytics & Export Suite
  */
 
 /* DT admin access guard */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) {
-    require_once $__dtg;
-}
+require_once $__dtg;
 
+require_once __DIR__ . '/report-filters.php';
 require_once __DIR__ . '/../../src/ReportManager.php';
 use DTBrand\ReportManager;
 
-$range = isset($_GET['range']) ? trim($_GET['range']) : 'all';
+$rangeFilter = dt_reports_normalize_filter($_GET['range'] ?? null, ['all', 'today', 'yesterday', '7d', '30d', 'mtd', 'last_month', 'ytd'], 'all');
+$range = $rangeFilter['value'];
+$invalidReportFilter = $rangeFilter['invalid'];
 $shipData = ReportManager::getShippingReport($range);
+$reportUnavailable = in_array($shipData['data_status'] ?? 'unavailable', ['unavailable', 'query_error'], true);
+$demoData = ($shipData['data_status'] ?? '') === 'demo';
 
-$page_title = "Shipping & Carrier Logistics SLA";
+$page_title = "Shipping & Carrier Summary";
 $active_nav = "reports";
 $current_subnav = "shipping";
 
@@ -45,14 +49,21 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php dt_reports_filter_warning($invalidReportFilter); ?>
+
+            <?php if ($reportUnavailable): ?>
+            <div role="alert" style="margin:0 0 16px;padding:14px 16px;border:1px solid #DC2626;border-radius:10px;background:#FEF2F2;color:#991B1B;">Shipping report data could not be loaded. Values are unavailable, not zero.</div>
+            <?php elseif ($demoData): ?>
+            <div role="status" style="margin:0 0 16px;padding:14px 16px;border:1px solid #D97706;border-radius:10px;background:#FFFBEB;color:#92400E;">Demo figures are enabled for this test environment and are not shipment records.</div>
+            <?php endif; ?>
             
             <div class="adm-page-head">
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title">
-                        <span>Shipping &amp; Carrier Logistics SLA</span>
-                        <span class="dt-badge blue">Transit Intel</span>
+                        <span>Shipping &amp; Carrier Summary</span>
+                        <span class="dt-badge blue">Recorded Statuses</span>
                     </h1>
-                    <p class="adm-page-subtitle">Monitor courier partner SLAs, delivery speed, Return to Origin (RTO) rates, and freight expenditure across India.</p>
+                    <p class="adm-page-subtitle">Review saved courier assignments, delivered and returned order status counts, and recorded shipping fees. Carrier event logs and delivery timestamps are not stored, so transit and carrier performance rates are unavailable.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:10px; align-items:center;">
                     <a href="/admin/reports/" class="dt-btn dt-btn-pale">
@@ -89,12 +100,12 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
             <div class="dt-report-kpi-grid">
                 <div class="dt-report-kpi-card">
                     <div class="dt-report-kpi-top">
-                        <span class="dt-report-kpi-label">Dispatched Parcels</span>
+                        <span class="dt-report-kpi-label">Orders with Carrier Assigned</span>
                         <div class="dt-report-kpi-icon">
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>
                         </div>
                     </div>
-                    <div class="dt-report-kpi-val"><?= number_format($shipData['total_dispatched']) ?></div>
+                    <div class="dt-report-kpi-val"><?= $reportUnavailable ? 'N/A' : number_format($shipData['total_dispatched']) ?></div>
                     <div class="dt-report-kpi-sub">
                         <span class="dt-badge emerald">Origin: <?= htmlspecialchars($shipData['origin_hub']) ?></span>
                     </div>
@@ -102,27 +113,27 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
 
                 <div class="dt-report-kpi-card">
                     <div class="dt-report-kpi-top">
-                        <span class="dt-report-kpi-label">Express Air Turnaround</span>
+                        <span class="dt-report-kpi-label">Orders with Delivered Status</span>
                         <div class="dt-report-kpi-icon">
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
                         </div>
                     </div>
-                    <div class="dt-report-kpi-val">2.1 Days</div>
+                    <div class="dt-report-kpi-val"><?= $reportUnavailable ? 'N/A' : number_format($shipData['total_delivered_status_count']) ?></div>
                     <div class="dt-report-kpi-sub">
-                        <span class="dt-badge blue">BlueDart Air Priority</span>
+                        <span class="dt-badge blue">Saved order status</span>
                     </div>
                 </div>
 
                 <div class="dt-report-kpi-card">
                     <div class="dt-report-kpi-top">
-                        <span class="dt-report-kpi-label">Average RTO Rate</span>
+                        <span class="dt-report-kpi-label">Orders with Returned Status</span>
                         <div class="dt-report-kpi-icon">
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>
                         </div>
                     </div>
-                    <div class="dt-report-kpi-val">1.8%</div>
+                    <div class="dt-report-kpi-val"><?= $reportUnavailable ? 'N/A' : number_format($shipData['total_returned_status_count']) ?></div>
                     <div class="dt-report-kpi-sub">
-                        <span class="dt-badge emerald">Ultra-Low Transit Failure</span>
+                        <span class="dt-badge emerald">Not an RTO event count</span>
                     </div>
                 </div>
             </div>
@@ -132,7 +143,7 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                 <div class="dt-report-table-header">
                     <div class="dt-report-table-title">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>
-                        <span>Carrier Partner SLAs &amp; Dispatch Performance</span>
+                        <span>Carrier Assignments and Recorded Status Counts</span>
                     </div>
                 </div>
                 <div class="adm-table-responsive" style="overflow-x:auto;">
@@ -140,16 +151,16 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                         <thead>
                             <tr>
                                 <th>Carrier Partner</th>
-                                <th style="text-align:center;">Dispatched</th>
-                                <th style="text-align:center;">Delivered</th>
-                                <th style="text-align:center;">RTO Count</th>
-                                <th style="text-align:center;">Avg Transit Days</th>
-                                <th style="text-align:center;">Delivery Success Rate</th>
-                                <th style="text-align:right;">Freight Cost</th>
+                                <th style="text-align:center;">Orders with Carrier Assigned</th>
+                                <th style="text-align:center;">Delivered Status</th>
+                                <th style="text-align:center;">Returned Status</th>
+                                <th style="text-align:right;">Recorded Shipping Fee</th>
                             </tr>
                         </thead>
                         <tbody>
-                            <?php foreach ($shipData['carriers'] as $cid => $c): ?>
+                            <?php if ($reportUnavailable): ?>
+                            <tr><td colspan="5" style="padding:18px;text-align:center;color:#991B1B;">Shipping report data unavailable.</td></tr>
+                            <?php else: foreach ($shipData['carriers'] as $cid => $c): ?>
                             <tr>
                                 <td>
                                     <div style="font-weight:700; color:#111827;"><?= htmlspecialchars($c['name']) ?></div>
@@ -157,19 +168,10 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                 </td>
                                 <td style="text-align:center; font-weight:700;"><?= number_format($c['orders']) ?></td>
                                 <td style="text-align:center; font-weight:800; color:#15803D;"><?= number_format($c['delivered']) ?></td>
-                                <td style="text-align:center; font-weight:700; color:#DC2626;"><?= number_format($c['rto']) ?></td>
-                                <td style="text-align:center; color:#475569;"><?= $c['avg_days'] ?> Days</td>
-                                <td style="text-align:center;">
-                                    <div style="display:flex; align-items:center; gap:8px; justify-content:center;">
-                                        <div class="dt-progress-bar-wrap" style="width:70px;">
-                                            <div class="dt-progress-bar-fill" style="width:<?= $c['success_rate'] ?>%; background:#15803D;"></div>
-                                        </div>
-                                        <span style="font-size:0.78rem; font-weight:800; color:#15803D;"><?= $c['success_rate'] ?>%</span>
-                                    </div>
-                                </td>
+                                <td style="text-align:center; font-weight:700; color:#DC2626;"><?= number_format($c['returned']) ?></td>
                                 <td style="text-align:right; font-weight:800; color:#111827;"><?= $rupeeSvg ?> <?= number_format($c['cost']) ?></td>
                             </tr>
-                            <?php endforeach; ?>
+                            <?php endforeach; endif; ?>
                         </tbody>
                     </table>
                 </div>

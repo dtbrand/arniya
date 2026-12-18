@@ -13,38 +13,91 @@ require_once __DIR__ . '/../src/ProductCatalog.php';
 require_once __DIR__ . '/../src/PricingCalculator.php';
 require_once __DIR__ . '/../src/DiscountEngine.php';
 require_once __DIR__ . '/../src/CartManager.php';
+require_once __DIR__ . '/../src/WishlistManager.php';
 require_once __DIR__ . '/../src/Auth.php';
+require_once __DIR__ . '/_guard.php';
 
 use DTBrand\ProductCatalog;
 use DTBrand\PricingCalculator;
 use DTBrand\DiscountEngine;
 use DTBrand\CartManager;
+use DTBrand\WishlistManager;
 use DTBrand\Database;
 use DTBrand\Auth;
 
 try {
     $rawInput = file_get_contents('php://input');
-    $data = json_decode($rawInput, true) ?: $_POST;
-
-    $items = $data['items'] ?? ($data['cart'] ?? []);
-    if (!is_array($items)) {
-        $items = [];
+    $jsonData = json_decode($rawInput, true);
+    $data = is_array($jsonData) ? $jsonData : (!empty($_POST) ? $_POST : $_GET);
+    $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+    $rawAction = $data['action'] ?? ($_GET['action'] ?? ($method === 'GET' ? 'view' : 'recalculate'));
+    if (!is_string($rawAction) || strlen($rawAction) > 30) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => 'invalid_action', 'message' => 'Cart action must be bounded plain text.']);
+        exit;
+    }
+    $action = strtolower(trim($rawAction));
+    foreach (['csrf_token', '_csrf', 'user_type', 'coupon', 'coupon_code', 'color', 'size', 'lot_type'] as $field) {
+        if (array_key_exists($field, $data) && (!is_string($data[$field]) || strlen($data[$field]) > 200)) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_field', 'field' => $field, 'message' => 'Cart field must be bounded plain text.']);
+            exit;
+        }
+    }
+    $isCartId = static fn($value): bool => (is_int($value) && $value >= 0)
+        || (is_string($value) && preg_match('/^[0-9]{1,10}$/D', $value));
+    $validateCartItem = static function ($item) use ($isCartId): bool {
+        if (!is_array($item)) return false;
+        foreach (['id', 'product_id', 'variant_id'] as $field) {
+            if (array_key_exists($field, $item) && $item[$field] !== null && $item[$field] !== '' && !$isCartId($item[$field])) return false;
+        }
+        foreach (['color' => 100, 'size' => 100, 'lot_type' => 30, 'selling_type' => 30] as $field => $maxLength) {
+            if (array_key_exists($field, $item) && (!is_string($item[$field]) || strlen($item[$field]) > $maxLength)) return false;
+        }
+        foreach (['qty', 'quantity'] as $field) {
+            if (array_key_exists($field, $item) && !($isCartId($item[$field]) && (int)$item[$field] <= 1000000)) return false;
+        }
+        return true;
+    };
+    $rawItems = $data['items'] ?? ($data['cart'] ?? null);
+    if (in_array($action, ['sync', 'save', 'merge', 'recalculate'], true) && $rawItems !== null) {
+        if (!is_array($rawItems) || count($rawItems) > 100) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_cart', 'message' => 'Cart items must be a list of at most 100 items.']);
+            exit;
+        }
+        foreach ($rawItems as $item) {
+            if (!$validateCartItem($item)) {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'error' => 'invalid_cart_item', 'message' => 'Each cart item must contain valid IDs, quantities, and bounded text fields.']);
+                exit;
+            }
+        }
+    }
+    if (in_array($action, ['add', 'update', 'remove'], true)) {
+        $item = $action === 'add' || $action === 'update' ? ($data['item'] ?? $data) : $data;
+        if (!$validateCartItem($item)) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_cart_item', 'message' => 'Cart item must contain valid IDs, quantities, and bounded text fields.']);
+            exit;
+        }
     }
 
     // Session-Authoritative Role Resolution (Section 14 & 33: Never trust client-submitted role)
     Auth::initSession();
+    $sessionId = session_id();
     $currentUser = Auth::getCurrentUser() ?? ($_SESSION['user'] ?? null);
+    $authUserId = !empty($currentUser['id']) ? (int)$currentUser['id'] : 0;
     $rawUserType = strtolower(trim((string)($data['user_type'] ?? '')));
     if (!empty($_SESSION['admin_logged_in'])) {
         $userType = in_array($rawUserType, ['wholesale', 'retailer', 'reseller', 'customer'], true) ? $rawUserType : 'wholesale';
-    } elseif (!empty($currentUser['id'])) {
-        $uid = (int)$currentUser['id'];
+    } elseif ($authUserId > 0) {
         $db = Database::getConnection();
         $verifiedType = 'customer';
         if ($db) {
             try {
                 $uStmt = $db->prepare("SELECT type, status FROM customers WHERE id = ? LIMIT 1");
-                $uStmt->execute([$uid]);
+                $uStmt->execute([$authUserId]);
                 $uRow = $uStmt->fetch(\PDO::FETCH_ASSOC);
                 if ($uRow && ($uRow['status'] ?? '') === 'active') {
                     $verifiedType = strtolower(trim((string)$uRow['type']));
@@ -58,8 +111,79 @@ try {
         $userType = 'guest';
     }
 
+    // Method and CSRF verification for mutating cart persistence actions
+    $writeActions = ['sync', 'save', 'add', 'update', 'remove', 'clear', 'merge'];
+    if (in_array($action, $writeActions, true)) {
+        if ($method !== 'POST') {
+            http_response_code(405);
+            header('Allow: POST');
+            echo json_encode(['success' => false, 'error' => 'method_not_allowed', 'message' => 'Cart changes require POST.']);
+            exit;
+        }
+        dt_api_require_csrf($data['csrf_token'] ?? null, $data);
+    } elseif ($method !== 'GET') {
+        http_response_code(405);
+        header('Allow: GET');
+        echo json_encode(['success' => false, 'error' => 'method_not_allowed', 'message' => 'Use GET to read cart data.']);
+        exit;
+    }
+
     $couponCode = trim((string)($data['coupon'] ?? ($data['coupon_code'] ?? '')));
-    $gstRate = isset($data['gst_rate']) ? (float)$data['gst_rate'] : 5.0;
+    $gstRate = PricingCalculator::getConfiguredGstRate();
+
+    if ($action === 'view') {
+        $items = CartManager::getStoredItems($authUserId, $sessionId);
+    } elseif ($action === 'clear') {
+        CartManager::clearCart($authUserId, $sessionId);
+        $items = [];
+    } elseif ($action === 'add' || $action === 'update') {
+        $singleItem = is_array($data['item'] ?? null) ? $data['item'] : [
+            'product_id' => (int)($data['product_id'] ?? ($data['id'] ?? 0)),
+            'variant_id' => !empty($data['variant_id']) ? (int)$data['variant_id'] : null,
+            'color'      => (string)($data['color'] ?? ''),
+            'size'       => (string)($data['size'] ?? ''),
+            'lot_type'   => (string)($data['lot_type'] ?? 'single'),
+            'qty'        => (int)($data['qty'] ?? ($data['quantity'] ?? 1)),
+        ];
+        CartManager::addOrUpdateItem($authUserId, $sessionId, $singleItem, $action === 'add');
+        $items = CartManager::getStoredItems($authUserId, $sessionId);
+    } elseif ($action === 'remove') {
+        $pid = (int)($data['product_id'] ?? ($data['id'] ?? 0));
+        $vid = !empty($data['variant_id']) ? (int)$data['variant_id'] : null;
+        CartManager::removeItem(
+            $authUserId,
+            $sessionId,
+            $pid,
+            $vid,
+            (string)($data['color'] ?? ''),
+            (string)($data['size'] ?? '')
+        );
+        $items = CartManager::getStoredItems($authUserId, $sessionId);
+    } elseif ($action === 'merge') {
+        $incomingItems = $data['items'] ?? ($data['cart'] ?? []);
+        if (!is_array($incomingItems)) {
+            $incomingItems = [];
+        }
+        if ($authUserId > 0) {
+            CartManager::mergeGuestCartToCustomer($sessionId, $authUserId, $incomingItems);
+        } elseif (!empty($incomingItems)) {
+            $existingGuest = CartManager::getStoredItems(0, $sessionId);
+            CartManager::saveCartItems(0, $sessionId, array_merge($existingGuest, $incomingItems));
+        }
+        $items = CartManager::getStoredItems($authUserId, $sessionId);
+    } elseif ($action === 'sync' || $action === 'save') {
+        $items = $data['items'] ?? ($data['cart'] ?? []);
+        if (!is_array($items)) {
+            $items = [];
+        }
+        CartManager::saveCartItems($authUserId, $sessionId, $items);
+    } else {
+        // Pure server-side recalculation (side-effect free)
+        $items = $data['items'] ?? ($data['cart'] ?? []);
+        if (!is_array($items)) {
+            $items = [];
+        }
+    }
 
     // Call CartManager for authoritative recalculation
     $cartResult = CartManager::validateAndRecalculateCart($items, $userType, $couponCode, $gstRate);
@@ -118,9 +242,10 @@ try {
     ], JSON_PRETTY_PRINT);
 
 } catch (\Throwable $e) {
+    error_log('Cart API failure: ' . $e->getMessage());
     http_response_code(500);
     echo json_encode([
         'success' => false,
-        'message' => $e->getMessage()
+        'message' => 'Cart could not be processed. Please try again shortly.'
     ], JSON_PRETTY_PRINT);
 }

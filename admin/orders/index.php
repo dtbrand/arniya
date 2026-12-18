@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) { require_once $__dtg; } elseif (is_file(__DIR__ . '/../includes/adminguard.php')) { require_once __DIR__ . '/../includes/adminguard.php'; }
+/* Require the admin guard before handling order data. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * index.php — Orders & Logistics Fulfillment Center Main Dashboard
@@ -10,6 +16,9 @@ $active_nav = "orders";
 $active_subnav = "all";
 $active_status_key = "all";
 $filter_status = "all";
+require_once __DIR__ . '/../../src/OrderManager.php';
+$ordersSnapshot = \DTBrand\OrderManager::getAll();
+$ordersSnapshotAvailable = \DTBrand\OrderManager::wasLastGetAllReadAvailable();
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -42,7 +51,7 @@ $filter_status = "all";
                             <span>Orders &amp; Logistics Fulfillment Center</span>
                             <span class="dt-title-counter-badge">
                                 <span class="dt-counter-dot"></span>
-                                <strong><?php require_once __DIR__ . '/../../src/OrderManager.php'; echo number_format(count(\DTBrand\OrderManager::getAll())); ?></strong> Total Orders
+                                <strong><?php echo $ordersSnapshotAvailable ? number_format(count($ordersSnapshot)) : '—'; ?></strong> Total Orders
                             </span>
                         </h1>
                         <p class="dt-orders-subtitle">Manage wholesale depot dispatches, reseller commissions, and retail parcel deliveries.</p>
@@ -83,12 +92,7 @@ $filter_status = "all";
     </div>
 </div>
 
-<?php
-$ordersPayload = \DTBrand\OrderManager::getAll();
-?>
 <script>
-window.SERVER_ORDERS = <?php echo json_encode($ordersPayload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); ?>;
-
 // Global fetch wrapper with CSRF token for admin actions
 window.dtAdminFetch = async function(url, options = {}) {
     const csrfToken = window.DT_ADMIN_CSRF_TOKEN || '';

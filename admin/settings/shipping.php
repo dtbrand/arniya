@@ -1,6 +1,12 @@
 <?php
 require_once __DIR__ . '/_shared.php';
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before reading or saving settings. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * shipping.php — Shipping & Fulfilment Settings
@@ -8,8 +14,8 @@ require_once __DIR__ . '/_shared.php';
  *
  * Was one readonly fake input ("Ring Road Textile Market, Surat - 395002")
  * and a toast-only Save. Now reads/writes the `settings` table through
- * api/settings.php — these keys back the shipping quote logic (free-shipping
- * threshold, flat rates per channel) that api/shipping.php consults.
+ * api/settings.php — checkout reads the saved threshold and channel rates;
+ * carrier connectors and destination-specific rate APIs are separate tools.
  */
 
 $page_title = "Shipping & Fulfilment Settings";
@@ -63,38 +69,39 @@ echo dt_set_save_button(); ?>
                 <div class="adm-form-grid">
                     <div class="adm-form-group full" style="grid-column:1/-1;">
                         <label class="adm-form-label">Warehouse Depot Address *</label>
-                        <input type="text" class="adm-form-input" id="dtSet-warehouse_address" required value="<?= htmlspecialchars(dt_set('warehouse_address', 'Ring Road Textile Market, Surat')) ?>">
+                        <input type="text" class="adm-form-input" id="dtSet-warehouse_address" required placeholder="Enter the dispatch origin address" value="<?= htmlspecialchars(dt_set('warehouse_address', '')) ?>">
                     </div>
                     <div class="adm-form-group">
                         <label class="adm-form-label">City</label>
-                        <input type="text" class="adm-form-input" id="dtSet-warehouse_city" value="<?= htmlspecialchars(dt_set('warehouse_city', 'Surat')) ?>">
+                        <input type="text" class="adm-form-input" id="dtSet-warehouse_city" value="<?= htmlspecialchars(dt_set('warehouse_city', '')) ?>">
                     </div>
                     <div class="adm-form-group">
                         <label class="adm-form-label">State</label>
-                        <input type="text" class="adm-form-input" id="dtSet-warehouse_state" value="<?= htmlspecialchars(dt_set('warehouse_state', 'Gujarat')) ?>">
+                        <input type="text" class="adm-form-input" id="dtSet-warehouse_state" value="<?= htmlspecialchars(dt_set('warehouse_state', '')) ?>">
                     </div>
                     <div class="adm-form-group">
                         <label class="adm-form-label">PIN Code</label>
-                        <input type="text" class="adm-form-input" id="dtSet-warehouse_pincode" maxlength="6" value="<?= htmlspecialchars(dt_set('warehouse_pincode', '395002')) ?>">
+                        <input type="text" class="adm-form-input" id="dtSet-warehouse_pincode" maxlength="6" value="<?= htmlspecialchars(dt_set('warehouse_pincode', '')) ?>">
                     </div>
                     <div class="adm-form-group">
                         <label class="adm-form-label">Default Courier (printed on dispatch notices)</label>
-                        <input type="text" class="adm-form-input" id="dtSet-default_courier" value="<?= htmlspecialchars(dt_set('default_courier', 'Delhivery Express')) ?>">
+                        <input type="text" class="adm-form-input" id="dtSet-default_courier" placeholder="Not configured; no live carrier connector" value="<?= htmlspecialchars(dt_set('default_courier', '')) ?>">
                     </div>
                 </div>
+                <?php echo dt_db_unavailable_banner('Shipping settings database unavailable'); ?>
             </div>
 
             <div class="adm-card">
                 <div class="adm-card-head">
                     <h3 class="adm-card-title"><span>Shipping Charges</span></h3>
-                    <span style="font-size:11px; color:#94A3B8;">Applied by /api/shipping.php</span>
+                    <span style="font-size:11px; color:#94A3B8;">Used by checkout totals; carrier rates are not connected.</span>
                 </div>
                 <div class="adm-form-grid">
                     <div class="adm-form-group">
                         <label class="adm-form-label" style="display:flex; align-items:center; gap:5px;">
                             <span>Free Shipping Above Threshold</span>
                             <span style="display:inline-flex; align-items:center; gap:2px; font-size:11px; color:#8A681F; font-weight:700;">
-                                (<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg> 0 = Never)
+                                (<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg> blank = checkout default; 0 = never)
                             </span>
                         </label>
                         <div class="dt-currency-input-wrap">
@@ -102,7 +109,7 @@ echo dt_set_save_button(); ?>
                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
                                 INR
                             </span>
-                            <input type="number" min="0" id="dtSet-free_shipping_threshold" value="<?= htmlspecialchars(dt_set('free_shipping_threshold', '0')) ?>">
+                            <input type="number" min="0" id="dtSet-free_shipping_threshold" placeholder="Use checkout default" value="<?= htmlspecialchars(dt_set('free_shipping_threshold', '')) ?>">
                         </div>
                     </div>
                     <div class="adm-form-group">
@@ -114,7 +121,7 @@ echo dt_set_save_button(); ?>
                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
                                 INR
                             </span>
-                            <input type="number" min="0" id="dtSet-flat_shipping_retail" value="<?= htmlspecialchars(dt_set('flat_shipping_retail', '150')) ?>">
+                            <input type="number" min="0" id="dtSet-flat_shipping_retail" placeholder="Use standard checkout rate" value="<?= htmlspecialchars(dt_set('flat_shipping_retail', '')) ?>">
                         </div>
                     </div>
                     <div class="adm-form-group">
@@ -126,7 +133,7 @@ echo dt_set_save_button(); ?>
                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
                                 INR
                             </span>
-                            <input type="number" min="0" id="dtSet-flat_shipping_trade" value="<?= htmlspecialchars(dt_set('flat_shipping_trade', '250')) ?>">
+                            <input type="number" min="0" id="dtSet-flat_shipping_trade" placeholder="Use retail checkout rate" value="<?= htmlspecialchars(dt_set('flat_shipping_trade', '')) ?>">
                         </div>
                     </div>
                 </div>

@@ -9,7 +9,7 @@
 
 ## 2. Production Environment (`production`)
 
-- **Host:** `jaihanumantex.in` (147.93.99.134)
+- **Host:** `jaihanumantex.in` ([REDACTED_HOST])
 - **Database:** `u602484543_arniya`
 - **Purpose:** Live customer, wholesale partner, and reseller traffic.
 - **Protection Rules:**

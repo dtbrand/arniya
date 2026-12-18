@@ -2,7 +2,7 @@
 /**
  * reseller.php — Luxury DT Brand's B2B Reseller Dashboard
  * Clean Modern TailAdmin Sizing & Layout + 100% Signature Heritage Gold Brand Colors
- * 
+ *
  * Brand Color System:
  * - Primary Gold: #8A681F
  * - Radiant Accent Gold: #C5A859 / #D4AF37
@@ -16,6 +16,7 @@ require_once __DIR__ . '/src/OrderManager.php';
 require_once __DIR__ . '/src/CustomerManager.php';
 require_once __DIR__ . '/src/Database.php';
 require_once __DIR__ . '/src/Auth.php';
+require_once __DIR__ . '/api/_b2b_helpers.php';
 
 use DTBrand\ProductCatalog;
 use DTBrand\OrderManager;
@@ -24,71 +25,99 @@ use DTBrand\Database;
 use DTBrand\Auth;
 
 Auth::initSession();
+$csrfToken = Auth::generateCsrfToken();
 $currentUser = Auth::getCurrentUser();
+$isAdminUser = Auth::isAdminLoggedIn();
+$b2bRoleMismatch = false;
 $dbUser = null;
 $realOrders = [];
+$crmContacts = [];
+$walletData = ['available' => false, 'balance' => 0.0, 'pending_payout' => 0.0, 'lifetime_earned' => 0.0, 'transactions' => []];
 $realKpis = [
     'total_orders' => 0,
     'lifetime_spend' => 0.0,
     'total_earnings' => 0.0,
     'pending_orders' => 0,
-    'tier' => 'Verified Reseller Partner',
-    'commission_rate' => 15.0
+    'tier' => '',
+    'commission_rate' => 0.0
 ];
 
 if ($currentUser && !empty($currentUser['id'])) {
     $dbUser = CustomerManager::getById((int)$currentUser['id']);
-    $pdo = Database::getConnection();
-    if ($pdo !== null && !Database::isMockMode()) {
-        try {
-            $userPhone = $currentUser['phone'] ?? ($dbUser['phone'] ?? '');
-            $realOrders = OrderManager::getByCustomerOrPhone((int)$currentUser['id'], (string)$userPhone);
-            $spend = 0.0;
-            $pending = 0;
-            $commRate = (float)($dbUser['commission_rate'] ?? 15.0);
-            if ($commRate <= 0) $commRate = 15.0;
+    $rawRole = strtolower(trim((string)($dbUser['type'] ?? ($currentUser['type'] ?? ''))));
+    if (!$isAdminUser && (!$dbUser || strtolower((string)($dbUser['status'] ?? '')) !== 'active')) {
+        Auth::logout();
+        $b2bRoleMismatch = true;
+        $dbUser = null;
+        $currentUser = null;
+    } elseif (!$isAdminUser && $rawRole !== 'reseller') {
+        $b2bRoleMismatch = true;
+        $dbUser = null;
+        $currentUser = null;
+    } else {
+        $pdo = Database::getConnection();
+        if ($pdo !== null && !Database::isMockMode()) {
+            try {
+                $userPhone = $currentUser['phone'] ?? ($dbUser['phone'] ?? '');
+                $realOrders = OrderManager::getByCustomerOrPhone((int)$currentUser['id'], (string)$userPhone);
+                $walletData = dt_b2b_get_wallet($pdo, (int)$currentUser['id']);
 
-            foreach ($realOrders as &$ro) {
-                $amt = (float)($ro['total_amount'] ?? ($ro['total'] ?? 0));
-                $spend += $amt;
-                $ro['channel'] = 'reseller';
-                $ro['estimated_margin'] = round($amt * ($commRate / 100), 2);
-                $st = strtolower((string)($ro['fulfillment_status'] ?? ($ro['status'] ?? '')));
-                if (in_array($st, ['pending', 'processing', 'unfulfilled', 'in_transit', 'dispatched', 'shipped'], true)) {
-                    $pending++;
+                try {
+                    $crmStmt = $pdo->prepare("SELECT id, name, phone AS mobile, phone AS whatsapp, email, city, state, pincode, address, notes, next_followup_at, status, created_at, updated_at FROM reseller_customers WHERE reseller_id = ? ORDER BY updated_at DESC, id DESC LIMIT 200");
+                    $crmStmt->execute([(int)$currentUser['id']]);
+                    $crmContacts = $crmStmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+                    foreach ($crmContacts as &$cc) {
+                        $cc = dt_b2b_hydrate_reseller_crm_row($cc);
+                    }
+                    unset($cc);
+                } catch (\Throwable $crmEx) {
+                    $crmContacts = [];
                 }
-            }
-            unset($ro);
 
-            $realKpis['total_orders'] = count($realOrders);
-            $realKpis['lifetime_spend'] = round($spend, 2);
-            $realKpis['total_earnings'] = round($spend * ($commRate / 100), 2);
-            $realKpis['pending_orders'] = $pending;
-            $realKpis['tier'] = !empty($dbUser['tier']) ? $dbUser['tier'] : 'Verified Reseller Partner';
-            $realKpis['commission_rate'] = $commRate;
-        } catch (\Throwable $e) {
-            error_log('Reseller orders loading error: ' . $e->getMessage());
+                $spend = 0.0;
+                $pending = 0;
+                $commRate = max(0, (float)($dbUser['commission_rate'] ?? 0));
+
+                foreach ($realOrders as &$ro) {
+                    $amt = (float)($ro['total_amount'] ?? ($ro['total'] ?? 0));
+                    $spend += $amt;
+                    $ro['channel'] = 'reseller';
+                    $ro['estimated_margin'] = $commRate > 0 ? round($amt * ($commRate / 100), 2) : null;
+                    $st = strtolower((string)($ro['fulfillment_status'] ?? ($ro['status'] ?? '')));
+                    if (in_array($st, ['pending', 'confirmed', 'processing', 'packed', 'unfulfilled', 'in_transit', 'dispatched', 'shipped', 'out_for_delivery'], true)) {
+                        $pending++;
+                    }
+                }
+                unset($ro);
+
+                $realKpis['total_orders'] = count($realOrders);
+                $realKpis['lifetime_spend'] = round($spend, 2);
+                $realKpis['total_earnings'] = round($spend * ($commRate / 100), 2);
+                $realKpis['pending_orders'] = $pending;
+                $realKpis['tier'] = trim((string)($dbUser['tier'] ?? ''));
+                $realKpis['commission_rate'] = $commRate;
+            } catch (\Throwable $e) {
+                error_log('Reseller orders loading error: ' . $e->getMessage());
+            }
         }
     }
 }
+$b2bOrders = $realOrders;
+$walletLoaded = !empty($walletData['available']);
+$walletCashBalance = (float)($walletData['balance'] ?? 0.0);
 
 $activeUserName = $dbUser['name'] ?? ($currentUser['name'] ?? 'Reseller Partner');
 $activeUserEmail = $dbUser['email'] ?? ($currentUser['email'] ?? '');
 $activeUserPhone = $dbUser['phone'] ?? ($currentUser['phone'] ?? '');
-$activeUserPhoneDigits = preg_replace('/\D+/', '', (string)$activeUserPhone);
-if (strlen($activeUserPhoneDigits) > 10) {
-    $activeUserPhoneDigits = substr($activeUserPhoneDigits, -10);
-}
-if (empty($activeUserEmail) || preg_match('/^\d+$/', $activeUserEmail)) {
-    $activeUserEmail = !empty($activeUserPhoneDigits) ? ($activeUserPhoneDigits . '@dtbrands.in') : 'reseller@dtbrands.in';
-}
+$activeUserPhoneDigits = \DTBrand\PhoneNumber::normalizeIndianMobile((string)$activeUserPhone) ?? '';
 $activeUserGstin = $dbUser['gstin'] ?? ($currentUser['gstin'] ?? '');
+$activeUserGstVerified = !empty($dbUser['gst_verified'] ?? ($currentUser['gst_verified'] ?? false));
 $activeUserPan = $dbUser['pan'] ?? ($currentUser['pan'] ?? '');
-$activeUserCity = !empty($dbUser['city']) ? $dbUser['city'] : (!empty($currentUser['city']) ? $currentUser['city'] : 'Surat');
-$activeUserState = !empty($dbUser['state']) ? $dbUser['state'] : (!empty($currentUser['state']) ? $currentUser['state'] : 'Gujarat');
+$activeUserCity = !empty($dbUser['city']) ? $dbUser['city'] : (!empty($currentUser['city']) ? $currentUser['city'] : '');
+$activeUserState = !empty($dbUser['state']) ? $dbUser['state'] : (!empty($currentUser['state']) ? $currentUser['state'] : '');
 $activeUserCompanyName = !empty($dbUser['company_name']) ? $dbUser['company_name'] : (!empty($dbUser['business_name']) ? $dbUser['business_name'] : (!empty($dbUser['name']) ? $dbUser['name'] : (!empty($currentUser['companyName']) ? $currentUser['companyName'] : $activeUserName)));
-$activeUserAddress = !empty($dbUser['address']) ? $dbUser['address'] : (!empty($dbUser['address_line1']) ? $dbUser['address_line1'] : 'Commercial Reseller Hub Address');
-$activeUserPincode = !empty($dbUser['pincode']) ? $dbUser['pincode'] : '395002';
+$activeUserAddress = !empty($dbUser['address']) ? $dbUser['address'] : (!empty($dbUser['address_line1']) ? $dbUser['address_line1'] : '');
+$activeUserPincode = !empty($dbUser['pincode']) ? $dbUser['pincode'] : '';
 $activeUserTier = $realKpis['tier'];
 
 // ── Real Customer Addresses from addresses table ──
@@ -101,6 +130,7 @@ if (!empty($currentUser['id'])) {
     }
 }
 // Automatically sync billing variables with up-to-date primary registered billing address
+$activeUserShipping = null;
 if (!empty($userSavedAddresses)) {
     foreach ($userSavedAddresses as $sa) {
         if (($sa['address_type'] ?? '') === 'billing') {
@@ -111,9 +141,22 @@ if (!empty($userSavedAddresses)) {
             if (!empty($sa['pincode']))       $activeUserPincode = $sa['pincode'];
             if (!empty($sa['phone'])) {
                 $activeUserPhone = $sa['phone'];
-                $activeUserPhoneDigits = preg_replace('/\D+/', '', (string)$activeUserPhone);
-                if (strlen($activeUserPhoneDigits) > 10) $activeUserPhoneDigits = substr($activeUserPhoneDigits, -10);
+                $activeUserPhoneDigits = \DTBrand\PhoneNumber::normalizeIndianMobile((string)$activeUserPhone) ?? '';
             }
+            break;
+        }
+    }
+    foreach ($userSavedAddresses as $sa) {
+        if (($sa['address_type'] ?? '') === 'warehouse') {
+            $activeUserShipping = [
+                'warehouse_name' => (string)($sa['recipient_name'] ?? ''),
+                'receiver_phone' => (string)($sa['phone'] ?? ''),
+                'address' => (string)($sa['address_line1'] ?? ''),
+                'city' => (string)($sa['city'] ?? ''),
+                'state' => (string)($sa['state'] ?? ''),
+                'pincode' => (string)($sa['pincode'] ?? ''),
+                'transporter' => (string)($sa['address_line2'] ?? '')
+            ];
             break;
         }
     }
@@ -127,33 +170,39 @@ $pendingOrders = (int)$realKpis['pending_orders'];
 $creditLimit = (float)($dbUser['credit_limit'] ?? 0);
 $outstandingBalance = (float)($dbUser['outstanding_balance'] ?? 0);
 $availableBalance = max(0, $creditLimit - $outstandingBalance);
-$totalCoins = (int)floor($lifetimeSpend / 100);
+$totalCoins = null;
 
 $totalUnits = 0;
 $shippedCount = 0;
 $deliveredCount = 0;
 $processingCount = 0;
-foreach ($realOrders as $ro) {
-    $totalUnits += (int)($ro['items_count'] ?? 1);
-    $st = strtolower((string)($ro['status'] ?? ''));
+foreach ($realOrders as &$ro) {
+    $ro['subtotal'] = (float)($ro['subtotal'] ?? 0.0);
+    $ro['tax'] = (float)($ro['gst_amount'] ?? $ro['tax'] ?? 0.0);
+    $ro['total'] = (float)($ro['total_amount'] ?? $ro['total'] ?? 0.0);
+    foreach (($ro['items'] ?? []) as $lineItem) {
+        $totalUnits += (int)($lineItem['quantity'] ?? $lineItem['qty'] ?? 0);
+    }
+    $st = strtolower((string)($ro['fulfillment_status'] ?? ($ro['status'] ?? '')));
     if (in_array($st, ['delivered', 'completed'], true)) {
         $deliveredCount++;
-    } elseif (in_array($st, ['shipped', 'in_transit', 'in transit', 'dispatched'], true)) {
+    } elseif (in_array($st, ['shipped', 'in_transit', 'in transit', 'dispatched', 'out_for_delivery'], true)) {
         $shippedCount++;
     } else {
         $processingCount++;
     }
 }
+unset($ro);
 
-$tierName = $totalOrders >= 50 ? 'Tier 2: Silver Partner' : 'Tier 1: Active Reseller';
-$tierRemaining = max(0, 50 - $totalOrders);
-$targetQuota = 250000;
+$tierName = trim((string)($dbUser['tier'] ?? '')) ?: 'Not assigned';
+$targetQuota = 0.0;
 $targetAchieved = $lifetimeSpend;
 $targetRemaining = max(0, $targetQuota - $targetAchieved);
 $gaugePercent = $targetQuota > 0 ? min(100, round(($targetAchieved / $targetQuota) * 100, 2)) : 0;
 $gaugeOffset = round(251 - (251 * ($gaugePercent / 100)));
 $avgOrderValue = $totalOrders > 0 ? round($lifetimeSpend / $totalOrders) : 0;
-$gstInputCredit = round($lifetimeSpend * 0.05);
+$gstInputCredit = array_sum(array_map(static fn($order): float => (float)($order['gst_amount'] ?? $order['tax'] ?? 0), $realOrders));
+$recordedSubtotal = array_sum(array_map(static fn($order): float => (float)($order['subtotal'] ?? 0), $realOrders));
 
 // Dynamic tip coordinates on the semi-circular arc (radius 80, center at 100, 100)
 $gaugeRad = M_PI * (1.0 - ($gaugePercent / 100.0));
@@ -173,7 +222,9 @@ if (!empty($realOrders)) {
             if ($ts !== false && (int)date('Y', $ts) === (int)date('Y')) {
                 $mIdx = (int)date('n', $ts) - 1;
                 $monthlySales[$mIdx] += (float)($ro['total_amount'] ?? 0);
-                $monthlyUnits[$mIdx] += (int)($ro['items_count'] ?? 1);
+                foreach (($ro['items'] ?? []) as $lineItem) {
+                    $monthlyUnits[$mIdx] += (int)($lineItem['quantity'] ?? $lineItem['qty'] ?? 0);
+                }
             }
         }
     }
@@ -181,6 +232,7 @@ if (!empty($realOrders)) {
 
 $chartXCoords = [40, 86, 132, 178, 224, 270, 316, 362, 408, 454, 500, 546];
 $chartMaxVal = !empty($monthlySales) ? max($monthlySales) : 0.0;
+$chartScaleMax = max(100000.0, ceil($chartMaxVal / 50000.0) * 50000.0);
 $chartPoints = [];
 if ($chartMaxVal <= 0) {
     for ($ci = 0; $ci < 12; $ci++) {
@@ -189,9 +241,8 @@ if ($chartMaxVal <= 0) {
     $initialChartLine = 'M 40,158 L 546,158';
     $initialChartArea = 'M 40,158 L 546,158 L 546,158 L 40,158 Z';
 } else {
-    $scaleMax = max(100000.0, ceil($chartMaxVal / 50000.0) * 50000.0);
     for ($ci = 0; $ci < 12; $ci++) {
-        $cyVal = round(158 - (($monthlySales[$ci] / $scaleMax) * 138));
+        $cyVal = round(158 - (($monthlySales[$ci] / $chartScaleMax) * 138));
         $chartPoints[] = ['x' => $chartXCoords[$ci], 'y' => $cyVal];
     }
     $ptStrs = array_map(static fn($p) => "{$p['x']},{$p['y']}", $chartPoints);
@@ -205,7 +256,7 @@ if ($chartMaxVal <= 0) {
 $catalogProducts = [];
 foreach (ProductCatalog::getAll() as $dp) {
     $saleDisc = (float)($dp['sale_discount'] ?? ($dp['sale_price'] ?? 0));
-    
+
     // Use centralized price resolver for Reseller role
     $priceDisplay = ProductCatalog::getPriceDisplay($dp, 'reseller');
     $resellerPrice = $priceDisplay['effective_price'];
@@ -235,7 +286,6 @@ foreach (ProductCatalog::getAll() as $dp) {
         'customer_price'  => $custPrice,
         'reseller_price'  => $resellerPrice,
         'reseller_margin' => $resellerMargin,
-        'wholesale_price' => (float)($dp['effective_wholesale_price'] ?? $resellerPrice),
         'price'           => $resellerPrice,
         'base_price'      => $priceDisplay['base_price'],
         'sale_price'      => $priceDisplay['sale_price'],
@@ -266,50 +316,31 @@ $catalogHasProducts = $catalogProducts !== [];
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    
+
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Reseller B2B Dashboard — DT Brand's Couture</title>
-    
+
     <link rel="manifest" href="/manifest.json">
     <meta name="theme-color" content="#8A681F">
-    
+    <meta name="csrf-token" content="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
+
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 
     <link rel="stylesheet" href="/assets/css/reseller.css?v=<?= @filemtime(__DIR__ . '/assets/css/reseller.css') ?: '3.2.1' ?>">
 
     <!-- ════════════ GLOBAL PRODUCTS & REAL USER BOOTSTRAP ════════════ -->
     <script>
-        window.allProducts = <?php echo json_encode(isset($catalogProducts) ? $catalogProducts : (isset($products) ? $products : [])); ?>;
+        window.DT_CSRF_TOKEN = <?= json_encode($csrfToken, JSON_UNESCAPED_SLASHES) ?>;
+        window.b2bRoleMismatch = <?= json_encode($b2bRoleMismatch) ?>;
+        window.b2bWallet = <?= json_encode($walletData, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) ?>;
+        window.resellerCrmContacts = <?= json_encode($crmContacts, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+        window.allProducts = <?php echo json_encode(isset($catalogProducts) ? $catalogProducts : (isset($products) ? $products : []), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
         window.catalogProducts = window.allProducts;
         window.products = window.allProducts;
-        window.b2bUser = <?php echo json_encode([
-            'id' => $currentUser['id'] ?? null,
-            'name' => $activeUserName,
-            'email' => $activeUserEmail,
-            'phone' => $activeUserPhone,
-            'rawPhone' => preg_replace('/[^0-9]/', '', $activeUserPhone),
-            'companyName' => $activeUserCompanyName,
-            'company_name' => $activeUserCompanyName,
-            'business_name' => $activeUserCompanyName,
-            'gst_number' => $activeUserGstin,
-            'gstin' => $activeUserGstin,
-            'pan' => $activeUserPan,
-            'address' => $activeUserAddress,
-            'address_line1' => $activeUserAddress,
-            'city' => $activeUserCity ?: 'Surat',
-            'state' => $activeUserState ?: 'Gujarat',
-            'pincode' => $activeUserPincode ?: '395002',
-            'shipping_same_as_billing' => true,
-            'tier' => $activeUserTier,
-            'total_earnings' => $realKpis['total_earnings'] ?? 0.0,
-            'commission_rate' => $realKpis['commission_rate'] ?? 15.0
-        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE); ?>;
-        window.b2bOrders = <?php echo json_encode($realOrders); ?>;
-        window.b2bKpis = <?php echo json_encode($realKpis); ?>;
         window.openQuickView = function(id) { if(typeof window.openQV === 'function') window.openQV(id); };
         window.openQuickViewModal = function(id) { if(typeof window.openQV === 'function') window.openQV(id); };
     </script>
@@ -391,7 +422,7 @@ $catalogHasProducts = $catalogProducts !== [];
 
     <!-- ════════════ GLOBAL PRODUCTS & MODAL ENGINE BOOTSTRAP ════════════ -->
     <script>
-        window.allProducts = <?php echo json_encode(isset($catalogProducts) ? $catalogProducts : (isset($products) ? $products : [])); ?>;
+        window.allProducts = <?php echo json_encode(isset($catalogProducts) ? $catalogProducts : (isset($products) ? $products : []), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
         window.catalogProducts = window.allProducts;
         window.products = window.allProducts;
         window.openQuickView = function(id) { if(typeof window.openQV === 'function') window.openQV(id); };
@@ -489,12 +520,12 @@ $catalogHasProducts = $catalogProducts !== [];
 
     <!-- ═══ Main App Layout Grid ═══ -->
     <div class="ws-app-layout">
-        
+
         <!-- ── Left Sidebar Navigation (TailAdmin Style with Gold Theme) ── -->
         <aside class="ws-sidebar" id="wsSidebar">
             <div class="ws-sidebar-brand-box">
                 <a href="/reseller.php" style="display:flex; align-items:center; text-decoration:none;">
-                    <img src="/assets/images/logo.png" onerror="this.onerror=null; this.src='/Shared/Asset/images/logo.png';" alt="DT Brand's" class="ws-brand-img-logo" style="height:36px; width:auto; max-width:150px; object-fit:contain;">
+                    <img src="/assets/images/logo.png" onerror="this.onerror=null; this.src='/assets/images/no-image.svg';" alt="DT Brand's" class="ws-brand-img-logo" style="height:36px; width:auto; max-width:150px; object-fit:contain;">
                 </a>
                 <button class="ws-sidebar-close-btn" onclick="toggleSidebar(false)" aria-label="Close Menu"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
             </div>
@@ -524,7 +555,7 @@ $catalogHasProducts = $catalogProducts !== [];
                         <a class="ws-nav-item" onclick="switchWsTab('orders')">
                             <svg viewBox="0 0 24 24"><line x1="16.5" y1="9.4" x2="7.5" y2="4.21"></line><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
                             <span>Orders</span>
-                            <span class="ws-nav-badge" id="navOrdersCount">6</span>
+                            <span class="ws-nav-badge" id="navOrdersCount"><?= (int)$totalOrders ?></span>
                         </a>
                     </li>
                     <li>
@@ -561,7 +592,7 @@ $catalogHasProducts = $catalogProducts !== [];
                         <a class="ws-nav-item" onclick="switchWsTab('customers')">
                             <svg viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
                             <span>Customers</span>
-                            <span class="ws-nav-badge gold" id="navCustomersCount">12</span>
+                            <span class="ws-nav-badge gold" id="navCustomersCount"><?= count($crmContacts) ?></span>
                         </a>
                     </li>
                     <li>
@@ -630,15 +661,15 @@ $catalogHasProducts = $catalogProducts !== [];
                  TAB 1: OVERVIEW DASHBOARD (TAILADMIN SIZES WITH HERITAGE GOLD)
             ═══════════════════════════════════════ -->
             <section class="ws-tab-pane active" id="tabPaneOverview">
-                
+
                 <!-- Top 4 Primary Metric Stat Cards (3D Frosted Glass Palette with Animated SVGs) -->
                 <div class="ws-metric-cards-grid">
-                    
+
                     <!-- Metric Card 1: Account Tier (Interactive VIP Tier Roadmap Modal Trigger) -->
                     <div class="ws-stat-box" onclick="openVipTierModal()" style="cursor:pointer; position:relative;" title="Tap to view VIP Tier Roadmap">
                         <!-- Left Corner 3D Diagonal Tircha Tag -->
                         <div class="ws-tier-ribbon-tag non-vip" id="wsTierRibbonTag">
-                            <span id="wsTierRibbonText"><?= $totalOrders >= 50 ? 'TIER 2 VIP' : 'NON VIP' ?></span>
+                            <span id="wsTierRibbonText"><?= htmlspecialchars(strtoupper($tierName), ENT_QUOTES, 'UTF-8') ?></span>
                         </div>
 
                         <div class="ws-stat-head-row" style="padding-left:14px;">
@@ -648,13 +679,13 @@ $catalogHasProducts = $catalogProducts !== [];
                             </div>
                         </div>
                         <div class="ws-stat-val-row">
-                            <div class="ws-stat-val-num" id="statVal1" style="color:var(--ws-gold-primary); font-family:var(--ws-font-serif);"><?= $totalOrders >= 50 ? 'Tier 2' : 'Tier 1' ?></div>
+                            <div class="ws-stat-val-num" id="statVal1" style="color:var(--ws-gold-primary); font-family:var(--ws-font-serif);"><?= htmlspecialchars($tierName, ENT_QUOTES, 'UTF-8') ?></div>
                             <div style="display:flex; align-items:center; gap:5px;">
-                                <div class="ws-roadmap-link-wrap" onclick="event.stopPropagation(); openVipTierModal();" title="View VIP Roadmap">
-                                    <span class="ws-roadmap-link-text">Roadmap <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:middle;"><polyline points="9 18 15 12 9 6"></polyline></svg></span>
+                            <div class="ws-roadmap-link-wrap" onclick="event.stopPropagation(); openVipTierModal();" title="View illustrative tier examples">
+                                    <span class="ws-roadmap-link-text">Tier examples <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:middle;"><polyline points="9 18 15 12 9 6"></polyline></svg></span>
                                     <div class="ws-roadmap-running-line"></div>
                                 </div>
-                                <span class="ws-trend-pill up" id="statPill1"><?= $totalOrders ?> / 50 Orders</span>
+                                <span class="ws-trend-pill up" id="statPill1">From account profile</span>
                             </div>
                         </div>
                     </div>
@@ -742,7 +773,7 @@ $catalogHasProducts = $catalogProducts !== [];
                                 </svg>
                             </div>
                             <div class="ws-wallet-metric-content">
-                                <span class="ws-wallet-metric-label">Total Balance</span>
+                                <span class="ws-wallet-metric-label">Available Credit</span>
                                 <span class="ws-wallet-metric-value" id="walletAvailableBalance">₹<?= number_format($availableBalance) ?></span>
                             </div>
                         </div>
@@ -767,8 +798,8 @@ $catalogHasProducts = $catalogProducts !== [];
                                 </svg>
                             </div>
                             <div class="ws-wallet-metric-content">
-                                <span class="ws-wallet-metric-label">Total Coins</span>
-                                <span class="ws-wallet-metric-value gold" id="walletTotalCoins"><?= number_format($totalCoins) ?></span>
+                                <span class="ws-wallet-metric-label">Rewards Balance</span>
+                                <span class="ws-wallet-metric-value gold" id="walletTotalCoins">—</span>
                             </div>
                         </div>
                     </div>
@@ -785,13 +816,13 @@ $catalogHasProducts = $catalogProducts !== [];
 
                 <!-- Middle Analytics Grid (Monthly Sales Bar Chart + Target Gauge) -->
                 <div class="ws-analytics-grid">
-                    
+
                     <!-- Left: Monthly Sales Zigzag Line & Spline Area Chart (Luxury Style) -->
                     <div class="ws-analytics-card">
                         <div class="ws-card-top-bar" style="margin-bottom: 12px;">
                             <div>
                                 <h3 id="chartTitle" style="margin:0; font-family:var(--ws-font-serif); font-size:1.02rem; color:var(--ws-gold-primary); font-weight:800;">Monthly Sales Trend</h3>
-                                <p style="font-size:0.72rem; color:var(--ws-text-muted); margin-top:2px;" id="chartSubtitle">Consignment units & reseller turnover</p>
+                                <p style="font-size:0.72rem; color:var(--ws-text-muted); margin-top:2px;" id="chartSubtitle">Monthly reseller order value for the current calendar year</p>
                             </div>
                             <div class="ws-chart-type-pill">
                                 <button class="ws-chart-type-btn active" id="btnChartZigzag" onclick="switchSalesChartStyle('zigzag', this)">Zigzag</button>
@@ -802,17 +833,17 @@ $catalogHasProducts = $catalogProducts !== [];
                         <!-- Live Tooltip Display -->
                         <div class="ws-chart-tooltip" id="chartLiveTooltip">
                             <span class="ws-chart-tooltip-dot"></span>
-                            <span id="chartTooltipText">Aug (Current): ₹<?= number_format($lifetimeSpend) ?> • <?= number_format($totalUnits) ?> Pcs</span>
+                                <span id="chartTooltipText">Current month: ₹<?= number_format(array_sum(array_slice($monthlySales, (int)date('n') - 1, 1))) ?> order value</span>
                         </div>
 
                         <div class="ws-chart-wrapper" id="salesChartMainWrapper">
                             <div class="ws-chart-svg-container">
                                 <!-- Y Axis Labels -->
                                 <div class="ws-chart-y-axis">
-                                    <span>400k</span>
-                                    <span>300k</span>
-                                    <span>200k</span>
-                                    <span>100k</span>
+                                    <span><?= number_format($chartScaleMax / 1000, 0) ?>k</span>
+                                    <span><?= number_format($chartScaleMax * 0.75 / 1000, 0) ?>k</span>
+                                    <span><?= number_format($chartScaleMax * 0.5 / 1000, 0) ?>k</span>
+                                    <span><?= number_format($chartScaleMax * 0.25 / 1000, 0) ?>k</span>
                                     <span>0k</span>
                                 </div>
 
@@ -842,34 +873,34 @@ $catalogHasProducts = $catalogProducts !== [];
                                     <line class="ws-chart-gridline" x1="0" y1="158" x2="600" y2="158" />
 
                                     <!-- Dynamic Sales Area Fill -->
-                                    <path class="ws-chart-zigzag-area" id="svgAreaPath" 
+                                    <path class="ws-chart-zigzag-area" id="svgAreaPath"
                                           d="<?= htmlspecialchars($initialChartArea) ?>" />
 
                                     <!-- Dynamic Sales Line Stroke -->
-                                    <path class="ws-chart-zigzag-line" id="svgLinePath" 
+                                    <path class="ws-chart-zigzag-line" id="svgLinePath"
                                           d="<?= htmlspecialchars($initialChartLine) ?>" />
 
                                     <!-- 12 Month Interactive Nodes (Dynamically Placed) -->
                                     <?php foreach ($chartPoints as $pi => $pt): ?>
-                                    <circle class="ws-chart-node<?= $pi === 7 ? ' active' : '' ?>" cx="<?= $pt['x'] ?>" cy="<?= $pt['y'] ?>" onmouseover="showChartNodeTooltip(<?= $pi ?>)" onclick="showChartNodeTooltip(<?= $pi ?>)" />
+                                    <circle class="ws-chart-node<?= $pi === ((int)date('n') - 1) ? ' active' : '' ?>" cx="<?= $pt['x'] ?>" cy="<?= $pt['y'] ?>" onmouseover="showChartNodeTooltip(<?= $pi ?>)" onclick="showChartNodeTooltip(<?= $pi ?>)" />
                                     <?php endforeach; ?>
                                 </svg>
                             </div>
 
                             <!-- X Axis Month Labels -->
                             <div class="ws-chart-x-axis">
-                                <span onmouseover="showChartNodeTooltip(0)" onclick="showChartNodeTooltip(0)">Jan</span>
-                                <span onmouseover="showChartNodeTooltip(1)" onclick="showChartNodeTooltip(1)">Feb</span>
-                                <span onmouseover="showChartNodeTooltip(2)" onclick="showChartNodeTooltip(2)">Mar</span>
-                                <span onmouseover="showChartNodeTooltip(3)" onclick="showChartNodeTooltip(3)">Apr</span>
-                                <span onmouseover="showChartNodeTooltip(4)" onclick="showChartNodeTooltip(4)">May</span>
-                                <span onmouseover="showChartNodeTooltip(5)" onclick="showChartNodeTooltip(5)">Jun</span>
-                                <span onmouseover="showChartNodeTooltip(6)" onclick="showChartNodeTooltip(6)">Jul</span>
-                                <span class="active" onmouseover="showChartNodeTooltip(7)" onclick="showChartNodeTooltip(7)">Aug</span>
-                                <span onmouseover="showChartNodeTooltip(8)" onclick="showChartNodeTooltip(8)">Sep</span>
-                                <span onmouseover="showChartNodeTooltip(9)" onclick="showChartNodeTooltip(9)">Oct</span>
-                                <span onmouseover="showChartNodeTooltip(10)" onclick="showChartNodeTooltip(10)">Nov</span>
-                                <span onmouseover="showChartNodeTooltip(11)" onclick="showChartNodeTooltip(11)">Dec</span>
+                                <span class="<?= ((int)date('n') - 1) === 0 ? 'active' : '' ?>" onmouseover="showChartNodeTooltip(0)" onclick="showChartNodeTooltip(0)">Jan</span>
+                                <span class="<?= ((int)date('n') - 1) === 1 ? 'active' : '' ?>" onmouseover="showChartNodeTooltip(1)" onclick="showChartNodeTooltip(1)">Feb</span>
+                                <span class="<?= ((int)date('n') - 1) === 2 ? 'active' : '' ?>" onmouseover="showChartNodeTooltip(2)" onclick="showChartNodeTooltip(2)">Mar</span>
+                                <span class="<?= ((int)date('n') - 1) === 3 ? 'active' : '' ?>" onmouseover="showChartNodeTooltip(3)" onclick="showChartNodeTooltip(3)">Apr</span>
+                                <span class="<?= ((int)date('n') - 1) === 4 ? 'active' : '' ?>" onmouseover="showChartNodeTooltip(4)" onclick="showChartNodeTooltip(4)">May</span>
+                                <span class="<?= ((int)date('n') - 1) === 5 ? 'active' : '' ?>" onmouseover="showChartNodeTooltip(5)" onclick="showChartNodeTooltip(5)">Jun</span>
+                                <span class="<?= ((int)date('n') - 1) === 6 ? 'active' : '' ?>" onmouseover="showChartNodeTooltip(6)" onclick="showChartNodeTooltip(6)">Jul</span>
+                                <span class="<?= ((int)date('n') - 1) === 7 ? 'active' : '' ?>" onmouseover="showChartNodeTooltip(7)" onclick="showChartNodeTooltip(7)">Aug</span>
+                                <span class="<?= ((int)date('n') - 1) === 8 ? 'active' : '' ?>" onmouseover="showChartNodeTooltip(8)" onclick="showChartNodeTooltip(8)">Sep</span>
+                                <span class="<?= ((int)date('n') - 1) === 9 ? 'active' : '' ?>" onmouseover="showChartNodeTooltip(9)" onclick="showChartNodeTooltip(9)">Oct</span>
+                                <span class="<?= ((int)date('n') - 1) === 10 ? 'active' : '' ?>" onmouseover="showChartNodeTooltip(10)" onclick="showChartNodeTooltip(10)">Nov</span>
+                                <span class="<?= ((int)date('n') - 1) === 11 ? 'active' : '' ?>" onmouseover="showChartNodeTooltip(11)" onclick="showChartNodeTooltip(11)">Dec</span>
                             </div>
                         </div>
                     </div>
@@ -879,9 +910,9 @@ $catalogHasProducts = $catalogProducts !== [];
                         <div class="ws-card-top-bar" style="margin-bottom: 8px;">
                             <div>
                                 <h3 style="margin:0; font-family:var(--ws-font-serif); font-size:1.02rem; color:var(--ws-gold-primary); font-weight:800;">Reseller Target</h3>
-                                <p style="font-size:0.72rem; color:var(--ws-text-muted); margin-top:2px;">Monthly resale target & profit velocity</p>
+                                <p style="font-size:0.72rem; color:var(--ws-text-muted); margin-top:2px;">Target tracking is available when a goal is configured</p>
                             </div>
-                            <span class="ws-trend-pill up"><?= $gaugePercent ?>% Quota</span>
+                            <span class="ws-trend-pill"><?= $targetQuota > 0 ? ($gaugePercent . '% Quota') : 'Target not configured' ?></span>
                         </div>
 
                         <div class="ws-gauge-wrap">
@@ -904,20 +935,20 @@ $catalogHasProducts = $catalogProducts !== [];
                                 <circle id="targetGaugeIndicatorGlow" cx="<?= $gaugeTipCx ?>" cy="<?= $gaugeTipCy ?>" r="6" fill="#FFE082" stroke="#8A681F" stroke-width="2.5" filter="url(#gaugeGlow)" style="<?= $gaugePercent > 0 ? '' : 'opacity:0;' ?>" />
                                 <circle id="targetGaugeIndicatorDot" cx="<?= $gaugeTipCx ?>" cy="<?= $gaugeTipCy ?>" r="2.5" fill="#FFFFFF" style="<?= $gaugePercent > 0 ? '' : 'opacity:0;' ?>" />
                             </svg>
-                            <div class="ws-gauge-center-text" id="targetGaugeVal"><?= $gaugePercent ?>%</div>
+                            <div class="ws-gauge-center-text" id="targetGaugeVal"><?= $targetQuota > 0 ? ($gaugePercent . '%') : '—' ?></div>
                             <div class="ws-gauge-badge" id="targetGaugeBadge">
                                 <svg style="width:12px;height:12px;stroke:currentColor;fill:none;stroke-width:2.5;" viewBox="0 0 24 24"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"></polyline><polyline points="17 6 23 6 23 12"></polyline></svg>
-                                <span><?= $totalOrders > 0 ? '+10.4% vs Target' : 'Target Tracking' ?></span>
+                                <span>Target not configured</span>
                             </div>
                             <p class="ws-gauge-desc" id="targetGaugeDesc">
-                                <?= $totalOrders > 0 ? ('You achieved <strong>₹' . number_format($targetAchieved) . '</strong> in resale orders. Just <strong>₹' . number_format($targetRemaining) . '</strong> left to complete ' . htmlspecialchars($tierName) . ' quota!') : 'You have not placed any orders yet. Place your first order to start target tracking!' ?>
+                                A reseller order target has not been configured.
                             </p>
                         </div>
 
                         <div class="ws-gauge-stats-row">
                             <div class="ws-gauge-stat-pill">
                                 <div class="ws-g-stat-label">Target</div>
-                                <div class="ws-g-stat-val" id="gStatTarget" style="color:var(--ws-danger);">₹2.50L</div>
+                                <div class="ws-g-stat-val" id="gStatTarget" style="color:var(--ws-danger);">—</div>
                             </div>
                             <div class="ws-gauge-stat-pill">
                                 <div class="ws-g-stat-label">Achieved</div>
@@ -925,7 +956,7 @@ $catalogHasProducts = $catalogProducts !== [];
                             </div>
                             <div class="ws-gauge-stat-pill">
                                 <div class="ws-g-stat-label">Velocity</div>
-                                <div class="ws-g-stat-val" id="gStatToday" style="color:var(--ws-gold-primary);">₹<?= $totalOrders > 0 ? number_format(round($lifetimeSpend / 30)) : '0' ?>/d</div>
+                                <div class="ws-g-stat-val" id="gStatToday" style="color:var(--ws-gold-primary);">—</div>
                             </div>
                         </div>
                     </div>
@@ -948,7 +979,7 @@ $catalogHasProducts = $catalogProducts !== [];
                             </div>
                             <div class="ws-date-range-pill" id="dateRangeBtn" onclick="openDateRangePicker()">
                                 <svg class="ws-ico gold" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
-                                <span id="selectedDateRangeLabel">Current Cycle</span>
+                                <span id="selectedDateRangeLabel"><?= date('d M', strtotime('monday this week')) ?> - <?= date('d M Y') ?></span>
                                 <svg style="width:12px;height:12px;stroke:currentColor;fill:none;stroke-width:2;margin-left:2px;" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg>
                             </div>
                         </div>
@@ -956,7 +987,7 @@ $catalogHasProducts = $catalogProducts !== [];
 
                     <!-- 3-Column Multi-Dimensional Analytics Grid -->
                     <div class="ws-stats-grid" id="statsDynamicContent">
-                        
+
                         <!-- Column 1: Category Volume Mix & Target Fulfillment -->
                         <div>
                             <div class="ws-stats-col-title">
@@ -966,40 +997,40 @@ $catalogHasProducts = $catalogProducts !== [];
                                 <div class="ws-cat-prog-item">
                                     <div class="ws-cat-prog-header">
                                         <span class="ws-cat-prog-name">Pure Silk & Zari Sarees</span>
-                                        <span class="ws-cat-prog-val"><?= $totalOrders > 0 ? ('₹' . number_format(round($lifetimeSpend * 0.56)) . ' (56%)') : '₹0 (0%)' ?></span>
+                                        <span class="ws-cat-prog-val">—</span>
                                     </div>
                                     <div class="ws-cat-prog-track">
-                                        <div class="ws-cat-prog-fill" style="--prog-w: <?= $totalOrders > 0 ? '88%' : '0%' ?>; animation-delay: 0.6s;"></div>
+                                        <div class="ws-cat-prog-fill" style="--prog-w: 0%; animation-delay: 0.6s;"></div>
                                     </div>
                                 </div>
 
                                 <div class="ws-cat-prog-item">
                                     <div class="ws-cat-prog-header">
                                         <span class="ws-cat-prog-name">Bridal Velvet & Zardosi Lehengas</span>
-                                        <span class="ws-cat-prog-val"><?= $totalOrders > 0 ? ('₹' . number_format(round($lifetimeSpend * 0.24)) . ' (24%)') : '₹0 (0%)' ?></span>
+                                        <span class="ws-cat-prog-val">—</span>
                                     </div>
                                     <div class="ws-cat-prog-track">
-                                        <div class="ws-cat-prog-fill" style="--prog-w: <?= $totalOrders > 0 ? '72%' : '0%' ?>; animation-delay: 0.75s;"></div>
+                                        <div class="ws-cat-prog-fill" style="--prog-w: 0%; animation-delay: 0.75s;"></div>
                                     </div>
                                 </div>
 
                                 <div class="ws-cat-prog-item">
                                     <div class="ws-cat-prog-header">
                                         <span class="ws-cat-prog-name">Royal Anarkali Kurti Sets</span>
-                                        <span class="ws-cat-prog-val"><?= $totalOrders > 0 ? ('₹' . number_format(round($lifetimeSpend * 0.13)) . ' (13%)') : '₹0 (0%)' ?></span>
+                                        <span class="ws-cat-prog-val">—</span>
                                     </div>
                                     <div class="ws-cat-prog-track">
-                                        <div class="ws-cat-prog-fill" style="width: <?= $totalOrders > 0 ? '95%' : '0%' ?>;"></div>
+                                        <div class="ws-cat-prog-fill" style="width: 0%;"></div>
                                     </div>
                                 </div>
 
                                 <div class="ws-cat-prog-item">
                                     <div class="ws-cat-prog-header">
                                         <span class="ws-cat-prog-name">Georgette & Chanderi Fabrics</span>
-                                        <span class="ws-cat-prog-val"><?= $totalOrders > 0 ? ('₹' . number_format(round($lifetimeSpend * 0.07)) . ' (7%)') : '₹0 (0%)' ?></span>
+                                        <span class="ws-cat-prog-val">—</span>
                                     </div>
                                     <div class="ws-cat-prog-track">
-                                        <div class="ws-cat-prog-fill" style="width: <?= $totalOrders > 0 ? '60%' : '0%' ?>;"></div>
+                                        <div class="ws-cat-prog-fill" style="width: 0%;"></div>
                                     </div>
                                 </div>
                             </div>
@@ -1012,24 +1043,24 @@ $catalogHasProducts = $catalogProducts !== [];
                             </div>
                             <div class="ws-kpi-grid" id="kpiGrid">
                                 <div class="ws-kpi-box">
-                                    <div class="ws-kpi-label">Avg. Reseller Margin</div>
-                                    <div class="ws-kpi-num"><?= $realKpis['commission_rate'] ?? 15 ?>%</div>
-                                    <div class="ws-kpi-sub"><?= $totalOrders > 0 ? '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="5 12 12 5 19 12"></polyline></svg> Direct Atelier Margins' : '15% Standard Margin' ?></div>
+                                    <div class="ws-kpi-label">Configured Commission Rate</div>
+                                    <div class="ws-kpi-num"><?= (float)($realKpis['commission_rate'] ?? 0) > 0 ? number_format((float)$realKpis['commission_rate'], 2) . '%' : '—' ?></div>
+                                    <div class="ws-kpi-sub"><?= (float)($realKpis['commission_rate'] ?? 0) > 0 ? 'Configured account rate; payout is not verified' : 'No commission rate configured' ?></div>
                                 </div>
                                 <div class="ws-kpi-box">
                                     <div class="ws-kpi-label">Customer Delivery TAT</div>
-                                    <div class="ws-kpi-num"><?= $totalOrders > 0 ? '1.8 Days' : '0 Days' ?></div>
-                                    <div class="ws-kpi-sub"><svg class="ws-ico gold ws-ico-sm" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg> Express Customer Dispatch</div>
+                                    <div class="ws-kpi-num">—</div>
+                                    <div class="ws-kpi-sub">Customer delivery dates are not tracked</div>
                                 </div>
                                 <div class="ws-kpi-box">
-                                    <div class="ws-kpi-label">Total Resale Earned</div>
-                                    <div class="ws-kpi-num">₹<?= number_format($totalEarnings) ?></div>
-                                    <div class="ws-kpi-sub"><svg class="ws-ico gold ws-ico-sm" viewBox="0 0 24 24"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"></path><polyline points="16 6 12 2 8 6"></polyline><line x1="12" y1="2" x2="12" y2="15"></line></svg> <?= $totalOrders ?> Orders Realized</div>
+                                    <div class="ws-kpi-label">Estimated Commission</div>
+                                    <div class="ws-kpi-num"><?= (float)($realKpis['commission_rate'] ?? 0) > 0 ? '₹' . number_format($totalEarnings) : '—' ?></div>
+                                    <div class="ws-kpi-sub"><?= (float)($realKpis['commission_rate'] ?? 0) > 0 ? 'Estimate from configured rate; payout is not verified' : 'Commission is not configured' ?></div>
                                 </div>
                                 <div class="ws-kpi-box">
                                     <div class="ws-kpi-label">Customer Repeat Rate</div>
-                                    <div class="ws-kpi-num"><?= $totalOrders > 0 ? '88.5%' : '0%' ?></div>
-                                    <div class="ws-kpi-sub"><svg class="ws-ico gold ws-ico-sm" viewBox="0 0 24 24"><polyline points="17 1 21 5 17 9"></polyline><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><polyline points="7 23 3 19 7 15"></polyline><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg> 5.0 Buyer Rating</div>
+                                    <div class="ws-kpi-num">—</div>
+                                    <div class="ws-kpi-sub">End-customer orders and ratings are not linked</div>
                                 </div>
                             </div>
                         </div>
@@ -1037,28 +1068,28 @@ $catalogHasProducts = $catalogProducts !== [];
                         <!-- Column 3: VIP Tier Roadmap Milestone -->
                         <div>
                             <div class="ws-stats-col-title">
-                                <span><svg class="ws-ico gold" style="margin-right:5px;" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><circle cx="12" cy="12" r="6"></circle><circle cx="12" cy="12" r="2"></circle></svg> VIP Tier Milestone</span>
+                                <span><svg class="ws-ico gold" style="margin-right:5px;" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><circle cx="12" cy="12" r="6"></circle><circle cx="12" cy="12" r="2"></circle></svg> Account Tier</span>
                             </div>
                             <div class="ws-tier-status-box" style="padding:14px; display:flex; flex-direction:column; justify-content:space-between; background:linear-gradient(135deg, #FFFFFF 0%, #FEFAF0 100%); border:1.5px solid rgba(212,175,55,0.45); border-radius:12px;">
                                 <div>
                                     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
                                         <span class="ws-tier-badge active" id="statsMilestoneBadge" style="font-size:0.60rem; font-weight:800;"><?= $tierName ?></span>
-                                        <span id="statsMilestoneOrders" style="font-size:0.66rem; font-weight:800; color:#15803D;"><?= $totalOrders ?> / 50 Orders</span>
+                                        <span id="statsMilestoneOrders" style="font-size:0.66rem; font-weight:800; color:#15803D;"><?= $totalOrders ?> recorded orders</span>
                                     </div>
                                     <h4 id="statsMilestoneVal" style="font-size:1.10rem; font-weight:900; color:var(--ws-text-main); margin:0 0 6px; font-family:var(--ws-font-serif); letter-spacing:0.2px;">
                                         <?= $tierName ?>
                                     </h4>
                                     <!-- Progress Bar -->
                                     <div style="height:6px; background:#F1ECE1; border-radius:4px; overflow:hidden; margin-bottom:8px;">
-                                        <div id="statsMilestoneBar" style="height:100%; width:<?= min(100, round(($totalOrders / 50) * 100)) ?>%; background:linear-gradient(90deg, #10B981, #059669); border-radius:4px;"></div>
+                                        <div id="statsMilestoneBar" style="height:100%; width:0%; background:linear-gradient(90deg, #10B981, #059669); border-radius:4px;"></div>
                                     </div>
                                     <p id="statsMilestoneDesc" style="font-size:0.73rem; color:#57534E; line-height:1.35; margin:0;">
-                                        Complete <strong><?= $tierRemaining ?> more orders</strong> to automatically unlock <strong>Tier 2: Silver Reseller</strong> with an extra +3% margin rebate!
+                                        Order milestone shown for reference. Tier benefits and rebates are not configured in this dashboard.
                                     </p>
                                 </div>
 
                                 <button class="ws-btn ws-btn-primary ws-btn-sm" style="margin-top:10px; width:100%; justify-content:center;" onclick="openVipTierModal()">
-                                    <svg class="ws-ico" style="stroke:#FFFFFF;margin-right:4px;" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg> View VIP Roadmap
+                                    <svg class="ws-ico" style="stroke:#FFFFFF;margin-right:4px;" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg> View Tier Examples
                                 </button>
                             </div>
                         </div>
@@ -1095,7 +1126,7 @@ $catalogHasProducts = $catalogProducts !== [];
                     <div class="ws-slider-wrap">
                         <button class="ws-slider-nav-btn prev" onclick="slideTrendingProducts(-1)" aria-label="Previous"><svg style="width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2.5;" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"></polyline></svg></button>
                         <div class="ws-slider-track" id="wsTrendingSliderTrack">
-                            <?php foreach ($catalogProducts as $prod): 
+                            <?php foreach ($catalogProducts as $prod):
                                 $badge_raw = $prod['badge'] ?? 'Bestseller';
                                 $badge_slug = strtolower(preg_replace('/[^a-z0-9_-]/i', '', str_replace(' ', '-', (string)$badge_raw)));
                                 // Guarded: retail_price is 0 for a product still awaiting pricing, and
@@ -1104,9 +1135,9 @@ $catalogHasProducts = $catalogProducts !== [];
                                     ? (int)round((($prod['retail_price'] - $prod['wholesale_price']) / $prod['retail_price']) * 100)
                                     : 0;
                             ?>
-                            <article class="product-card" data-product-id="<?= $prod['id'] ?>" role="listitem">
+                            <article class="product-card" data-product-id="<?= (int)$prod['id'] ?>" role="listitem">
                                 <div class="card-image-wrap">
-                                    <a href="/product.php?id=<?= $prod['id'] ?>" style="display:block;width:100%;height:100%;">
+                                    <a href="/product.php?id=<?= (int)$prod['id'] ?>" style="display:block;width:100%;height:100%;">
                                         <!-- The onerror swap to product1.png is gone: a product with no photo
                                              used to display another product's saree as if it were its own. -->
                                         <img src="<?= htmlspecialchars($prod['image']) ?>" alt="<?= htmlspecialchars($prod['name']) ?>" class="card-img<?= empty($prod['has_photo']) ? ' card-img-empty' : '' ?>" loading="lazy">
@@ -1115,22 +1146,22 @@ $catalogHasProducts = $catalogProducts !== [];
                                     <span class="card-badge badge-<?= $badge_slug ?>"><?= htmlspecialchars($prod['badge']) ?></span>
                                     <?php endif; ?>
                                     <!-- Wishlist Button -->
-                                    <button type="button" class="card-wishlist-btn" data-id="<?= $prod['id'] ?>" onclick="event.stopPropagation();event.preventDefault();toggleWholesaleWishlist(<?= $prod['id'] ?>, this)" aria-label="Wishlist <?= htmlspecialchars($prod['name']) ?>" aria-pressed="false">
+                                    <button type="button" class="card-wishlist-btn" data-id="<?= (int)$prod['id'] ?>" onclick="event.stopPropagation();event.preventDefault();toggleWholesaleWishlist(<?= (int)$prod['id'] ?>, this)" aria-label="Wishlist <?= htmlspecialchars($prod['name']) ?>" aria-pressed="false">
                                         <svg viewBox="0 0 24 24"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
                                     </button>
 
                                     <!-- Mobile Quick View Button -->
-                                    <button type="button" class="card-mobile-qv-btn quick-view-btn" data-id="<?= $prod['id'] ?>" onclick="event.stopPropagation();event.preventDefault();if(typeof window.openQV==='function'){window.openQV(<?= $prod['id'] ?>);}else{openQuickOrderModal(<?= htmlspecialchars(json_encode($prod)) ?>);}" aria-label="Quick View <?= htmlspecialchars($prod['name']) ?>">
+                                    <button type="button" class="card-mobile-qv-btn quick-view-btn" data-id="<?= (int)$prod['id'] ?>" onclick="event.stopPropagation();event.preventDefault();if(typeof window.openQV==='function'){window.openQV(<?= (int)$prod['id'] ?>);}else{openQuickOrderModal(<?= htmlspecialchars(json_encode($prod, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, "UTF-8") ?>);}" aria-label="Quick View <?= htmlspecialchars($prod['name']) ?>">
                                         <svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
                                     </button>
 
                                     <!-- Desktop Quick View Overlay -->
                                     <div class="card-quick-view" aria-hidden="true">
-                                        <button type="button" class="quick-view-btn" data-id="<?= $prod['id'] ?>" onclick="event.stopPropagation();event.preventDefault();if(typeof window.openQV==='function'){window.openQV(<?= $prod['id'] ?>);}else{openQuickOrderModal(<?= htmlspecialchars(json_encode($prod)) ?>);}">Quick View</button>
+                                        <button type="button" class="quick-view-btn" data-id="<?= (int)$prod['id'] ?>" onclick="event.stopPropagation();event.preventDefault();if(typeof window.openQV==='function'){window.openQV(<?= (int)$prod['id'] ?>);}else{openQuickOrderModal(<?= htmlspecialchars(json_encode($prod, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, "UTF-8") ?>);}">Quick View</button>
                                     </div>
 
                                     <!-- Share Button on Photo (Directly Above Category Tag) -->
-                                    <button type="button" class="card-share-btn" data-id="<?= $prod['id'] ?>" aria-label="Share <?= htmlspecialchars($prod['name']) ?>" title="Share <?= htmlspecialchars($prod['name']) ?>" onclick="event.stopPropagation();event.preventDefault();if(typeof window.shareProductCard==='function'){shareProductCard(<?= $prod['id'] ?>);}else{shareWholesaleProduct(<?= htmlspecialchars(json_encode($prod)) ?>);}">
+                                    <button type="button" class="card-share-btn" data-id="<?= (int)$prod['id'] ?>" aria-label="Share <?= htmlspecialchars($prod['name']) ?>" title="Share <?= htmlspecialchars($prod['name']) ?>" onclick="event.stopPropagation();event.preventDefault();if(typeof window.shareProductCard==='function'){shareProductCard(<?= (int)$prod['id'] ?>);}else{shareWholesaleProduct(<?= htmlspecialchars(json_encode($prod, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, "UTF-8") ?>);}">
                                         <svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
                                     </button>
                                     <?php if ($prod['category'] !== ''): ?>
@@ -1139,7 +1170,7 @@ $catalogHasProducts = $catalogProducts !== [];
                                 </div>
                                 <div class="card-body">
                                     <h2 class="card-name">
-                                        <a href="/product.php?id=<?= $prod['id'] ?>" style="color:inherit;text-decoration:none;">
+                                        <a href="/product.php?id=<?= (int)$prod['id'] ?>" style="color:inherit;text-decoration:none;">
                                             <?= htmlspecialchars($prod['name']) ?>
                                         </a>
                                     </h2>
@@ -1166,7 +1197,7 @@ $catalogHasProducts = $catalogProducts !== [];
                                             <?php endif; ?>
                                         </div>
                                         <!-- Direct Add to Cart '+' Button next to Sale Price -->
-                                        <button type="button" class="card-smart-add-cart-btn" data-id="<?= $prod['id'] ?>" onclick="event.stopPropagation();event.preventDefault();directAddWholesaleToCart(<?= htmlspecialchars(json_encode($prod)) ?>, this)" aria-label="Add <?= htmlspecialchars($prod['name']) ?> to Cart" title="Direct Add to Cart">
+                                        <button type="button" class="card-smart-add-cart-btn" data-id="<?= (int)$prod['id'] ?>" onclick="event.stopPropagation();event.preventDefault();directAddWholesaleToCart(<?= htmlspecialchars(json_encode($prod, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, "UTF-8") ?>, this)" aria-label="Add <?= htmlspecialchars($prod['name']) ?> to Cart" title="Direct Add to Cart">
                                             <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
                                         </button>
                                     </div>
@@ -1209,8 +1240,18 @@ $catalogHasProducts = $catalogProducts !== [];
 
             <!-- ═══════════════════════════════════════
                  TAB 2: MY DETAILS
-            ══�                        <div class="ws-form-grid">
-                            
+            ═══════════════════════════════════════ -->
+            <section class="ws-tab-pane" id="tabPaneDetails">
+                <div class="ws-card">
+                    <div class="ws-card-header">
+                        <div class="ws-card-title-group">
+                            <h3>Profile Edit</h3>
+                        </div>
+                    </div>
+
+                    <form id="wsDetailsForm" onsubmit="return handleSaveWholesalerDetails(event)">
+                        <div class="ws-form-grid">
+
                             <div class="ws-form-group">
                                 <label class="ws-label" for="wsProfName">Full Name / Authorized Rep <span class="req">*</span></label>
                                 <input type="text" id="wsProfName" class="ws-input" placeholder="Enter Full Name" value="<?= htmlspecialchars($activeUserName) ?>" required>
@@ -1278,8 +1319,8 @@ $catalogHasProducts = $catalogProducts !== [];
                         <div class="ws-gst-option-card<?= !empty($activeUserGstin) ? ' selected' : '' ?>" id="gstCardGst" onclick="selectGstMode('gst')">
                             <div class="ws-radio-dot"></div>
                             <div>
-                                <strong style="font-size:0.88rem; color:var(--ws-text-main);">Registered with GST (Input Tax Credit)</strong>
-                                <p style="font-size:0.75rem; color:var(--ws-text-muted); margin-top:2px;">Get official GSTR-1 compliant tax invoices for input tax credit.</p>
+                                <strong style="font-size:0.88rem; color:var(--ws-text-main);">Registered with GST</strong>
+                                <p style="font-size:0.75rem; color:var(--ws-text-muted); margin-top:2px;">Add a GSTIN to your business tax profile. Government registration status is tracked separately.</p>
                             </div>
                         </div>
 
@@ -1294,7 +1335,7 @@ $catalogHasProducts = $catalogProducts !== [];
 
                     <form id="wsGstForm" onsubmit="handleSaveGstProfile(event)">
                         <div class="ws-form-grid">
-                            
+
                             <div class="ws-form-group full" id="wsCompanyNameFieldWrap" style="<?= empty($activeUserGstin) ? 'display:none;' : '' ?>">
                                 <label class="ws-label" for="wsCompanyName">Registered Legal Trade Name / Firm Name <span class="req">*</span></label>
                                 <input type="text" id="wsCompanyName" class="ws-input" placeholder="Enter Registered Business / Enterprise Name" value="<?= htmlspecialchars($activeUserCompanyName) ?>" <?= !empty($activeUserGstin) ? 'required' : '' ?>>
@@ -1306,6 +1347,7 @@ $catalogHasProducts = $catalogProducts !== [];
                                     <span id="gstStateDetectTag" style="font-size:0.72rem; color:var(--ws-gold-primary); font-weight:700;">Format: 15-Digit GSTIN</span>
                                 </label>
                                 <input type="text" id="wsGstNumber" class="ws-input" placeholder="24AAAAA0000A1Z5" maxlength="15" value="<?= htmlspecialchars($activeUserGstin) ?>" style="text-transform:uppercase; font-family:monospace; letter-spacing:0.08em;" oninput="validateGstinInput(this)">
+                                <small id="gstVerificationStatus" style="font-size:0.72rem; color:<?= $activeUserGstVerified ? '#15803D' : '#64748B' ?>; margin-top:5px;"><?= $activeUserGstVerified ? 'GSTIN verified by an administrator.' : 'GSTIN format can be checked here; government registration is not verified by this form.' ?></small>
                             </div>
 
                             <div class="ws-form-group full" id="nonGstNoticeWrap" style="<?= !empty($activeUserGstin) ? 'display:none;' : 'display:block;' ?>">
@@ -1343,7 +1385,7 @@ $catalogHasProducts = $catalogProducts !== [];
                         </div>
                         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                             <span class="ws-status-badge delivered" style="font-size:0.70rem; padding:4px 9px; font-weight:800; border-radius:6px; flex-shrink:0;">
-                                <svg width="12" height="12" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="2" style="vertical-align:-1px; margin-right:3px;"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>GST Verified Dispatch
+                                <svg width="12" height="12" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="2" style="vertical-align:-1px; margin-right:3px;"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>Order status
                             </span>
                             <button type="button" class="dt-btn-gold" onclick="openAddAddressModal()" style="font-size:0.75rem; padding:6px 14px; font-weight:800; border-radius:8px; display:inline-flex; align-items:center; gap:5px; cursor:pointer; box-shadow:0 2px 6px rgba(184,134,11,0.25);">
                                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#111827" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
@@ -1352,7 +1394,7 @@ $catalogHasProducts = $catalogProducts !== [];
                         </div>
                     </div>
                     <p style="margin:0 0 16px 0; font-size:0.78rem; color:var(--ws-text-muted);">
-                        Verified GST billing headquarters, default transport destinations, and warehouse hubs.
+                        Saved billing details and dispatch destinations for reseller orders.
                     </p>
 
                     <!-- Dynamic Saved Address Cards Grid (Renders ALL User Addresses from Database) -->
@@ -1363,18 +1405,18 @@ $catalogHasProducts = $catalogProducts !== [];
                                 <div>
                                     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
                                         <span style="font-size:0.68rem; font-weight:800; background:linear-gradient(135deg, #FEF3C7, #FDE68A); color:#92400E; padding:3px 8px; border-radius:6px; border:1px solid rgba(217,119,6,0.3); text-transform:uppercase; letter-spacing:0.3px; display:inline-flex; align-items:center; gap:4px;">
-                                            <svg width="12" height="12" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>Registered GST Billing Address
+                                            <svg width="12" height="12" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>Billing Address
                                         </span>
-                                        <span style="font-size:0.65rem; font-weight:800; background:#FAF5E8; color:#8A681F; border:1px solid #D4AF37; padding:2px 7px; border-radius:5px;">Official Invoicing</span>
+                                        <span style="font-size:0.65rem; font-weight:800; background:#FAF5E8; color:#8A681F; border:1px solid #D4AF37; padding:2px 7px; border-radius:5px;">Billing Details</span>
                                     </div>
                                     <div style="font-weight:800; font-size:0.95rem; color:var(--ws-text-main); margin-bottom:4px;" id="addrPreviewBillingComp"><?= htmlspecialchars($activeUserCompanyName) ?></div>
                                     <div style="font-size:0.78rem; color:var(--ws-text-muted); line-height:1.45;" id="addrPreviewBillingFull">
-                                        <?= htmlspecialchars($activeUserAddress) ?><br>
-                                        <?= htmlspecialchars($activeUserCity ?: 'Surat') ?>, <?= htmlspecialchars($activeUserState ?: 'Gujarat') ?> - <?= htmlspecialchars($activeUserPincode ?: '395002') ?><?= !empty($activeUserGstin) ? ' (GSTIN: <strong>' . htmlspecialchars($activeUserGstin) . '</strong>)' : '' ?>
+                                        <?php $billingPreview = array_filter([$activeUserAddress, implode(', ', array_filter([$activeUserCity, $activeUserState, $activeUserPincode])), $activeUserGstin ? 'GSTIN: ' . $activeUserGstin : '']); ?>
+                                        <?= $billingPreview ? htmlspecialchars(implode(' · ', $billingPreview), ENT_QUOTES, 'UTF-8') : 'No billing address saved.' ?>
                                     </div>
                                     <div style="font-size:0.74rem; font-weight:700; color:var(--ws-gold-primary); margin-top:8px; display:flex; align-items:center; gap:5px;" id="addrPreviewBillingAttn">
                                         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path></svg>
-                                        <span>Attn: <?= htmlspecialchars($activeUserName) ?> (+91 <?= htmlspecialchars($activeUserPhoneDigits ?: '917046363528') ?>)</span>
+                                        <span><?= htmlspecialchars(implode(' · ', array_filter([$activeUserName, $activeUserPhoneDigits])), ENT_QUOTES, 'UTF-8') ?: 'No contact details saved.' ?></span>
                                     </div>
                                 </div>
                                 <div style="padding-top:10px; border-top:1px solid rgba(212,175,55,0.2); display:flex; align-items:center; gap:8px;">
@@ -1385,9 +1427,9 @@ $catalogHasProducts = $catalogProducts !== [];
                                 </div>
                             </div>
                         <?php else: ?>
-                            <?php 
+                            <?php
                             $hasBillingRendered = false;
-                            foreach ($userSavedAddresses as $addr): 
+                            foreach ($userSavedAddresses as $addr):
                                 $aId = (int)($addr['id'] ?? 0);
                                 $aType = strtolower((string)($addr['address_type'] ?? 'shipping'));
                                 $aDef = !empty($addr['is_default']);
@@ -1400,7 +1442,7 @@ $catalogHasProducts = $catalogProducts !== [];
                                 }
                                 $isWh = ($aType === 'warehouse');
                                 $isDefShip = $aDef && !$isBill;
-                                
+
                                 $rName = trim((string)($addr['recipient_name'] ?? ''));
                                 if ($rName === '') $rName = $activeUserCompanyName ?: 'Valued Partner';
                                 $aPhone = trim((string)($addr['phone'] ?? ''));
@@ -1409,7 +1451,7 @@ $catalogHasProducts = $catalogProducts !== [];
                                 $aCity  = trim((string)($addr['city'] ?? 'Surat'));
                                 $aState = trim((string)($addr['state'] ?? 'Gujarat'));
                                 $aPin   = trim((string)($addr['pincode'] ?? '395002'));
-                                
+
                                 $cardJson = htmlspecialchars(json_encode([
                                     'id' => $aId,
                                     'recipient_name' => $rName,
@@ -1520,7 +1562,7 @@ $catalogHasProducts = $catalogProducts !== [];
                     <!-- COLLAPSIBLE EDIT FORM CONTAINER (HIDDEN BY DEFAULT!) -->
                     <div id="wsAddressEditDrawer" style="display:none; margin-top:10px;">
                         <form id="wsAddressForm" onsubmit="handleSaveAddress(event)">
-                            
+
                             <!-- ════ FORM 1: EDIT MAIN REGISTERED BILLING ADDRESS ════ -->
                             <div id="wsMainAddressSectionWrap" style="display:none; background:#FAF8F4; border:1.5px solid var(--ws-gold-border); border-radius:14px; padding:18px; margin-bottom:18px; box-shadow:0 4px 14px rgba(217,119,6,0.08);">
                                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; padding-bottom:10px; border-bottom:1px solid rgba(212,175,55,0.3);">
@@ -1765,14 +1807,14 @@ $catalogHasProducts = $catalogProducts !== [];
                 <!-- Top 4 KPI Summary Cards for Reports -->
                 <div class="ws-report-kpis-grid">
                     <div class="ws-kpi-box">
-                        <div class="ws-kpi-label">Total Invoiced Turnover</div>
+                        <div class="ws-kpi-label">Reseller Order Value</div>
                         <div class="ws-kpi-num" id="repKpiTurnover" style="color:var(--ws-gold-primary);">₹<?= number_format($lifetimeSpend) ?></div>
-                        <div class="ws-kpi-sub">100% Cleared GST Invoices</div>
+                        <div class="ws-kpi-sub">Recorded reseller order totals</div>
                     </div>
                     <div class="ws-kpi-box">
-                        <div class="ws-kpi-label">Input Tax Credit (ITC)</div>
+                        <div class="ws-kpi-label">Recorded GST Amount</div>
                         <div class="ws-kpi-num" id="repKpiItc" style="color:#10B981;">₹<?= number_format($gstInputCredit) ?></div>
-                        <div class="ws-kpi-sub">GSTR-2B Reconciled (5% GST)</div>
+                        <div class="ws-kpi-sub">From saved order GST fields; not ITC reconciliation</div>
                     </div>
                     <div class="ws-kpi-box">
                         <div class="ws-kpi-label">Total Units Procured</div>
@@ -1782,7 +1824,7 @@ $catalogHasProducts = $catalogProducts !== [];
                     <div class="ws-kpi-box">
                         <div class="ws-kpi-label">Avg. Consignment Value</div>
                         <div class="ws-kpi-num" id="repKpiAvg">₹<?= number_format($avgOrderValue) ?></div>
-                        <div class="ws-kpi-sub">Tier 1 Volume Margin Rates</div>
+                        <div class="ws-kpi-sub">Average across recorded reseller orders</div>
                     </div>
                 </div>
 
@@ -1827,11 +1869,11 @@ $catalogHasProducts = $catalogProducts !== [];
                                 <tr>
                                     <th>Consignment</th>
                                     <th>Date</th>
-                                    <th>HSN</th>
+                                    <th>HSN (if recorded)</th>
                                     <th>Product / Lot Details</th>
                                     <th>Qty</th>
-                                    <th>Taxable Value</th>
-                                    <th>GST (5%)</th>
+                                    <th>Order Subtotal</th>
+                                    <th>Recorded GST</th>
                                     <th>Net Total</th>
                                     <th>Payment Mode</th>
                                     <th>Actions</th>
@@ -1907,7 +1949,7 @@ $catalogHasProducts = $catalogProducts !== [];
                     </div>
 
                     <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(clamp(260px, 45vw, 320px), 1fr)); gap:16px;">
-                        
+
                         <!-- Open New Ticket Form -->
                         <div style="background:#FAF8F4; padding:18px; border-radius:12px; border:1.5px solid var(--ws-border); box-shadow:0 2px 8px rgba(0,0,0,0.02);">
                             <div style="display:flex; align-items:center; gap:8px; margin-bottom:14px; padding-bottom:10px; border-bottom:1px solid var(--ws-border);">
@@ -1935,7 +1977,7 @@ $catalogHasProducts = $catalogProducts !== [];
                                     <select id="ticketCategory" class="ws-select" required>
                                         <option value="Logistics & Dispatch">Logistics & Dispatch Inquiry</option>
                                         <option value="Bulk Pricing Negotiation">Bulk Lot Pricing & Discount Enquiry</option>
-                                        <option value="GST Tax Invoice Issue">GST Input Tax Credit Invoice Query</option>
+                                        <option value="GST Tax Invoice Issue">Tax invoice request</option>
                                         <option value="Quality Inspection">Sample & Quality Assurance Query</option>
                                     </select>
                                 </div>
@@ -2118,7 +2160,7 @@ $catalogHasProducts = $catalogProducts !== [];
                     </div>
 
                     <div class="ws-master-catalog-grid" id="wsForYouSliderTrack">
-                        <?php foreach ($catalogProducts as $prod): 
+                        <?php foreach ($catalogProducts as $prod):
                             $badge_raw = $prod['badge'] ?? 'Bestseller';
                             $badge_slug = strtolower(preg_replace('/[^a-z0-9_-]/i', '', str_replace(' ', '-', (string)$badge_raw)));
                             // Guarded: retail_price is 0 for a product still awaiting pricing, and
@@ -2127,9 +2169,9 @@ $catalogHasProducts = $catalogProducts !== [];
                                 ? (int)round((($prod['retail_price'] - $prod['wholesale_price']) / $prod['retail_price']) * 100)
                                 : 0;
                         ?>
-                        <article class="product-card" data-product-id="<?= $prod['id'] ?>" role="listitem">
+                        <article class="product-card" data-product-id="<?= (int)$prod['id'] ?>" role="listitem">
                             <div class="card-image-wrap">
-                                <a href="/product.php?id=<?= $prod['id'] ?>" style="display:block;width:100%;height:100%;">
+                                <a href="/product.php?id=<?= (int)$prod['id'] ?>" style="display:block;width:100%;height:100%;">
                                     <!-- The onerror swap to product1.png is gone: a product with no photo
                                          used to display another product's saree as if it were its own. -->
                                     <img src="<?= htmlspecialchars($prod['image']) ?>" alt="<?= htmlspecialchars($prod['name']) ?>" class="card-img<?= empty($prod['has_photo']) ? ' card-img-empty' : '' ?>" loading="lazy">
@@ -2141,22 +2183,22 @@ $catalogHasProducts = $catalogProducts !== [];
                                 <?php endif; ?>
 
                                 <!-- Wishlist Button -->
-                                <button type="button" class="card-wishlist-btn" data-id="<?= $prod['id'] ?>" onclick="event.stopPropagation();event.preventDefault();toggleWholesaleWishlist(<?= $prod['id'] ?>, this)" aria-label="Wishlist <?= htmlspecialchars($prod['name']) ?>" aria-pressed="false">
+                                <button type="button" class="card-wishlist-btn" data-id="<?= (int)$prod['id'] ?>" onclick="event.stopPropagation();event.preventDefault();toggleWholesaleWishlist(<?= (int)$prod['id'] ?>, this)" aria-label="Wishlist <?= htmlspecialchars($prod['name']) ?>" aria-pressed="false">
                                     <svg viewBox="0 0 24 24"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
                                 </button>
 
                                 <!-- Mobile Quick View Button -->
-                                <button type="button" class="card-mobile-qv-btn quick-view-btn" data-id="<?= $prod['id'] ?>" onclick="event.stopPropagation();event.preventDefault();if(typeof window.openQV==='function'){window.openQV(<?= $prod['id'] ?>);}else{openQuickOrderModal(<?= htmlspecialchars(json_encode($prod)) ?>);}" aria-label="Quick View <?= htmlspecialchars($prod['name']) ?>">
+                                <button type="button" class="card-mobile-qv-btn quick-view-btn" data-id="<?= (int)$prod['id'] ?>" onclick="event.stopPropagation();event.preventDefault();if(typeof window.openQV==='function'){window.openQV(<?= (int)$prod['id'] ?>);}else{openQuickOrderModal(<?= htmlspecialchars(json_encode($prod, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, "UTF-8") ?>);}" aria-label="Quick View <?= htmlspecialchars($prod['name']) ?>">
                                     <svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
                                 </button>
 
                                 <!-- Desktop Quick View Overlay -->
                                 <div class="card-quick-view" aria-hidden="true">
-                                    <button type="button" class="quick-view-btn" data-id="<?= $prod['id'] ?>" onclick="event.stopPropagation();event.preventDefault();if(typeof window.openQV==='function'){window.openQV(<?= $prod['id'] ?>);}else{openQuickOrderModal(<?= htmlspecialchars(json_encode($prod)) ?>);}">Quick View</button>
+                                    <button type="button" class="quick-view-btn" data-id="<?= (int)$prod['id'] ?>" onclick="event.stopPropagation();event.preventDefault();if(typeof window.openQV==='function'){window.openQV(<?= (int)$prod['id'] ?>);}else{openQuickOrderModal(<?= htmlspecialchars(json_encode($prod, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, "UTF-8") ?>);}">Quick View</button>
                                 </div>
 
                                 <!-- Share Button on Photo (Directly Above Category Tag) -->
-                                <button type="button" class="card-share-btn" data-id="<?= $prod['id'] ?>" aria-label="Share <?= htmlspecialchars($prod['name']) ?>" title="Share <?= htmlspecialchars($prod['name']) ?>" onclick="event.stopPropagation();event.preventDefault();if(typeof window.shareProductCard==='function'){shareProductCard(<?= $prod['id'] ?>);}else{shareWholesaleProduct(<?= htmlspecialchars(json_encode($prod)) ?>);}">
+                                <button type="button" class="card-share-btn" data-id="<?= (int)$prod['id'] ?>" aria-label="Share <?= htmlspecialchars($prod['name']) ?>" title="Share <?= htmlspecialchars($prod['name']) ?>" onclick="event.stopPropagation();event.preventDefault();if(typeof window.shareProductCard==='function'){shareProductCard(<?= (int)$prod['id'] ?>);}else{shareWholesaleProduct(<?= htmlspecialchars(json_encode($prod, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, "UTF-8") ?>);}">
                                     <svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
                                 </button>
 
@@ -2169,7 +2211,7 @@ $catalogHasProducts = $catalogProducts !== [];
                             <div class="card-body">
                                 <!-- Product Title -->
                                 <h2 class="card-name">
-                                    <a href="/product.php?id=<?= $prod['id'] ?>" style="color:inherit;text-decoration:none;">
+                                    <a href="/product.php?id=<?= (int)$prod['id'] ?>" style="color:inherit;text-decoration:none;">
                                         <?= htmlspecialchars($prod['name']) ?>
                                     </a>
                                 </h2>
@@ -2199,7 +2241,7 @@ $catalogHasProducts = $catalogProducts !== [];
                                         <?php endif; ?>
                                     </div>
                                     <!-- Direct Add to Cart '+' Button next to Sale Price -->
-                                    <button type="button" class="card-smart-add-cart-btn" data-id="<?= $prod['id'] ?>" onclick="event.stopPropagation();event.preventDefault();directAddWholesaleToCart(<?= htmlspecialchars(json_encode($prod)) ?>, this)" aria-label="Add <?= htmlspecialchars($prod['name']) ?> to Cart" title="Direct Add to Cart">
+                                    <button type="button" class="card-smart-add-cart-btn" data-id="<?= (int)$prod['id'] ?>" onclick="event.stopPropagation();event.preventDefault();directAddWholesaleToCart(<?= htmlspecialchars(json_encode($prod, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, "UTF-8") ?>, this)" aria-label="Add <?= htmlspecialchars($prod['name']) ?> to Cart" title="Direct Add to Cart">
                                         <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
                                     </button>
                                 </div>
@@ -2214,7 +2256,7 @@ $catalogHasProducts = $catalogProducts !== [];
                 </div>
             </section>
 
-        
+
             <!-- ═══════════════════════════════════════════
                  TAB 10: RESELLER CUSTOMERS CRM DIRECTORY
             ═══════════════════════════════════════════ -->
@@ -2253,21 +2295,21 @@ $catalogHasProducts = $catalogProducts !== [];
                         </div>
                         <div class="crm-kpi-card">
                             <div>
-                                <div class="crm-kpi-val gold" id="crmVipCustomersCount">4</div>
+                                <div class="crm-kpi-val gold" id="crmVipCustomersCount">0</div>
                                 <div class="crm-kpi-label">VIP Customers</div>
                             </div>
                             <div class="crm-kpi-icon"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#B45309" stroke-width="2"><path d="M2 4l3 12h14l3-12-6 7-4-7-4 7-6-7zm3 16h14v2H5v-2z"></path></svg></div>
                         </div>
                         <div class="crm-kpi-card">
                             <div>
-                                <div class="crm-kpi-val" id="crmRepeatRateVal">66.7%</div>
+                                <div class="crm-kpi-val" id="crmRepeatRateVal">0%</div>
                                 <div class="crm-kpi-label">Repeat Purchase Rate</div>
                             </div>
                             <div class="crm-kpi-icon"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#059669" stroke-width="2"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg></div>
                         </div>
                         <div class="crm-kpi-card">
                             <div>
-                                <div class="crm-kpi-val" style="color:#EF4444;" id="crmFollowupsDueVal">2</div>
+                                <div class="crm-kpi-val" style="color:#EF4444;" id="crmFollowupsDueVal">0</div>
                                 <div class="crm-kpi-label">Follow-ups Due Today</div>
                             </div>
                             <div class="crm-kpi-icon"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#DC2626" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg></div>
@@ -2360,7 +2402,7 @@ $catalogHasProducts = $catalogProducts !== [];
                             </tbody>
                         </table>
                     </div>
-                    
+
                     <!-- Mobile Customers Card Grid -->
                     <div class="ws-mobile-orders-list" id="crmCustomersMobileList">
                         <!-- Populated dynamically by JS on Mobile -->
@@ -2402,7 +2444,7 @@ $catalogHasProducts = $catalogProducts !== [];
                     <div class="crm-kpi-grid">
                         <div class="crm-kpi-card">
                             <div>
-                                <div class="crm-kpi-val gold" id="profitTotalRealized">₹58,490</div>
+                                <div class="crm-kpi-val gold" id="profitTotalRealized">—</div>
                                 <div class="crm-kpi-label">Total Realized Profit</div>
                             </div>
                             <div class="crm-kpi-icon">
@@ -2413,21 +2455,21 @@ $catalogHasProducts = $catalogProducts !== [];
                         </div>
                         <div class="crm-kpi-card">
                             <div>
-                                <div class="crm-kpi-val" style="color:#10B981;" id="profitMonthVal">₹24,850</div>
+                                <div class="crm-kpi-val" style="color:#10B981;" id="profitMonthVal">—</div>
                                 <div class="crm-kpi-label">Profit This Month</div>
                             </div>
                             <div class="crm-kpi-icon"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#10B981" stroke-width="2"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"></polyline><polyline points="17 6 23 6 23 12"></polyline></svg></div>
                         </div>
                         <div class="crm-kpi-card">
                             <div>
-                                <div class="crm-kpi-val" style="color:#3B82F6;" id="profitWeekVal">₹8,420</div>
+                                <div class="crm-kpi-val" style="color:#3B82F6;" id="profitWeekVal">—</div>
                                 <div class="crm-kpi-label">Profit This Week</div>
                             </div>
                             <div class="crm-kpi-icon"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#3B82F6" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg></div>
                         </div>
                         <div class="crm-kpi-card">
                             <div>
-                                <div class="crm-kpi-val" style="color:#F59E0B;" id="profitPendingVal">₹4,200</div>
+                                <div class="crm-kpi-val" style="color:#F59E0B;" id="profitPendingVal">—</div>
                                 <div class="crm-kpi-label">In-Transit / Pending Profit</div>
                             </div>
                             <div class="crm-kpi-icon"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#F59E0B" stroke-width="2"><path d="M5 22h14M5 2h14M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"></path></svg></div>
@@ -2591,7 +2633,7 @@ $catalogHasProducts = $catalogProducts !== [];
             ═══════════════════════════════════════════ -->
             <section class="ws-tab-pane" id="tabPaneRecommendations">
                 <div class="ws-card ws-rec-main-card">
-                    
+
                     <!-- Luxury Ambient Header Bar -->
                     <div class="ws-rec-header-banner">
                         <div class="ws-rec-header-left">
@@ -2602,14 +2644,14 @@ $catalogHasProducts = $catalogProducts !== [];
                             </div>
                             <div>
                                 <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                                    <h2 class="ws-rec-title">Reseller Smart Recommendation Center</h2>
+                                    <h2 class="ws-rec-title">Reseller Catalog Suggestions</h2>
                                     <span class="ws-rec-live-badge">
                                         <span class="ws-rec-pulse-dot"></span>
-                                        AI Match Engine
+                                        Current Catalog
                                     </span>
                                 </div>
                                 <p class="ws-rec-subtitle">
-                                    AI-powered catalog matching tailored to your buyers' purchase history, boutique tastes & high margin profit yields
+                                    Browse current catalogue products and reseller prices. End-customer purchase history is not linked, so these suggestions are not personalized.
                                 </p>
                             </div>
                         </div>
@@ -2623,9 +2665,9 @@ $catalogHasProducts = $catalogProducts !== [];
                                     <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
                                     <circle cx="12" cy="7" r="4"></circle>
                                 </svg>
-                                <label for="recommendationCustomerSelect" class="ws-rec-select-label">Select Target Buyer for Tailored Recommendations</label>
+                                <label for="recommendationCustomerSelect" class="ws-rec-select-label">Select a Customer for Catalog Sharing</label>
                             </div>
-                            <span class="ws-rec-select-hint">Personalized WhatsApp Pitch</span>
+                            <span class="ws-rec-select-hint">WhatsApp product sharing</span>
                         </div>
 
                         <div class="ws-rec-select-row">
@@ -2687,7 +2729,7 @@ $catalogHasProducts = $catalogProducts !== [];
     ═══════════════════════════════════════════ -->
     <div class="ws-modal-overlay" id="wsCatalogCategoryModal" role="dialog" aria-modal="true" onclick="if(event.target===this) closeWsCatalogCategoryModal();">
         <div class="ws-modal-box ws-cat-modal-box" style="max-width: 620px; border-radius: 20px; background: linear-gradient(165deg, #FFFFFF 0%, #FDFBF7 100%); border: 1.5px solid rgba(180, 83, 9, 0.28); box-shadow: 0 20px 60px rgba(0,0,0,0.22), 0 0 0 1px rgba(212, 175, 55, 0.25);">
-            
+
             <div class="ws-modal-header" style="padding: 14px 18px 12px; border-bottom: 1px solid rgba(180, 83, 9, 0.15); background: linear-gradient(135deg, #FEFBF4 0%, #FAF5E8 100%); border-radius: 18px 18px 0 0; display:flex; align-items:center; justify-content:space-between;">
                 <div style="display:flex; align-items:center; gap:10px;">
                     <button id="wsCatModalBackBtn" onclick="renderMainCategoriesInModal()" type="button" style="display:none; background:rgba(180,83,9,0.1); border:1px solid rgba(180,83,9,0.25); color:#92400E; font-size:0.72rem; font-weight:800; padding:4px 8px; border-radius:8px; cursor:pointer;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-right:3px;"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>Main</button>
@@ -2723,7 +2765,7 @@ $catalogHasProducts = $catalogProducts !== [];
     ═══════════════════════════════════════════ -->
     <div class="ws-modal-overlay" id="wsEditMainAddressModal" role="dialog" aria-modal="true" onclick="if(event.target===this) closeEditMainAddressModal();">
         <div class="ws-modal-box" style="max-width: 560px; max-height: 90vh; display: flex; flex-direction: column; overflow: hidden; border-radius: 18px; background:#FFFFFF; border: 1.5px solid rgba(180, 83, 9, 0.28); box-shadow: 0 20px 60px rgba(0,0,0,0.22);">
-            
+
             <div class="ws-modal-header" style="padding: 14px 18px; border-bottom: 1px solid rgba(180, 83, 9, 0.15); background: linear-gradient(135deg, #FEFBF4 0%, #FAF5E8 100%); border-radius: 16px 16px 0 0; display:flex; align-items:center; justify-content:space-between; flex-shrink: 0;">
                 <div style="display:flex; align-items:center; gap:10px;">
                     <div style="width:34px; height:34px; border-radius:10px; background:linear-gradient(135deg, #FEF3C7, #FDE68A); border:1.5px solid rgba(217,119,6,0.4); display:flex; align-items:center; justify-content:center;">
@@ -2745,7 +2787,7 @@ $catalogHasProducts = $catalogProducts !== [];
                 <input type="hidden" id="wsMainEditAddressId" value="">
                 <div style="overflow-y: auto; flex: 1; padding: 16px 20px; max-height: calc(90vh - 135px);">
                     <div class="ws-form-grid">
-                        
+
                         <div class="ws-form-group">
                             <label class="ws-label" for="wsMainEditCompName">Business / Company Name <span class="req">*</span></label>
                             <input type="text" id="wsMainEditCompName" class="ws-input" required placeholder="Enter Registered Business Name">
@@ -2815,7 +2857,7 @@ $catalogHasProducts = $catalogProducts !== [];
     ═══════════════════════════════════════════ -->
     <div class="ws-modal-overlay" id="wsUserAddressModal" role="dialog" aria-modal="true" onclick="if(event.target===this) closeUserAddressModal();">
         <div class="ws-modal-box" style="max-width: 560px; max-height: 90vh; display: flex; flex-direction: column; overflow: hidden; border-radius: 18px; background:#FFFFFF; border: 1.5px solid rgba(180, 83, 9, 0.28); box-shadow: 0 20px 60px rgba(0,0,0,0.22);">
-            
+
             <div class="ws-modal-header" style="padding: 14px 18px; border-bottom: 1px solid rgba(180, 83, 9, 0.15); background: linear-gradient(135deg, #FEFBF4 0%, #FAF5E8 100%); border-radius: 16px 16px 0 0; display:flex; align-items:center; justify-content:space-between; flex-shrink: 0;">
                 <div style="display:flex; align-items:center; gap:10px;">
                     <div style="width:34px; height:34px; border-radius:10px; background:linear-gradient(135deg, #FEF3C7, #FDE68A); border:1.5px solid rgba(217,119,6,0.4); display:flex; align-items:center; justify-content:center;">
@@ -2837,7 +2879,7 @@ $catalogHasProducts = $catalogProducts !== [];
                 <input type="hidden" id="wsUserAddrId" value="">
                 <div style="overflow-y: auto; flex: 1; padding: 16px 20px; max-height: calc(90vh - 135px);">
                     <div class="ws-form-grid">
-                        
+
                         <div class="ws-form-group">
                             <label class="ws-label" for="wsUserAddrType">Address Classification <span class="req">*</span></label>
                             <select id="wsUserAddrType" class="ws-select" required>
@@ -2938,231 +2980,33 @@ $catalogHasProducts = $catalogProducts !== [];
         </div>
     </div>
 
-    <!-- ═══════════════════════════════════════════
-         MODAL 2: PRINTABLE GST B2B TAX INVOICE
-    ═══════════════════════════════════════════ -->
+    <!-- Order summary is populated from saved order records by the portal script. -->
     <div class="ws-modal-overlay" id="wsBillInvoiceModal" role="dialog" aria-modal="true" onclick="if(event.target===this) closeBillInvoiceModal();">
-        <div class="ws-modal-box" style="max-width: 820px; padding: 0; background: #FFFFFF; border-radius: 14px; overflow: hidden; border: 1.5px solid rgba(138, 104, 31, 0.35);">
-            <div class="ws-modal-header" style="padding: 12px 18px; background: #FAF8F4; border-bottom: 1px solid #E5E7EB; display: flex; align-items: center; justify-content: space-between;">
-                <div style="display: flex; align-items: center; gap: 8px;">
-                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#8A681F" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
-                    <h3 class="ws-modal-title" style="margin: 0; font-size: 0.95rem; font-weight: 800; color: #1F2937;">
-                        <span>GST B2B Tax Invoice</span>
-                    </h3>
-                </div>
-                <div style="display:flex; gap:10px; align-items:center;">
-                    <button class="ws-btn ws-btn-primary ws-btn-sm" onclick="printInvoiceSheet()" style="display:inline-flex; align-items:center; gap:6px; font-weight:700; padding:6px 14px; font-size:0.76rem;">
-                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg>
-                        <span>Print / Save PDF</span>
-                    </button>
-                    <button class="ws-modal-close-btn" onclick="closeBillInvoiceModal()" aria-label="Close Modal" style="font-size: 1.4rem; color: #6B7280; width: 28px; height: 28px;">&times;</button>
+        <div class="ws-modal-box" style="max-width:820px;padding:0;background:#fff;border-radius:14px;overflow:hidden;">
+            <div class="ws-modal-header" style="display:flex;align-items:center;justify-content:space-between;">
+                <h3 class="ws-modal-title">Order Summary</h3>
+                <div style="display:flex;gap:8px;align-items:center;">
+                    <button type="button" class="ws-btn ws-btn-primary ws-btn-sm" onclick="printInvoiceSheet()">Print / Save PDF</button>
+                    <button type="button" class="ws-modal-close-btn" onclick="closeBillInvoiceModal()" aria-label="Close order summary">&times;</button>
                 </div>
             </div>
-            
             <div class="ws-tax-invoice-wrapper">
-                <div class="ws-tax-invoice-container" id="invoicePrintArea">
-                    <!-- Title Header -->
-                    <div class="ws-ti-title-header">Tax Invoice</div>
-
-                    <!-- Top Seller Box: Arniya Logo, Address, Contact & Email -->
-                    <div class="ws-ti-top-seller-box">
-                        <div class="ws-ti-seller-brand">
-                            <!-- Arniya Stylized Calligraphy Logo Emblem -->
-                            <div style="display:flex; align-items:center; gap:8px;">
-                                <svg viewBox="0 0 120 48" style="height:42px; width:auto;">
-                                    <defs>
-                                        <linearGradient id="arniyaGoldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                                            <stop offset="0%" stop-color="#8A681F"/>
-                                            <stop offset="50%" stop-color="#B45309"/>
-                                            <stop offset="100%" stop-color="#78350F"/>
-                                        </linearGradient>
-                                    </defs>
-                                    <!-- Stylized 'A' Crest -->
-                                    <path d="M12 40L24 6l12 34M17 28h14" stroke="url(#arniyaGoldGrad)" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-                                    <circle cx="24" cy="4" r="2.2" fill="#B45309"/>
-                                    <!-- Arniya Text -->
-                                    <text x="42" y="26" font-family="'Cinzel', serif, Georgia" font-size="20" font-weight="900" fill="#1E1B18" letter-spacing="1">Arniya</text>
-                                    <text x="108" y="16" font-family="sans-serif" font-size="9" font-weight="bold" fill="#B45309">®</text>
-                                    <text x="42" y="38" font-family="sans-serif" font-size="6.5" font-weight="700" fill="#8A681F" letter-spacing="1.2">MADE FOR CELEBRATIONS</text>
-                                </svg>
-                            </div>
-                            <div class="ws-ti-seller-info">
-                                <h3>Arniya®</h3>
-                                <p>
-                                    Shop No-246<br>
-                                    Sankruti AC Market Nearby The Fabrizo,<br>
-                                    Surat Gujarat<br>
-                                    Phone: <strong>+91 70463 63528</strong><br>
-                                    State: <strong>24-Gujarat</strong>
-                                </p>
-                            </div>
-                        </div>
-                        <div class="ws-ti-seller-meta">
-                            Email: <strong>info@arniya.in</strong>
-                        </div>
-                    </div>
-
-                    <!-- 2-Column Grid for Bill To & Invoice Details -->
-                    <div class="ws-ti-grid-2col">
-                        <!-- Left: Bill To -->
-                        <div class="ws-ti-cell-billto">
-                            <div class="ws-ti-cell-header">Bill To:</div>
-                            <div id="invBillToBody" style="line-height:1.42;">
-                                <strong id="invBuyerName"><?= htmlspecialchars($currentUser['name'] ?? 'Buyer Partner') ?></strong><br>
-                                <span id="invBuyerCompany"><?= htmlspecialchars($currentUser['company_name'] ?? 'Buyer Enterprise') ?></span><br>
-                                <span id="invBuyerAddress"><?= htmlspecialchars($currentUser['address'] ?? 'Primary Business Address') ?></span><br>
-                                City: <span id="invBuyerCity"><?= htmlspecialchars($currentUser['city'] ?? 'Surat') ?></span><br>
-                                States : <span id="invBuyerState"><?= htmlspecialchars($currentUser['state'] ?? 'Gujarat') ?></span><br>
-                                PIN code: <span id="invBuyerPin"><?= htmlspecialchars($currentUser['pincode'] ?? '395002') ?></span><br>
-                                M/n :- <span id="invBuyerAltPhone"><?= htmlspecialchars($currentUser['phone'] ?? '917046363528') ?></span><br>
-                                Contact No: <strong id="invBuyerPhone"><?= htmlspecialchars($activeUserPhone ?: '917046363528') ?></strong> &nbsp;&nbsp;&nbsp; GSTIN Number: <strong id="invBuyerGst"><?= !empty($activeUserGstin) ? htmlspecialchars($activeUserGstin) : 'Unregistered / Exempt' ?></strong><br>
-                                State: <strong id="invBuyerStateCode"><?= htmlspecialchars($activeUserState ?: '24-Gujarat') ?></strong>
-                            </div>
-                        </div>
-
-                        <!-- Right: Invoice Details -->
-                        <div class="ws-ti-cell-invmeta">
-                            <div class="ws-ti-cell-header">Invoice Details:</div>
-                            <div style="line-height:1.5;">
-                                No: <strong id="invNum">-</strong><br>
-                                Date: <strong id="invDate"><?= date('d-m-Y') ?></strong><br>
-                                Place of Supply: <strong id="invPlaceOfSupply"><?= htmlspecialchars($activeUserState ?: '24-Gujarat') ?></strong>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Ship To Box -->
-                    <div class="ws-ti-shipto-box">
-                        <div class="ws-ti-cell-header">Ship To:</div>
-                        <div id="invShipToBody" style="line-height:1.4;">
-                            <strong id="invShipCompany"><?= htmlspecialchars($currentUser['company_name'] ?? 'Buyer Enterprise') ?></strong><br>
-                            <span id="invShipAddress"><?= htmlspecialchars($currentUser['address'] ?? 'Standard Surface Transport Hub') ?></span><br>
-                            <span id="invShipCityPin"><?= htmlspecialchars(($currentUser['city'] ?? 'Surat') . ' - ' . ($currentUser['pincode'] ?? '395002')) ?></span><br>
-                            Number : <span id="invShipPhone"><?= htmlspecialchars($currentUser['phone'] ?? '917046363528') ?></span>
-                        </div>
-                    </div>
-
-                    <!-- Items Table -->
-                    <table class="ws-ti-items-table">
-                        <thead>
-                            <tr>
-                                <th style="width:30px; text-align:center;">#</th>
-                                <th style="text-align:left;">Item Name</th>
-                                <th style="width:75px; text-align:center;">HSN/ SAC</th>
-                                <th style="width:65px; text-align:right;">Quantity</th>
-                                <th style="width:85px; text-align:right;">Price/ Unit (₹)</th>
-                                <th style="width:105px; text-align:right;">GST(₹)</th>
-                                <th style="width:100px; text-align:right;">Amount(₹)</th>
-                            </tr>
-                        </thead>
-                        <tbody id="invItemsTbody">
-                            <!-- Injected dynamically by JS -->
-                        </tbody>
-                        <tfoot>
-                            <tr class="ws-ti-total-row">
-                                <td colspan="2" style="font-weight:800; text-align:left; padding-left:12px;">Total</td>
-                                <td></td>
-                                <td style="text-align:right; font-weight:800;" id="invTableTotalQty">-</td>
-                                <td></td>
-                                <td style="text-align:right; font-weight:800;" id="invTableTotalGst">-</td>
-                                <td style="text-align:right; font-weight:800;" id="invTableTotalAmount">-</td>
-                            </tr>
-                        </tfoot>
-                    </table>
-
-                    <!-- Bottom Split: Tax Summary on Left, Calculation on Right -->
-                    <div class="ws-ti-bottom-split">
-                        <!-- Left Column: Tax Summary -->
-                        <div class="ws-ti-tax-summary-col">
-                            <div class="ws-ti-tax-summary-title">Tax Summary:</div>
-                            <table class="ws-ti-tax-subtable">
-                                <thead>
-                                    <tr>
-                                        <th rowspan="2" style="text-align:left; vertical-align:middle;">HSN/ SAC</th>
-                                        <th rowspan="2" style="text-align:right; vertical-align:middle;">Taxable Amount (₹)</th>
-                                        <th colspan="2" style="text-align:center;" id="invTaxTypeHeader">IGST</th>
-                                        <th rowspan="2" style="text-align:right; vertical-align:middle;">Total Tax(₹)</th>
-                                    </tr>
-                                    <tr>
-                                        <th style="font-size:9px;">Rate (%)</th>
-                                        <th style="font-size:9px;">Amt (₹)</th>
-                                    </tr>
-                                </thead>
-                                <tbody id="invTaxSummaryTbody">
-                                    <!-- Injected dynamically -->
-                                </tbody>
-                                <tfoot>
-                                    <tr style="font-weight:800; background:#FAFAFA;">
-                                        <td style="text-align:left;">TOTAL</td>
-                                        <td style="text-align:right;" id="invTaxableTotalVal">29,845.00</td>
-                                        <td></td>
-                                        <td style="text-align:right;" id="invTaxIgstAmt">1,492.25</td>
-                                        <td style="text-align:right;" id="invTaxGrandTotal">1,492.25</td>
-                                    </tr>
-                                </tfoot>
-                            </table>
-                        </div>
-
-                        <!-- Right Column: Net Calculation & Amount In Words -->
-                        <div class="ws-ti-net-calc-col">
-                            <div class="ws-ti-calc-row">
-                                <span>Sub Total</span>
-                                <span>: <strong id="invSubTotalRight">-</strong></span>
-                            </div>
-                            <div class="ws-ti-calc-row" style="background:#FAFAFA; font-weight:800;">
-                                <span>Total</span>
-                                <span>: <strong id="invTotalRight">-</strong></span>
-                            </div>
-                            <div class="ws-ti-words-box">
-                                <div style="font-weight:700; color:#374151; font-size:10px;">Invoice Amount In Words :</div>
-                                <div id="invAmountInWords" style="font-weight:600; color:#111827; margin-top:2px; font-size:10px;">
-                                    -
-                                </div>
-                            </div>
-                            <div class="ws-ti-calc-row">
-                                <span>Received</span>
-                                <span>: <span id="invReceived">₹ 0.00</span></span>
-                            </div>
-                            <div class="ws-ti-calc-row" style="border-bottom:none; font-weight:800;">
-                                <span>Balance</span>
-                                <span>: <strong id="invBalance">-</strong></span>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Terms And Conditions -->
-                    <div class="ws-ti-terms-row">
-                        <strong>Terms And Conditions:</strong>
-                        <div style="color:#4B5563; margin-top:2px;">Thank you for doing business with us.</div>
-                    </div>
-
-                    <!-- Footer: Authorized Signature Box -->
-                    <div class="ws-ti-footer-sign-row" style="display:flex; justify-content:flex-end; padding:10px 14px 12px;">
-                        <div class="ws-ti-sign-box">
-                            <div style="font-weight:800; font-size:11px; margin-bottom:8px;">For Arniya®:</div>
-                            <!-- Vector Signature Emblem -->
-                            <div style="height:32px; display:flex; align-items:center; justify-content:center;">
-                                <svg viewBox="0 0 100 35" style="width:78px; height:28px;">
-                                    <path d="M5 25 Q 20 5, 35 22 T 60 12 Q 75 30, 95 15" stroke="#1E293B" stroke-width="1.8" fill="none" stroke-linecap="round"/>
-                                    <path d="M22 28 Q 50 32, 85 24" stroke="#1E293B" stroke-width="1.2" fill="none"/>
-                                </svg>
-                            </div>
-                            <div style="font-size:10px; color:#4B5563; margin-top:4px; border-top:1px dashed #9CA3AF; padding-top:2px;">Authorized Signatory</div>
-                        </div>
-                    </div>
+                <div class="ws-tax-invoice-container" id="invoicePrintArea" style="padding:24px;">
+                    <p>Select an order to view its saved details.</p>
+                    <p>This order summary is not a GST tax invoice or tax reconciliation.</p>
                 </div>
             </div>
         </div>
     </div>
 
     <!-- ═══════════════════════════════════════════
-         MODAL 2.5: FORMAL PRINTABLE RESELLER PROCUREMENT AUDIT REPORT
+         MODAL 2.5: RESELLER PROCUREMENT SUMMARY
     ═══════════════════════════════════════════ -->
     <div class="ws-modal-overlay" id="wsPrintableAuditReportModal" role="dialog" aria-modal="true" onclick="if(event.target===this) closePrintableAuditReportModal();">
         <div class="ws-modal-box" style="max-width: 820px;">
             <div class="ws-modal-header">
                 <h3 class="ws-modal-title">
-                    <span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="vertical-align:-2px; margin-right:4px;"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>Reseller B2B Sales & Procurement Audit Statement</span>
+                    <span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="vertical-align:-2px; margin-right:4px;"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>Reseller Procurement Summary (Not a Tax Statement)</span>
                 </h3>
                 <div style="display:flex; gap:8px; align-items:center;">
                     <button class="ws-btn ws-btn-primary ws-btn-sm" onclick="window.print()">
@@ -3176,14 +3020,13 @@ $catalogHasProducts = $catalogProducts !== [];
                     <div class="ws-inv-header">
                         <div class="ws-inv-brand">
                             <h2>DT BRAND'S B2B</h2>
-                            <p><strong>DT Brand's Reseller Procurement & Logistics Ledger</strong><br>
-                            Surat Silk Cluster, Ring Road, Surat, Gujarat - 395002<br>
-                            GSTIN: 24AABCK4820P1Z8 | Input Tax Credit (ITC) Reconciled</p>
+                            <p><strong>Reseller order records</strong><br>
+                            Generated from saved order data. This summary is not a tax invoice or tax reconciliation.</p>
                         </div>
                         <div class="ws-inv-meta">
-                            <p><strong>PROCUREMENT AUDIT</strong></p>
-                            <p>Fiscal Cycle: <strong>FY 2026-27</strong></p>
-                            <p>Tax Compliance: <span style="color:#10B981; font-weight:700;">100% GSTR-1 Verified</span></p>
+                            <p><strong>ORDER RECORD REPORT</strong></p>
+                            <p>Source: <strong>Latest order records available to this account</strong></p>
+                            <p>Tax compliance and input tax credit are not verified by this summary.</p>
                         </div>
                     </div>
 
@@ -3198,11 +3041,11 @@ $catalogHasProducts = $catalogProducts !== [];
                                     <th>#</th>
                                     <th>Consignment ID</th>
                                     <th>Date</th>
-                                    <th>HSN</th>
+                                    <th>HSN (if recorded)</th>
                                     <th>Product Details</th>
                                     <th>Qty</th>
-                                    <th>Taxable Base</th>
-                                    <th>GST (5%)</th>
+                                    <th>Order Subtotal</th>
+                                    <th>Recorded GST</th>
                                     <th>Net Total</th>
                                     <th>Payment Instrument</th>
                                 </tr>
@@ -3219,28 +3062,28 @@ $catalogHasProducts = $catalogProducts !== [];
                             <strong id="auditTotalQty"><?= $totalUnits > 0 ? ($totalUnits . ' Pcs') : '0 Pcs' ?></strong>
                         </div>
                         <div class="ws-inv-tot-row">
-                            <span>Total Taxable Base:</span>
-                            <strong id="auditTotalSub">₹<?= number_format(round($lifetimeSpend * 0.95)) ?></strong>
+                            <span>Recorded Order Subtotal:</span>
+                            <strong id="auditTotalSub">₹<?= number_format($recordedSubtotal) ?></strong>
                         </div>
                         <div class="ws-inv-tot-row">
-                            <span>Total GST ITC (5%):</span>
+                            <span>GST Recorded on Orders:</span>
                             <strong id="auditTotalTax" style="color:#10B981;">₹<?= number_format($gstInputCredit) ?></strong>
                         </div>
                         <div class="ws-inv-tot-row grand">
-                            <span>Total Settled Procurement:</span>
+                            <span>Total Recorded Order Amount:</span>
                             <span id="auditTotalGrand">₹<?= number_format($lifetimeSpend) ?></span>
                         </div>
                     </div>
 
                     <div class="ws-inv-footer-note">
                         <div>
-                            <p>Certified B2B reseller statement generated for statutory tax filing & ledger accounting.</p>
-                            <p>All textiles dispatched comply with Surat Silk Weaver Guild certified standards.</p>
+                            <p>Account order summary for reference. This report is not a tax invoice or tax reconciliation.</p>
+
                         </div>
                         <div style="text-align:center;">
                             <div style="width:120px; border-bottom:1.5px solid var(--ws-gold-primary); margin-bottom:4px;"></div>
-                            <strong>Chief Logistics Officer</strong><br>
-                            DT Brand's B2B Hub
+                            <strong>Order Support</strong><br>
+                            DT Brand's &amp; Jai Hanuman Tex
                         </div>
                     </div>
                 </div>
@@ -3272,24 +3115,24 @@ $catalogHasProducts = $catalogProducts !== [];
                         <div class="ws-full-card-top">
                             <div class="ws-full-card-badge">
                                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"></path><path d="M15 10h5a2 2 0 0 1 2 2v0a2 2 0 0 1-2 2h-5a2 2 0 0 1-2-2v0a2 2 0 0 1 2-2z"></path><circle cx="18" cy="12" r="1"></circle></svg>
-                                <span>Available Balance</span>
+                                <span>Available Credit</span>
                             </div>
                             <span class="ws-full-card-pill">Active</span>
                         </div>
-                        <div class="ws-full-card-val" id="fullModalWalletBal">₹1,45,280</div>
+                        <div class="ws-full-card-val" id="fullModalWalletBal">₹<?= number_format($availableBalance) ?></div>
                     </div>
 
-                    <!-- Silk Reward Coins Card -->
+                    <!-- Actual cash wallet balance and payout requests -->
                     <div class="ws-full-wallet-card coin">
                         <div class="ws-full-card-top">
                             <div class="ws-full-card-badge coin">
                                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none"><circle cx="12" cy="12" r="9" fill="#F59E0B" stroke="#D97706" stroke-width="1.2"></circle><circle cx="12" cy="12" r="6.5" stroke="#FFFFFF" stroke-dasharray="2 1" stroke-width="0.8"></circle><path d="M10 8h4M10 11h3.5M10 8v8M12.5 11c1.4 0 1.8 1 1.8 1.8s-.4 1.8-1.8 1.8h-2.5" stroke="#78350F" stroke-width="1.3" stroke-linecap="round"></path></svg>
-                                <span>Silk Coins</span>
+                                <span>Cash Wallet Balance</span>
                             </div>
-                            <span class="ws-full-card-pill coin">50 Coins = ₹1</span>
+                            <span class="ws-full-card-pill coin"><?= $walletLoaded ? 'Ledger connected' : 'Unavailable' ?></span>
                         </div>
-                        <div class="ws-full-card-val gold" id="fullModalCoinsBal">3,850 Coins</div>
-                        <div class="ws-full-card-sub">Worth <strong>₹77</strong> Cash Discount</div>
+                        <div class="ws-full-card-val gold" id="fullModalCashWalletBal"><?= $walletLoaded ? '₹' . number_format($walletCashBalance, 2) : 'Unavailable' ?></div>
+                        <div class="ws-full-card-sub">Pending withdrawals: <strong id="fullModalPendingPayout"><?= $walletLoaded ? '₹' . number_format((float)$walletData['pending_payout'], 2) : '—' ?></strong></div>
                     </div>
                 </div>
 
@@ -3301,23 +3144,30 @@ $catalogHasProducts = $catalogProducts !== [];
                     </h4>
                 </div>
                 <div style="border:1.5px solid var(--ws-border); border-radius:10px; overflow:hidden; background:#FFFFFF; box-shadow:0 2px 8px rgba(0,0,0,0.03);">
-                    <?php if (empty($b2bOrders)): ?>
+                    <?php if (!$walletLoaded || empty($walletData['transactions'])): ?>
                         <div style="text-align:center; padding:24px 12px; font-size:0.82rem; color:var(--ws-text-muted);">
-                            No wallet ledger deductions recorded yet. Available balance: ₹<?= number_format($availableBalance) ?>.
+                            <?= !$walletLoaded ? 'Wallet ledger is currently unavailable.' : 'No wallet transactions have been recorded yet.' ?>
                         </div>
                     <?php else: ?>
-                        <?php foreach (array_slice($b2bOrders, 0, 4) as $ord): ?>
+                        <?php foreach (array_slice($walletData['transactions'], 0, 8) as $txn): ?>
+                            <?php
+                                $txnType = strtolower((string)($txn['transaction_type'] ?? 'transaction'));
+                                $txnAmount = (float)($txn['amount'] ?? 0);
+                                $isDebit = in_array($txnType, ['debit', 'payout', 'withdrawal'], true);
+                                $txnLabel = trim((string)($txn['reference_note'] ?? '')) ?: ucfirst($txnType);
+                                $txnStatus = strtolower((string)($txn['status'] ?? 'pending'));
+                            ?>
                             <div class="ws-txn-row">
-                                <div class="ws-txn-icon-wrap red">
+                                <div class="ws-txn-icon-wrap <?= $isDebit ? 'red' : 'green' ?>">
                                     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="5 12 12 5 19 12"></polyline></svg>
                                 </div>
                                 <div class="ws-txn-info">
-                                    <strong>Order Deduction #<?= htmlspecialchars($ord['id']) ?></strong>
-                                    <span><?= htmlspecialchars($ord['date']) ?> • <?= htmlspecialchars($ord['qty']) ?> Pcs <?= htmlspecialchars($ord['productName']) ?></span>
+                                    <strong><?= htmlspecialchars($txnLabel, ENT_QUOTES, 'UTF-8') ?></strong>
+                                    <span><?= htmlspecialchars((string)($txn['created_at'] ?? ''), ENT_QUOTES, 'UTF-8') ?> • <?= htmlspecialchars(ucfirst($txnType), ENT_QUOTES, 'UTF-8') ?></span>
                                 </div>
                                 <div class="ws-txn-amt">
-                                    <strong style="color:#DC2626;">-₹<?= number_format($ord['total']) ?></strong>
-                                    <span class="ws-txn-badge red"><?= htmlspecialchars($ord['payment'] ?? 'Debited') ?></span>
+                                    <strong style="color:<?= $isDebit ? '#DC2626' : '#15803D' ?>;"> <?= $isDebit ? '−' : '+' ?>₹<?= number_format($txnAmount, 2) ?></strong>
+                                    <span class="ws-txn-badge <?= $txnStatus === 'completed' ? 'green' : 'red' ?>"><?= htmlspecialchars(ucfirst($txnStatus), ENT_QUOTES, 'UTF-8') ?></span>
                                 </div>
                             </div>
                         <?php endforeach; ?>
@@ -3328,7 +3178,7 @@ $catalogHasProducts = $catalogProducts !== [];
                 <!-- Button 1: Download Statement -->
                 <button class="ws-btn ws-btn-primary" style="height:42px; justify-content:center; font-size:0.78rem; font-weight:800; padding:0 10px;" onclick="downloadWalletStatement()">
                     <svg class="ws-anim-dl-icon" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:6px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-                    <span>Download Statement</span>
+                    <span>Download Recent Transactions</span>
                 </button>
 
                 <!-- Button 2: Withdraw Balance -->
@@ -3355,24 +3205,25 @@ $catalogHasProducts = $catalogProducts !== [];
                 <button class="ws-modal-close-btn" onclick="closeVipTierModal()" aria-label="Close Modal" style="width:28px; height:28px;">&times;</button>
             </div>
             <div class="ws-modal-body" style="padding:14px 16px;">
+                <p style="margin:0 0 12px; padding:10px 12px; border:1px solid #D4AF37; border-radius:8px; color:#705114; background:#FAF5E8; font-size:0.78rem;">Tier names and order thresholds below are illustrative only. Active account tier and benefits must be confirmed in your reseller agreement; no tier rebate is configured here.</p>
                 <!-- Current Active Tier Card -->
                 <div style="background:linear-gradient(135deg, #FFFFFF 0%, #FEFAF0 100%); border:1.5px solid rgba(212,175,55,0.55); border-radius:12px; padding:12px 14px; margin-bottom:12px; box-shadow:0 4px 14px rgba(180,140,40,0.08);">
                     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
                         <span style="font-size:0.65rem; font-weight:800; text-transform:uppercase; color:#8A681F; letter-spacing:0.5px;">Current Active Tier</span>
-                        <span class="ws-txn-badge green" style="font-size:0.58rem; font-weight:800;">6 / 50 Orders Completed</span>
+                        <span class="ws-txn-badge green" style="font-size:0.58rem; font-weight:800;">From account profile</span>
                     </div>
                     <div style="display:flex; align-items:center; gap:8px; margin-bottom:4px;">
                         <svg viewBox="0 0 24 24" width="22" height="22" fill="none"><circle cx="12" cy="12" r="9" fill="#10B981" fill-opacity="0.15" stroke="#10B981" stroke-width="1.5"></circle><path d="M9 12l2 2 4-4" stroke="#10B981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg>
                         <div style="font-size:1.15rem; font-weight:900; color:#16130F; letter-spacing:0.2px;">
-                            Tier 1: Non-VIP
+                            <?= htmlspecialchars($tierName, ENT_QUOTES, 'UTF-8') ?>
                         </div>
                     </div>
                     <div style="font-size:0.72rem; color:#57534E; margin-bottom:8px; line-height:1.3;">
-                        Complete <strong>44 more orders</strong> to automatically unlock <strong>Tier 2: Silver</strong> with a extra margin rebate!
+                        Tier progress and rebate eligibility are not tracked in this dashboard.
                     </div>
                     <!-- Progress Bar -->
                     <div style="height:6px; background:#F1ECE1; border-radius:4px; overflow:hidden;">
-                        <div style="height:100%; width:12%; background:linear-gradient(90deg, #10B981, #059669); border-radius:4px;"></div>
+                        <div style="height:100%; width:0%; background:linear-gradient(90deg, #10B981, #059669); border-radius:4px;"></div>
                     </div>
                 </div>
 
@@ -3462,10 +3313,10 @@ $catalogHasProducts = $catalogProducts !== [];
             <div class="ws-modal-body">
                 <div style="background:#FAF8F4; border:1.5px solid var(--ws-gold-border); border-radius:10px; padding:14px; margin-bottom:16px;">
                     <div style="font-size:0.72rem; color:var(--ws-text-muted); text-transform:uppercase; font-weight:700;">Current Available Cash Balance</div>
-                    <div style="font-size:1.35rem; font-weight:900; color:var(--ws-gold-primary); font-family:var(--ws-font-serif); margin-top:2px;" id="modalCurrentWalletBal">₹45,280</div>
+                    <div style="font-size:1.35rem; font-weight:900; color:var(--ws-gold-primary); font-family:var(--ws-font-serif); margin-top:2px;" id="modalCurrentWalletBal"><?= $walletLoaded ? '₹' . number_format($walletCashBalance, 2) : 'Unavailable' ?></div>
                 </div>
 
-                <label class="ws-label">Select Instant Top-Up Amount</label>
+                <label class="ws-label">Select top-up request amount</label>
                 <div style="display:grid; grid-template-columns:repeat(2, 1fr); gap:8px; margin-bottom:14px;">
                     <button type="button" class="ws-btn ws-btn-secondary" onclick="setTopupAmount(25000, this)">+ ₹25,000</button>
                     <button type="button" class="ws-btn ws-btn-secondary active" onclick="setTopupAmount(50000, this)">+ ₹50,000 (Popular)</button>
@@ -3479,24 +3330,25 @@ $catalogHasProducts = $catalogProducts !== [];
                 </div>
 
                 <div class="ws-form-group">
-                    <label class="ws-label">Payment Channel</label>
+                    <label class="ws-label">Intended payment method</label>
                     <div style="display:flex; flex-direction:column; gap:6px;">
                         <label style="display:flex; align-items:center; gap:8px; font-size:0.82rem; color:var(--ws-text-main); cursor:pointer;">
                             <input type="radio" name="topupChannel" value="rtgs" checked>
-                            <strong>Instant RTGS / NEFT / Net Banking (No Charges)</strong>
+                            <strong>RTGS / NEFT</strong>
                         </label>
                         <label style="display:flex; align-items:center; gap:8px; font-size:0.82rem; color:var(--ws-text-main); cursor:pointer;">
                             <input type="radio" name="topupChannel" value="upi">
-                            <strong>Corporate UPI QR (Instant Credit)</strong>
+                            <strong>UPI</strong>
                         </label>
                     </div>
                 </div>
             </div>
             <div class="ws-modal-footer">
-                <button class="ws-btn ws-btn-primary" style="width:100%; height:42px; font-weight:800; justify-content:center;" onclick="handleProcessWalletTopup()">
+                <button id="wsWalletTopupSubmit" class="ws-btn ws-btn-primary" style="width:100%; height:42px; font-weight:800; justify-content:center;" onclick="handleProcessWalletTopup()">
                     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:6px;"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                    <span>Proceed to Secure Top-Up</span>
+                    <span>Request Wallet Top-Up</span>
                 </button>
+                <p style="margin:8px 0 0; font-size:0.75rem; color:var(--ws-text-muted);">This records a request only. Your cash wallet is credited after payment is verified and the request is settled.</p>
             </div>
         </div>
     </div>
@@ -3512,7 +3364,7 @@ $catalogHasProducts = $catalogProducts !== [];
                 </div>
                 <h3>Reseller Authentication Gate</h3>
                 <p>This portal is exclusively authorized for verified <strong>Reseller B2B Members</strong>. Please sign in with your registered reseller account to access bulk tier pricing, order tracking, and GST invoicing.</p>
-                
+
                 <div style="display:flex; flex-direction:column; gap:10px;">
                     <a href="/account.php?tab=login&role=reseller" class="ws-btn ws-btn-primary" style="text-decoration:none; justify-content:center;">
                         <span>Sign In to Reseller Portal</span>
@@ -3550,25 +3402,25 @@ $catalogHasProducts = $catalogProducts !== [];
                     Quick Presets:
                 </div>
                 <div style="display: flex; flex-direction: column; gap: 8px;" id="datePresetButtons">
-                    <button class="ws-btn ws-btn-secondary" style="justify-content: space-between; padding: 10px 14px; font-size: 0.84rem;" onclick="applyDatePreset('today', 'Today (16 Aug)')">
+                    <button class="ws-btn ws-btn-secondary" style="justify-content: space-between; padding: 10px 14px; font-size: 0.84rem;" onclick="applyDatePreset('today', 'Today')">
                         <span><svg class="ws-ico gold ws-ico-sm" style="margin-right:5px;" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg> <strong>Today</strong></span>
-                        <span style="font-size:0.74rem; color:var(--ws-text-muted);">16 Aug 2026</span>
+                        <span style="font-size:0.74rem; color:var(--ws-text-muted);"><?= date('d M Y') ?></span>
                     </button>
-                    <button class="ws-btn ws-btn-primary" style="justify-content: space-between; padding: 10px 14px; font-size: 0.84rem;" onclick="applyDatePreset('week', 'Aug 10 - Aug 16')">
+                    <button class="ws-btn ws-btn-primary" style="justify-content: space-between; padding: 10px 14px; font-size: 0.84rem;" onclick="applyDatePreset('week', 'This Week')">
                         <span><svg class="ws-ico gold ws-ico-sm" style="margin-right:5px;" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg> <strong>This Week</strong></span>
-                        <span style="font-size:0.74rem; color:var(--ws-gold-light);">10 Aug – 16 Aug 2026 (Live)</span>
+                        <span style="font-size:0.74rem; color:var(--ws-gold-light);"><?= date('d M', strtotime('monday this week')) ?> – <?= date('d M Y') ?></span>
                     </button>
-                    <button class="ws-btn ws-btn-secondary" style="justify-content: space-between; padding: 10px 14px; font-size: 0.84rem;" onclick="applyDatePreset('month', 'Aug 01 - Aug 31')">
+                    <button class="ws-btn ws-btn-secondary" style="justify-content: space-between; padding: 10px 14px; font-size: 0.84rem;" onclick="applyDatePreset('month', 'This Month')">
                         <span><svg class="ws-ico gold ws-ico-sm" style="margin-right:5px;" viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg> <strong>This Month</strong></span>
-                        <span style="font-size:0.74rem; color:var(--ws-text-muted);">August 2026 (Full Month)</span>
+                        <span style="font-size:0.74rem; color:var(--ws-text-muted);"><?= date('F Y') ?></span>
                     </button>
-                    <button class="ws-btn ws-btn-secondary" style="justify-content: space-between; padding: 10px 14px; font-size: 0.84rem;" onclick="applyDatePreset('last_month', 'Jul 01 - Jul 31')">
+                    <button class="ws-btn ws-btn-secondary" style="justify-content: space-between; padding: 10px 14px; font-size: 0.84rem;" onclick="applyDatePreset('last_month', 'Last Month')">
                         <span><svg class="ws-ico gold ws-ico-sm" style="margin-right:5px;" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg> <strong>Last Month</strong></span>
-                        <span style="font-size:0.74rem; color:var(--ws-text-muted);">July 2026 (Reconciled)</span>
+                        <span style="font-size:0.74rem; color:var(--ws-text-muted);"><?= date('F Y', strtotime('first day of last month')) ?></span>
                     </button>
-                    <button class="ws-btn ws-btn-secondary" style="justify-content: space-between; padding: 10px 14px; font-size: 0.84rem;" onclick="applyDatePreset('year', 'FY 2026-27')">
+                    <button class="ws-btn ws-btn-secondary" style="justify-content: space-between; padding: 10px 14px; font-size: 0.84rem;" onclick="applyDatePreset('year', 'Financial Year')">
                         <span><svg class="ws-ico gold ws-ico-sm" style="margin-right:5px;" viewBox="0 0 24 24"><polygon points="2 4 5 18 19 18 22 4 16 11 12 2 8 11 2 4"></polygon></svg> <strong>Financial Year</strong></span>
-                        <span style="font-size:0.74rem; color:var(--ws-text-muted);">FY 2026-27 (Q1 & Q2)</span>
+                        <span style="font-size:0.74rem; color:var(--ws-text-muted);">FY <?= date('Y', strtotime(date('n') >= 4 ? '1 January this year' : '1 January last year')) ?>-<?= substr((string)(date('n') >= 4 ? date('Y', strtotime('+1 year')) : date('Y')), -2) ?></span>
                     </button>
                 </div>
 
@@ -3739,7 +3591,7 @@ $catalogHasProducts = $catalogProducts !== [];
                 </h3>
                 <button class="ws-modal-close-btn" onclick="closeCustomerProfileModal()">&times;</button>
             </div>
-            
+
             <div class="ws-modal-body" style="padding: 16px; overflow-y: auto;">
                 <!-- Profile Hero -->
                 <div class="crm-profile-hero" id="crmProfileHero">
@@ -3827,7 +3679,7 @@ $catalogHasProducts = $catalogProducts !== [];
             <form onsubmit="event.preventDefault(); handleSaveCustomerSubmit();" style="display: flex; flex-direction: column; height: 100%;">
                 <input type="hidden" id="custFormId">
                 <div class="ws-modal-luxury-body">
-                    
+
                     <!-- Section 1: Contact Information -->
                     <div class="ws-smart-form-section">
                         <div class="ws-smart-section-header">
@@ -3836,7 +3688,7 @@ $catalogHasProducts = $catalogProducts !== [];
                                 1. Personal & Contact Details
                             </span>
                         </div>
-                        
+
                         <div class="ws-smart-grid-2" style="margin-bottom:10px;">
                             <div>
                                 <label class="ws-smart-label">Full Name <span style="color:#EF4444;">*</span></label>
@@ -3982,7 +3834,7 @@ $catalogHasProducts = $catalogProducts !== [];
                 <!-- Footer -->
                 <div class="ws-modal-luxury-footer">
                     <button type="button" class="ws-btn-luxury-cancel" onclick="closeAddCustomerModal()">Cancel</button>
-                    <button type="submit" class="ws-btn-luxury-save">
+                    <button id="crmCustomerSaveButton" type="submit" class="ws-btn-luxury-save">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="width:16px!important;height:16px!important;display:inline-block!important;flex-shrink:0!important;"><polyline points="20 6 9 17 4 12"></polyline></svg>
                         <span>Save Customer</span>
                     </button>
@@ -4003,9 +3855,9 @@ $catalogHasProducts = $catalogProducts !== [];
                     </div>
                     <div>
                         <h3 class="ws-modal-luxury-title">
-                            <span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="vertical-align:-2px; margin-right:4px;"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"></path></svg>Reseller Quick Order Flow</span>
+                            <span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="vertical-align:-2px; margin-right:4px;"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"></path></svg>Reseller Quick Order Estimate</span>
                         </h3>
-                        <div class="ws-modal-luxury-subtitle">Instant 1-tap customer ordering & net margin calculation</div>
+                        <div class="ws-modal-luxury-subtitle">Prepare a customer quote from current reseller catalogue prices. This does not place an order.</div>
                     </div>
                 </div>
                 <button type="button" class="ws-modal-luxury-close" onclick="closeResellerQuickOrderDrawer()" title="Close">&times;</button>
@@ -4053,10 +3905,10 @@ $catalogHasProducts = $catalogProducts !== [];
                                 <div class="ws-qo-cust-avatar" id="qoSelectedCustAvatar">RK</div>
                                 <div>
                                     <div class="ws-qo-cust-name-row">
-                                        <span class="ws-qo-cust-name" id="qoSelectedCustName">Customer Name</span>
-                                        <span class="ws-qo-cust-phone" id="qoSelectedCustPhone">7046363528</span>
+                                        <span class="ws-qo-cust-name" id="qoSelectedCustName">Select Customer</span>
+                                        <span class="ws-qo-cust-phone" id="qoSelectedCustPhone">—</span>
                                     </div>
-                                    <div class="ws-qo-cust-city" id="qoSelectedCustCity">Surat, Gujarat</div>
+                                    <div class="ws-qo-cust-city" id="qoSelectedCustCity">No location saved</div>
                                 </div>
                             </div>
                             <button type="button" class="ws-qo-btn-change-cust" onclick="resetQoCustomerSelection()" title="Change Customer">
@@ -4098,7 +3950,7 @@ $catalogHasProducts = $catalogProducts !== [];
                                 </div>
                             </div>
                             <div class="ws-qo-qty-wrap">
-                                <label class="ws-qo-qty-label">Qty</label>
+                                <label class="ws-qo-qty-label" id="qoQtyHint">Qty</label>
                                 <input type="number" id="qoQuantity" class="ws-smart-input ws-qo-qty-input" min="1" value="1" required oninput="calculateQoProfit()" placeholder="Qty">
                             </div>
                         </div>
@@ -4117,7 +3969,7 @@ $catalogHasProducts = $catalogProducts !== [];
                                         <span class="ws-qo-prod-sku" id="qoSelectedProdSku"></span>
                                     </div>
                                     <div class="ws-qo-prod-pricing-snippet" id="qoSelectedProdPricing">
-                                        Cost: <strong id="qoSelectedProdCost">—</strong> &bull; MRP: <strong id="qoSelectedProdMrp">—</strong>
+                                        Reseller price: <strong id="qoSelectedProdCost">—</strong> &bull; Suggested customer price: <strong id="qoSelectedProdMrp">—</strong>
                                     </div>
                                 </div>
                             </div>
@@ -4154,12 +4006,13 @@ $catalogHasProducts = $catalogProducts !== [];
                     <!-- Step 3: Margin & Profit Live Preview -->
                     <div style="background: linear-gradient(135deg, #ECFDF5 0%, #D1FAE5 100%); border:1.5px solid #A7F3D0; border-radius:12px; padding:12px 16px; display:flex; justify-content:space-between; align-items:center; box-shadow:0 2px 8px rgba(16,185,129,0.1);">
                         <div>
-                            <div style="font-size:0.70rem; color:#065F46; font-weight:800; text-transform:uppercase; letter-spacing:0.5px;">Calculated Net Profit</div>
-                            <div style="font-size:1.25rem; font-weight:900; color:#047857; font-family:var(--ws-font-serif, serif);" id="qoProfitCalculated">₹0.00</div>
+                            <div style="font-size:0.70rem; color:#065F46; font-weight:800; text-transform:uppercase; letter-spacing:0.5px;">Estimated Gross Spread</div>
+                            <div style="font-size:1.25rem; font-weight:900; color:#047857; font-family:var(--ws-font-serif, serif);" id="qoProfitCalculated">—</div>
+                            <small style="font-size:0.65rem; color:#065F46;">Before shipping, tax, discounts, and other costs</small>
                         </div>
                         <div style="text-align:right;">
                             <div style="font-size:0.70rem; color:#065F46; font-weight:800; text-transform:uppercase; letter-spacing:0.5px;">Total Order Value</div>
-                            <div style="font-size:1.25rem; font-weight:900; color:#1F2937; font-family:var(--ws-font-serif, serif);" id="qoTotalOrderVal">₹0.00</div>
+                            <div style="font-size:1.25rem; font-weight:900; color:#1F2937; font-family:var(--ws-font-serif, serif);" id="qoTotalOrderVal">—</div>
                         </div>
                     </div>
 
@@ -4182,7 +4035,7 @@ $catalogHasProducts = $catalogProducts !== [];
                     <button type="button" class="ws-btn-luxury-cancel" onclick="closeResellerQuickOrderDrawer()">Cancel</button>
                     <button type="submit" class="ws-btn-luxury-save" style="background: linear-gradient(135deg, #10B981 0%, #059669 100%) !important; border-color:#059669 !important;">
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="width:15px!important;height:15px!important;display:inline-block!important;flex-shrink:0!important;"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
-                        Confirm & Create Order
+                        Prepare Estimate
                     </button>
                 </div>
             </form>
@@ -4201,9 +4054,9 @@ $catalogHasProducts = $catalogProducts !== [];
                     </div>
                     <div>
                         <h3 class="ws-modal-luxury-title">
-                            <span>1-Tap Repeat Order</span>
+                            <span>1-Tap Repeat Order Estimate</span>
                         </h3>
-                        <div class="ws-modal-luxury-subtitle">Quickly reorder previously purchased products</div>
+                        <div class="ws-modal-luxury-subtitle">Review the estimated repeat purchase before placing an order through the sales team.</div>
                     </div>
                 </div>
                 <button type="button" class="ws-modal-luxury-close" onclick="closeRepeatOrderModal()" title="Close">&times;</button>
@@ -4216,7 +4069,15 @@ $catalogHasProducts = $catalogProducts !== [];
                         <!-- Populated dynamically -->
                     </div>
                     <div class="ws-smart-form-section">
-                        <label class="ws-smart-label">Adjust Repeat Quantity</label>
+                        <label class="ws-smart-label" for="repeatOrderProduct">Select Product</label>
+                        <div class="ws-smart-input-wrap">
+                            <select id="repeatOrderProduct" class="ws-smart-input" required onchange="recalcRepeatOrderTotal()">
+                                <option value="">-- Choose a current catalogue product --</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="ws-smart-form-section">
+                        <label class="ws-smart-label" id="repeatOrderQtyHint">Adjust Repeat Quantity</label>
                         <div class="ws-smart-input-wrap">
                             <svg class="ws-smart-input-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:16px!important;height:16px!important;max-width:16px!important;max-height:16px!important;position:absolute!important;left:11px!important;top:50%!important;transform:translateY(-50%)!important;display:inline-block!important;pointer-events:none!important;flex-shrink:0!important;"><path d="M12 5v14M5 12h14"></path></svg>
                             <input type="number" id="repeatOrderQty" class="ws-smart-input" min="1" value="1" required oninput="recalcRepeatOrderTotal()">
@@ -4236,7 +4097,7 @@ $catalogHasProducts = $catalogProducts !== [];
                 </div>
                 <div class="ws-modal-luxury-footer">
                     <button type="button" class="ws-btn-luxury-cancel" onclick="closeRepeatOrderModal()">Cancel</button>
-                    <button type="submit" class="ws-btn-luxury-save">Confirm Repeat Order</button>
+                    <button type="submit" class="ws-btn-luxury-save">Prepare Estimate</button>
                 </div>
             </form>
         </div>
@@ -4302,7 +4163,7 @@ $catalogHasProducts = $catalogProducts !== [];
             <form onsubmit="event.preventDefault(); handleSaveFollowupSubmit();" style="display:flex; flex-direction:column; height:100%;">
                 <input type="hidden" id="followupFormId">
                 <div class="ws-modal-luxury-body">
-                    
+
                     <!-- Section 1: Customer Selection -->
                     <div class="ws-smart-form-section">
                         <div class="ws-smart-section-header">
@@ -4405,7 +4266,7 @@ $catalogHasProducts = $catalogProducts !== [];
     </div>
 
     <!-- ═══════════════════════════════════════════
-         MODAL CRM 7: NOTIFICATIONS CENTER
+         MODAL CRM 7: RECENT ORDER UPDATES
     ═══════════════════════════════════════════ -->
     <div class="ws-modal-overlay" id="resellerNotificationsModal" role="dialog" aria-modal="true" onclick="if(event.target===this) closeResellerNotificationsModal();">
         <div class="ws-modal-box ws-modal-luxury-box" style="max-width: 460px;">
@@ -4416,9 +4277,9 @@ $catalogHasProducts = $catalogProducts !== [];
                     </div>
                     <div>
                         <h3 class="ws-modal-luxury-title">
-                            <span>Notification Center</span>
+                            <span>Recent Order Updates</span>
                         </h3>
-                        <div class="ws-modal-luxury-subtitle">Recent orders, follow-ups & alerts</div>
+                        <div class="ws-modal-luxury-subtitle">Latest reseller order records</div>
                     </div>
                 </div>
                 <button type="button" class="ws-modal-luxury-close" onclick="closeResellerNotificationsModal()" title="Close">&times;</button>
@@ -4465,16 +4326,18 @@ $catalogHasProducts = $catalogProducts !== [];
     </div>
 
     <!-- Floating Quick Order Action Button -->
-    <button class="crm-floating-quick-order-btn" onclick="openResellerQuickOrderDrawer()" title="Quick Order (Express Checkout)" aria-label="Quick Order">
+    <button class="crm-floating-quick-order-btn" onclick="openResellerQuickOrderDrawer()" title="Prepare a reseller order estimate" aria-label="Prepare order estimate">
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
             <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
         </svg>
     </button>
 
     <script>
-    window.b2bOrders = <?= json_encode($realOrders, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?>;
-    window.b2bUser = <?= json_encode([
+    window.b2bOrders = <?= json_encode($realOrders, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) ?>;
+    window.resellerCrmSavedSnapshot = JSON.parse(JSON.stringify(window.resellerCrmContacts || []));
+    window.b2bUser = <?= json_encode(($currentUser && !$b2bRoleMismatch) ? [
         'id' => $currentUser['id'] ?? null,
+        'type' => $dbUser['type'] ?? ($currentUser['type'] ?? 'reseller'),
         'name' => $activeUserName,
         'email' => $activeUserEmail,
         'phone' => $activeUserPhone,
@@ -4484,14 +4347,21 @@ $catalogHasProducts = $catalogProducts !== [];
         'business_name' => $dbUser['business_name'] ?? $currentUser['business_name'] ?? $activeUserName,
         'gst_number' => $activeUserGstin,
         'gstin' => $activeUserGstin,
+        'gst_verified' => $activeUserGstVerified,
         'pan' => $activeUserPan,
-        'city' => $activeUserCity ?: 'Surat',
-        'state' => $activeUserState ?: 'Gujarat',
-        'pincode' => $dbUser['pincode'] ?? $currentUser['pincode'] ?? '395002',
+        'city' => $activeUserCity,
+        'state' => $activeUserState,
+        'address' => $activeUserAddress,
+        'pincode' => $activeUserPincode,
+        'shipping_same_as_billing' => empty($activeUserShipping),
+        'custom_shipping' => $activeUserShipping,
         'tier' => $tierName,
         'credit_limit' => $creditLimit,
-        'outstanding_balance' => $outstandingBalance
-    ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?>;
+        'outstanding_balance' => $outstandingBalance,
+        'total_earnings' => $realKpis['total_earnings'] ?? 0.0,
+        'commission_rate' => $realKpis['commission_rate'] ?? 0.0,
+        'tier' => $tierName
+    ] : null, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
     window.b2bKpis = <?= json_encode([
         'total_orders' => $totalOrders,
         'lifetime_spend' => $lifetimeSpend,
@@ -4499,25 +4369,27 @@ $catalogHasProducts = $catalogProducts !== [];
         'credit_limit' => $creditLimit,
         'outstanding_balance' => $outstandingBalance,
         'available_balance' => $availableBalance,
-        'total_coins' => $totalCoins,
+        'total_coins' => null,
+        'commission_rate' => (float)($realKpis['commission_rate'] ?? 0),
         'total_units' => $totalUnits,
         'tier' => $tierName,
         'gauge_percent' => $gaugePercent,
         'gauge_offset' => $gaugeOffset
-    ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?>;
+    ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
     window.b2bMonthlyData = <?= json_encode([
         'labels' => $monthLabels,
         'sales' => $monthlySales,
         'units' => $monthlyUnits
-    ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?>;
+    ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
     </script>
 
     <!-- ═══════════════════════════════════════════
          JAVASCRIPT CONTROLLER & STATE ENGINE (END OF BODY)
     ═══════════════════════════════════════════ -->
-    <script src="/assets/js/reseller.js?v=<?= time() ?>"></script>
-    <script src="/assets/js/profile-save.js?v=<?= time() ?>"></script>
+    <script src="/assets/js/reseller.js?v=<?= @filemtime(__DIR__ . '/assets/js/reseller.js') ?: '1' ?>"></script>
+    <script src="/assets/js/profile-save.js?v=<?= @filemtime(__DIR__ . '/assets/js/profile-save.js') ?: '1' ?>"></script>
 
 <?php include_once __DIR__ . '/Shared/reels.php'; ?>
+<script src="/assets/js/dt-cart-sync.js?v=<?= @filemtime(__DIR__ . '/assets/js/dt-cart-sync.js') ?: '1' ?>"></script>
 </body>
 </html>

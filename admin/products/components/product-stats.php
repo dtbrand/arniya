@@ -1,4 +1,11 @@
 <?php
+/* Require the admin guard before handling product data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 /**
  * product-stats.php — 9 Product Dynamic KPI Metric Cards with Crisp Vector SVG Icons
  * DT Brand's & Jai Hanuman Tex
@@ -39,7 +46,7 @@ foreach ($prods as $p) {
 ?>
 <div class="dt-summary-grid">
     <!-- 1. Total Products -->
-    <div class="dt-summary-card active" onclick="if(typeof filterProductTable==='function') filterProductTable(''); window.showToast('Showing all <?= $totalCount ?> catalog products');">
+    <div class="dt-summary-card active" onclick="if(typeof filterProductTable==='function') filterProductTable(''); window.showToast('Showing all <?= (int)$totalCount ?> catalog products');">
         <div class="dt-sum-top">
             <div class="dt-kpi-icon-box gold">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>

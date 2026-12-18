@@ -556,6 +556,8 @@
         payload.mrp = null;
 
         addIf(payload, 'sku', 'pFormSku');
+        var brandSelect = document.getElementById('pFormBrand');
+        if (brandSelect) { payload.brand_id = parseInt(brandSelect.value, 10) || 0; }
         addIf(payload, 'category', 'pFormCat');
         addIf(payload, 'subcategory', 'pFormSubCat');
         var subCatEl = document.getElementById('pFormSubCat');
@@ -593,6 +595,7 @@
         // arrays instead of flattening them to the string "Array".
         dtPostProduct(payload).then(function (res) {
             release();
+            if (typeof window.dtFinalizeMediaSave === 'function') window.dtFinalizeMediaSave();
             toast(res.message || (isUpdate ? 'Product updated.' : 'Product created.'));
             var goId = isUpdate ? productId : (res.id || res.product_id || 0);
             if (!isUpdate && goId > 0) {
@@ -600,6 +603,7 @@
             }
         }).catch(function (err) {
             release();
+            if (typeof window.dtCleanupDiscardedMedia === 'function') window.dtCleanupDiscardedMedia();
             // The old handler ran toast('Product saved successfully!') from inside
             // .catch(), so a rejected request reported a save.
             toast(err && err.message ? err.message : 'The product was not saved.');
@@ -608,7 +612,7 @@
 
     /** Shared POST: rejects unless the server actually reports success. */
     function dtPostProduct(payload) {
-        return fetch('/api/products.php', {
+        return window.dtAdminFetch('/api/products.php', {
             method: 'POST',
             credentials: 'same-origin',
             headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },

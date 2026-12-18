@@ -5,16 +5,17 @@
  * DT Brand's & Jai Hanuman Tex
  */
 
-/* DT admin access guard (hardened fallback) */
-$__dtg1 = __DIR__ . '/../includes/adminguard.php';
-$__dtg2 = __DIR__ . '/../../admin/includes/adminguard.php';
-$__dtg3 = (isset($_SERVER['DOCUMENT_ROOT']) && $_SERVER['DOCUMENT_ROOT']) ? $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php' : '';
-if (is_file($__dtg1)) { require_once $__dtg1; }
-elseif (is_file($__dtg2)) { require_once $__dtg2; }
-elseif ($__dtg3 && is_file($__dtg3)) { require_once $__dtg3; }
+/* Require the admin guard before handling any marketing request. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/ContentManager.php';
+require_once __DIR__ . '/_require_live_content_storage.php';
 
 use DTBrand\Database;
 use DTBrand\ContentManager;
@@ -96,8 +97,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $currentStatus = trim((string)($_POST['current_status'] ?? 'active'));
         $newStatus = ($currentStatus === 'active') ? 'inactive' : 'active';
         if ($id > 0) {
-            ContentManager::updateBanner($id, ['status' => $newStatus]);
-            $message = "Banner #{$id} status changed to {$newStatus}.";
+            if (ContentManager::updateBanner($id, ['status' => $newStatus])) {
+                $message = "Banner #{$id} status changed to {$newStatus}.";
+            } else {
+                $error = "Banner #{$id} status could not be updated.";
+            }
         }
     }
 }
@@ -119,7 +123,7 @@ foreach ($allBanners as $b) {
     }
     $p = $b['placement'] ?? 'hero';
     if ($p === 'hero') $heroBanners++;
-    if ($p === 'promo_strip') $promoBanners++;
+    if ($p === 'promo_banner' || $p === 'promo_strip') $promoBanners++;
 }
 
 $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1.5px; display:inline-block;"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>';
@@ -249,6 +253,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
             position: absolute;
             inset: 0;
             background: linear-gradient(180deg, rgba(0,0,0,0.15) 0%, rgba(0,0,0,0.75) 100%);
+            z-index: 1;
         }
         .dt-banner-preview-content {
             position: relative;
@@ -537,13 +542,15 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                             $bLink = htmlspecialchars($b['link_url'] ?? '/shop');
                             $bPlacement = htmlspecialchars($b['placement'] ?? 'hero');
                             $bBadge = htmlspecialchars($b['badge_text'] ?? '');
-                            $bBg = htmlspecialchars($b['bg_color'] ?? '#181512');
+                            $bBg = (string)($b['bg_color'] ?? '#181512');
+                            if (!preg_match('/^#[0-9a-fA-F]{6}$/', $bBg)) $bBg = '#181512';
                             $bStatus = $b['status'] ?? 'active';
                             $bOrder = (int)($b['display_order'] ?? 0);
                             $bBtnText = htmlspecialchars($b['button_text'] ?? 'Explore Now');
                         ?>
                         <div class="dt-banner-card">
-                            <div class="dt-banner-preview" style="background-image: url('<?php echo $bImg; ?>'); background-color: <?php echo $bBg; ?>;">
+                            <div class="dt-banner-preview" style="background-color: <?php echo $bBg; ?>;">
+                                <img src="<?php echo $bImg; ?>" alt="" loading="lazy" onerror="this.src='/assets/images/no-image.svg';" style="position:absolute; inset:0; z-index:0; width:100%; height:100%; object-fit:cover;">
                                 <div class="dt-banner-preview-content">
                                     <?php if ($bBadge !== ''): ?>
                                         <span class="dt-banner-badge"><?php echo $bBadge; ?></span>
@@ -584,6 +591,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                                 <div class="dt-banner-actions">
                                     <!-- Toggle Status -->
                                     <form method="POST" style="margin:0;">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                                         <input type="hidden" name="action" value="toggle_status">
                                         <input type="hidden" name="id" value="<?php echo $bId; ?>">
                                         <input type="hidden" name="current_status" value="<?php echo $bStatus; ?>">
@@ -593,13 +601,14 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                                     </form>
 
                                     <!-- Edit Button -->
-                                    <button type="button" class="dt-btn-pale" style="font-size:11.5px;" onclick='openEditBannerModal(<?php echo json_encode($b); ?>)'>
+                                    <button type="button" class="dt-btn-pale" style="font-size:11.5px;" onclick='openEditBannerModal(<?php echo htmlspecialchars(json_encode($b, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, "UTF-8"); ?>)'>
                                         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
                                         <span>Edit</span>
                                     </button>
 
                                     <!-- Delete Button -->
                                     <form method="POST" style="margin:0;" onsubmit="return confirm('Are you sure you want to delete this banner?');">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                                         <input type="hidden" name="action" value="delete_banner">
                                         <input type="hidden" name="id" value="<?php echo $bId; ?>">
                                         <button type="submit" class="dt-btn-danger" style="font-size:11.5px;" title="Delete banner">
@@ -628,6 +637,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
             <button type="button" onclick="closeBannerModal()" style="background:none; border:none; cursor:pointer; color:#64748B; font-size:18px; font-weight:700;">&times;</button>
         </div>
         <form method="POST" id="bannerForm">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
             <input type="hidden" name="action" id="formAction" value="create_banner">
             <input type="hidden" name="id" id="bannerId" value="">
 
@@ -701,7 +711,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
 
 <script>
 function openBannerModal() {
-    document.getElementById('modalHeading').innerHTML = '<span>Add Promotional Banner</span>';
+    document.getElementById('modalHeading').textContent = 'Add Promotional Banner';
     document.getElementById('formAction').value = 'create_banner';
     document.getElementById('bannerId').value = '';
     document.getElementById('inpTitle').value = '';
@@ -719,7 +729,7 @@ function openBannerModal() {
 }
 
 function openEditBannerModal(banner) {
-    document.getElementById('modalHeading').innerHTML = '<span>Edit Banner #' + (banner.id || '') + '</span>';
+    document.getElementById('modalHeading').textContent = 'Edit Banner #' + (banner.id || '');
     document.getElementById('formAction').value = 'update_banner';
     document.getElementById('bannerId').value = banner.id || '';
     document.getElementById('inpTitle').value = banner.title || '';

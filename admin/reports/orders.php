@@ -7,19 +7,23 @@
 /* DT admin access guard */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) {
-    require_once $__dtg;
-}
+require_once $__dtg;
 
+require_once __DIR__ . '/report-filters.php';
 require_once __DIR__ . '/../../src/ReportManager.php';
 use DTBrand\ReportManager;
 
-$range = isset($_GET['range']) ? trim($_GET['range']) : 'all';
-$status = isset($_GET['status']) ? trim($_GET['status']) : 'all';
+$rangeFilter = dt_reports_normalize_filter($_GET['range'] ?? null, ['all', 'today', 'yesterday', '7d', '30d', 'mtd', 'last_month', 'ytd'], 'all');
+$statusFilter = dt_reports_normalize_filter($_GET['status'] ?? null, ['all', 'new', 'processing', 'packed', 'shipped', 'delivered', 'cancelled', 'returned'], 'all');
+$range = $rangeFilter['value'];
+$status = $statusFilter['value'];
+$invalidReportFilter = $rangeFilter['invalid'] || $statusFilter['invalid'];
 
 $ordersData = ReportManager::getOrdersReport($range, $status);
+$reportUnavailable = in_array($ordersData['data_status'] ?? 'unavailable', ['unavailable', 'query_error'], true);
 
 $page_title = "Orders Funnel & Velocity Analytics";
 $active_nav = "reports";
@@ -47,14 +51,21 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php dt_reports_filter_warning($invalidReportFilter); ?>
+
+            <?php if ($reportUnavailable): ?>
+            <div role="alert" style="margin:0 0 16px;padding:14px 16px;border:1px solid #DC2626;border-radius:10px;background:#FEF2F2;color:#991B1B;">Order report data could not be loaded. Values are unavailable, not zero.</div>
+            <?php elseif (($ordersData['data_status'] ?? '') === 'demo'): ?>
+            <div role="status" style="margin:0 0 16px;padding:14px 16px;border:1px solid #D97706;border-radius:10px;background:#FFFBEB;color:#92400E;">Demo figures are enabled for this test environment and are not business records.</div>
+            <?php endif; ?>
             
             <div class="adm-page-head">
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title">
-                        <span>Orders Funnel &amp; Velocity</span>
-                        <span class="dt-badge blue">SLA Tracking</span>
+                        <span>Orders Funnel &amp; Status Mix</span>
+                        <span class="dt-badge blue">Order Status</span>
                     </h1>
-                    <p class="adm-page-subtitle">Track wholesale and retail order lifecycle from cart capture to packing, carrier dispatch, delivery, and returns.</p>
+                    <p class="adm-page-subtitle">Counts are grouped from saved fulfillment/order statuses. Delivery timestamps and service level durations are not part of this report.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:10px; align-items:center;">
                     <a href="/admin/reports/" class="dt-btn dt-btn-pale">
@@ -80,6 +91,15 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                     </div>
                 </div>
                 <div class="dt-report-toolbar-right">
+                    <form method="get" style="display:flex;align-items:center;gap:8px;">
+                        <input type="hidden" name="range" value="<?= htmlspecialchars($range, ENT_QUOTES, 'UTF-8') ?>">
+                        <label for="order-status-filter" style="font-size:0.78rem;font-weight:700;color:#64748B;">Status:</label>
+                        <select id="order-status-filter" name="status" onchange="this.form.submit()" style="min-height:38px;border:1px solid #D4AF37;border-radius:8px;padding:6px 10px;background:#FAF5E8;color:#1F2937;font:inherit;">
+                            <?php foreach (['all' => 'All statuses', 'new' => 'New / confirmed', 'processing' => 'Processing / unfulfilled', 'packed' => 'Packed', 'shipped' => 'Dispatched / in transit', 'delivered' => 'Delivered', 'cancelled' => 'Cancelled', 'returned' => 'Return / refund'] as $statusValue => $statusLabel): ?>
+                            <option value="<?= htmlspecialchars($statusValue, ENT_QUOTES, 'UTF-8') ?>" <?= strtolower($status) === $statusValue ? 'selected' : '' ?>><?= htmlspecialchars($statusLabel) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </form>
                     <button type="button" class="dt-btn dt-btn-pale dt-print-trigger" style="padding:6px 12px; font-size:0.75rem;">
                         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg>
                         Print Sheet
@@ -96,22 +116,22 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="9" cy="21" r="1"></circle><circle cx="20" cy="21" r="1"></circle><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"></path></svg>
                         </div>
                     </div>
-                    <div class="dt-report-kpi-val"><?= number_format($ordersData['total_orders']) ?></div>
+                    <div class="dt-report-kpi-val"><?= $reportUnavailable ? 'N/A' : number_format($ordersData['total_orders']) ?></div>
                     <div class="dt-report-kpi-sub">
-                        <span class="dt-badge gold">Total Value: <?= $rupeeSvg ?> <?= number_format($ordersData['total_amount']) ?></span>
+                        <span class="dt-badge gold">Total Value: <?= $reportUnavailable ? 'N/A' : $rupeeSvg . ' ' . number_format($ordersData['total_amount']) ?></span>
                     </div>
                 </div>
 
                 <div class="dt-report-kpi-card">
                     <div class="dt-report-kpi-top">
-                        <span class="dt-report-kpi-label">Fulfillment Success Rate</span>
+                        <span class="dt-report-kpi-label">Delivered Order Share</span>
                         <div class="dt-report-kpi-icon">
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"></polyline></svg>
                         </div>
                     </div>
-                    <div class="dt-report-kpi-val"><?= $ordersData['fulfillment_rate'] ?>%</div>
+                    <div class="dt-report-kpi-val"><?= $reportUnavailable || $ordersData['fulfillment_rate'] === null ? 'N/A' : $ordersData['fulfillment_rate'] . '%' ?></div>
                     <div class="dt-report-kpi-sub">
-                        <span class="dt-badge emerald"><?= number_format($ordersData['funnel']['delivered']['count']) ?> Delivered</span>
+                        <span class="dt-badge emerald"><?= $reportUnavailable ? 'N/A' : number_format($ordersData['funnel']['delivered']['count']) ?> Delivered</span>
                     </div>
                 </div>
 
@@ -125,9 +145,9 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                     <?php 
                         $activeQueue = $ordersData['funnel']['new']['count'] + $ordersData['funnel']['processing']['count'] + $ordersData['funnel']['packed']['count'] + $ordersData['funnel']['shipped']['count'];
                     ?>
-                    <div class="dt-report-kpi-val"><?= number_format($activeQueue) ?></div>
+                    <div class="dt-report-kpi-val"><?= $reportUnavailable ? 'N/A' : number_format($activeQueue) ?></div>
                     <div class="dt-report-kpi-sub">
-                        <span class="dt-badge blue"><?= $ordersData['funnel']['shipped']['count'] ?> In Transit</span>
+                        <span class="dt-badge blue"><?= $reportUnavailable ? 'N/A' : $ordersData['funnel']['shipped']['count'] ?> In Transit</span>
                     </div>
                 </div>
 
@@ -138,9 +158,9 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
                         </div>
                     </div>
-                    <div class="dt-report-kpi-val"><?= $ordersData['cancellation_rate'] ?>%</div>
+                    <div class="dt-report-kpi-val"><?= $reportUnavailable || $ordersData['cancellation_rate'] === null ? 'N/A' : $ordersData['cancellation_rate'] . '%' ?></div>
                     <div class="dt-report-kpi-sub">
-                        <span class="dt-badge crimson"><?= $ordersData['funnel']['cancelled']['count'] ?> Cancelled</span>
+                        <span class="dt-badge crimson"><?= $reportUnavailable ? 'N/A' : $ordersData['funnel']['cancelled']['count'] ?> Cancelled</span>
                     </div>
                 </div>
             </div>
@@ -165,20 +185,20 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                         </thead>
                         <tbody>
                             <?php foreach ($ordersData['funnel'] as $st => $item): 
-                                $share = $ordersData['total_orders'] > 0 ? round(($item['count'] / $ordersData['total_orders']) * 100, 1) : 0;
+                                $share = $ordersData['total_orders'] > 0 ? round(($item['count'] / $ordersData['total_orders']) * 100, 1) : null;
                             ?>
                             <tr>
                                 <td style="font-weight:700; color:#111827; text-transform:uppercase;"><?= htmlspecialchars($st) ?></td>
                                 <td>
                                     <span style="font-weight:600; color:#334155;"><?= htmlspecialchars($item['label']) ?></span>
                                 </td>
-                                <td style="text-align:center; font-weight:800; font-size:1rem; color:#111827;"><?= number_format($item['count']) ?></td>
+                                <td style="text-align:center; font-weight:800; font-size:1rem; color:#111827;"><?= $reportUnavailable ? 'N/A' : number_format($item['count']) ?></td>
                                 <td style="text-align:center;">
                                     <div style="display:flex; align-items:center; gap:8px; justify-content:center;">
                                         <div class="dt-progress-bar-wrap" style="width:100px;">
-                                            <div class="dt-progress-bar-fill" style="width:<?= $share ?>%; background:<?= $item['color'] ?>;"></div>
+                                            <div class="dt-progress-bar-fill" style="width:<?= $share ?? 0 ?>%; background:<?= $item['color'] ?>;"></div>
                                         </div>
-                                        <span style="font-size:0.78rem; font-weight:800;"><?= $share ?>%</span>
+                                        <span style="font-size:0.78rem; font-weight:800;"><?= $reportUnavailable || $share === null ? 'N/A' : $share . '%' ?></span>
                                     </div>
                                 </td>
                             </tr>
@@ -193,16 +213,16 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                 <div class="dt-report-table-header">
                     <div class="dt-report-table-title">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"></rect><line x1="1" y1="10" x2="23" y2="10"></line></svg>
-                        <span>Payment Status Settlement Ledger</span>
+                        <span>Saved Order Payment Status Amounts</span>
                     </div>
                 </div>
                 <div class="adm-table-responsive" style="overflow-x:auto;">
                     <table class="dt-report-table">
                         <thead>
                             <tr>
-                                <th>Payment Status</th>
+                                <th>Saved Order Payment Status</th>
                                 <th style="text-align:center;">Orders</th>
-                                <th style="text-align:right;">Settled / Captured Amount</th>
+                                <th style="text-align:right;">Order Amount by Status</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -211,8 +231,8 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                 <td style="font-weight:700; color:#111827; text-transform:uppercase;">
                                     <?= htmlspecialchars($pItem['label']) ?>
                                 </td>
-                                <td style="text-align:center; font-weight:700;"><?= number_format($pItem['count']) ?></td>
-                                <td style="text-align:right; font-weight:800; color:#111827;"><?= $rupeeSvg ?> <?= number_format($pItem['amount']) ?></td>
+                                <td style="text-align:center; font-weight:700;"><?= $reportUnavailable ? 'N/A' : number_format($pItem['count']) ?></td>
+                                <td style="text-align:right; font-weight:800; color:#111827;"><?= $reportUnavailable ? 'N/A' : $rupeeSvg . ' ' . number_format($pItem['amount']) ?></td>
                             </tr>
                             <?php endforeach; ?>
                         </tbody>

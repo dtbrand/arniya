@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = __DIR__ . '/../../includes/adminguard.php'; if (!is_file($__dtg)) $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling customer data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * customer-orders.php — Customer Orders History Table Component
@@ -19,8 +25,10 @@ $ordCustId = (int)preg_replace('/[^0-9]/', '', isset($_GET['id']) ? (string)$_GE
 
 if (isset($dossierOrders) && is_array($dossierOrders)) {
     $ordRows = $dossierOrders;
+    $ordReadStatus = $dossierOrdersStatus ?? 'database';
 } else {
     $ordRows = [];
+    $ordReadStatus = 'unavailable';
     $pdo = Database::getConnection();
     if ($ordCustId > 0 && $pdo !== null && !Database::isMockMode()) {
         try {
@@ -37,7 +45,10 @@ if (isset($dossierOrders) && is_array($dossierOrders)) {
             ");
             $stmt->execute([$ordCustId]);
             $ordRows = $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
-        } catch (\Exception $e) {
+            $ordReadStatus = 'database';
+        } catch (\Throwable $e) {
+            error_log('Admin customer order pane read failed: ' . $e->getMessage());
+            $ordReadStatus = 'query_error';
             $ordRows = [];
         }
     }
@@ -75,8 +86,13 @@ if (!function_exists('dt_ord_pill')) {
             <div class="dt-cust-empty-icon">
                 <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
             </div>
-            <h4 class="dt-cust-empty-title">No Orders Yet</h4>
-            <p class="dt-cust-empty-sub">This customer has not placed an order. Orders appear here as soon as one is recorded.</p>
+            <?php if (in_array($ordReadStatus, ['unavailable', 'query_error'], true)): ?>
+                <h4 class="dt-cust-empty-title">Order History Unavailable</h4>
+                <p class="dt-cust-empty-sub">Orders could not be confirmed because the database is unavailable or returned an error. Try again later.</p>
+            <?php else: ?>
+                <h4 class="dt-cust-empty-title">No Orders Yet</h4>
+                <p class="dt-cust-empty-sub">This customer has not placed an order. Orders appear here as soon as one is recorded.</p>
+            <?php endif; ?>
         </div>
     <?php else: ?>
     <table class="dt-cust-table" style="min-width:700px;">

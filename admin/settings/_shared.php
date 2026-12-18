@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before reading or saving settings. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * settings/_shared.php — shared loader for the four settings pages.
@@ -8,6 +14,7 @@
  * pages stay identical in how they load and persist values.
  */
 require_once __DIR__ . '/../../src/Database.php';
+require_once __DIR__ . '/value_helpers.php';
 
 use DTBrand\Database;
 
@@ -27,31 +34,41 @@ if ($pdoSet !== null && !Database::isMockMode()) {
     }
 }
 
-/** Stored value or fallback literal. */
-function dt_set(string $key, string $fallback = ''): string
-{
-    global $dtSettings;
-    $v = trim((string)($dtSettings[$key] ?? ''));
-    return $v !== '' ? $v : $fallback;
-}
-
 /** Save button — a real POST for super admins, an honest note otherwise. */
 function dt_set_save_button(): string
 {
     global $dtSettingsIsSuper;
-    if ($dtSettingsIsSuper) {
+    global $dtSettingsLive;
+    if (!$dtSettingsIsSuper) {
+        return '<span style="font-size:11.5px; color:#94A3B8; font-weight:600;">Read-only — Super Admin required</span>';
+    }
+    if (!$dtSettingsLive) {
+        return '<span style="font-size:11.5px; color:#B45309; font-weight:600;">Read-only — persistent settings storage unavailable</span>';
+    }
+    if ($dtSettingsIsSuper && $dtSettingsLive) {
         return '<button class="dt-btn dt-btn-gold" onclick="dtSettingsSave(this)" style="padding:7px 16px; font-size:12.5px; font-weight:800; display:inline-flex; align-items:center; gap:6px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg><span>Save Settings</span></button>';
     }
-    return '<span style="font-size:11.5px; color:#94A3B8; font-weight:600;">Read-only — Super Admin required</span>';
+    return '<span style="font-size:11.5px; color:#94A3B8; font-weight:600;">Read-only</span>';
 }
 
 /** Shared save handler included by each settings page. */
 function dt_set_save_script(array $keys): string
 {
+    global $dtSettingsIsSuper, $dtSettingsLive;
     $keyJson = json_encode(array_values($keys));
+    $canEditJson = json_encode($dtSettingsIsSuper && $dtSettingsLive);
     return <<<HTML
 <script>
+var dtSettingsCanEdit = {$canEditJson};
+(function () {
+    if (dtSettingsCanEdit) return;
+    document.querySelectorAll('input, select, textarea').forEach(function (el) {
+        el.disabled = true;
+        el.setAttribute('aria-disabled', 'true');
+    });
+})();
 function dtSettingsSave(btn) {
+    if (!dtSettingsCanEdit) { showToastSafe('Settings are read-only because the role or persistent database is unavailable.'); return; }
     var keys = {$keyJson};
     var payload = {};
     var missing = [];
@@ -64,7 +81,7 @@ function dtSettingsSave(btn) {
     });
     if (missing.length) { showToastSafe('Required: ' + missing.join(', ')); return; }
     btn.disabled = true;
-    fetch('/api/settings.php', {
+    window.dtAdminFetch('/api/settings.php', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },

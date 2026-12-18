@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = __DIR__ . '/../includes/adminguard.php'; if (!is_file($__dtg)) $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling customer data. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * tags.php - Customer Labels & Cohorts
@@ -30,21 +36,28 @@ use DTBrand\Database;
 use DTBrand\CustomerManager;
 
 $customers      = CustomerManager::getAll();
+$customerReadStatus = CustomerManager::getReadStatus();
+$customerDataAvailable = $customerReadStatus === 'database';
 $totalCustomers = count($customers);
 
 // Dormancy needs the newest order per customer, which is not a column on
 // `customers`. One grouped query rather than a lookup per row.
 $lastOrders = [];
+$orderReadStatus = 'unavailable';
 $pdo = Database::getConnection();
 if ($pdo !== null && !Database::isMockMode()) {
     try {
         $q = $pdo->query("SELECT `customer_id`, MAX(`created_at`) AS `last_order` FROM `orders` GROUP BY `customer_id`");
+        if ($q === false) {
+            throw new \RuntimeException('Order history query did not return a result.');
+        }
         foreach (($q ? $q->fetchAll(\PDO::FETCH_ASSOC) : []) as $r) {
             $lastOrders[(int)$r['customer_id']] = (string)$r['last_order'];
         }
-    } catch (\Exception $e) {
-        // No readable order history: the dormant cohort then counts every
-        // customer as never-ordered, which is what "no order on record" means.
+        $orderReadStatus = 'database';
+    } catch (\Throwable $e) {
+        $orderReadStatus = 'query_error';
+        error_log('Customer cohort order history read failed: ' . $e->getMessage());
     }
 }
 
@@ -52,7 +65,8 @@ if ($pdo !== null && !Database::isMockMode()) {
 // case-insensitively and display the spelling that appears first.
 $tierGroups = [];
 $untieredCount = 0;
-$cutoff60 = strtotime('-60 days');
+$cohortAsOf = time();
+$cutoff60 = $cohortAsOf - (60 * 86400);
 
 $cohortCounts = array_fill_keys(
     ['vip', 'frequent', 'no_orders', 'dormant', 'gujarat', 'wholesale',
@@ -91,7 +105,7 @@ foreach ($customers as $c) {
     if ((float)($c['outstanding_balance'] ?? 0) > 0) $cohortCounts['balance']++;
 
     $lo = isset($lastOrders[(int)$c['id']]) ? strtotime($lastOrders[(int)$c['id']]) : false;
-    if ($lo === false || $lo < $cutoff60) $cohortCounts['dormant']++;
+    if ($orderReadStatus === 'database' && ($lo === false || $lo < $cutoff60)) $cohortCounts['dormant']++;
 }
 
 // Largest label first, so the directory reads as a real distribution.
@@ -137,6 +151,9 @@ $maxCohortCount = 0;
 $largestCohort  = ['label' => '&mdash;', 'count' => 0];
 foreach ($cohortDefs as $d) {
     $d['count'] = $cohortCounts[$d['key']];
+    if (!$customerDataAvailable || ($d['key'] === 'dormant' && $orderReadStatus !== 'database')) {
+        $d['count'] = null;
+    }
     $cohorts[] = $d;
     if ($d['count'] > $maxCohortCount) $maxCohortCount = $d['count'];
     if ($d['count'] > $largestCohort['count']) $largestCohort = ['label' => $d['label'], 'count' => $d['count']];
@@ -178,7 +195,7 @@ $active_subnav = "tags";
                     <div class="dt-cust-title-group">
                         <h1 class="dt-cust-title">
                             <span>Customer Labels &amp; Cohorts</span>
-                            <span class="dt-cust-badge gold"><?php echo number_format($totalCustomers); ?> Customer<?php echo $totalCustomers === 1 ? '' : 's'; ?></span>
+                            <span class="dt-cust-badge gold"><?php echo $customerDataAvailable ? number_format($totalCustomers) . ' Customer' . ($totalCustomers === 1 ? '' : 's') : 'Unavailable'; ?></span>
                         </h1>
                         <p class="dt-cust-subtitle">Tier labels stored on each customer, and cohorts counted live from spend, orders, state and account type.</p>
                     </div>
@@ -194,12 +211,19 @@ $active_subnav = "tags";
                     </div>
                 </div>
 
+                <?php if (!$customerDataAvailable): ?>
+                    <div class="dt-card" role="alert" style="padding:16px 20px; margin-bottom:18px; border-left:3px solid #B91C1C; color:#7F1D1D;">Customer records could not be confirmed (<?php echo htmlspecialchars($customerReadStatus); ?>). Counts and cohorts are unavailable; reload after the customer database is healthy.</div>
+                <?php elseif ($orderReadStatus !== 'database'): ?>
+                    <div class="dt-card" role="status" style="padding:12px 18px; margin-bottom:18px; border-left:3px solid #B8860B;">Order history could not be confirmed. Customer-based cohorts remain available, but dormancy counts are hidden.</div>
+                <?php endif; ?>
+
                 <!--
                   Every figure in this ribbon used to be a literal: 12 tags,
                   4,820 tagged customers at "100% Shopper Coverage", and a
                   "Frequent Buyer" tag holding "1,850 Shoppers / 38.3% Share" -
                   in a database with no tags table at all.
                 -->
+                <?php if ($customerDataAvailable): ?>
                 <div class="dt-cust-kpi-grid" style="grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); margin-bottom:18px;">
                     <div class="dt-cust-kpi-card active">
                         <div class="dt-cust-kpi-top">
@@ -210,7 +234,7 @@ $active_subnav = "tags";
                         </div>
                         <div class="dt-cust-kpi-val"><?php echo number_format($totalCustomers); ?></div>
                         <div class="dt-cust-kpi-bot">
-                            <span class="dt-cust-kpi-delta"><?php echo number_format($cohortCounts['wholesale'] + $cohortCounts['reseller']); ?> trade</span>
+                            <span class="dt-cust-kpi-delta"><?php echo number_format($cohortCounts['wholesale'] + $cohortCounts['reseller'] + $cohortCounts['retailer']); ?> trade</span>
                             <span style="color:#78716C;"><?php echo number_format($cohortCounts['retail']); ?> retail</span>
                         </div>
                     </div>
@@ -257,8 +281,11 @@ $active_subnav = "tags";
                         </div>
                     </div>
                 </div>
+                <?php endif; ?>
 
-                <?php include __DIR__ . '/components/customer-tags.php'; ?>
+                <?php if ($customerDataAvailable): ?>
+                    <?php include __DIR__ . '/components/customer-tags.php'; ?>
+                <?php endif; ?>
             </div>
 
         </main>

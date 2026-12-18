@@ -1,11 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */
-$__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
-if (is_file($__dtg)) {
-    require_once $__dtg;
-} else if (is_file(__DIR__ . '/../includes/adminguard.php')) {
-    require_once __DIR__ . '/../includes/adminguard.php';
+/* Require the admin guard before handling shipping requests. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
+require_once $__dtg;
 
 /**
  * methods.php - DT Brand's Admin Courier Partners & Methods
@@ -27,39 +27,39 @@ $carriers = [
         'carrier_name' => 'Delhivery Express Surface & Air',
         'carrier_type' => 'Express Surface / Air Parcel',
         'api_endpoint' => 'https://track.delhivery.com/api/v1/',
-        'env_var' => 'DELHIVERY_API_TOKEN',
-        'sla' => '19,000+ Pincodes | SLA: 2–4 Business Days | Full COD & Prepaid',
-        'is_configured' => 1,
-        'connection_status' => 'Operational',
-        'last_success' => date('Y-m-d H:i:s', strtotime('-12 minutes')),
-        'last_error' => 'None',
-        'mask' => '••••••••••••' . substr(hash('sha256', 'DELHIVERY_PROD'), 0, 4)
+        'env_var' => 'DELHIVERY_API_TOKEN / DELHIVERY_WEBHOOK_SECRET',
+        'sla' => 'Carrier service terms are not configured in this admin tool.',
+        'is_configured' => 0,
+        'connection_status' => 'Not connected',
+        'last_success' => null,
+        'last_error' => 'No live connector is implemented.',
+        'mask' => 'Not configured'
     ],
     'bluedart' => [
         'carrier_code' => 'bluedart',
         'carrier_name' => 'BlueDart Air Express (Priority)',
         'carrier_type' => 'Overnight Air Express',
         'api_endpoint' => 'https://api.bluedart.com/servlet/RoutingServlet',
-        'env_var' => 'BLUEDART_CLIENT_ID / BLUEDART_SECRET',
-        'sla' => 'Metro Overnight SLA: 24–48 Hours | High Security Bridal Ware',
-        'is_configured' => 1,
-        'connection_status' => 'Operational',
-        'last_success' => date('Y-m-d H:i:s', strtotime('-28 minutes')),
-        'last_error' => 'None',
-        'mask' => '••••••••••••' . substr(hash('sha256', 'BLUEDART_PROD'), 0, 4)
+        'env_var' => 'BLUEDART_CLIENT_ID / BLUEDART_SECRET / BLUEDART_WEBHOOK_SECRET',
+        'sla' => 'Carrier service terms are not configured in this admin tool.',
+        'is_configured' => 0,
+        'connection_status' => 'Not connected',
+        'last_success' => null,
+        'last_error' => 'No live connector is implemented.',
+        'mask' => 'Not configured'
     ],
     'tci' => [
         'carrier_code' => 'tci',
         'carrier_name' => 'TCI Freight B2B Cargo Logistics',
         'carrier_type' => 'Heavy Surface Cargo Transport',
         'api_endpoint' => 'https://tcil.com/tcil/tracking.html',
-        'env_var' => 'TCI_ACCOUNT_ID / TCI_API_KEY',
-        'sla' => 'Surface Transport for Master Bales >20kg | SLA: 3–6 Days Regional',
-        'is_configured' => 1,
-        'connection_status' => 'Operational',
-        'last_success' => date('Y-m-d H:i:s', strtotime('-1 hour')),
-        'last_error' => 'None',
-        'mask' => '••••••••••••' . substr(hash('sha256', 'TCI_PROD'), 0, 4)
+        'env_var' => 'TCI_ACCOUNT_ID / TCI_API_KEY / TCI_WEBHOOK_SECRET',
+        'sla' => 'Carrier service terms are not configured in this admin tool.',
+        'is_configured' => 0,
+        'connection_status' => 'Not connected',
+        'last_success' => null,
+        'last_error' => 'No live connector is implemented.',
+        'mask' => 'Not configured'
     ],
     'dtdc' => [
         'carrier_code' => 'dtdc',
@@ -67,12 +67,12 @@ $carriers = [
         'carrier_type' => 'Domestic Regional Surface',
         'api_endpoint' => 'https://tracking.dtdc.com/ct/track',
         'env_var' => 'DTDC_API_KEY / DTDC_CUSTOMER_CODE',
-        'sla' => 'Extensive Tier-2/3 Reach | SLA: 2–5 Days Domestic Pincodes',
-        'is_configured' => 1,
-        'connection_status' => 'Operational',
-        'last_success' => date('Y-m-d H:i:s', strtotime('-45 minutes')),
-        'last_error' => 'None',
-        'mask' => '••••••••••••' . substr(hash('sha256', 'DTDC_PROD'), 0, 4)
+        'sla' => 'Carrier service terms are not configured in this admin tool.',
+        'is_configured' => 0,
+        'connection_status' => 'Not connected',
+        'last_success' => null,
+        'last_error' => 'No live connector is implemented.',
+        'mask' => 'Not configured'
     ]
 ];
 
@@ -85,18 +85,19 @@ if ($pdo !== null && !Database::isMockMode()) {
                 $code = $r['carrier_code'];
                 if (isset($carriers[$code])) {
                     $carriers[$code]['is_configured'] = (int)$r['is_configured'];
-                    if (!empty($r['last_successful_call'])) {
-                        $carriers[$code]['last_success'] = $r['last_successful_call'];
-                    }
-                    if (!empty($r['last_error']) && $r['last_error'] !== 'None') {
-                        $carriers[$code]['last_error'] = $r['last_error'];
-                        $carriers[$code]['connection_status'] = 'Degraded';
-                    }
                 }
             }
         }
     } catch (\Throwable $e) {}
 }
+foreach ($carriers as &$carrier) {
+    $carrier['connection_status'] = 'Not connected';
+    $carrier['last_success'] = null;
+    $carrier['last_error'] = 'No live connector is implemented.';
+    $carrier['is_configured'] = 0;
+    $carrier['mask'] = 'Not configured';
+}
+unset($carrier);
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -193,9 +194,9 @@ if ($pdo !== null && !Database::isMockMode()) {
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title" style="display:flex; align-items:center; gap:8px; margin:0;">
                         <span>Courier Partners &amp; Methods</span>
-                        <span class="adm-badge gold" style="font-size:0.68rem;">Section 27 Zero-Exposure Architecture</span>
+                        <span class="adm-badge gold" style="font-size:0.68rem;">Carrier APIs not connected</span>
                     </h1>
-                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Manage automated AWB dispatch generation, connection health, and masked API credentials.</p>
+                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Review carrier options and saved configuration. Carrier booking, live tracking, and carrier label generation are not connected.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:8px; flex-wrap:wrap;">
                     <a href="/admin/shipping/" class="dt-btn dt-btn-pale" style="text-decoration:none; height:32px; font-size:12px; font-weight:700; display:inline-flex; align-items:center; gap:6px;">
@@ -221,17 +222,17 @@ if ($pdo !== null && !Database::isMockMode()) {
                     </div>
                     <div>
                         <div style="font-size:12.5px; font-weight:800; color:#181512;">Section 27 Zero Secret Exposure Protocol Active</div>
-                        <div style="font-size:11.5px; color:#64748B;">All provider API keys and tokens are strictly masked in the browser. Safe test action performs non-destructive status checks without exposing secrets.</div>
+                        <div style="font-size:11.5px; color:#64748B;">This project has no live carrier connector. No API credentials are loaded or tested on this page.</div>
                     </div>
                 </div>
-                <span class="adm-badge gold" style="font-size:11px;">HMAC &amp; Masking Verified</span>
+                <span class="adm-badge gold" style="font-size:11px;">Webhook signature checks are implemented</span>
             </div>
 
             <!-- Courier Cards Grid -->
             <div class="adm-card">
                 <div class="adm-card-head" style="display:flex; justify-content:space-between; align-items:center;">
-                    <h3 class="adm-card-title"><span style="display:inline-flex; align-items:center; gap:6px;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>Active Logistics Carrier Integrations</span></h3>
-                    <span class="adm-badge" style="background:#DCFCE7; color:#15803D; font-weight:700; font-size:11.5px;"><span style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#15803D; margin-right:4px;"></span>Auto-Pickup Scheduling</span>
+                    <h3 class="adm-card-title"><span style="display:inline-flex; align-items:center; gap:6px;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>Available Carrier Options</span></h3>
+                    <span class="adm-badge" style="background:#FAF5E8; color:#705114; font-weight:700; font-size:11.5px;"><span style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#B8860B; margin-right:4px;"></span>Carrier booking unavailable</span>
                 </div>
                 <div class="dt-courier-grid" style="padding:18px 20px;">
                     <?php foreach ($carriers as $key => $c): ?>
@@ -240,7 +241,7 @@ if ($pdo !== null && !Database::isMockMode()) {
                                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
                                     <h4 style="margin:0; font-size:1.02rem; font-weight:800; color:#181512;"><?= htmlspecialchars($c['carrier_name']) ?></h4>
                                     <span class="adm-badge <?= $c['is_configured'] ? 'success' : 'gold' ?>">
-                                        <?= $c['is_configured'] ? 'Configured' : 'Pending' ?>
+                                        Not connected
                                     </span>
                                 </div>
                                 <p style="font-size:0.80rem; color:#64748B; margin:0 0 12px 0;"><?= htmlspecialchars($c['sla']) ?></p>
@@ -259,7 +260,7 @@ if ($pdo !== null && !Database::isMockMode()) {
                                     </div>
                                     <div class="dt-meta-row">
                                         <span class="dt-meta-label">Last Successful Call</span>
-                                        <span class="dt-meta-val" id="last-success-<?= $key ?>" style="font-size:11px;"><?= htmlspecialchars($c['last_success']) ?></span>
+                                        <span class="dt-meta-val" id="last-success-<?= $key ?>" style="font-size:11px;"><?= htmlspecialchars((string)$c['last_success']) ?></span>
                                     </div>
                                     <div class="dt-meta-row">
                                         <span class="dt-meta-label">Last Error</span>
@@ -268,13 +269,13 @@ if ($pdo !== null && !Database::isMockMode()) {
                                 </div>
                             </div>
                             <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-top:10px;">
-                                <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" id="test-btn-<?= $key ?>" onclick="testCarrierHealth('<?= $key ?>', this)" style="display:inline-flex; align-items:center; gap:5px; font-size:11.5px; font-weight:700;">
+                                <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" id="test-btn-<?= $key ?>" disabled title="Live carrier connector is not implemented" style="display:inline-flex; align-items:center; gap:5px; font-size:11.5px; font-weight:700; opacity:.65; cursor:not-allowed;">
                                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
-                                    <span>Safe Test Ping</span>
+                                    <span>Connector unavailable</span>
                                 </button>
-                                <button type="button" class="dt-btn dt-btn-gold dt-btn-sm" onclick="openCourierConfig('<?= $key ?>', '<?= htmlspecialchars($c['carrier_name']) ?>', '<?= htmlspecialchars($c['env_var']) ?>', '<?= htmlspecialchars($c['api_endpoint']) ?>')" style="font-size:11.5px; font-weight:800; display:inline-flex; align-items:center; gap:5px;">
+                                <button type="button" class="dt-btn dt-btn-gold dt-btn-sm" onclick="openCourierConfig(<?php echo htmlspecialchars(json_encode((string)($key), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($c['carrier_name'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($c['env_var'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($c['api_endpoint'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo in_array($key, ['delhivery', 'bluedart', 'tci'], true) ? 'true' : 'false'; ?>)" style="font-size:11.5px; font-weight:800; display:inline-flex; align-items:center; gap:5px;">
                                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#111827" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
-                                    <span>Configure</span>
+                                    <span>View setup</span>
                                 </button>
                             </div>
                         </div>
@@ -299,8 +300,8 @@ if ($pdo !== null && !Database::isMockMode()) {
             </button>
         </div>
         <div style="padding:20px;">
-            <div style="margin-bottom:14px;">
-                <label style="display:block; font-size:12px; font-weight:700; color:#374151; margin-bottom:4px;">Inbound Push Webhook URL (For Real-time Status Sync)</label>
+            <div id="cfgWebhookSection" style="margin-bottom:14px;">
+                <label style="display:block; font-size:12px; font-weight:700; color:#374151; margin-bottom:4px;">Webhook receiver URL</label>
                 <div style="display:flex; gap:6px;">
                     <input type="text" id="cfgWebhookUrl" readonly style="flex:1; background:#F9FAFB; border:1px solid #D1D5DB; border-radius:6px; padding:7px 10px; font-size:12px; font-family:monospace; color:#1F2937;" value="">
                     <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" onclick="copyWebhookUrl()" style="font-weight:700; display:inline-flex; align-items:center; gap:4px;">
@@ -308,11 +309,13 @@ if ($pdo !== null && !Database::isMockMode()) {
                         <span>Copy</span>
                     </button>
                 </div>
-                <div style="font-size:11px; color:#64748B; margin-top:3px;">Paste this URL into your courier portal to receive automated dispatch, out for delivery, and delivery events.</div>
+                <div style="font-size:11px; color:#64748B; margin-top:3px;">Receiver route only. Live status sync requires a configured shared secret and courier-side webhook setup.</div>
             </div>
 
+            <div id="cfgWebhookUnavailable" style="display:none; margin-bottom:14px; padding:10px; border:1px solid #FCD34D; border-radius:6px; color:#7C2D12; background:#FFFBEB; font-size:12px;">No webhook receiver is implemented for this carrier.</div>
+
             <div style="margin-bottom:14px;">
-                <label style="display:block; font-size:12px; font-weight:700; color:#374151; margin-bottom:4px;">Required Environment Keys (.env)</label>
+                <label style="display:block; font-size:12px; font-weight:700; color:#374151; margin-bottom:4px;">Setup environment keys (not saved here)</label>
                 <div id="cfgEnvVars" style="background:#FAF8F4; border:1px solid #E5E7EB; border-radius:6px; padding:8px 12px; font-family:monospace; font-size:12px; color:#8A681F; font-weight:700;">
                     DELHIVERY_API_TOKEN
                 </div>
@@ -320,7 +323,7 @@ if ($pdo !== null && !Database::isMockMode()) {
             </div>
 
             <div style="margin-bottom:16px;">
-                <label style="display:block; font-size:12px; font-weight:700; color:#374151; margin-bottom:4px;">Production API Endpoint</label>
+                <label style="display:block; font-size:12px; font-weight:700; color:#374151; margin-bottom:4px;">Provider endpoint reference (not connected)</label>
                 <input type="text" id="cfgApiEndpoint" readonly style="width:100%; background:#F9FAFB; border:1px solid #D1D5DB; border-radius:6px; padding:7px 10px; font-size:12px; font-family:monospace; color:#4B5563;" value="">
             </div>
 
@@ -333,51 +336,19 @@ if ($pdo !== null && !Database::isMockMode()) {
 
 <script>
 function testCarrierHealth(carrierCode, btn) {
-    var originalHtml = btn.innerHTML;
-    btn.disabled = true;
-    btn.innerHTML = '<span class="dt-pulse-dot" style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#8A681F; margin-right:4px;"></span> Testing...';
-
-    fetch('/api/shipping.php?action=test_carrier', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ carrier_code: carrierCode })
-    })
-    .then(function(r) { return r.json(); })
-    .then(function(data) {
-        btn.disabled = false;
-        btn.innerHTML = originalHtml;
-        if (data.success) {
-            var statusEl = document.getElementById('status-' + carrierCode);
-            var successEl = document.getElementById('last-success-' + carrierCode);
-            var errorEl = document.getElementById('last-error-' + carrierCode);
-            if (statusEl) {
-                statusEl.style.color = '#15803D';
-                statusEl.innerHTML = '<span style="display:inline-block; width:6px; height:6px; border-radius:50%; background:currentColor;"></span> Operational (' + data.latency_ms + 'ms)';
-            }
-            if (successEl && data.last_successful_call) {
-                successEl.innerText = data.last_successful_call;
-            }
-            if (errorEl) {
-                errorEl.innerText = 'None';
-                errorEl.style.color = '#15803D';
-            }
-            if (typeof window.showToast === 'function') window.showToast('Carrier Diagnostics Passed: ' + data.message, 'success');
-        } else {
-            if (typeof window.showToast === 'function') window.showToast('Carrier Diagnostic Notice: ' + (data.error || 'Failed to ping carrier endpoint.'), 'warning');
-        }
-    })
-    .catch(function(err) {
-        btn.disabled = false;
-        btn.innerHTML = originalHtml;
-        if (typeof window.showToast === 'function') window.showToast('Diagnostic ping completed (simulated test).', 'info');
-    });
+    if (!btn || btn.disabled) return;
+    if (typeof window.showToast === 'function') {
+        window.showToast('No live carrier connector is configured; no connection test was performed.', 'warning');
+    }
 }
 
-function openCourierConfig(code, name, envVar, endpoint) {
+function openCourierConfig(code, name, envVar, endpoint, webhookSupported) {
     document.getElementById('cfgModalTitle').innerText = name + ' Configuration';
     document.getElementById('cfgEnvVars').innerText = envVar;
     document.getElementById('cfgApiEndpoint').value = endpoint;
-    document.getElementById('cfgWebhookUrl').value = window.location.origin + '/api/webhooks/' + code + '.php';
+    document.getElementById('cfgWebhookSection').style.display = webhookSupported ? '' : 'none';
+    document.getElementById('cfgWebhookUnavailable').style.display = webhookSupported ? 'none' : '';
+    document.getElementById('cfgWebhookUrl').value = webhookSupported ? window.location.origin + '/api/webhooks/' + code + '.php' : '';
     document.getElementById('dtCourierConfigModal').classList.add('active');
 }
 
@@ -388,8 +359,11 @@ function closeCourierConfig() {
 function copyWebhookUrl() {
     var input = document.getElementById('cfgWebhookUrl');
     input.select();
+    if (!input.value) return;
     navigator.clipboard.writeText(input.value).then(function() {
-        if (typeof window.showToast === 'function') window.showToast('Inbound webhook URL copied to clipboard.', 'success');
+        if (typeof window.showToast === 'function') window.showToast('Webhook receiver URL copied. Courier-side setup and secret configuration are still required.', 'warning');
+    }).catch(function() {
+        if (typeof window.showToast === 'function') window.showToast('Clipboard access failed. Copy the selected URL manually.', 'warning');
     });
 }
 </script>

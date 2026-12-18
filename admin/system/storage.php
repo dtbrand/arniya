@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
-/* DT admin access guard */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling system requests. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * admin/system/storage.php — Storage & File Upload Inspector
@@ -27,11 +33,12 @@ if (!function_exists('fmtBytes')) {
 }
 
 /* ── Disk usage ── */
-$docRoot  = $_SERVER['DOCUMENT_ROOT'] ?? '/var/www/html';
-$diskFree  = disk_free_space($docRoot);
-$diskTotal = disk_total_space($docRoot);
-$diskUsed  = $diskFree !== false && $diskTotal !== false ? $diskTotal - $diskFree : 0;
-$diskPct   = ($diskTotal > 0 && $diskFree !== false) ? round(($diskUsed / $diskTotal) * 100) : 0;
+$docRoot  = $_SERVER['DOCUMENT_ROOT'] ?? dirname(__DIR__, 2);
+$diskFree  = @disk_free_space($docRoot);
+$diskTotal = @disk_total_space($docRoot);
+$diskKnown = is_numeric($diskFree) && is_numeric($diskTotal) && (float)$diskTotal > 0;
+$diskUsed  = $diskKnown ? (float)$diskTotal - (float)$diskFree : null;
+$diskPct   = $diskKnown ? round(($diskUsed / (float)$diskTotal) * 100) : null;
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -49,6 +56,7 @@ $diskPct   = ($diskTotal > 0 && $diskFree !== false) ? round(($diskUsed / $diskT
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php include __DIR__ . '/_availability_notice.php'; ?>
 
             <div class="adm-page-head" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:18px;">
                 <div>
@@ -68,18 +76,18 @@ $diskPct   = ($diskTotal > 0 && $diskFree !== false) ? round(($diskUsed / $diskT
             <div class="sys-card" style="margin-bottom:16px;">
                 <div class="sys-card-head">
                     <h3 class="sys-card-title">Disk Usage Overview</h3>
-                    <span class="sys-health-badge <?= $diskPct >= 90 ? 'fail' : ($diskPct >= 70 ? 'warn' : 'pass') ?>">
-                        <?= $diskPct ?>% Used
+                    <span class="sys-health-badge <?= !$diskKnown ? 'warn' : ($diskPct >= 90 ? 'fail' : ($diskPct >= 70 ? 'warn' : 'pass')) ?>">
+                        <?= $diskKnown ? $diskPct . '% Used' : 'Capacity unavailable' ?>
                     </span>
                 </div>
                 <div class="sys-card-body">
                     <div class="sys-storage-bar-wrap" style="height:12px;margin-bottom:10px;">
-                        <div class="sys-storage-bar <?= $diskPct >= 90 ? 'danger' : ($diskPct >= 70 ? 'warn' : '') ?>" data-pct="<?= $diskPct ?>"></div>
+                        <?php if ($diskKnown): ?><div class="sys-storage-bar <?= $diskPct >= 90 ? 'danger' : ($diskPct >= 70 ? 'warn' : '') ?>" data-pct="<?= $diskPct ?>"></div><?php endif; ?>
                     </div>
                     <div style="display:flex;justify-content:space-between;font-size:12px;color:#64748B;font-weight:600;flex-wrap:wrap;gap:8px;">
-                        <span>Used: <strong style="color:#111827;"><?= fmtBytes((int)$diskUsed) ?></strong></span>
-                        <span>Free: <strong style="color:#15803D;"><?= fmtBytes((int)$diskFree) ?></strong></span>
-                        <span>Total: <strong style="color:#111827;"><?= fmtBytes((int)$diskTotal) ?></strong></span>
+                        <span>Used: <strong style="color:#111827;"><?= $diskKnown ? fmtBytes((int)$diskUsed) : 'Unavailable' ?></strong></span>
+                        <span>Free: <strong style="color:#15803D;"><?= $diskKnown ? fmtBytes((int)$diskFree) : 'Unavailable' ?></strong></span>
+                        <span>Total: <strong style="color:#111827;"><?= $diskKnown ? fmtBytes((int)$diskTotal) : 'Unavailable' ?></strong></span>
                     </div>
                 </div>
             </div>
@@ -116,21 +124,26 @@ $diskPct   = ($diskTotal > 0 && $diskFree !== false) ? round(($diskUsed / $diskT
                             $writable = $exists && is_writable($full);
                             $fileCount = 0;
                             $size = 0;
+                            $scanComplete = true;
                             if ($exists) {
-                                $rit = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($full, FilesystemIterator::SKIP_DOTS));
-                                foreach ($rit as $f) { $fileCount++; $size += $f->getSize(); }
+                                try {
+                                    $rit = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($full, FilesystemIterator::SKIP_DOTS));
+                                    foreach ($rit as $f) { $fileCount++; $size += $f->getSize(); }
+                                } catch (Throwable $e) {
+                                    $scanComplete = false;
+                                }
                             }
-                            $maxPct = $diskTotal > 0 ? round(($size / $diskTotal) * 100, 2) : 0;
+                            $maxPct = $diskKnown ? round(($size / (float)$diskTotal) * 100, 2) : null;
                         ?>
                         <tr>
                             <td style="font-weight:700;color:#1F2937;"><?= htmlspecialchars($d['label']) ?></td>
                             <td class="mono" style="font-size:11px;color:#64748B;">/<?= htmlspecialchars($d['path']) ?></td>
-                            <td><?= $exists ? number_format($fileCount) : '—' ?></td>
+                            <td><?= !$exists ? '—' : ($scanComplete ? number_format($fileCount) : 'Scan failed') ?></td>
                             <td>
-                                <?= $exists ? htmlspecialchars(fmtBytes($size)) : '—' ?>
-                                <?php if ($exists && $maxPct > 0): ?>
+                                <?= !$exists ? '—' : ($scanComplete ? htmlspecialchars(fmtBytes($size)) : 'Unavailable') ?>
+                                <?php if ($exists && $scanComplete && $maxPct !== null && $maxPct > 0): ?>
                                 <div style="margin-top:3px;width:80px;height:4px;background:#E2E8F0;border-radius:99px;overflow:hidden;">
-                                    <div style="height:100%;width:<?= min(100, $maxPct * 10) ?>%;background:#D4AF37;border-radius:99px;"></div>
+                                    <div style="height:100%;width:<?= min(100, $maxPct) ?>%;background:#D4AF37;border-radius:99px;"></div>
                                 </div>
                                 <?php endif; ?>
                             </td>
@@ -159,17 +172,18 @@ $diskPct   = ($diskTotal > 0 && $diskFree !== false) ? round(($diskUsed / $diskT
                     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;">
                         <?php
                         $uploadConfig = [
-                            ['label'=>'upload_max_filesize',    'value'=>ini_get('upload_max_filesize'),   'ok'=>true],
-                            ['label'=>'post_max_size',          'value'=>ini_get('post_max_size'),         'ok'=>true],
-                            ['label'=>'max_file_uploads',       'value'=>ini_get('max_file_uploads'),      'ok'=>true],
-                            ['label'=>'file_uploads',           'value'=>ini_get('file_uploads') ? 'On' : 'Off', 'ok'=>(bool)ini_get('file_uploads')],
-                            ['label'=>'upload_tmp_dir',         'value'=>ini_get('upload_tmp_dir') ?: sys_get_temp_dir(), 'ok'=>is_writable(ini_get('upload_tmp_dir') ?: sys_get_temp_dir())],
-                            ['label'=>'max_execution_time',     'value'=>ini_get('max_execution_time').'s',  'ok'=>(int)ini_get('max_execution_time') >= 30],
+                            ['label'=>'upload_max_filesize',    'value'=>ini_get('upload_max_filesize') ?: 'Unknown', 'status'=>'info'],
+                            ['label'=>'post_max_size',          'value'=>ini_get('post_max_size') ?: 'Unknown', 'status'=>'info'],
+                            ['label'=>'max_file_uploads',       'value'=>ini_get('max_file_uploads') ?: 'Unknown', 'status'=>'info'],
+                            ['label'=>'file_uploads',           'value'=>ini_get('file_uploads') ? 'On' : 'Off', 'status'=>(bool)ini_get('file_uploads') ? 'pass' : 'warn'],
+                            ['label'=>'upload_tmp_dir',         'value'=>ini_get('upload_tmp_dir') ?: sys_get_temp_dir(), 'status'=>is_writable(ini_get('upload_tmp_dir') ?: sys_get_temp_dir()) ? 'pass' : 'warn'],
+                            ['label'=>'max_execution_time',     'value'=>ini_get('max_execution_time') === '0' ? 'Unlimited' : ini_get('max_execution_time') . 's', 'status'=>((int)ini_get('max_execution_time') === 0 || (int)ini_get('max_execution_time') >= 30) ? 'pass' : 'warn'],
                         ];
                         foreach ($uploadConfig as $uc):
-                        $bg = $uc['ok'] ? '#DCFCE7' : '#FEF2F2';
-                        $cl = $uc['ok'] ? '#15803D' : '#DC2626';
-                        $bd = $uc['ok'] ? '#BBF7D0' : '#FECACA';
+                        $ucStatus = $uc['status'];
+                        $bg = $ucStatus === 'pass' ? '#DCFCE7' : ($ucStatus === 'warn' ? '#FEF3C7' : '#EFF6FF');
+                        $cl = $ucStatus === 'pass' ? '#15803D' : ($ucStatus === 'warn' ? '#B45309' : '#1D4ED8');
+                        $bd = $ucStatus === 'pass' ? '#BBF7D0' : ($ucStatus === 'warn' ? '#FDE68A' : '#BFDBFE');
                         ?>
                         <div style="padding:12px;background:<?= $bg ?>;border:1px solid <?= $bd ?>;border-radius:8px;">
                             <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:<?= $cl ?>;margin-bottom:3px;font-family:monospace;"><?= htmlspecialchars($uc['label']) ?></div>

@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
-/* DT admin access guard */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling system requests. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * admin/system/maintenance.php — Site Maintenance Mode Control Centre
@@ -14,10 +20,11 @@ $csrf   = $_SESSION['csrf_token'] ?? bin2hex(random_bytes(16));
 $_SESSION['csrf_token'] = $csrf;
 
 $maintenanceStatus = $sm->getMaintenanceStatus();
-$isActive  = !empty($maintenanceStatus['active']);
+$maintenanceKnown = !empty($maintenanceStatus['available']);
+$isActive  = $maintenanceKnown && !empty($maintenanceStatus['active']);
 $enabledAt = $maintenanceStatus['enabled_at'] ?? null;
 $enabledBy = $maintenanceStatus['enabled_by'] ?? null;
-$message   = $maintenanceStatus['message'] ?? 'We\'re performing scheduled maintenance. We\'ll be back shortly.';
+$message   = $maintenanceStatus['message'] ?? '';
 $eta       = $maintenanceStatus['eta'] ?? '';
 
 $active_nav    = 'system';
@@ -27,7 +34,7 @@ $page_title    = 'Maintenance Mode — DT Brand\'s';
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta charset="UTF-8"><meta name="csrf-token" content="<?= htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8') ?>"><meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><?= htmlspecialchars($page_title) ?></title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -40,6 +47,7 @@ $page_title    = 'Maintenance Mode — DT Brand\'s';
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php include __DIR__ . '/_availability_notice.php'; ?>
 
             <div class="adm-page-head" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:18px;">
                 <div>
@@ -56,9 +64,9 @@ $page_title    = 'Maintenance Mode — DT Brand\'s';
             </div>
 
             <!-- Current Status Banner -->
-            <div class="sys-maintenance-banner <?= $isActive ? '' : 'inactive' ?>" style="margin-bottom:20px;">
+            <div class="sys-maintenance-banner <?= !$maintenanceKnown ? 'unknown' : ($isActive ? '' : 'inactive') ?>" style="margin-bottom:20px;">
                 <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                    <?php if ($isActive): ?>
+                    <?php if (!$maintenanceKnown || $isActive): ?>
                     <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
                     <?php else: ?>
                     <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>
@@ -66,10 +74,12 @@ $page_title    = 'Maintenance Mode — DT Brand\'s';
                 </svg>
                 <div style="flex:1;">
                     <div style="font-size:15px;font-weight:800;margin-bottom:2px;">
-                        <?= $isActive ? 'MAINTENANCE MODE IS ACTIVE' : 'Site is Live — Maintenance Mode Disabled' ?>
+                        <?= !$maintenanceKnown ? 'MAINTENANCE STATUS UNKNOWN' : ($isActive ? 'MAINTENANCE MODE IS ACTIVE' : 'Site is Live — Maintenance Mode Disabled') ?>
                     </div>
                     <div style="font-size:12px;opacity:.85;">
-                        <?php if ($isActive): ?>
+                        <?php if (!$maintenanceKnown): ?>
+                        Database unavailable; maintenance state cannot be confirmed.
+                        <?php elseif ($isActive): ?>
                         Enabled <?= $enabledAt ? 'at ' . htmlspecialchars($enabledAt) : '' ?>
                         <?= $enabledBy ? ' by ' . htmlspecialchars($enabledBy) : '' ?>
                         <?php else: ?>
@@ -78,6 +88,7 @@ $page_title    = 'Maintenance Mode — DT Brand\'s';
                     </div>
                 </div>
                 <button class="<?= $isActive ? 'sys-btn-gold' : 'sys-btn-danger' ?>"
+                    <?= !$maintenanceKnown ? 'disabled aria-disabled="true"' : '' ?>
                     onclick="sysToggleMaintenance(<?= $isActive ? 'false' : 'true' ?>)">
                     <?= $isActive ? 'Disable Maintenance' : 'Enable Maintenance Mode' ?>
                 </button>
@@ -87,7 +98,7 @@ $page_title    = 'Maintenance Mode — DT Brand\'s';
             <div class="sys-card">
                 <div class="sys-card-head">
                     <h3 class="sys-card-title">Maintenance Page Configuration</h3>
-                    <button class="sys-btn-gold" onclick="saveMaintConfig()">
+                    <button class="sys-btn-gold" onclick="saveMaintConfig()" <?= !$maintenanceKnown ? 'disabled aria-disabled="true"' : '' ?>>
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/></svg>
                         Save Config
                     </button>
@@ -106,7 +117,7 @@ $page_title    = 'Maintenance Mode — DT Brand\'s';
                         <div class="sys-field">
                             <label class="sys-field-label">Bypass IPs (comma-separated)</label>
                             <input type="text" id="maintBypassIps" class="sys-input"
-                                value="<?= htmlspecialchars($maintenanceStatus['bypass_ips'] ?? '127.0.0.1') ?>"
+                                value="<?= htmlspecialchars($maintenanceStatus['whitelist_ips'] ?? '') ?>"
                                 placeholder="127.0.0.1, 192.168.1.1">
                             <span class="sys-field-hint">These IPs will see the live site even during maintenance.</span>
                         </div>
@@ -202,7 +213,7 @@ async function saveMaintConfig() {
         section: 'maintenance',
         maintenance_message:  document.getElementById('maintMessage').value,
         maintenance_eta:      document.getElementById('maintEta').value,
-        maintenance_bypass:   document.getElementById('maintBypassIps').value,
+        maintenance_whitelist_ips: document.getElementById('maintBypassIps').value,
         _csrf: '<?= htmlspecialchars($csrf) ?>'
     });
     sysToast(data.message || 'Saved.', data.success ? 'success' : 'error');

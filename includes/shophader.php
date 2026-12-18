@@ -1400,7 +1400,7 @@ body.mobile-search-open #mobileBottomBar {
             <?php endif; ?>
 
             <a href="/" class="header-brand-link" style="display:inline-flex; align-items:center; text-decoration:none;">
-                <img src="/assets/images/logo.png" onerror="this.onerror=null; this.src='/Shared/Asset/images/logo.png';" alt="DT Brand's Ethnic Luxury" class="header-brand-real-logo" style="height:34px; width:auto; max-width:160px; object-fit:contain;">
+                <img src="/assets/images/logo.png" onerror="this.onerror=null; this.src='/assets/images/no-image.svg';" alt="DT Brand's Ethnic Luxury" class="header-brand-real-logo" style="height:34px; width:auto; max-width:160px; object-fit:contain;">
             </a>
         </div>
 
@@ -1564,7 +1564,10 @@ body.mobile-search-open #mobileBottomBar {
     <!-- ═══ Amazon-Style Attached Sub-Navigation Bar ═══ -->
     <?php 
     require_once __DIR__ . '/../src/ProductCatalog.php';
+    require_once __DIR__ . '/../src/Database.php';
+    require_once __DIR__ . '/../src/ContentManager.php';
     $headerCategories = \DTBrand\ProductCatalog::getCategories();
+    $headerMenuItems = \DTBrand\ContentManager::getStoreNavigationMenu();
     ?>
     <?php if (empty($hideHeaderSubnav)): ?>
     <nav class="header-attached-subnav" id="headerAttachedSubnav" aria-label="Attached categories navigation">
@@ -1573,11 +1576,17 @@ body.mobile-search-open #mobileBottomBar {
                 <svg class="subnav-icon" viewBox="0 0 24 24"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
                 <span>All Categories</span>
             </button>
-            <?php foreach ($headerCategories as $hCat): 
+            <?php if ($headerMenuItems !== null): ?>
+                <?php foreach ($headerMenuItems as $menuItem): ?>
+                <a class="subnav-item<?= !empty($menuItem['is_child']) ? ' is-child' : '' ?>" href="<?= htmlspecialchars((string)$menuItem['url'], ENT_QUOTES, 'UTF-8') ?>"<?= preg_match('#^https?://#i', (string)$menuItem['url']) ? ' target="_blank" rel="noopener noreferrer"' : '' ?>><?= htmlspecialchars((string)$menuItem['label'], ENT_QUOTES, 'UTF-8') ?></a>
+                <?php endforeach; ?>
+            <?php else: ?>
+            <?php foreach ($headerCategories as $hCat):
                 $isCatActive = isset($selectedCategory) && (strtolower($selectedCategory) === strtolower($hCat) || strtolower(str_replace('-', ' ', $selectedCategory)) === strtolower($hCat));
             ?>
-            <button class="subnav-item main-cat-tab <?= $isCatActive ? 'active' : '' ?>" data-cat="<?= htmlspecialchars($hCat) ?>" <?= $isCatActive ? 'aria-current="page"' : '' ?> onclick="<?= $isHomePage ? 'window.location.href=\'/shop.php?category=' . urlencode($hCat) . '\';' : 'if(typeof window.filterByBanner===\'function\'){window.filterByBanner(\'' . htmlspecialchars(addslashes($hCat)) . '\');}else{window.location.href=\'/shop.php?category=' . urlencode($hCat) . '\';}' ?>"><?= htmlspecialchars($hCat) ?></button>
+            <button class="subnav-item main-cat-tab <?= $isCatActive ? 'active' : '' ?>" data-cat="<?= htmlspecialchars((string)$hCat, ENT_QUOTES, 'UTF-8') ?>" <?= $isCatActive ? 'aria-current="page"' : '' ?> onclick="<?= $isHomePage ? "window.location.href='/shop.php?category='+encodeURIComponent(this.dataset.cat);" : "if(typeof window.filterByBanner==='function'){window.filterByBanner(this.dataset.cat);}else{window.location.href='/shop.php?category='+encodeURIComponent(this.dataset.cat);}" ?>"><?= htmlspecialchars((string)$hCat, ENT_QUOTES, 'UTF-8') ?></button>
             <?php endforeach; ?>
+            <?php endif; ?>
             <button class="subnav-item subnav-reels-btn" onclick="if(typeof window.openReelsModal==='function') window.openReelsModal(0);" aria-label="Watch Video Reels">
                 <span class="reel-3d-icon-wrap">
                     <svg class="reel-3d-svg" viewBox="0 0 24 24" fill="none" stroke="#D4AF37" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1598,39 +1607,49 @@ body.mobile-search-open #mobileBottomBar {
 </header>
 
 <script>
-/* Global Cart & Wishlist Drawer Helpers (defined early) */
-window.openCartDrawer = function() {
-    var modal = document.getElementById('cartDrawerModal');
-    if (modal) {
-        modal.classList.add('active');
-        modal.setAttribute('aria-hidden', 'false');
-        document.body.style.overflow = 'hidden';
-    }
-};
-window.closeCartDrawer = function() {
-    var modal = document.getElementById('cartDrawerModal');
-    if (modal) {
-        modal.classList.remove('active');
-        modal.setAttribute('aria-hidden', 'true');
-        document.body.style.overflow = '';
-    }
-};
-window.openWishlistDrawer = function() {
-    var modal = document.getElementById('wishlistDrawerModal');
-    if (modal) {
-        modal.classList.add('active');
-        modal.setAttribute('aria-hidden', 'false');
-        document.body.style.overflow = 'hidden';
-    }
-};
-window.closeWishlistDrawer = function() {
-    var modal = document.getElementById('wishlistDrawerModal');
-    if (modal) {
-        modal.classList.remove('active');
-        modal.setAttribute('aria-hidden', 'true');
-        document.body.style.overflow = '';
-    }
-};
+/* Global Cart & Wishlist Drawer Fallback Helpers (never clobber Shared drawer controllers) */
+if (typeof window.openCartDrawer !== 'function') {
+    window.openCartDrawer = function() {
+        var modal = document.getElementById('cartDrawerModal');
+        if (modal) {
+            modal.classList.add('active');
+            modal.setAttribute('aria-hidden', 'false');
+            document.body.style.overflow = 'hidden';
+        }
+    };
+}
+if (typeof window.closeCartDrawer !== 'function') {
+    window.closeCartDrawer = function() {
+        var modal = document.getElementById('cartDrawerModal');
+        if (modal) {
+            modal.classList.remove('active');
+            modal.setAttribute('aria-hidden', 'true');
+            if (typeof window.dtSyncBodyScrollLock === 'function') window.dtSyncBodyScrollLock();
+            else document.body.style.overflow = '';
+        }
+    };
+}
+if (typeof window.openWishlistDrawer !== 'function') {
+    window.openWishlistDrawer = function() {
+        var modal = document.getElementById('wishlistDrawerModal');
+        if (modal) {
+            modal.classList.add('active');
+            modal.setAttribute('aria-hidden', 'false');
+            document.body.style.overflow = 'hidden';
+        }
+    };
+}
+if (typeof window.closeWishlistDrawer !== 'function') {
+    window.closeWishlistDrawer = function() {
+        var modal = document.getElementById('wishlistDrawerModal');
+        if (modal) {
+            modal.classList.remove('active');
+            modal.setAttribute('aria-hidden', 'true');
+            if (typeof window.dtSyncBodyScrollLock === 'function') window.dtSyncBodyScrollLock();
+            else document.body.style.overflow = '';
+        }
+    };
+}
 
 (function () {
     /* Sticky scroll shadow */
@@ -1657,6 +1676,7 @@ window.closeWishlistDrawer = function() {
 
     var searchDebounceTimer = null;
     var currentMobileCat = 'All';
+    var searchSuggestionSequences = { desktop: 0, mobile: 0 };
 
     function performSearch(source, isSubmit) {
         var query = '';
@@ -1801,6 +1821,16 @@ window.closeWishlistDrawer = function() {
             if (searchInput) searchInput.value = '';
             performSearch('mobile', false);
         }
+        if (typeof window.dtSyncBodyScrollLock === 'function') window.dtSyncBodyScrollLock();
+    }
+
+    if (mobileSuggDropdown) {
+        mobileSuggDropdown.addEventListener('click', function(e) {
+            if (e.target.closest('a[href]:not([href^="javascript:"])')) {
+                document.body.classList.remove('mobile-search-open');
+                if (typeof window.dtSyncBodyScrollLock === 'function') window.dtSyncBodyScrollLock();
+            }
+        });
     }
 
     if (mobileSearchBtn) {
@@ -1897,7 +1927,14 @@ window.closeWishlistDrawer = function() {
        PREDICTIVE SEARCH & SUGGESTIONS ENGINE (DESKTOP & MOBILE)
        ══════════════════════════════════════════════════════════ */
 
+    function escapeSearchHtml(value) {
+        return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
+            return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch];
+        });
+    }
+
     function highlightKeywords(text, q) {
+        text = escapeSearchHtml(text);
         if (!q || !text) return text;
         var rawQ = q.toLowerCase().trim();
         rawQ = rawQ.replace(/\b(sarees|lehengas|gowns|kurtis)\b/g, function(m){ return m.slice(0,-1); });
@@ -1913,16 +1950,16 @@ window.closeWishlistDrawer = function() {
 
     function renderSuggestionsHTML(data, query, isMobile) {
         var html = '';
-        var q = (query || '').trim().toLowerCase();
+        var q = (query || '').slice(0, 120).trim().toLowerCase();
 
         // 1. Trending searches
         if (data.trending && data.trending.length > 0) {
-            html += '<div class="dt-sugg-section-header"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#DC2626" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:5px;"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 3z"></path></svg>Trending in Ethnic Wear</div>';
+            html += '<div class="dt-sugg-section-header"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#DC2626" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:middle;margin-right:5px;"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 3z"></path></svg>Featured in Our Collection</div>';
             html += '<div class="dt-sugg-trending-wrap">';
             data.trending.forEach(function (tag) {
-                html += '<a href="javascript:void(0)" class="dt-sugg-tag" data-tag="' + tag + '">' +
+                html += '<a href="javascript:void(0)" class="dt-sugg-tag" data-tag="' + escapeSearchHtml(tag) + '">' +
                         '<svg viewBox="0 0 24 24" style="width:12px;height:12px;stroke:#8A681F;fill:none;stroke-width:2.2;"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>' +
-                        tag + '</a>';
+                        escapeSearchHtml(tag) + '</a>';
             });
             html += '</div>';
         }
@@ -1945,19 +1982,19 @@ window.closeWishlistDrawer = function() {
 
         // 3. Matching Live Products
         if (data.products && data.products.length > 0) {
-            html += '<div class="dt-sugg-section-header"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#B8860B" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:5px;"><path d="M6 3h12l4 6-10 12L2 9z"></path><path d="M2 9h20"></path></svg>' + (q ? 'Matching Ensembles (' + (data.total || data.products.length) + ')' : 'Popular Handpicked Ensembles') + '</div>';
+            html += '<div class="dt-sugg-section-header"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#B8860B" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:5px;"><path d="M6 3h12l4 6-10 12L2 9z"></path><path d="M2 9h20"></path></svg>' + (q ? 'Matching Ensembles (' + (data.total || data.products.length) + ')' : 'Products in Our Collection') + '</div>';
 
             if (isMobile) {
                 data.products.forEach(function (p) {
                     var pTitle = p.title || p.name;
                     var highlightedTitle = highlightKeywords(pTitle, q);
-                    html += '<a href="' + p.url + '" class="mobile-sugg-product-card">' +
-                            '<img src="' + p.image + '" class="mobile-sugg-thumb" alt="' + pTitle + '" loading="lazy" onerror="this.src=\'/assets/images/product1.png\';" />' +
+                    html += '<a href="' + escapeSearchHtml(p.url) + '" class="mobile-sugg-product-card">' +
+                            '<img src="' + escapeSearchHtml(p.image) + '" class="mobile-sugg-thumb" alt="' + escapeSearchHtml(pTitle) + '" loading="lazy" onerror="this.src=\'/assets/images/no-image.svg\';" />' +
                             '<div class="mobile-sugg-details">' +
                             '<div class="mobile-sugg-title">' + highlightedTitle + '</div>' +
                             '<div style="display:flex;gap:4px;margin-top:3px;align-items:center;">' +
-                            '<span style="font-size:0.68rem;color:#8A681F;font-weight:700;background:#FAF5E8;padding:1px 5px;border-radius:3px;border:0.5px solid #D4AF37;">' + p.category + '</span>' +
-                            (p.fabric ? '<span style="font-size:0.68rem;color:#6B7280;">• ' + p.fabric + '</span>' : '') +
+                            '<span style="font-size:0.68rem;color:#8A681F;font-weight:700;background:#FAF5E8;padding:1px 5px;border-radius:3px;border:0.5px solid #D4AF37;">' + escapeSearchHtml(p.category) + '</span>' +
+                            (p.fabric ? '<span style="font-size:0.68rem;color:#6B7280;">• ' + escapeSearchHtml(p.fabric) + '</span>' : '') +
                             '</div>' +
                             '<div class="mobile-sugg-pricing">' +
                             '<span class="mobile-sugg-price">₹' + Number(p.price).toLocaleString('en-IN') + '</span>' +
@@ -1972,14 +2009,14 @@ window.closeWishlistDrawer = function() {
                 data.products.forEach(function (p) {
                     var pTitle = p.title || p.name;
                     var highlightedTitle = highlightKeywords(pTitle, q);
-                    html += '<a href="' + p.url + '" class="dt-sugg-product-item">' +
-                            '<img src="' + p.image + '" class="dt-sugg-thumb" alt="' + pTitle + '" loading="lazy" onerror="this.src=\'/assets/images/product1.png\';" />' +
+                    html += '<a href="' + escapeSearchHtml(p.url) + '" class="dt-sugg-product-item">' +
+                            '<img src="' + escapeSearchHtml(p.image) + '" class="dt-sugg-thumb" alt="' + escapeSearchHtml(pTitle) + '" loading="lazy" onerror="this.src=\'/assets/images/no-image.svg\';" />' +
                             '<div class="dt-sugg-info">' +
                             '<div class="dt-sugg-title">' + highlightedTitle + '</div>' +
                             '<div class="dt-sugg-meta">' +
-                            '<span class="dt-sugg-badge">' + p.category + '</span>' +
-                            (p.fabric ? '<span>' + p.fabric + '</span>' : '') +
-                            (p.sku ? '<span style="font-family:monospace;font-size:0.68rem;color:#9CA3AF;">' + p.sku + '</span>' : '') +
+                            '<span class="dt-sugg-badge">' + escapeSearchHtml(p.category) + '</span>' +
+                            (p.fabric ? '<span>' + escapeSearchHtml(p.fabric) + '</span>' : '') +
+                            (p.sku ? '<span style="font-family:monospace;font-size:0.68rem;color:#9CA3AF;">' + escapeSearchHtml(p.sku) + '</span>' : '') +
                             '</div>' +
                             '<div class="dt-sugg-pricing">' +
                             '<span class="dt-sugg-price">₹' + Number(p.price).toLocaleString('en-IN') + '</span>' +
@@ -1993,14 +2030,14 @@ window.closeWishlistDrawer = function() {
             }
 
             // Master Bottom View All Button
-            html += '<a href="javascript:void(0)" class="dt-sugg-footer-btn" onclick="if(typeof performSearch===\'function\'){performSearch(\'' + (isMobile ? 'mobile' : 'desktop') + '\', true);}" style="display:flex;align-items:center;justify-content:center;gap:6px;">' +
-                    '<span>Explore All ' + (data.total || data.products.length) + ' Results ' + (query ? 'for &ldquo;' + query + '&rdquo;' : '') + '</span>' +
+            html += '<a href="javascript:void(0)" class="dt-sugg-footer-btn" data-search-submit="1" data-search-query="' + escapeSearchHtml(query) + '" data-search-source="' + (isMobile ? 'mobile' : 'desktop') + '" style="display:flex;align-items:center;justify-content:center;gap:6px;">' +
+                    '<span>Explore All ' + (data.total || data.products.length) + ' Results ' + (query ? 'for &ldquo;' + escapeSearchHtml(query) + '&rdquo;' : '') + '</span>' +
                     '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5" style="display:inline-block;vertical-align:middle;"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>' +
                     '</a>';
         } else if (q) {
             html += '<div style="padding:24px 16px;text-align:center;color:#6B7280;font-size:0.82rem;">' +
                     '<div style="display:flex;align-items:center;justify-content:center;margin-bottom:8px;color:#8A681F;"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg></div>' +
-                    '<div style="font-weight:700;color:#111827;margin-bottom:4px;">No matching ethnic wear found for &ldquo;' + query + '&rdquo;</div>' +
+                    '<div style="font-weight:700;color:#111827;margin-bottom:4px;">No matching ethnic wear found for &ldquo;' + escapeSearchHtml(query) + '&rdquo;</div>' +
                     '<div>Try searching for <strong>Silk Sarees</strong>, <strong>Bridal Lehengas</strong>, or <strong>Kurtis</strong></div>' +
                     '</div>';
         }
@@ -2012,16 +2049,35 @@ window.closeWishlistDrawer = function() {
         var targetContainer = isMobile ? mobileSuggContent : suggDropdown;
         if (!targetContainer) return;
 
-        var url = '/api/search.php?q=' + encodeURIComponent(query || '') + '&cat=' + encodeURIComponent(cat || 'All');
+        var source = isMobile ? 'mobile' : 'desktop';
+        var requestId = ++searchSuggestionSequences[source];
+        var requestQuery = String(query || '').trim().slice(0, 120);
+        var requestCategory = String(cat || 'All');
+        var url = '/api/search.php?q=' + encodeURIComponent(requestQuery) + '&cat=' + encodeURIComponent(requestCategory);
         fetch(url)
             .then(function (r) { return r.json(); })
             .then(function (res) {
+                var currentInput = isMobile ? mobileSearchInput : searchInput;
+                var currentQuery = currentInput ? String(currentInput.value || '').trim().slice(0, 120) : requestQuery;
+                var currentCategory = isMobile ? currentMobileCat : (searchCat ? String(searchCat.value || 'All') : 'All');
+                if (requestId !== searchSuggestionSequences[source] || currentQuery !== requestQuery || currentCategory !== requestCategory) return;
                 var data = (res.data || res.results || {});
                 var html = renderSuggestionsHTML(data, query, isMobile);
                 targetContainer.innerHTML = html;
                 if (!isMobile && suggDropdown) {
                     suggDropdown.style.display = 'block';
                 }
+
+                targetContainer.querySelectorAll('[data-search-submit="1"]').forEach(function (submitEl) {
+                    submitEl.addEventListener('click', function (e) {
+                        e.preventDefault();
+                        var source = this.dataset.searchSource === 'mobile' ? 'mobile' : 'desktop';
+                        var searchValue = this.dataset.searchQuery || '';
+                        if (searchInput) searchInput.value = searchValue;
+                        if (mobileSearchInput) mobileSearchInput.value = searchValue;
+                        performSearch(source, true);
+                    });
+                });
 
                 // Bind click event on trending tags
                 targetContainer.querySelectorAll('.dt-sugg-tag').forEach(function (tagEl) {
@@ -2043,6 +2099,7 @@ window.closeWishlistDrawer = function() {
                 });
             })
             .catch(function (err) {
+                if (requestId !== searchSuggestionSequences[source]) return;
                 console.error('Search suggestions error:', err);
             });
     }

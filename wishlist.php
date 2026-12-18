@@ -6,19 +6,29 @@
 $page_title = "My Wishlist & Saved Weaves";
 require_once __DIR__ . '/src/ProductCatalog.php';
 require_once __DIR__ . '/src/Database.php';
+require_once __DIR__ . '/src/Auth.php';
 
+\DTBrand\Auth::initSession();
+$wishUser = \DTBrand\Auth::getVerifiedCurrentUser();
+$wishCsrf = \DTBrand\Auth::generateCsrfToken();
 ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title><?= $page_title ?> — DT Brand's Pure Silk</title>
+    <meta name="csrf-token" content="<?= htmlspecialchars($wishCsrf, ENT_QUOTES, 'UTF-8') ?>">
+    <script>
+        <?php $safeJsonFlags = JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE; ?>
+        window.DT_CSRF_TOKEN = <?= json_encode($wishCsrf, $safeJsonFlags) ?>;
+        window.DT_CURRENT_USER = <?= json_encode($wishUser ? ['id' => (int)$wishUser['id'], 'name' => (string)($wishUser['name'] ?? ''), 'type' => strtolower((string)($wishUser['type'] ?? 'customer'))] : null, $safeJsonFlags | JSON_UNESCAPED_UNICODE) ?>;
+    </script>
+    <title><?= htmlspecialchars($page_title, ENT_QUOTES, 'UTF-8') ?> — DT Brand's Pure Silk</title>
     <link rel="manifest" href="/manifest.json">
     <meta name="theme-color" content="#8A681F">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
     <link rel="stylesheet" href="/assets/css/shop.css?v=<?= @filemtime(__DIR__ . '/assets/css/shop.css') ?: '3.2.1' ?>">
     <style>
         .dt-wsh-container { max-width: 1200px; margin: 30px auto; padding: 0 20px; font-family: 'Plus Jakarta Sans', sans-serif; }
@@ -59,6 +69,15 @@ require_once __DIR__ . '/src/Database.php';
     function readWishlist() {
         try { return JSON.parse(localStorage.getItem('dtbrands_wishlist') || '[]') || []; } catch (e) { return []; }
     }
+    function escapeHtml(value) {
+        return String(value == null ? '' : value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+    }
+    function safeImageUrl(value) {
+        try {
+            var url = new URL(String(value || '/assets/images/no-image.svg'), window.location.origin);
+            return (url.protocol === 'https:' || url.protocol === 'http:') ? url.href : '/assets/images/no-image.svg';
+        } catch (e) { return '/assets/images/no-image.svg'; }
+    }
     function money(n) { return '₹' + (Number(String(n).replace(/[^0-9.]/g, '')) || 0).toLocaleString('en-IN'); }
 
     window.renderWishlistPage = function() {
@@ -66,7 +85,7 @@ require_once __DIR__ . '/src/Database.php';
         var empty = document.getElementById('wishlistEmptyState');
         if (!grid) return;
 
-        var items = readWishlist();
+        var items = readWishlist().filter(function(item) { return item && typeof item === 'object'; });
         if (!items.length) {
             grid.innerHTML = '';
             if (empty) empty.style.display = 'block';
@@ -77,9 +96,10 @@ require_once __DIR__ . '/src/Database.php';
         grid.innerHTML = items.map(function(p) {
             // Fallbacks removed: 'Saved Weave' as a name, 'Handloom' as a category
             // and product1.png (a different product's photo) as the image.
-            var name = p.name || p.title || 'Saved product';
-            var img = p.image || '/assets/images/no-image.svg';
-            var cat = p.category || '';
+            var name = escapeHtml(p.name || p.title || 'Saved product');
+            var img = escapeHtml(safeImageUrl(p.image));
+            var cat = escapeHtml(p.category || '');
+            var id = Number(p.id) || 0;
             var saleDisc = Number(p.sale_discount || p.sale_price) || 0;
             var custBase = Number(p.customer_price) || Number(p.retail_price) || Number(p.price) || 0;
             var price = Number(p.effective_customer_price || p.price) || (custBase > 0 ? Math.max(0, custBase - saleDisc) : 0);
@@ -87,10 +107,10 @@ require_once __DIR__ . '/src/Database.php';
             // "In Stock" status badge
             var stockNote = (p.in_stock === true) ? 'In Stock' : (p.in_stock === false ? 'Out of stock' : '');
             return '' +
-              '<div class="dt-wsh-card" data-wid="' + p.id + '">' +
+              '<div class="dt-wsh-card" data-wid="' + id + '">' +
                 '<div style="position:relative;">' +
                   '<img src="' + img + '" alt="' + name + '" style="width:100%; height:280px; object-fit:cover;">' +
-                  '<button data-remove-wish="' + p.id + '" title="Remove from wishlist" aria-label="Remove from wishlist" class="dt-btn dt-btn-pale dt-wsh-remove-btn" style="position:absolute; top:10px; right:10px; width:34px; height:34px; border-radius:50%; border:1px solid #E2E8F0; background:rgba(255,255,255,0.95); color:#DC2626; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; box-shadow:0 2px 8px rgba(0,0,0,0.12);"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>' +
+                  '<button data-remove-wish="' + id + '" title="Remove from wishlist" aria-label="Remove from wishlist" class="dt-btn dt-btn-pale dt-wsh-remove-btn" style="position:absolute; top:10px; right:10px; width:34px; height:34px; border-radius:50%; border:1px solid #E2E8F0; background:rgba(255,255,255,0.95); color:#DC2626; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; box-shadow:0 2px 8px rgba(0,0,0,0.12);"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>' +
                 '</div>' +
                 '<div style="padding:14px;">' +
                   (cat ? '<div style="font-size:0.75rem; font-weight:700; color:#8A681F; text-transform:uppercase;">' + cat + '</div>' : '') +
@@ -104,8 +124,8 @@ require_once __DIR__ . '/src/Database.php';
                     (stockNote ? '<span style="display:inline-flex; align-items:center; gap:4px; font-size:0.78rem; color:#15803D; font-weight:700;"><span style="width:6px; height:6px; border-radius:50%; background:#15803D; display:inline-block;"></span>' + stockNote + '</span>' : '') +
                   '</div>' +
                   '<div style="display:flex; gap:8px;">' +
-                    '<button data-add-wish="' + p.id + '" class="dt-btn dt-btn-gold" style="flex:1; padding:8px 0; border-radius:6px; font-weight:800; font-size:13px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:4px;"><span>Add to Bag</span></button>' +
-                    '<a href="/product.php?id=' + p.id + '" class="dt-btn dt-btn-dark" style="flex:1; text-align:center; padding:8px 0; border-radius:6px; font-weight:800; font-size:13px; text-decoration:none; display:inline-flex; align-items:center; justify-content:center;">View</a>' +
+                    '<button data-add-wish="' + id + '" class="dt-btn dt-btn-gold" style="flex:1; padding:8px 0; border-radius:6px; font-weight:800; font-size:13px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:4px;"><span>Add to Bag</span></button>' +
+                  '<a href="/product.php?id=' + id + '" class="dt-btn dt-btn-dark" style="flex:1; text-align:center; padding:8px 0; border-radius:6px; font-weight:800; font-size:13px; text-decoration:none; display:inline-flex; align-items:center; justify-content:center;">View</a>' +
                   '</div>' +
                 '</div>' +
               '</div>';
@@ -119,17 +139,23 @@ require_once __DIR__ . '/src/Database.php';
         var addId = btn.getAttribute('data-add-wish');
 
         if (removeId !== null) {
-            if (typeof window.toggleWishlistProduct === 'function') {
-                window.toggleWishlistProduct(removeId); // item is present -> toggles off (removes)
+            if (typeof window.dtRemoveWishlistItem === 'function') {
+                window.dtRemoveWishlistItem(removeId);
+            } else if (typeof window.toggleWishlistProduct === 'function') {
+                window.toggleWishlistProduct(removeId);
             } else {
                 var kept = readWishlist().filter(function(x) { return String(x.id) !== String(removeId); });
                 localStorage.setItem('dtbrands_wishlist', JSON.stringify(kept));
             }
             window.renderWishlistPage();
         } else if (addId !== null) {
-            /* Pass the stored product object so we don't depend on window.allProducts here. */
-            var item = readWishlist().find(function(x) { return String(x.id) === String(addId); });
-            if (item && typeof window.addToCart === 'function') window.addToCart(item);
+            if (typeof window.dtMoveWishlistToCart === 'function') {
+                window.dtMoveWishlistToCart(addId);
+            } else {
+                var item = readWishlist().find(function(x) { return String(x.id) === String(addId); });
+                if (item && typeof window.addToCart === 'function') window.addToCart(item);
+            }
+            window.renderWishlistPage();
         }
     });
 
@@ -137,6 +163,7 @@ require_once __DIR__ . '/src/Database.php';
     if (document.readyState !== 'loading') window.renderWishlistPage();
 })();
 </script>
+<script src="/assets/js/dt-cart-sync.js?v=<?= @filemtime(__DIR__ . '/assets/js/dt-cart-sync.js') ?: '1' ?>"></script>
 
 </body>
 </html>

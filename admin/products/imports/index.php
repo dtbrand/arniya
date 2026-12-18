@@ -1,8 +1,14 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling product data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
- * imports/index.php — DT Brand's 7-Step Master Product Import Wizard
+ * imports/index.php — DT Brand's Product CSV Import
  * Wholesale Desktop & Luxury Shop Standard
  * DT Brand's & Jai Hanuman Tex
  */
@@ -113,6 +119,11 @@ $active_subnav = "imports";
         border-color: #8A681F;
         box-shadow: 0 4px 14px rgba(212,175,55,0.15);
     }
+    .dt-dropzone-box.is-dragging {
+        background: #F5ECCE;
+        border-color: #8A681F;
+        box-shadow: 0 0 0 3px rgba(212,175,55,0.2);
+    }
     .dt-mapping-select {
         height: 32px;
         font-size: 12px;
@@ -135,7 +146,7 @@ $active_subnav = "imports";
             <div class="wp-heading-wrap" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
                 <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
                     <h1 class="wp-heading-inline" style="font-size:22px; font-weight:800; color:#181512; margin:0;">Product Import Wizard</h1>
-                    <span class="adm-badge gold" style="font-weight:700; font-size:11px; padding:3px 8px;">7-Step Pipeline</span>
+                    <span class="adm-badge gold" style="font-weight:700; font-size:11px; padding:3px 8px;">CSV Import</span>
                 </div>
 
                 <div style="display:flex; align-items:center; gap:8px;">
@@ -157,8 +168,8 @@ $active_subnav = "imports";
                         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
                     </div>
                     <div>
-                        <div style="font-size:11px; color:#646970; font-weight:600;">IMPORT PIPELINE SPEED</div>
-                        <div style="font-size:17px; font-weight:800; color:#181512;">5,000 SKUs / Batch</div>
+                        <div style="font-size:11px; color:#646970; font-weight:600;">BATCH LIMIT</div>
+                        <div style="font-size:17px; font-weight:800; color:#181512;">5,000 product rows</div>
                     </div>
                 </div>
 
@@ -167,8 +178,8 @@ $active_subnav = "imports";
                         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>
                     </div>
                     <div>
-                        <div style="font-size:11px; color:#646970; font-weight:600;">AI HEADER MAPPING</div>
-                        <div style="font-size:17px; font-weight:800; color:#15803D;">99.2% Accuracy</div>
+                        <div style="font-size:11px; color:#646970; font-weight:600;">HEADER MATCHING</div>
+                        <div style="font-size:17px; font-weight:800; color:#15803D;">Known CSV names</div>
                     </div>
                 </div>
 
@@ -177,8 +188,8 @@ $active_subnav = "imports";
                         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
                     </div>
                     <div>
-                        <div style="font-size:11px; color:#646970; font-weight:600;">DUPLICATE DETECTION</div>
-                        <div style="font-size:17px; font-weight:800; color:#1D4ED8;">Live SKU &amp; Barcode Check</div>
+                        <div style="font-size:11px; color:#646970; font-weight:600;">SKU VALIDATION</div>
+                        <div style="font-size:17px; font-weight:800; color:#1D4ED8;">Duplicate SKUs rejected</div>
                     </div>
                 </div>
 
@@ -187,14 +198,14 @@ $active_subnav = "imports";
                         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path></svg>
                     </div>
                     <div>
-                        <div style="font-size:11px; color:#646970; font-weight:600;">ERP COMPATIBILITY</div>
-                        <div style="font-size:17px; font-weight:800; color:#B45309;">Tally, Busy &amp; Excel</div>
+                        <div style="font-size:11px; color:#646970; font-weight:600;">SUPPORTED FILE</div>
+                        <div style="font-size:17px; font-weight:800; color:#B45309;">CSV up to 25 MB</div>
                     </div>
                 </div>
             </div>
 
-            <!-- 3. Luxury 7-Step Visual Stepper -->
-            <div class="dt-stepper-wrap">
+            <!-- Legacy placeholder panes remain hidden; the live flow is upload, server import, and results. -->
+            <div class="dt-stepper-wrap" style="display:none;">
                 <div class="dt-step-item active" id="stepNode1" onclick="goToStep(1)">
                     <div class="dt-step-circle">1</div>
                     <div class="dt-step-label">Upload</div>
@@ -230,7 +241,7 @@ $active_subnav = "imports";
             <!-- ======================================================== -->
             <div id="stepPane1" class="wp-table-card" style="background:#fff; border:1px solid #c3c4c7; border-radius:6px; padding:24px; box-shadow:0 1px 3px rgba(0,0,0,0.05);">
                 <div style="margin-bottom:16px;">
-                    <h3 style="font-size:16px; font-weight:800; color:#181512; margin:0 0 4px 0;">Step 1: Upload CSV / Excel Spreadsheet</h3>
+                    <h3 style="font-size:16px; font-weight:800; color:#181512; margin:0 0 4px 0;">Upload a Product CSV</h3>
                     <p style="font-size:12.5px; color:#646970; margin:0;">Select or drag-and-drop your wholesale textile product catalog file.</p>
                 </div>
 
@@ -238,7 +249,7 @@ $active_subnav = "imports";
                     <div style="width:54px; height:54px; border-radius:50%; background:#FAF5E8; border:1.5px solid #D4AF37; display:inline-flex; align-items:center; justify-content:center; color:#8A681F; margin-bottom:12px;">
                         <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
                     </div>
-                    <h3 style="font-size:15px; font-weight:800; color:#181512; margin:0 0 6px 0;" id="dropzoneTitle">Drag &amp; Drop CSV / Excel Spreadsheet Here</h3>
+                    <h3 style="font-size:15px; font-weight:800; color:#181512; margin:0 0 6px 0;" id="dropzoneTitle">Drag &amp; Drop a CSV File Here</h3>
                     <p style="font-size:12px; color:#646970; margin:0 0 14px 0;">Supported format: <strong>.csv</strong> (Max 25MB per file). Required columns: <code>title</code>, <code>retail_price</code>.</p>
                     
                     <input type="file" id="csvFileInput" accept=".csv" style="display:none;" onchange="handleFileSelected(this)">
@@ -253,8 +264,8 @@ $active_subnav = "imports";
                     <div style="font-size:12px; color:#646970;">
                         Download Sample Template: <a href="#" onclick="downloadSampleTemplate(); return false;" style="color:#8A681F; font-weight:700; text-decoration:none;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="vertical-align:middle; margin-right:3px;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>DT_Brand_Wholesale_Template.csv</a>
                     </div>
-                    <button type="button" class="wp-button primary" onclick="uploadAndImport()" style="background:linear-gradient(135deg, #B8860B 0%, #D4AF37 50%, #E6CA65 100%); color:#111827; font-weight:800; border:1px solid #8A681F; padding:0 18px; height:36px; display:inline-flex; align-items:center; gap:6px;">
-                        <span>Upload &amp; Import Now</span>
+                    <button type="button" id="productImportSubmit" class="wp-button primary" onclick="uploadAndImport()" style="background:linear-gradient(135deg, #B8860B 0%, #D4AF37 50%, #E6CA65 100%); color:#111827; font-weight:800; border:1px solid #8A681F; padding:0 18px; height:36px; display:inline-flex; align-items:center; gap:6px;">
+                        <span id="productImportSubmitLabel">Upload &amp; Import Now</span>
                         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#181512" stroke-width="2.8"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>
                     </button>
                 </div>
@@ -263,7 +274,7 @@ $active_subnav = "imports";
             <!-- ======================================================== -->
             <!-- STEP 2: COLUMN MAPPING MATRIX                            -->
             <!-- ======================================================== -->
-            <div id="stepPane2" class="wp-table-card" style="display:none; background:#fff; border:1px solid #c3c4c7; border-radius:6px; padding:24px; box-shadow:0 1px 3px rgba(0,0,0,0.05);">
+            <div id="stepPane2" class="wp-table-card" hidden style="display:none; background:#fff; border:1px solid #c3c4c7; border-radius:6px; padding:24px; box-shadow:0 1px 3px rgba(0,0,0,0.05);">
                 <div style="margin-bottom:16px;">
                     <h3 style="font-size:16px; font-weight:800; color:#181512; margin:0 0 4px 0;">Step 2: Auto-Mapping CSV Headers to Catalog Schema</h3>
                     <p style="font-size:12.5px; color:#646970; margin:0;">Verify and match column headers from your spreadsheet to DT Brand's database fields.</p>
@@ -325,7 +336,7 @@ $active_subnav = "imports";
             <!-- ======================================================== -->
             <!-- STEP 3: SCHEMA VALIDATION                                -->
             <!-- ======================================================== -->
-            <div id="stepPane3" class="wp-table-card" style="display:none; background:#fff; border:1px solid #c3c4c7; border-radius:6px; padding:24px; box-shadow:0 1px 3px rgba(0,0,0,0.05);">
+            <div id="stepPane3" class="wp-table-card" hidden style="display:none; background:#fff; border:1px solid #c3c4c7; border-radius:6px; padding:24px; box-shadow:0 1px 3px rgba(0,0,0,0.05);">
                 <div style="margin-bottom:16px;">
                     <h3 style="font-size:16px; font-weight:800; color:#181512; margin:0 0 4px 0;">Step 3: Syntax &amp; SKU Validation</h3>
                     <p style="font-size:12.5px; color:#646970; margin:0;">Automated checks passed across all rows.</p>
@@ -355,7 +366,7 @@ $active_subnav = "imports";
             <!-- ======================================================== -->
             <!-- STEP 4: DATA PREVIEW                                     -->
             <!-- ======================================================== -->
-            <div id="stepPane4" class="wp-table-card" style="display:none; background:#fff; border:1px solid #c3c4c7; border-radius:6px; padding:24px; box-shadow:0 1px 3px rgba(0,0,0,0.05);">
+            <div id="stepPane4" class="wp-table-card" hidden style="display:none; background:#fff; border:1px solid #c3c4c7; border-radius:6px; padding:24px; box-shadow:0 1px 3px rgba(0,0,0,0.05);">
                 <div style="margin-bottom:16px;">
                     <h3 style="font-size:16px; font-weight:800; color:#181512; margin:0 0 4px 0;">Step 4: Live Data Preview</h3>
                     <p style="font-size:12.5px; color:#646970; margin:0;">Review the first 3 rows as they will appear in the Wholesale Catalog.</p>
@@ -398,7 +409,7 @@ $active_subnav = "imports";
             <!-- ======================================================== -->
             <!-- STEP 5: ERRORS & OVERRIDES                               -->
             <!-- ======================================================== -->
-            <div id="stepPane5" class="wp-table-card" style="display:none; background:#fff; border:1px solid #c3c4c7; border-radius:6px; padding:24px; box-shadow:0 1px 3px rgba(0,0,0,0.05);">
+            <div id="stepPane5" class="wp-table-card" hidden style="display:none; background:#fff; border:1px solid #c3c4c7; border-radius:6px; padding:24px; box-shadow:0 1px 3px rgba(0,0,0,0.05);">
                 <div style="margin-bottom:16px;">
                     <h3 style="font-size:16px; font-weight:800; color:#181512; margin:0 0 4px 0;">Step 5: Error Resolution &amp; Auto-Fix</h3>
                     <p style="font-size:12.5px; color:#646970; margin:0;">2 products had minor unassigned fabric tags. Auto-defaulted to "Mulberry Silk Blend".</p>
@@ -418,10 +429,10 @@ $active_subnav = "imports";
             <!-- ======================================================== -->
             <!-- STEP 6: CONFIRMATION                                     -->
             <!-- ======================================================== -->
-            <div id="stepPane6" class="wp-table-card" style="display:none; background:#fff; border:1px solid #c3c4c7; border-radius:6px; padding:24px; box-shadow:0 1px 3px rgba(0,0,0,0.05);">
+            <div id="stepPane6" class="wp-table-card" hidden style="display:none; background:#fff; border:1px solid #c3c4c7; border-radius:6px; padding:24px; box-shadow:0 1px 3px rgba(0,0,0,0.05);">
                 <div style="margin-bottom:16px;">
                     <h3 style="font-size:16px; font-weight:800; color:#181512; margin:0 0 4px 0;">Step 6: Import Confirmation &amp; Target Destination</h3>
-                    <p style="font-size:12.5px; color:#646970; margin:0;">Confirm batch insertion into Surat Central Depot catalog.</p>
+                    <p style="font-size:12.5px; color:#646970; margin:0;">The server imports valid rows into the product catalog and reports rejected rows.</p>
                 </div>
 
                 <div style="background:#FAF5E8; border:1px solid #D4AF37; border-radius:6px; padding:16px; margin-bottom:20px;">
@@ -453,14 +464,14 @@ $active_subnav = "imports";
                 <div style="width:60px; height:60px; border-radius:50%; background:#DCFCE7; border:2px solid #86EFAC; display:inline-flex; align-items:center; justify-content:center; color:#15803D; margin-bottom:14px;">
                     <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="#15803D" stroke-width="3"><polyline points="20 6 9 17 4 12"></polyline></svg>
                 </div>
-                <h2 style="font-size:20px; font-weight:800; color:#181512; margin:0 0 6px 0;">Import Completed Successfully!</h2>
-                <p style="font-size:13px; color:#646970; margin:0 0 22px 0;">The import result above lists exactly how many rows were created and which rows need attention.</p>
+                <h2 style="font-size:20px; font-weight:800; color:#181512; margin:0 0 6px 0;">Import Results</h2>
+                <p style="font-size:13px; color:#646970; margin:0 0 22px 0;">The result reports how many rows were created and which rows need attention.</p>
                 
                 <div style="display:flex; justify-content:center; gap:12px;">
                     <a href="/admin/products/" class="wp-button primary" style="background:linear-gradient(135deg, #B8860B 0%, #D4AF37 50%, #E6CA65 100%); color:#111827; font-weight:800; border:1px solid #8A681F; padding:0 18px; height:36px; text-decoration:none; display:inline-flex; align-items:center; gap:6px;">
                         <span>View Products Catalog</span>
                     </a>
-                    <button type="button" class="wp-button" onclick="goToStep(1)" style="height:36px; padding:0 16px; font-size:12px; font-weight:700; background:#FAF5E8; border:1px solid #D4AF37; color:#8A681F; display:inline-flex; align-items:center; gap:6px;">
+                    <button type="button" class="wp-button" onclick="startNewProductImport()" style="height:36px; padding:0 16px; font-size:12px; font-weight:700; background:#FAF5E8; border:1px solid #D4AF37; color:#8A681F; display:inline-flex; align-items:center; gap:6px;">
                         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="#8A681F" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
                         <span>Import Another Batch</span>
                     </button>
@@ -493,12 +504,54 @@ function goToStep(step) {
 
 function handleFileSelected(input) {
     if (input.files && input.files[0]) {
-        const name = input.files[0].name;
-        const title = document.getElementById('dropzoneTitle');
-        if (title) title.textContent = `Selected: ${name}`;
-        if (typeof window.showToast === 'function') window.showToast(`File loaded: ${name}`);
+        setImportFile(input.files[0]);
     }
 }
+
+function setImportFile(file) {
+    const input = document.getElementById('csvFileInput');
+    if (!file || !input) return false;
+    if (!/\.csv$/i.test(file.name)) {
+        input.value = '';
+        if (typeof window.showToast === 'function') window.showToast('Only .csv files are supported.');
+        return false;
+    }
+    if (file.size > 25 * 1024 * 1024) {
+        input.value = '';
+        if (typeof window.showToast === 'function') window.showToast('CSV files must be 25 MB or smaller.');
+        return false;
+    }
+    const title = document.getElementById('dropzoneTitle');
+    if (title) title.textContent = `Selected: ${file.name}`;
+    if (typeof window.showToast === 'function') window.showToast(`File loaded: ${file.name}`);
+    return true;
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+    const zone = document.querySelector('.dt-dropzone-box');
+    if (!zone) return;
+    ['dragenter', 'dragover'].forEach(function(type) {
+        zone.addEventListener(type, function(event) {
+            event.preventDefault();
+            zone.classList.add('is-dragging');
+        });
+    });
+    ['dragleave', 'dragend'].forEach(function(type) {
+        zone.addEventListener(type, function(event) {
+            event.preventDefault();
+            zone.classList.remove('is-dragging');
+        });
+    });
+    zone.addEventListener('drop', function(event) {
+        event.preventDefault();
+        zone.classList.remove('is-dragging');
+        const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
+        if (!file || !setImportFile(file)) return;
+        const transfer = new DataTransfer();
+        transfer.items.add(file);
+        document.getElementById('csvFileInput').files = transfer.files;
+    });
+});
 
 function downloadSampleTemplate() {
     const csv = [
@@ -508,13 +561,36 @@ function downloadSampleTemplate() {
     ].join("\n");
     const blob = new Blob([csv], { type: 'text/csv' });
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
+    const objectUrl = URL.createObjectURL(blob);
+    a.href = objectUrl;
     a.download = 'DT_Brand_Wholesale_Template.csv';
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(a.href);
+    a.remove();
+    window.setTimeout(function() { URL.revokeObjectURL(objectUrl); }, 1000);
+}
+
+let productImportInProgress = false;
+
+function setProductImportBusy(busy) {
+    productImportInProgress = busy;
+    const button = document.getElementById('productImportSubmit');
+    const label = document.getElementById('productImportSubmitLabel');
+    if (button) button.disabled = busy;
+    if (label) label.textContent = busy ? 'Importing…' : 'Upload & Import Now';
+}
+
+function startNewProductImport() {
+    const input = document.getElementById('csvFileInput');
+    if (input) input.value = '';
+    const title = document.getElementById('dropzoneTitle');
+    if (title) title.textContent = 'Drag & Drop a CSV File Here';
+    setProductImportBusy(false);
+    goToStep(1);
 }
 
 function uploadAndImport() {
+    if (productImportInProgress) return;
     const input = document.getElementById('csvFileInput');
     if (!input.files || !input.files[0]) {
         if (typeof window.showToast === 'function') window.showToast('Choose a .csv file first');
@@ -522,22 +598,27 @@ function uploadAndImport() {
     }
     const fd = new FormData();
     fd.append('file', input.files[0]);
+    setProductImportBusy(true);
     if (typeof window.showToast === 'function') window.showToast('Uploading and importing catalog...');
-    fetch('/api/products/import.php', { method: 'POST', body: fd, credentials: 'same-origin' })
+    window.dtAdminFetch('/api/products/import.php', { method: 'POST', body: fd, credentials: 'same-origin' })
         .then(r => r.json().then(d => ({ status: r.status, data: d })))
         .then(({ status, data }) => {
             if (status !== 200 || !data || data.success === false) {
                 if (typeof window.showToast === 'function') window.showToast(((data && data.message) || 'Import failed'));
+                setProductImportBusy(false);
                 return;
             }
             const doneTitle = document.querySelector('#stepPane7 h2');
             const doneText = document.querySelector('#stepPane7 p');
-            if (doneTitle) doneTitle.textContent = data.failed > 0 ? 'Import finished with warnings' : 'Import Completed Successfully!';
+            if (doneTitle) doneTitle.textContent = Number(data.imported) === 0
+                ? 'No products imported'
+                : (Number(data.failed) > 0 ? 'Import finished with warnings' : 'Import completed successfully');
             if (doneText) doneText.textContent = data.message + (data.errors && data.errors.length ? ' First issues: ' + data.errors.slice(0, 5).join(' | ') : '');
             goToStep(7);
             if (typeof window.showToast === 'function') window.showToast(data.message);
         })
         .catch(() => {
+            setProductImportBusy(false);
             if (typeof window.showToast === 'function') window.showToast('Could not reach the server');
         });
 }

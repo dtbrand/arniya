@@ -11,7 +11,21 @@
             const query = (document.getElementById('orderSearchInput')?.value || '').toLowerCase().trim();
             const statusFilter = (document.getElementById('statusFilterSelect')?.value || '').toLowerCase();
             const paymentFilter = (document.getElementById('paymentFilterSelect')?.value || '').toLowerCase();
+            const segmentFilter = (document.getElementById('advancedCustomerSegment')?.value || 'all').toLowerCase();
+            const methodFilter = (document.getElementById('advancedPaymentMethod')?.value || 'all').toLowerCase();
+            const courierFilter = (document.getElementById('advancedCourier')?.value || 'all').toLowerCase();
+            const startDate = document.getElementById('filterStartDate')?.value || '';
+            const endDate = document.getElementById('filterEndDate')?.value || '';
             const rows = document.querySelectorAll('#ordersTableBody tr.dt-order-row');
+            const sourceAvailable = document.getElementById('ordersTableBody')?.dataset.sourceAvailable !== 'false';
+
+            if (!sourceAvailable) {
+                const countDisplay = document.getElementById('ordersCountDisplay');
+                if (countDisplay) countDisplay.textContent = 'Order data unavailable';
+                const emptyState = document.getElementById('ordersEmptyState');
+                if (emptyState) emptyState.style.display = 'block';
+                return;
+            }
 
             let visibleCount = 0;
 
@@ -19,20 +33,46 @@
                 const orderId = (row.dataset.id || '').toLowerCase();
                 const customer = (row.dataset.customer || '').toLowerCase();
                 const phone = (row.dataset.phone || '').toLowerCase();
+                const sku = (row.dataset.sku || '').toLowerCase();
+                const tracking = (row.dataset.tracking || '').toLowerCase();
+                const itemSummary = (row.querySelector('.col-items')?.textContent || '').toLowerCase();
                 const status = (row.dataset.status || '').toLowerCase();
                 const payment = (row.dataset.payment || '').toLowerCase();
+                const channel = (row.dataset.channel || '').toLowerCase();
+                const method = (row.dataset.method || '').toLowerCase();
+                const courier = (row.dataset.courier || '').toLowerCase();
+                const orderDate = row.dataset.orderDate || '';
 
-                const matchesQuery = !query || orderId.includes(query) || customer.includes(query) || phone.includes(query);
+                const matchesQuery = !query || orderId.includes(query) || customer.includes(query) || phone.includes(query)
+                    || sku.includes(query) || tracking.includes(query) || itemSummary.includes(query);
                 const matchesStatus = !statusFilter || statusFilter === 'all' || status === statusFilter;
-                const matchesPayment = !paymentFilter || paymentFilter === 'all' || payment === paymentFilter;
+                const matchesPayment = !paymentFilter || paymentFilter === 'all' || payment === paymentFilter
+                    || (paymentFilter === 'refunded' && payment === 'partially_refunded');
+                const matchesSegment = segmentFilter === 'all'
+                    || (segmentFilter === 'b2b' && channel === 'wholesale')
+                    || (segmentFilter === 'b2c' && channel === 'retail')
+                    || channel === segmentFilter;
+                const methodNeedle = methodFilter === 'bank' ? ['bank', 'neft', 'rtgs', 'imps']
+                    : methodFilter === 'card' ? ['card', 'credit', 'debit']
+                    : methodFilter === 'upi' ? ['upi', 'gpay', 'phonepe', 'paytm']
+                    : methodFilter === 'cod' ? ['cod', 'cash on delivery'] : [];
+                const matchesMethod = methodFilter === 'all' || methodNeedle.some(token => method.includes(token));
+                const courierNeedle = courierFilter === 'bluedart' ? ['bluedart', 'blue dart'] : [courierFilter];
+                const matchesCourier = courierFilter === 'all' || courierNeedle.some(token => courier.includes(token));
+                const matchesDate = (!startDate || (orderDate !== '' && orderDate >= startDate))
+                    && (!endDate || (orderDate !== '' && orderDate <= endDate));
 
-                if (matchesQuery && matchesStatus && matchesPayment) {
+                if (matchesQuery && matchesStatus && matchesPayment && matchesSegment && matchesMethod && matchesCourier && matchesDate) {
                     row.style.display = '';
                     visibleCount++;
                 } else {
                     row.style.display = 'none';
                 }
             });
+
+            if (window.DT_BULK_ACTIONS && typeof window.DT_BULK_ACTIONS.onFilterChanged === 'function') {
+                window.DT_BULK_ACTIONS.onFilterChanged();
+            }
 
             // Update visible counts
             const countDisplay = document.getElementById('ordersCountDisplay');
@@ -62,9 +102,17 @@
             }
 
             // Sync with status dropdown filter
-            const select = document.getElementById('statusFilterSelect');
+            const filterType = element?.dataset.filterType || 'fulfillment';
+            const select = document.getElementById(filterType === 'payment' ? 'paymentFilterSelect' : 'statusFilterSelect');
             if (select) {
                 select.value = statusKey;
+            }
+            if (filterType === 'payment') {
+                const statusSelect = document.getElementById('statusFilterSelect');
+                if (statusSelect) statusSelect.value = 'all';
+            } else {
+                const paymentSelect = document.getElementById('paymentFilterSelect');
+                if (paymentSelect) paymentSelect.value = 'all';
             }
 
             // Filter table instantly in real-time

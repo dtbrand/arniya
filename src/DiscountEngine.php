@@ -3,6 +3,7 @@
 namespace DTBrand;
 
 require_once __DIR__ . '/Database.php';
+require_once __DIR__ . '/PhoneNumber.php';
 
 /**
  * DiscountEngine — Coupon, Promo Code, Tiered Discounts & Redemptions Engine
@@ -64,6 +65,7 @@ class DiscountEngine
 
         $pdo = Database::getConnection();
         $dbCoupon = null;
+        $couponLookupFailed = false;
 
         if ($pdo === null && empty($availableCoupons)) {
             return [
@@ -79,6 +81,7 @@ class DiscountEngine
                 $stmt->execute([$code]);
                 $dbCoupon = $stmt->fetch(\PDO::FETCH_ASSOC);
             } catch (\Throwable $e) {
+                $couponLookupFailed = true;
                 error_log('[DiscountEngine] coupon lookup failed: ' . $e->getMessage());
             }
         }
@@ -92,7 +95,15 @@ class DiscountEngine
             }
         }
 
-        if (!$dbCoupon) {
+        if (!$dbCoupon && $couponLookupFailed) {
+            return [
+                'valid' => false,
+                'discount' => 0.0,
+                'message' => 'Coupon service is currently unavailable. Please try again later.'
+            ];
+        }
+
+        if (!$dbCoupon && Database::isMockMode() && empty($availableCoupons)) {
             $seedCoupons = [
                 'FESTIVE25' => ['id' => 1, 'code' => 'FESTIVE25', 'title' => 'Festive Silk Promo', 'discount_type' => 'percentage', 'discount_value' => 25.0, 'min_order_value' => 1999.0, 'max_discount' => 1500.0, 'usage_limit' => 500, 'used_count' => 148, 'channel' => 'all', 'status' => 'active'],
                 'VIPRESELLER' => ['id' => 2, 'code' => 'VIPRESELLER', 'title' => 'VIP Reseller Boost', 'discount_type' => 'percentage', 'discount_value' => 15.0, 'min_order_value' => 3000.0, 'max_discount' => 2000.0, 'usage_limit' => 200, 'used_count' => 88, 'channel' => 'reseller', 'status' => 'active'],
@@ -102,14 +113,6 @@ class DiscountEngine
             if (isset($seedCoupons[$code])) {
                 $dbCoupon = $seedCoupons[$code];
             }
-        }
-
-        if (!$dbCoupon) {
-            return [
-                'valid' => false,
-                'discount' => 0.0,
-                'message' => 'Invalid or expired coupon code: ' . $code
-            ];
         }
 
         if (!$dbCoupon) {
@@ -164,11 +167,16 @@ class DiscountEngine
         $couponChannel = strtolower(trim((string)($dbCoupon['channel'] ?? 'all')));
         $userChannel = strtolower(trim($channel));
         if ($couponChannel !== '' && $couponChannel !== 'all' && $userChannel !== 'all') {
-            $normalizedCouponChannel = ($couponChannel === 'retail') ? 'customer' : $couponChannel;
-            $normalizedUserChannel = ($userChannel === 'retail' || $userChannel === 'guest') ? 'customer' : $userChannel;
+            $normalizeChannel = static function (string $value): string {
+                if (in_array($value, ['retail', 'guest'], true)) return 'customer';
+                if ($value === 'wholesaler') return 'wholesale';
+                return $value;
+            };
+            $normalizedCouponChannel = $normalizeChannel($couponChannel);
+            $normalizedUserChannel = $normalizeChannel($userChannel);
 
             if ($normalizedCouponChannel !== $normalizedUserChannel) {
-                $roleLabel = ucfirst($normalizedCouponChannel);
+                $roleLabel = $normalizedCouponChannel === 'wholesale' ? 'Wholesaler' : ucfirst($normalizedCouponChannel);
                 return [
                     'valid' => false,
                     'discount' => 0.0,
@@ -192,17 +200,24 @@ class DiscountEngine
         $perUserLimit = isset($dbCoupon['per_user_limit']) ? (int)$dbCoupon['per_user_limit'] : 0;
         if ($perUserLimit > 0 && (!empty($customerPhone) || !empty($customerId))) {
             try {
-                $phoneQuery = !empty($customerPhone) ? preg_replace('/\D+/', '', $customerPhone) : '';
-                if (strlen($phoneQuery) > 10) {
-                    $phoneQuery = substr($phoneQuery, -10);
-                }
-                $userUsageSql = "SELECT COUNT(*) FROM coupon_usages WHERE coupon_code = ? AND (
-                    (customer_id IS NOT NULL AND customer_id = ?) OR 
-                    (customer_phone IS NOT NULL AND customer_phone LIKE ?)
+                $phoneKey = !empty($customerPhone) ? PhoneNumber::normalizeIndianMobile($customerPhone) : null;
+                $phoneQuery = $phoneKey ?? '---NO-PHONE---';
+                $userUsageSql = "SELECT customer_id, customer_phone FROM coupon_usages WHERE coupon_code = ? AND (
+                    (customer_id IS NOT NULL AND customer_id = ?) OR
+                    (customer_phone IS NOT NULL AND " . PhoneNumber::sqlDigitsExpression('customer_phone') . " LIKE ?)
                 )";
                 $userStmt = $pdo->prepare($userUsageSql);
                 $userStmt->execute([$code, (int)$customerId, '%' . $phoneQuery]);
-                $userUsed = (int)$userStmt->fetchColumn();
+                $userUsed = 0;
+                foreach ($userStmt->fetchAll(\PDO::FETCH_ASSOC) ?: [] as $usage) {
+                    if ($customerId !== null && $customerId > 0 && (int)($usage['customer_id'] ?? 0) === $customerId) {
+                        $userUsed++;
+                        continue;
+                    }
+                    if ($phoneKey === null) continue;
+                    $usedPhoneKey = PhoneNumber::normalizeIndianMobile((string)($usage['customer_phone'] ?? ''));
+                    if ($usedPhoneKey !== null && hash_equals($phoneKey, $usedPhoneKey)) $userUsed++;
+                }
                 if ($userUsed >= $perUserLimit) {
                     return [
                         'valid' => false,
@@ -278,44 +293,61 @@ class DiscountEngine
         }
 
         try {
-            // 1. Fetch coupon ID
-            $stmt = $pdo->prepare("SELECT id FROM coupons WHERE code = ? LIMIT 1");
+            $phoneKey = $customerPhone !== null ? PhoneNumber::normalizeIndianMobile($customerPhone) : null;
+            $ownsTransaction = !$pdo->inTransaction();
+            if ($ownsTransaction) {
+                $pdo->beginTransaction();
+            }
+
+            // Lock and confirm the coupon row so the counter and usage ledger
+            // either commit together or are both rolled back by the caller.
+            $stmt = $pdo->prepare("SELECT id FROM coupons WHERE code = ? LIMIT 1" . ($pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : ''));
             $stmt->execute([$code]);
             $couponId = (int)$stmt->fetchColumn();
+            if ($couponId <= 0) {
+                throw new \RuntimeException('Coupon no longer exists.');
+            }
 
             // 2. Increment used_count & times_used
             $updateSql = "UPDATE coupons SET 
                 used_count = COALESCE(used_count, 0) + 1,
                 times_used = COALESCE(times_used, 0) + 1
-                WHERE code = ?";
-            $pdo->prepare($updateSql)->execute([$code]);
+                WHERE id = ?";
+            $updateStmt = $pdo->prepare($updateSql);
+            $updateStmt->execute([$couponId]);
+            if ($updateStmt->rowCount() !== 1) {
+                throw new \RuntimeException('Coupon usage counter update failed.');
+            }
 
             // 3. Record in coupon_usages
-            try {
-                $insSql = "INSERT INTO coupon_usages 
+            $insSql = "INSERT INTO coupon_usages
                     (coupon_id, coupon_code, order_id, order_number, customer_id, customer_phone, customer_name, order_subtotal, discount_amount, channel)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
-                $pdo->prepare($insSql)->execute([
-                    $couponId ?: null,
-                    $code,
-                    $orderId,
-                    $orderNumber,
-                    $customerId,
-                    $customerPhone,
-                    $customerName,
-                    $orderSubtotal,
-                    $discountAmount,
-                    $channel
-                ]);
-            } catch (\Throwable $e) {
-                error_log('[DiscountEngine] coupon_usages insert skipped: ' . $e->getMessage());
-            }
+            $pdo->prepare($insSql)->execute([
+                $couponId,
+                $code,
+                $orderId,
+                $orderNumber,
+                $customerId,
+                $phoneKey,
+                $customerName,
+                $orderSubtotal,
+                $discountAmount,
+                $channel
+            ]);
 
             // 4. Log Audit
             self::logAudit($code, 'redeemed', 'System', "Redeemed for order {$orderNumber} (Discount: ₹{$discountAmount})", $couponId ?: null);
 
+            if ($ownsTransaction) {
+                $pdo->commit();
+            }
+
             return true;
         } catch (\Throwable $e) {
+            if (isset($ownsTransaction) && $ownsTransaction && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
             error_log('[DiscountEngine] recordRedemption failed: ' . $e->getMessage());
             return false;
         }

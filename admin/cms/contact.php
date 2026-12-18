@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before editing site content. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * contact.php - DT Brand's Admin Contact & Showroom Info Editor
@@ -11,26 +17,33 @@ use DTBrand\Database;
 $page_title = "Contact & Showroom Info Editor";
 $active_nav = "cms";
 
-// Load existing contact settings from database
+// Load only persistent values so mock mode cannot masquerade as saved contact data.
 $contactSettings = [];
+$contactSettingsReadStatus = 'unavailable';
 try {
-    foreach (Database::query('SELECT key_name, `value` FROM settings WHERE key_name LIKE "contact_%"') as $r) {
-        $contactSettings[$r['key_name']] = (string)$r['value'];
+    if (Database::getConnection() !== null && !Database::isMockMode()) {
+        foreach (Database::query('SELECT key_name, `value` FROM settings WHERE key_name LIKE "contact_%"') as $r) {
+            $contactSettings[$r['key_name']] = (string)$r['value'];
+        }
+        $contactSettingsReadStatus = 'database';
     }
-} catch (\Throwable $e) {}
+} catch (\Throwable $e) {
+    $contactSettingsReadStatus = 'query_error';
+}
+$contactCanEdit = $contactSettingsReadStatus === 'database';
 
 function getContactVal(string $k, string $def, array $settings): string {
     $v = trim((string)($settings[$k] ?? ''));
     return $v !== '' ? $v : $def;
 }
 
-$showroomAddress = getContactVal('contact_showroom_address', 'Shop #104–108, First Floor, Ring Road Textile Market, Surat, Gujarat - 395002', $contactSettings);
+$showroomAddress = getContactVal('contact_showroom_address', '', $contactSettings);
 $whatsappHotline = getContactVal('contact_whatsapp_hotline', '+91 70463 63528', $contactSettings);
-$wholesaleLine = getContactVal('contact_wholesale_line', '+91 70463 63528', $contactSettings);
-$supportEmail = getContactVal('contact_support_email', 'support@jaihanumantex.in', $contactSettings);
-$wholesaleEmail = getContactVal('contact_wholesale_email', 'wholesale@jaihanumantex.in', $contactSettings);
-$businessHours = getContactVal('contact_business_hours', 'Mon – Sat: 10:00 AM – 8:30 PM (Sunday Closed)', $contactSettings);
-$gstin = getContactVal('contact_gstin', '24AAACG1289F1Z4', $contactSettings);
+$wholesaleLine = getContactVal('contact_wholesale_line', '', $contactSettings);
+$supportEmail = getContactVal('contact_support_email', '', $contactSettings);
+$wholesaleEmail = getContactVal('contact_wholesale_email', '', $contactSettings);
+$businessHours = getContactVal('contact_business_hours', '', $contactSettings);
+$gstin = getContactVal('contact_gstin', '', $contactSettings);
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -64,10 +77,10 @@ $gstin = getContactVal('contact_gstin', '24AAACG1289F1Z4', $contactSettings);
             <div class="adm-page-head" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title" style="display:flex; align-items:center; gap:8px; margin:0;">
-                        <span>Contact &amp; Showroom Info Editor</span>
-                        <span class="adm-badge gold" style="font-size:0.68rem;">Direct Channel Config</span>
+                        <span>Contact Information Editor</span>
+                        <span class="adm-badge gold" style="font-size:0.68rem;">Customer Contact</span>
                     </h1>
-                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Update Surat flagship showroom address, WhatsApp customer care numbers, B2B wholesale hotlines, and GSTIN.</p>
+                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Manage the contact details shown on customer-facing pages. Enter only confirmed business information.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:8px;">
                     <a href="/admin/cms/" class="dt-btn dt-btn-pale" style="text-decoration:none; height:32px; font-size:12px; font-weight:700;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-right:4px;"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>CMS Hub</a>
@@ -77,50 +90,53 @@ $gstin = getContactVal('contact_gstin', '24AAACG1289F1Z4', $contactSettings);
             <!-- Page Editor Card -->
             <div class="adm-card" style="max-width:850px;">
                 <div class="adm-card-head" style="display:flex; justify-content:space-between; align-items:center;">
-                    <h3 class="adm-card-title"><span style="display:inline-flex; align-items:center; gap:6px;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>Flagship Showroom &amp; Customer Support</span></h3>
-                    <span class="adm-badge" style="background:#DCFCE7; color:#15803D; font-weight:700; font-size:11.5px; display:inline-flex; align-items:center; gap:5px;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20 6L9 17l-5-5"></path></svg>Direct Database Persistence</span>
+                    <h3 class="adm-card-title"><span style="display:inline-flex; align-items:center; gap:6px;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>Saved Contact Details</span></h3>
+                    <span class="adm-badge" style="background:<?= $contactCanEdit ? '#DCFCE7' : '#FEF3C7' ?>; color:<?= $contactCanEdit ? '#15803D' : '#92400E' ?>; font-weight:700; font-size:11.5px;"><?= $contactCanEdit ? 'Database available' : 'Storage unavailable' ?></span>
                 </div>
                 <form id="contactSettingsForm" onsubmit="saveContactSettings(event)" style="padding:18px 20px;">
                     <div class="dt-contact-grid">
                         <div style="grid-column: 1 / -1;">
-                            <label style="font-size:0.75rem; font-weight:700; color:#181512; display:block; margin-bottom:4px;">Surat Flagship Showroom Address *</label>
-                            <input type="text" id="contact_showroom_address" name="contact_showroom_address" value="<?php echo htmlspecialchars($showroomAddress); ?>" required style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; padding:0 12px; font-weight:600; box-sizing:border-box;">
+                            <label style="font-size:0.75rem; font-weight:700; color:#181512; display:block; margin-bottom:4px;">Business Address</label>
+                            <input type="text" id="contact_showroom_address" name="contact_showroom_address" value="<?php echo htmlspecialchars($showroomAddress); ?>" placeholder="Not recorded" <?= $contactCanEdit ? '' : 'disabled aria-disabled="true"' ?> style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; padding:0 12px; font-weight:600; box-sizing:border-box;">
                         </div>
 
                         <div>
                             <label style="font-size:0.75rem; font-weight:700; color:#181512; display:block; margin-bottom:4px;">Official WhatsApp Concierge Hotline *</label>
-                            <input type="text" id="contact_whatsapp_hotline" name="contact_whatsapp_hotline" value="<?php echo htmlspecialchars($whatsappHotline); ?>" required style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; padding:0 12px; font-weight:700; box-sizing:border-box;">
+                            <input type="text" id="contact_whatsapp_hotline" name="contact_whatsapp_hotline" value="<?php echo htmlspecialchars($whatsappHotline); ?>" required <?= $contactCanEdit ? '' : 'disabled aria-disabled="true"' ?> style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; padding:0 12px; font-weight:700; box-sizing:border-box;">
                         </div>
 
                         <div>
                             <label style="font-size:0.75rem; font-weight:700; color:#181512; display:block; margin-bottom:4px;">B2B Wholesale Dispatch Direct Line</label>
-                            <input type="text" id="contact_wholesale_line" name="contact_wholesale_line" value="<?php echo htmlspecialchars($wholesaleLine); ?>" style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; padding:0 12px; font-weight:700; box-sizing:border-box;">
+                            <input type="text" id="contact_wholesale_line" name="contact_wholesale_line" value="<?php echo htmlspecialchars($wholesaleLine); ?>" placeholder="Optional" <?= $contactCanEdit ? '' : 'disabled aria-disabled="true"' ?> style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; padding:0 12px; font-weight:700; box-sizing:border-box;">
                         </div>
 
                         <div>
                             <label style="font-size:0.75rem; font-weight:700; color:#181512; display:block; margin-bottom:4px;">Support Email Address *</label>
-                            <input type="email" id="contact_support_email" name="contact_support_email" value="<?php echo htmlspecialchars($supportEmail); ?>" required style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; padding:0 12px; font-weight:600; box-sizing:border-box;">
+                            <input type="email" id="contact_support_email" name="contact_support_email" value="<?php echo htmlspecialchars($supportEmail); ?>" placeholder="Not recorded" <?= $contactCanEdit ? '' : 'disabled aria-disabled="true"' ?> style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; padding:0 12px; font-weight:600; box-sizing:border-box;">
                         </div>
 
                         <div>
                             <label style="font-size:0.75rem; font-weight:700; color:#181512; display:block; margin-bottom:4px;">B2B Wholesale Trade Email</label>
-                            <input type="email" id="contact_wholesale_email" name="contact_wholesale_email" value="<?php echo htmlspecialchars($wholesaleEmail); ?>" style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; padding:0 12px; font-weight:600; box-sizing:border-box;">
+                            <input type="email" id="contact_wholesale_email" name="contact_wholesale_email" value="<?php echo htmlspecialchars($wholesaleEmail); ?>" placeholder="Optional" <?= $contactCanEdit ? '' : 'disabled aria-disabled="true"' ?> style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; padding:0 12px; font-weight:600; box-sizing:border-box;">
                         </div>
 
                         <div>
                             <label style="font-size:0.75rem; font-weight:700; color:#181512; display:block; margin-bottom:4px;">Showroom Business Hours</label>
-                            <input type="text" id="contact_business_hours" name="contact_business_hours" value="<?php echo htmlspecialchars($businessHours); ?>" style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; padding:0 12px; font-weight:600; box-sizing:border-box;">
+                            <input type="text" id="contact_business_hours" name="contact_business_hours" value="<?php echo htmlspecialchars($businessHours); ?>" placeholder="Optional" <?= $contactCanEdit ? '' : 'disabled aria-disabled="true"' ?> style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; padding:0 12px; font-weight:600; box-sizing:border-box;">
                         </div>
 
                         <div>
                             <label style="font-size:0.75rem; font-weight:700; color:#181512; display:block; margin-bottom:4px;">Registered GSTIN Number</label>
-                            <input type="text" id="contact_gstin" name="contact_gstin" value="<?php echo htmlspecialchars($gstin); ?>" style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; padding:0 12px; font-weight:700; box-sizing:border-box;">
+                            <input type="text" id="contact_gstin" name="contact_gstin" value="<?php echo htmlspecialchars($gstin); ?>" maxlength="15" placeholder="Not recorded" autocapitalize="characters" spellcheck="false" <?= $contactCanEdit ? '' : 'disabled aria-disabled="true"' ?> style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; padding:0 12px; font-weight:700; box-sizing:border-box;">
                         </div>
                     </div>
 
+                    <?php if (!$contactCanEdit): ?>
+                    <p role="alert" style="margin:0;color:#92400E;font-size:0.8rem;">Saved contact details could not be confirmed. The form is read-only until the database is available.</p>
+                    <?php endif; ?>
                     <div style="margin-top:20px; display:flex; justify-content:flex-end; gap:10px;">
                         <a href="/admin/cms/" class="dt-btn dt-btn-pale" style="text-decoration:none;">Cancel</a>
-                        <button type="submit" id="btnSaveContact" class="dt-btn dt-btn-gold" style="display:inline-flex; align-items:center; gap:6px;">
+                        <button type="submit" id="btnSaveContact" class="dt-btn dt-btn-gold" <?= $contactCanEdit ? '' : 'disabled aria-disabled="true"' ?> style="display:inline-flex; align-items:center; gap:6px;">
                             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="#111827" stroke-width="2.8"><polyline points="20 6 9 17 4 12"></polyline></svg>
                             <span>Save Contact Settings</span>
                         </button>
@@ -158,7 +174,7 @@ async function saveContactSettings(e) {
     };
 
     try {
-        const res = await fetch('/api/settings.php', {
+        const res = await window.dtAdminFetch('/api/settings.php', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ settings: payload })

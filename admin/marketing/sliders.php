@@ -5,16 +5,17 @@
  * DT Brand's & Jai Hanuman Tex
  */
 
-/* DT admin access guard (hardened fallback) */
-$__dtg1 = __DIR__ . '/../includes/adminguard.php';
-$__dtg2 = __DIR__ . '/../../admin/includes/adminguard.php';
-$__dtg3 = (isset($_SERVER['DOCUMENT_ROOT']) && $_SERVER['DOCUMENT_ROOT']) ? $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php' : '';
-if (is_file($__dtg1)) { require_once $__dtg1; }
-elseif (is_file($__dtg2)) { require_once $__dtg2; }
-elseif ($__dtg3 && is_file($__dtg3)) { require_once $__dtg3; }
+/* Require the admin guard before handling any marketing request. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/ContentManager.php';
+require_once __DIR__ . '/_require_live_content_storage.php';
 
 use DTBrand\Database;
 use DTBrand\ContentManager;
@@ -146,6 +147,7 @@ $activeSlides = array_filter($heroSlides, fn($s) => ($s['status'] ?? 'active') =
             position: absolute;
             inset: 0;
             background: linear-gradient(180deg, rgba(0,0,0,0.1) 0%, rgba(0,0,0,0.85) 100%);
+            z-index: 1;
         }
         .dt-sim-content {
             position: relative;
@@ -321,7 +323,8 @@ $activeSlides = array_filter($heroSlides, fn($s) => ($s['status'] ?? 'active') =
                                 $sBadge = htmlspecialchars($slide['badge_text'] ?? 'PREMIUM COLLECTION');
                                 $sBtn = htmlspecialchars($slide['button_text'] ?? 'Shop Now');
                             ?>
-                            <div class="dt-sim-slide <?php echo $isActive; ?>" id="simSlide-<?php echo $sIdx; ?>" style="background-image: url('<?php echo $sImg; ?>');">
+                            <div class="dt-sim-slide <?php echo $isActive; ?>" id="simSlide-<?php echo $sIdx; ?>">
+                                <img src="<?php echo $sImg; ?>" alt="" loading="lazy" onerror="this.src='/assets/images/no-image.svg';" style="position:absolute; inset:0; z-index:0; width:100%; height:100%; object-fit:cover;">
                                 <div class="dt-sim-content">
                                     <?php if ($sBadge !== ''): ?>
                                         <span class="dt-sim-badge"><?php echo $sBadge; ?></span>
@@ -330,7 +333,7 @@ $activeSlides = array_filter($heroSlides, fn($s) => ($s['status'] ?? 'active') =
                                     <?php if ($sSub !== ''): ?>
                                         <p class="dt-sim-sub"><?php echo $sSub; ?></p>
                                     <?php endif; ?>
-                                    <a href="#" class="dt-sim-btn" onclick="return false;"><?php echo $sBtn; ?> &rarr;</a>
+                                    <a href="#" class="dt-sim-btn" onclick="return false;"><?php echo htmlspecialchars((string)$sBtn, ENT_QUOTES, 'UTF-8'); ?> &rarr;</a>
                                 </div>
                             </div>
                             <?php $sIdx++; ?>
@@ -379,13 +382,14 @@ $activeSlides = array_filter($heroSlides, fn($s) => ($s['status'] ?? 'active') =
                                     <tr style="border-bottom:1px solid #F1F5F9; font-size:12.5px;">
                                         <td style="padding:10px 14px; font-weight:800; color:#8A681F;">
                                             <form method="POST" style="display:flex; align-items:center; gap:4px; margin:0;">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                                                 <input type="hidden" name="action" value="reorder_slide">
                                                 <input type="hidden" name="id" value="<?php echo $sId; ?>">
                                                 <input type="number" name="display_order" value="<?php echo $sOrder; ?>" min="0" max="99" style="width:48px; height:28px; text-align:center; border:1px solid #CBD5E1; border-radius:4px; font-weight:800;" onchange="this.form.submit()">
                                             </form>
                                         </td>
                                         <td style="padding:10px 14px;">
-                                            <div style="width:70px; height:42px; border-radius:6px; background-size:cover; background-position:center; border:1px solid #CBD5E1; background-image:url('<?php echo $sImg; ?>');"></div>
+                                            <img src="<?php echo $sImg; ?>" alt="" loading="lazy" onerror="this.src='/assets/images/no-image.svg';" style="display:block; width:70px; height:42px; border-radius:6px; object-fit:cover; border:1px solid #CBD5E1;">
                                         </td>
                                         <td style="padding:10px 14px;">
                                             <div style="font-weight:700; color:#1E293B;"><?php echo $sTitle; ?></div>
@@ -404,6 +408,7 @@ $activeSlides = array_filter($heroSlides, fn($s) => ($s['status'] ?? 'active') =
                                         <td style="padding:10px 14px; text-align:right;">
                                             <div style="display:inline-flex; gap:6px;">
                                                 <form method="POST" style="margin:0;">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                                                     <input type="hidden" name="action" value="toggle_status">
                                                     <input type="hidden" name="id" value="<?php echo $sId; ?>">
                                                     <input type="hidden" name="current_status" value="<?php echo $sStatus; ?>">
@@ -412,6 +417,7 @@ $activeSlides = array_filter($heroSlides, fn($s) => ($s['status'] ?? 'active') =
                                                     </button>
                                                 </form>
                                                 <form method="POST" style="margin:0;" onsubmit="return confirm('Delete this hero slide?');">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                                                     <input type="hidden" name="action" value="delete_slide">
                                                     <input type="hidden" name="id" value="<?php echo $sId; ?>">
                                                     <button type="submit" class="dt-btn-danger" style="font-size:11px; padding:4px 8px;">Delete</button>
@@ -438,6 +444,7 @@ $activeSlides = array_filter($heroSlides, fn($s) => ($s['status'] ?? 'active') =
             <span>Add Hero Slide</span>
         </h3>
         <form method="POST">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
             <input type="hidden" name="action" value="create_slide">
             <div style="display:flex; flex-direction:column; gap:12px;">
                 <div>

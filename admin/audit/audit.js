@@ -21,7 +21,8 @@
             ? `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22C55E" stroke-width="2.5"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>`
             : `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#EAB308" stroke-width="2.5"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>`;
 
-        toast.innerHTML = `${iconSvg} <span>${message}</span>`;
+        toast.innerHTML = `${iconSvg} <span></span>`;
+        toast.querySelector('span').textContent = String(message == null ? '' : message);
         toast.classList.add('show');
 
         setTimeout(() => {
@@ -76,7 +77,7 @@
             .then(res => res.json())
             .then(res => {
                 if (!res.success || !res.data) {
-                    modalBody.innerHTML = `<div style="color: #DC2626; padding: 20px; text-align: center;">Error loading event: ${res.message || 'Unknown error'}</div>`;
+                    modalBody.textContent = `Error loading event: ${res.message || 'Unknown error'}`;
                     return;
                 }
 
@@ -107,10 +108,10 @@
                     <div style="margin-bottom: 16px; background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; padding: 12px 16px; font-size: 0.82rem;">
                         <div style="margin-bottom: 4px;"><strong>Details:</strong> ${escapeHtml(item.details || 'No description')}</div>
                         <div style="display: flex; gap: 24px; color: #64748B; font-size: 0.76rem; flex-wrap: wrap;">
-                            <span><strong>Correlation ID:</strong> <code>${item.correlation_id || 'N/A'}</code></span>
-                            <span><strong>Client IP:</strong> <code>${item.ip_address || 'N/A'}</code></span>
-                            <span><strong>Actor Role:</strong> ${item.actor_role || 'admin'}</span>
-                            <span><strong>Timestamp:</strong> ${item.created_at || 'N/A'}</span>
+                            <span><strong>Correlation ID:</strong> <code>${escapeHtml(item.correlation_id || 'N/A')}</code></span>
+                            <span><strong>Client IP:</strong> <code>${escapeHtml(item.ip_address || 'N/A')}</code></span>
+                            <span><strong>Actor Role:</strong> ${escapeHtml(item.actor_role || 'admin')}</span>
+                            <span><strong>Timestamp:</strong> ${escapeHtml(item.created_at || 'N/A')}</span>
                         </div>
                     </div>
 
@@ -135,7 +136,7 @@
                 `;
             })
             .catch(err => {
-                modalBody.innerHTML = `<div style="color: #DC2626; padding: 20px; text-align: center;">Network error while fetching diff: ${err.message}</div>`;
+                modalBody.textContent = `Network error while fetching diff: ${err.message}`;
             });
     };
 
@@ -169,13 +170,13 @@
                     listHtml += `
                         <div style="position: relative; margin-bottom: 20px;">
                             <div style="position: absolute; left: -27px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: #D4AF37; border: 2px solid #FFFFFF;"></div>
-                            <div style="font-size: 0.75rem; color: #64748B; margin-bottom: 2px;">Step ${idx + 1} — ${evt.created_at}</div>
+                            <div style="font-size: 0.75rem; color: #64748B; margin-bottom: 2px;">Step ${idx + 1} — ${escapeHtml(evt.created_at)}</div>
                             <div style="font-weight: 700; color: #111827; font-size: 0.9rem;">
-                                <span class="cat-badge ${evt.entity_type}">${evt.entity_type}</span>
+                                <span class="cat-badge">${escapeHtml(evt.entity_type)}</span>
                                 <span style="margin-left: 4px;">${escapeHtml(evt.action)}</span> — <code>${escapeHtml(evt.entity_id)}</code>
                             </div>
                             <div style="font-size: 0.82rem; color: #334155; margin-top: 4px;">${escapeHtml(evt.details || '')}</div>
-                            <div style="font-size: 0.74rem; color: #64748B; margin-top: 4px;">Actor: <strong>${escapeHtml(evt.user_name || 'system')}</strong> (${evt.actor_role}) • IP: <code>${evt.ip_address}</code></div>
+                            <div style="font-size: 0.74rem; color: #64748B; margin-top: 4px;">Actor: <strong>${escapeHtml(evt.user_name || 'system')}</strong> (${escapeHtml(evt.actor_role)}) • IP: <code>${escapeHtml(evt.ip_address)}</code></div>
                         </div>
                     `;
                 });
@@ -184,7 +185,7 @@
                 modalBody.innerHTML = listHtml;
             })
             .catch(err => {
-                modalBody.innerHTML = `<div style="color:#DC2626; padding:20px; text-align:center;">Failed to trace correlation: ${err.message}</div>`;
+                modalBody.textContent = `Failed to trace correlation: ${err.message}`;
             });
     };
 

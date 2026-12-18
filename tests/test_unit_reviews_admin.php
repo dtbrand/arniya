@@ -39,6 +39,17 @@ class ReviewsAdminUnitTest
         $this->testDualRelativeAdminguardOnAdminPages();
         $this->testRealVectorSvgStandardNoEmojis();
         $this->testRupeeCurrencyMandateNoDollarSigns();
+        $this->testReviewExportCountAndAvailability();
+
+        // Restore seeded review statuses after live moderation tests
+        $db = Database::getConnection();
+        if ($db !== null && !Database::isMockMode()) {
+            try {
+                $db->exec("DELETE FROM reviews WHERE customer_name = 'Hacker Tamperer'");
+                $db->exec("UPDATE reviews SET status = 'pending', moderated_by = NULL, moderated_at = NULL, moderation_notes = NULL WHERE id IN (4, 5)");
+                $db->exec("UPDATE reviews SET status = 'approved', flag_reason = NULL, store_reply = NULL, store_replied_by = NULL WHERE id = 2");
+            } catch (\Throwable $e) {}
+        }
 
         echo "\n--------------------------------------------------------\n";
         echo "RESULTS: {$this->assertions} Assertions | {$this->passed} Passed | {$this->failed} Failed\n";
@@ -305,6 +316,32 @@ class ReviewsAdminUnitTest
             $dollarInUi = preg_match('/(?<!\\\$)\\\$[0-9]+/', $content) || preg_match('/&dollar;/', $content);
             $this->assert(!$dollarInUi, "admin/reviews/{$basename} contains ZERO raw dollar signs in price display");
         }
+    }
+
+    private function testReviewExportCountAndAvailability(): void
+    {
+        echo "\n15. Testing Review Export Count and Availability...\n";
+        $pdo = new \PDO('sqlite::memory:');
+        $pdo->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
+        $pdo->exec("CREATE TABLE products (id INTEGER PRIMARY KEY, title TEXT, sku TEXT, customer_price REAL, retail_price REAL);
+            CREATE TABLE reviews (id INTEGER PRIMARY KEY, product_id INTEGER, status TEXT, rating INTEGER, verified_buyer INTEGER, customer_name TEXT, review_title TEXT, review_text TEXT, city TEXT, created_at TEXT);
+            INSERT INTO products (id, title, sku) VALUES (1, 'Silk Saree', 'SILK-1');
+            INSERT INTO reviews (id, product_id, status, rating, verified_buyer, customer_name, review_title, review_text, city, created_at)
+            VALUES (1, 1, 'approved', 5, 1, 'Customer One', 'Silk finish', 'Excellent', 'Surat', '2026-12-01'),
+                   (2, 1, 'pending', 4, 1, 'Customer Two', 'Other', 'Fine', 'Surat', '2026-12-02');");
+        Database::setPdo($pdo, false);
+        $filters = ['status' => 'approved', 'search' => 'Silk'];
+        $rows = ReviewManager::getReviews($filters + ['limit' => 500, 'offset' => 0]);
+        $count = ReviewManager::countReviews($filters);
+        $this->assert($count === 1 && count($rows) === $count, 'Filtered review count matches the same paginated review query');
+
+        $pdo->exec('DROP TABLE reviews');
+        $this->assert(ReviewManager::countReviews($filters) === null && (ReviewManager::getDataStatus()['reviews'] ?? '') === 'query_error', 'Review count reports query failure instead of returning a false zero');
+
+        $api = (string)file_get_contents(__DIR__ . '/../api/reviews.php');
+        $this->assert(str_contains($api, 'ReviewManager::countReviews($filters)') && str_contains($api, 'php://temp/maxmemory:5242880') && str_contains($api, '$exportedCount !== $expectedCount') && str_contains($api, '$pdo->beginTransaction()'), 'Review CSV verifies live storage and the complete filtered row count before download');
+        Database::reset();
+        ReviewManager::resetMockData();
     }
 }
 

@@ -1,10 +1,12 @@
 <?php
 /* DT admin access guard (auto-inserted) */
+/* Require the admin guard before reading or moderating reviews. */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) require_once $__dtg;
+require_once $__dtg;
 
 /**
  * index.php - DT Brand's Master Reviews & Moderation Hub
@@ -48,6 +50,7 @@ if ($filterSearch !== '') {
 $reviewsList = ReviewManager::getReviews($filterParams);
 $stats = ReviewManager::getReviewStats();
 $allProducts = ProductCatalog::getAll(true);
+$reviewDataStatus = ReviewManager::getDataStatus();
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -93,7 +96,7 @@ $allProducts = ProductCatalog::getAll(true);
                             <span>(<?= (int)$stats['total'] ?> Reviews)</span>
                         </span>
                     </h1>
-                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Audit authentic customer testimonials, 5-star ratings, verified buyer badges, and publish official store replies.</p>
+                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Review saved customer feedback, moderation state, and store replies. Verified-buyer labels reflect saved records and are not independently validated.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:8px;">
                     <a href="/admin/reviews/pending.php" class="dt-btn dt-btn-gold" style="text-decoration:none; display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:700; height:34px; padding:0 14px;">
@@ -106,6 +109,12 @@ $allProducts = ProductCatalog::getAll(true);
                     </a>
                 </div>
             </div>
+
+            <?php if (in_array('demo', $reviewDataStatus, true)): ?>
+                <div role="status" class="adm-alert" style="margin:0 0 16px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">Demo mode: sample review records and summary metrics are shown. They are not customer-submitted production reviews.</div>
+            <?php elseif (in_array('query_error', $reviewDataStatus, true)): ?>
+                <div role="alert" class="adm-alert" style="margin:0 0 16px;padding:12px 16px;border:1px solid #FCA5A5;border-radius:10px;background:#FEF2F2;color:#991B1B;font-weight:600;">Review data could not be read from the database. No sample reviews are substituted for production records.</div>
+            <?php endif; ?>
 
             <!-- KPI Metric Cards -->
             <div class="adm-kpi-grid">
@@ -224,7 +233,7 @@ $allProducts = ProductCatalog::getAll(true);
                     </h3>
                     <div style="display:flex; gap:6px;">
                         <span class="adm-badge" style="background:#FAF5E8; color:#705114; border:1px solid #D4AF37;">
-                            Real-Time Synced
+                            Saved review records
                         </span>
                     </div>
                 </div>
@@ -269,7 +278,7 @@ $allProducts = ProductCatalog::getAll(true);
                                 $isVerified = !empty($rev['verified_buyer']);
                                 $hasReply = !empty($rev['store_reply']);
                                 ?>
-                                <tr id="revRow_<?= $rId ?>">
+                                <tr id="revRow_<?= (int)$rId ?>">
                                     <td>
                                         <div style="font-weight:700; color:#111827; display:flex; align-items:center; gap:4px;">
                                             <span><?= htmlspecialchars($rev['customer_name'] ?? 'Buyer') ?></span>
@@ -319,24 +328,24 @@ $allProducts = ProductCatalog::getAll(true);
                                         <?php endif; ?>
                                     </td>
                                     <td>
-                                        <span class="adm-badge <?= $badgeClass ?>" id="badgeStatus_<?= $rId ?>"><?= $badgeText ?></span>
+                                        <span class="adm-badge <?= $badgeClass ?>" id="badgeStatus_<?= (int)$rId ?>"><?= $badgeText ?></span>
                                     </td>
                                     <td style="text-align:right;">
                                         <div style="display:inline-flex; gap:4px;">
                                             <!-- Inspect Modal Button -->
-                                            <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="display:inline-flex; align-items:center; gap:4px;" onclick="openReviewInspector(<?= $rId ?>)" title="View Full Review &amp; Reply">
+                                            <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="display:inline-flex; align-items:center; gap:4px;" onclick="openReviewInspector(<?= (int)$rId ?>)" title="View Full Review &amp; Reply">
                                                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
                                                 <span>Inspect</span>
                                             </button>
 
                                             <?php if ($rStatus === 'pending'): ?>
-                                                <button type="button" class="dt-btn dt-btn-emerald dt-btn-sm" style="display:inline-flex; align-items:center; gap:4px;" onclick="dtModerateReview(<?= $rId ?>, 'approve')" title="Approve &amp; Publish">
+                                                <button type="button" class="dt-btn dt-btn-emerald dt-btn-sm" style="display:inline-flex; align-items:center; gap:4px;" onclick="dtModerateReview(<?= (int)$rId ?>, 'approve')" title="Approve &amp; Publish">
                                                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>
                                                     <span>Approve</span>
                                                 </button>
                                             <?php endif; ?>
 
-                                            <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="color:#DC2626; border-color:#FECACA; background:#FEF2F2;" onclick="dtModerateReview(<?= $rId ?>, 'delete')" title="Delete Review">
+                                            <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="color:#DC2626; border-color:#FECACA; background:#FEF2F2;" onclick="dtModerateReview(<?= (int)$rId ?>, 'delete')" title="Delete Review">
                                                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
                                             </button>
                                         </div>
@@ -379,8 +388,11 @@ function toast(m, type) {
     else console.warn(m);
 }
 
-function dtModerateReview(id, action, reason = '') {
-    if (action === 'delete' && !confirm('Permanently delete this customer review? This action will be logged in the audit ledger.')) {
+function dtModerateReview(id, action, reason = '', skipConfirm = false) {
+    if (action === 'delete' && !skipConfirm) {
+        window.dtShowConfirmModal('Permanently delete this customer review? This action will be logged in the audit ledger.', function() {
+            dtModerateReview(id, action, reason, true);
+        });
         return;
     }
 
@@ -389,7 +401,7 @@ function dtModerateReview(id, action, reason = '') {
     params.append('id', id);
     if (reason) params.append('reason', reason);
 
-    fetch('/api/reviews.php', { method: 'POST', body: params })
+    window.dtAdminFetch('/api/reviews.php', { method: 'POST', body: params })
         .then(res => res.json())
         .then(data => {
             if (!data || !data.success) {
@@ -434,7 +446,7 @@ function openReviewInspector(id) {
     modal.classList.add('active');
     content.innerHTML = '<div style="text-align:center; padding:30px; color:#64748B;">Loading review details...</div>';
 
-    fetch('/api/reviews.php?action=inspect&id=' + id)
+    fetch('/api/reviews.php?action=inspect&id=' + encodeURIComponent(String(Number(id) || 0)))
         .then(res => res.json())
         .then(data => {
             if (!data || !data.success || !data.review) {
@@ -482,12 +494,12 @@ function openReviewInspector(id) {
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
                         <span>Official Store Reply (Shown on Live PDP)</span>
                     </div>
-                    <textarea id="storeReplyInput_${r.id}" rows="3" style="width:100%; border:1px solid #CBD5E1; border-radius:6px; padding:8px; font-size:12.5px; color:#1E293B; font-family:inherit; outline:none;" placeholder="Write official brand response to this customer...">${escapeHtml(r.store_reply || '')}</textarea>
+                    <textarea id="storeReplyInput_${Number(r.id) || 0}" rows="3" style="width:100%; border:1px solid #CBD5E1; border-radius:6px; padding:8px; font-size:12.5px; color:#1E293B; font-family:inherit; outline:none;" placeholder="Write official brand response to this customer...">${escapeHtml(r.store_reply || '')}</textarea>
                     <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px;">
                         <span style="font-size:11px; color:#64748B;">
                             ${r.store_replied_at ? 'Last replied: ' + escapeHtml(r.store_replied_at) + ' by ' + escapeHtml(r.store_replied_by || 'Admin') : 'No reply published yet'}
                         </span>
-                        <button type="button" class="dt-btn dt-btn-gold dt-btn-sm" onclick="submitStoreReply(${r.id})">
+                        <button type="button" class="dt-btn dt-btn-gold dt-btn-sm" onclick="submitStoreReply(${Number(r.id) || 0})">
                             <span>Publish Store Reply</span>
                         </button>
                     </div>
@@ -495,10 +507,10 @@ function openReviewInspector(id) {
 
                 <!-- Quick Moderation Buttons in Modal -->
                 <div style="display:flex; gap:8px; margin-top:20px; padding-top:14px; border-top:1px solid #E2E8F0;">
-                    <button type="button" class="dt-btn dt-btn-emerald dt-btn-sm" onclick="dtModerateReview(${r.id}, 'approve')">Approve Live</button>
-                    <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" onclick="dtModerateReview(${r.id}, 'unpublish')">Move to Pending</button>
-                    <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="color:#B45309;" onclick="promptFlagReview(${r.id})">Flag Ticket</button>
-                    <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="color:#DC2626;" onclick="promptRejectReview(${r.id})">Reject / Spam</button>
+                    <button type="button" class="dt-btn dt-btn-emerald dt-btn-sm" onclick="dtModerateReview(${Number(r.id) || 0}, 'approve')">Approve Live</button>
+                    <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" onclick="dtModerateReview(${Number(r.id) || 0}, 'unpublish')">Move to Pending</button>
+                    <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="color:#B45309;" onclick="promptFlagReview(${Number(r.id) || 0})">Flag Ticket</button>
+                    <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="color:#DC2626;" onclick="promptRejectReview(${Number(r.id) || 0})">Reject / Spam</button>
                 </div>
             `;
         })
@@ -525,7 +537,7 @@ function submitStoreReply(id) {
     params.append('id', id);
     params.append('reply', reply);
 
-    fetch('/api/reviews.php', { method: 'POST', body: params })
+    window.dtAdminFetch('/api/reviews.php', { method: 'POST', body: params })
         .then(res => res.json())
         .then(data => {
             if (!data || !data.success) {
@@ -541,17 +553,15 @@ function submitStoreReply(id) {
 }
 
 function promptRejectReview(id) {
-    const reason = prompt('Please enter rejection reason (e.g., spam, offensive language, competitor link):', 'Spam / promotional content');
-    if (reason !== null) {
-        dtModerateReview(id, 'reject', reason);
-    }
+    window.dtShowPromptModal('Please enter rejection reason (e.g., spam, offensive language, competitor link):', 'Spam / promotional content', function(reason) {
+        if (reason) dtModerateReview(id, 'reject', reason);
+    });
 }
 
 function promptFlagReview(id) {
-    const reason = prompt('Please enter flag reason (e.g., customer exchange pending, delivery query):', 'Customer support ticket opened');
-    if (reason !== null) {
-        dtModerateReview(id, 'flag', reason);
-    }
+    window.dtShowPromptModal('Please enter flag reason (e.g., customer exchange pending, delivery query):', 'Customer support ticket opened', function(reason) {
+        if (reason) dtModerateReview(id, 'flag', reason);
+    });
 }
 
 function escapeHtml(text) {

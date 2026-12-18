@@ -1,19 +1,45 @@
 <?php
-/**
- * cron-monitor.php — Background Scheduled Task & Cron Health Watchdog
- * DT Brand's & Jai Hanuman Tex
- */
+declare(strict_types=1);
 
-$cronRegistry = [
-    'hourly_backup' => ['interval_min' => 60, 'last_run' => time() - 1200, 'status' => 'OK'],
-    'inventory_sync' => ['interval_min' => 15, 'last_run' => time() - 300, 'status' => 'OK'],
-    'cart_recovery_broadcast' => ['interval_min' => 30, 'last_run' => time() - 600, 'status' => 'OK'],
-    'log_rotation' => ['interval_min' => 1440, 'last_run' => time() - 7200, 'status' => 'OK']
-];
-
-echo "=== DT Brand's Cron Watchdog Status ===\n";
-foreach ($cronRegistry as $task => $info) {
-    $ageMinutes = round((time() - $info['last_run']) / 60);
-    echo sprintf(" - [%s] %-25s | Interval: %4d min | Last Run: %4d min ago\n", $info['status'], $task, $info['interval_min'], $ageMinutes);
+/** Read-only CLI view of persisted scheduled-job registry state. */
+if (PHP_SAPI !== 'cli') {
+    http_response_code(404);
+    exit("Not found.\n");
 }
-echo "Cron watchdog active. All background runners operational.\n";
+
+require_once __DIR__ . '/../src/Database.php';
+require_once __DIR__ . '/../src/SystemManager.php';
+
+use DTBrand\Database;
+use DTBrand\SystemManager;
+
+$pdo = Database::getConnection();
+if ($pdo === null || Database::isMockMode()) {
+    fwrite(STDERR, "Cron registry unavailable: database connection is not active. No job status was inferred.\n");
+    exit(2);
+}
+
+$manager = SystemManager::getInstance();
+$jobs = $manager->getCronJobs();
+if ($jobs === []) {
+    fwrite(STDERR, "Cron registry is empty or could not be read. No job status was inferred.\n");
+    exit(2);
+}
+
+echo "DT Brand's scheduled-job registry (read-only)\n";
+echo "Automatic execution: unavailable; this monitor does not run jobs.\n\n";
+foreach ($jobs as $job) {
+    $enabled = !empty($job['is_active']) ? 'enabled' : 'paused';
+    $lastRun = $job['last_run_at'] ?: 'no verified run';
+    $status = $job['last_status'] ?: 'unknown';
+    $runs = max(0, (int)($job['total_runs'] ?? 0));
+    echo sprintf(
+        "- %-32s | %-7s | schedule: %-16s | status: %-8s | runs: %d | last run: %s\n",
+        (string)($job['job_code'] ?? 'unknown'),
+        $enabled,
+        (string)($job['schedule'] ?? 'unknown'),
+        (string)$status,
+        $runs,
+        (string)$lastRun
+    );
+}

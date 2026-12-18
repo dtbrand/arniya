@@ -21,6 +21,7 @@
 
         var lower = raw.toLowerCase();
         var badgeType = explicitType || 'success';
+        if (['cart', 'wishlist', 'filter', 'order', 'success'].indexOf(badgeType) === -1) badgeType = 'success';
         var iconSvg = '';
 
         if (explicitType === 'cart' || lower.indexOf('cart') !== -1 || lower.indexOf('bag') !== -1 || lower.indexOf('lot') !== -1 || lower.indexOf('pcs') !== -1) {
@@ -47,7 +48,7 @@
         t.innerHTML = '<div class="ws-toast-icon-badge toast-icon-badge badge-' + badgeType + '">' +
             iconSvg +
             '</div>' +
-            '<div class="ws-toast-msg toast-msg">' + cleanText + '</div>' +
+            '<div class="ws-toast-msg toast-msg">' + dtEsc(cleanText) + '</div>' +
             '<button type="button" class="ws-toast-close-btn toast-close-btn" aria-label="Close"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>' +
             '<div class="ws-toast-progress toast-progress"></div>';
 
@@ -163,18 +164,18 @@
             var isAct = idx === 0;
             var circleContent = '';
             if (item.img) {
-                circleContent = '<img src="' + item.img + '" alt="' + item.label + '" loading="lazy" onerror="this.src=\'/assets/images/product1.png\'" />';
+                circleContent = '<img src="' + dtEsc(dtSafeMediaUrl(item.img)) + '" alt="' + dtEsc(item.label) + '" loading="lazy" onerror="this.onerror=null;this.src=\'/assets/images/product1.png\'" />';
             } else if (item.type === 'all') {
                 circleContent = '<span class="cat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg></span>';
             } else {
-                circleContent = '<span class="cat-icon" aria-hidden="true">' + (item.icon || '●') + '</span>';
+                circleContent = '<span class="cat-icon" aria-hidden="true">' + dtEsc(item.icon || '●') + '</span>';
             }
 
-            return '<button class="cat-item ' + (isAct ? 'active' : '') + '" data-type="' + (item.type || '') + '" data-val="' + (item.val || '') + '" aria-pressed="' + (isAct ? 'true' : 'false') + '" aria-label="' + item.label + '">' +
+            return '<button class="cat-item ' + (isAct ? 'active' : '') + '" data-type="' + dtEsc(item.type || '') + '" data-val="' + dtEsc(item.val || '') + '" aria-pressed="' + (isAct ? 'true' : 'false') + '" aria-label="' + dtEsc(item.label) + '">' +
                 '<div class="cat-ring">' +
-                    '<div class="cat-circle ' + (item.gradient || '') + '">' + circleContent + '</div>' +
+                    '<div class="cat-circle ' + dtEsc(item.gradient || '') + '">' + circleContent + '</div>' +
                 '</div>' +
-                '<span class="cat-label">' + item.label + '</span>' +
+                '<span class="cat-label">' + dtEsc(item.label) + '</span>' +
             '</button>';
         }).join('');
 
@@ -353,9 +354,13 @@
         if (tags.length > 0) {
             bar.classList.add('has-tags');
             wrap.innerHTML = tags.map(function(t) {
-                return '<span class="active-filter-tag">' + t.label + 
-                       ' <button onclick="removeFilterTag(\'' + t.type + '\', \'' + (t.val || '') + '\')" aria-label="Remove filter" style="display:inline-flex;align-items:center;margin-left:4px;background:none;border:none;cursor:pointer;padding:0;"><svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button></span>';
+                return '<span class="active-filter-tag">' + dtEsc(t.label) +
+                       ' <button type="button" data-filter-type="' + dtEsc(t.type) + '" data-filter-value="' + dtEsc(t.val || '') + '" aria-label="Remove filter" style="display:inline-flex;align-items:center;margin-left:4px;background:none;border:none;cursor:pointer;padding:0;"><svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="18" x2="18" y2="6"></line></svg></button></span>';
             }).join('');
+            wrap.onclick = function(event) {
+                var button = event.target.closest('button[data-filter-type]');
+                if (button) window.removeFilterTag(button.dataset.filterType, button.dataset.filterValue || '');
+            };
         } else {
             bar.classList.remove('has-tags');
             wrap.innerHTML = '';
@@ -803,42 +808,20 @@
         if (tabWholesale) tabWholesale.style.display = tabKey === 'wholesale' ? 'block' : 'none';
     };
 
-    /* 4. Deal of the Day Live Countdown Timer */
-    function startDealCountdown() {
-        var cdHours = document.getElementById('cdHours');
-        var cdMins  = document.getElementById('cdMins');
-        var cdSecs  = document.getElementById('cdSecs');
-        if (!cdHours || !cdMins || !cdSecs) return;
-
-        function updateTimer() {
-            var now = new Date();
-            var midnight = new Date();
-            midnight.setHours(23, 59, 59, 999);
-            var diff = midnight.getTime() - now.getTime();
-
-            if (diff <= 0) {
-                diff = 24 * 60 * 60 * 1000;
-            }
-
-            var h = Math.floor(diff / (1000 * 60 * 60));
-            var m = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
-            var s = Math.floor((diff % (1000 * 60)) / 1000);
-
-            cdHours.textContent = h < 10 ? '0' + h : h;
-            cdMins.textContent  = m < 10 ? '0' + m : m;
-            cdSecs.textContent  = s < 10 ? '0' + s : s;
-        }
-
-        updateTimer();
-        setInterval(updateTimer, 1000);
-    }
-    startDealCountdown();
-
     /* 5. Recently Viewed Tracking System */
     function dtEsc(v) {
         return String(v === null || typeof v === 'undefined' ? '' : v)
             .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    function dtSafeMediaUrl(value) {
+        try {
+            var url = new URL(String(value || '/assets/images/no-image.svg'), window.location.origin);
+            return (url.protocol === 'https:' || url.protocol === 'http:') ? url.href : '/assets/images/no-image.svg';
+        } catch (e) {
+            return '/assets/images/no-image.svg';
+        }
     }
 
     var DEFAULT_RECENT_PRODUCTS = [
@@ -894,6 +877,7 @@
 
         try {
             var items = JSON.parse(localStorage.getItem('dtbrands_recently_viewed') || 'null');
+            if (Array.isArray(items)) items = items.filter(function(item) { return item && typeof item === 'object' && Number.isSafeInteger(Number(item.id)) && Number(item.id) > 0; });
 
             // ── REAL RECENTLY VIEWED ONLY: hide section if user has no actual history ──
             if (!Array.isArray(items) || items.length === 0) {
@@ -906,27 +890,28 @@
 
 
             track.innerHTML = items.map(function(item) {
-                var pdpUrl = '/product.php?id=' + encodeURIComponent(item.id);
+                var productId = Number(item.id);
+                var pdpUrl = '/product.php?id=' + encodeURIComponent(productId);
                 var disc = item.discount ? (typeof item.discount === 'number' ? (item.discount + '% OFF') : String(item.discount)) : '';
                 var priceNum = Number(item.price) || 0;
                 var oldP = (Number(item.old_price) > priceNum) ? ('₹' + Number(item.old_price).toLocaleString('en-IN')) : '';
-                var imgUrl = item.image || '/assets/images/no-image.svg';
+                var imgUrl = dtSafeMediaUrl(item.image);
                 // Check if in wishlist
                 var wishList = [];
                 try { wishList = JSON.parse(localStorage.getItem('dtbrands_wishlist') || '[]'); } catch(_e) { wishList = []; }
                 var inWish = wishList.some(function(w) { return parseInt(w.id) === parseInt(item.id); });
 
-                return '<div class="recently-viewed-card" data-product-id="' + dtEsc(item.id) + '">' +
+                return '<div class="recently-viewed-card" data-product-id="' + productId + '">' +
                     '<div class="rv-img-box">' +
                         '<a href="' + dtEsc(pdpUrl) + '" class="rv-img-link">' +
                             '<img src="' + dtEsc(imgUrl) + '" alt="' + dtEsc(item.name) + '" class="rv-card-img" loading="lazy" />' +
                         '</a>' +
                         (disc ? '<span class="rv-discount-badge">' + dtEsc(disc) + '</span>' : '') +
                         // ── Wishlist Heart Button ──
-                        '<button type="button" class="rv-wish-btn card-wishlist-btn' + (inWish ? ' active' : '') + '" data-id="' + dtEsc(item.id) + '" onclick="event.stopPropagation();if(typeof window.dtToggleWishlist===\'function\'){window.dtToggleWishlist(' + dtEsc(item.id) + ');}else if(typeof window.toggleWishlistProduct===\'function\'){window.toggleWishlistProduct(' + dtEsc(item.id) + ');}" aria-label="Wishlist" aria-pressed="' + (inWish ? 'true' : 'false') + '" style="position:absolute;top:8px;right:8px;width:30px;height:30px;border-radius:50%;background:rgba(255,255,255,0.92);border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(0,0,0,0.15);z-index:3;transition:transform 0.2s;">' +
+                        '<button type="button" class="rv-wish-btn card-wishlist-btn' + (inWish ? ' active' : '') + '" data-id="' + productId + '" onclick="event.stopPropagation();if(typeof window.dtToggleWishlist===\'function\'){window.dtToggleWishlist(' + productId + ');}else if(typeof window.toggleWishlistProduct===\'function\'){window.toggleWishlistProduct(' + productId + ');}" aria-label="Wishlist" aria-pressed="' + (inWish ? 'true' : 'false') + '" style="position:absolute;top:8px;right:8px;width:30px;height:30px;border-radius:50%;background:rgba(255,255,255,0.92);border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(0,0,0,0.15);z-index:3;transition:transform 0.2s;">' +
                             '<svg viewBox="0 0 24 24" width="15" height="15" fill="' + (inWish ? '#DC2626' : 'none') + '" stroke="' + (inWish ? '#DC2626' : '#6B7280') + '" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>' +
                         '</button>' +
-                        '<button type="button" class="rv-quick-view-btn" onclick="if(typeof window.openQuickView===\'function\'){window.openQuickView(' + dtEsc(item.id) + ');}else{window.location.href=\'' + dtEsc(pdpUrl) + '\';}" aria-label="Quick View">' +
+                        '<button type="button" class="rv-quick-view-btn" onclick="if(typeof window.openQuickView===\'function\'){window.openQuickView(' + productId + ');}else{window.location.href=\'' + dtEsc(pdpUrl) + '\';}" aria-label="Quick View">' +
                             '<svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>' +
                         '</button>' +
                     '</div>' +
@@ -940,7 +925,7 @@
                             (oldP ? '<span class="rv-price-old">' + oldP + '</span>' : '') +
                         '</div>' +
                         // ── Add to Cart button ──
-                        '<button type="button" class="rv-add-btn card-add-cart-btn" data-id="' + dtEsc(item.id) + '" onclick="event.stopPropagation();if(typeof window.dtAddToCart===\'function\'){window.dtAddToCart(' + dtEsc(item.id) + ');}else if(typeof window.addToCart===\'function\'){window.addToCart(' + dtEsc(item.id) + ');}">' +
+                        '<button type="button" class="rv-add-btn card-add-cart-btn" data-id="' + productId + '" onclick="event.stopPropagation();if(typeof window.dtAddToCart===\'function\'){window.dtAddToCart(' + productId + ');}else if(typeof window.addToCart===\'function\'){window.addToCart(' + productId + ');}">' +
                             '<svg viewBox="0 0 24 24" style="width:12px;height:12px;stroke:currentColor;fill:none;stroke-width:2.2;"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>' +
                             '<span>Add</span>' +
                         '</button>' +
@@ -1192,23 +1177,29 @@
     var dealsTrack = document.getElementById('homeDealsGrid');
     var dealsPrevBtn = document.getElementById('dealScrollPrevBtn');
     var dealsNextBtn = document.getElementById('dealScrollNextBtn');
+    var dealsProgressFill = document.getElementById('dealRailProgressFill');
 
     function syncDealsScrollState() {
         if (!dealsTrack) return;
         var scrollLeft = dealsTrack.scrollLeft;
-        var maxScroll = dealsTrack.scrollWidth - dealsTrack.clientWidth;
+        var maxScroll = Math.max(0, dealsTrack.scrollWidth - dealsTrack.clientWidth);
 
         if (dealsPrevBtn) {
             dealsPrevBtn.disabled = (scrollLeft <= 6);
         }
         if (dealsNextBtn) {
-            dealsNextBtn.disabled = (scrollLeft >= maxScroll - 6);
+            dealsNextBtn.disabled = (maxScroll <= 4 || scrollLeft >= maxScroll - 6);
+        }
+        if (dealsProgressFill) {
+            var baseRatio = dealsTrack.scrollWidth > 0 ? Math.min(100, Math.round((dealsTrack.clientWidth / dealsTrack.scrollWidth) * 100)) : 35;
+            var pct = maxScroll > 0 ? Math.min(100, baseRatio + ((scrollLeft / maxScroll) * (100 - baseRatio))) : 100;
+            dealsProgressFill.style.width = Math.max(20, pct) + '%';
         }
     }
 
     window.scrollDealsRail = function(direction) {
         if (!dealsTrack) return;
-        var scrollAmount = Math.max(240, Math.floor(dealsTrack.clientWidth * 0.75));
+        var scrollAmount = Math.max(240, Math.floor(dealsTrack.clientWidth * 0.78));
         dealsTrack.scrollBy({
             left: direction * scrollAmount,
             behavior: 'smooth'
@@ -1217,8 +1208,31 @@
 
     if (dealsTrack) {
         dealsTrack.addEventListener('scroll', syncDealsScrollState, { passive: true });
-        setTimeout(syncDealsScrollState, 200);
+        setTimeout(syncDealsScrollState, 160);
         window.addEventListener('resize', syncDealsScrollState, { passive: true });
+
+        // Smooth desktop drag-to-scroll on Deals rail
+        var isDealDrag = false;
+        var dealDragStartX = 0;
+        var dealDragStartLeft = 0;
+        dealsTrack.addEventListener('mousedown', function(e) {
+            if (e.target && e.target.closest('button, a')) return;
+            isDealDrag = true;
+            dealsTrack.classList.add('is-dragging');
+            dealDragStartX = e.pageX - dealsTrack.offsetLeft;
+            dealDragStartLeft = dealsTrack.scrollLeft;
+        });
+        window.addEventListener('mouseup', function() {
+            if (!isDealDrag) return;
+            isDealDrag = false;
+            dealsTrack.classList.remove('is-dragging');
+        });
+        dealsTrack.addEventListener('mousemove', function(e) {
+            if (!isDealDrag) return;
+            e.preventDefault();
+            var x = e.pageX - dealsTrack.offsetLeft;
+            dealsTrack.scrollLeft = dealDragStartLeft - (x - dealDragStartX) * 1.25;
+        });
     }
 
     /* ═════════════════════════════════════════════════════════════════════

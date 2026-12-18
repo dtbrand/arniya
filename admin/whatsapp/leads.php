@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling WhatsApp requests. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * leads.php — DT Brand's & Jai Hanuman Tex WhatsApp CRM Leads & Outreach Pipeline
@@ -12,12 +18,14 @@ use DTBrand\Database;
 $page_title = "WhatsApp Inquiries & CRM Leads";
 $active_nav = "whatsapp";
 $current_subnav = "leads";
+$canEditLeadStatus = \DTBrand\AdminSecurityManager::checkCurrentPermission('customers', 'edit');
 
 $leads = [];
+$leadReadStatus = 'unavailable';
 $pdoLead = Database::getConnection();
 if ($pdoLead !== null && !Database::isMockMode()) {
     try {
-        $leads = Database::query(
+        $leadStmt = $pdoLead->query(
             "SELECT id, name, phone, type, status,
                     COALESCE(credit_limit, 0) AS credit_limit,
                     COALESCE(lifetime_spend, 0) AS lifetime_spend,
@@ -28,12 +36,16 @@ if ($pdoLead !== null && !Database::isMockMode()) {
              ORDER BY prio ASC, created_at DESC
              LIMIT 100"
         );
+        $leads = $leadStmt ? $leadStmt->fetchAll(PDO::FETCH_ASSOC) : [];
+        $leadReadStatus = 'database';
     } catch (\Throwable $e) {
         $leads = [];
+        $leadReadStatus = 'query_error';
+        error_log('WhatsApp CRM contact list failed to read customers: ' . $e->getMessage());
     }
 }
 
-if (empty($leads)) {
+if (empty($leads) && Database::isMockMode()) {
     $leads = [
         ['id' => 201, 'name' => 'Surat Weaves Mart (Master Depot)', 'phone' => '919820112345', 'type' => 'wholesale', 'status' => 'pending', 'credit_limit' => 1000000, 'lifetime_spend' => 0, 'created_at' => date('Y-m-d H:i:s', strtotime('-2 hours'))],
         ['id' => 202, 'name' => 'Royal Heritage Silks', 'phone' => '919825123456', 'type' => 'wholesale', 'status' => 'active', 'credit_limit' => 500000, 'lifetime_spend' => 380000, 'created_at' => date('Y-m-d H:i:s', strtotime('-1 day'))],
@@ -42,6 +54,8 @@ if (empty($leads)) {
         ['id' => 205, 'name' => 'Kavita Gupta', 'phone' => '919811223344', 'type' => 'retail', 'status' => 'active', 'credit_limit' => 0, 'lifetime_spend' => 16500, 'created_at' => date('Y-m-d H:i:s', strtotime('-4 days'))]
     ];
 }
+$isDemoData = Database::isMockMode();
+if ($isDemoData) $leadReadStatus = 'demo';
 
 $typeLabels = [
     'wholesale' => 'Wholesale VIP Partner',
@@ -78,13 +92,13 @@ $pendingCount = count(array_filter($leads, fn($l) => ($l['status'] ?? '') === 'p
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title" style="display:flex; align-items:center; gap:8px; margin:0;">
                         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="2.2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
-                        <span>WhatsApp CRM Leads &amp; Outreach Pipeline</span>
-                        <span class="adm-badge gold" style="font-weight:800;"><?= count($leads) ?> Total Leads</span>
+                        <span>Customer Contacts &amp; WhatsApp Outreach</span>
+                        <span class="adm-badge gold" style="font-weight:800;"><?= $leadReadStatus === 'database' ? count($leads) . ' Saved Contacts' : ($leadReadStatus === 'demo' ? count($leads) . ' Demo Contacts' : 'Unavailable') ?></span>
                         <?php if ($pendingCount > 0): ?>
                             <span class="adm-badge" style="background:#FEF3C7; color:#B45309; font-weight:800;"><?= $pendingCount ?> Pending Approval</span>
                         <?php endif; ?>
                     </h1>
-                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Real-time trade applications, wholesale buyer verification, and 1-click personalized WhatsApp outreach.</p>
+                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Customer records with phone numbers, sorted with pending account statuses first. Account status is not buyer or identity verification; Chat opens a prefilled WhatsApp link and does not send a message by itself.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:8px;">
                     <a href="/admin/whatsapp/" class="wa-btn-pale" style="text-decoration:none;">
@@ -93,6 +107,12 @@ $pendingCount = count(array_filter($leads, fn($l) => ($l['status'] ?? '') === 'p
                     </a>
                 </div>
             </div>
+
+            <?php if ($isDemoData): ?>
+                <div role="status" style="background:#FFFBEB;border:1px solid #FDE68A;color:#78350F;border-radius:8px;padding:10px 12px;margin-bottom:14px;">Demo leads are shown because the live database is unavailable. Changes are disabled while demo data is active.</div>
+            <?php elseif ($leadReadStatus !== 'database'): ?>
+                <div role="status" style="background:#FEF2F2;border:1px solid #FECACA;color:#991B1B;border-radius:8px;padding:10px 12px;margin-bottom:14px;">Customer contacts could not be loaded from the database. No live customer count is available.</div>
+            <?php endif; ?>
 
             <!-- Unified WhatsApp Tabs -->
             <div style="display:flex; gap:6px; overflow-x:auto; margin-bottom:16px; padding-bottom:4px; border-bottom:1px solid #E2E8F0;">
@@ -138,19 +158,23 @@ $pendingCount = count(array_filter($leads, fn($l) => ($l['status'] ?? '') === 'p
                     <table class="adm-table" id="leadsTable">
                         <thead>
                             <tr>
-                                <th>Contact &amp; Mill Partner</th>
+                                <th>Customer Contact</th>
                                 <th>Trade Tier</th>
-                                <th>Verification Standing</th>
+                                <th>Account Status</th>
                                 <th>Lifetime Value</th>
                                 <th>Registered</th>
                                 <th style="text-align:right;">Actions</th>
                             </tr>
                         </thead>
                         <tbody>
+                            <?php if (!$leads): ?>
+                                <tr><td colspan="6" style="padding:18px;text-align:center;color:#64748B;">No customer records with contact details are available.</td></tr>
+                            <?php endif; ?>
                             <?php foreach ($leads as $l):
                                 $phone = preg_replace('/[^0-9]/', '', (string)$l['phone']);
                                 if (strlen($phone) === 10) $phone = '91' . $phone;
                                 $isPending = (($l['status'] ?? '') === 'pending');
+                                $accountStatus = (string)($l['status'] ?? 'unknown');
                                 $cType = (string)($l['type'] ?? 'wholesale');
                                 $cName = (string)($l['name'] ?? 'Buyer');
                                 $leadId = (int)$l['id'];
@@ -176,11 +200,9 @@ $pendingCount = count(array_filter($leads, fn($l) => ($l['status'] ?? '') === 'p
                                     </span>
                                 </td>
                                 <td>
-                                    <?php if ($isPending): ?>
-                                        <span class="adm-badge" style="background:#FEF3C7; color:#B45309; font-weight:700;">Awaiting Approval</span>
-                                    <?php else: ?>
-                                        <span class="adm-badge success" style="font-weight:700;">Verified Active</span>
-                                    <?php endif; ?>
+                                    <span class="adm-badge <?= $accountStatus === 'active' ? 'success' : ($accountStatus === 'pending' ? 'gold' : 'info') ?>" style="font-weight:700;">
+                                        <?= htmlspecialchars(ucfirst(str_replace('_', ' ', $accountStatus)), ENT_QUOTES, 'UTF-8') ?>
+                                    </span>
                                 </td>
                                 <td>
                                     <span style="font-weight:700; color:#111827; display:inline-flex; align-items:center; gap:2px;">
@@ -193,13 +215,17 @@ $pendingCount = count(array_filter($leads, fn($l) => ($l['status'] ?? '') === 'p
                                 </td>
                                 <td style="text-align:right;">
                                     <div style="display:inline-flex; align-items:center; gap:6px;">
-                                        <?php if ($isPending): ?>
-                                            <button type="button" class="wa-btn-pale" style="padding:4px 8px; font-size:11px;" onclick="DTWhatsApp.updateLeadStatus(<?= $leadId ?>, 'active', this)">Approve</button>
+                                        <?php if ($isPending && $canEditLeadStatus): ?>
+                                            <button type="button" class="wa-btn-pale" style="padding:4px 8px; font-size:11px;" <?= $isDemoData ? 'disabled title="Demo contact cannot be updated"' : "onclick=\"DTWhatsApp.updateLeadStatus(" . (int)$leadId . ", 'active', this)\"" ?>><?= $isDemoData ? 'Demo only' : 'Approve' ?></button>
                                         <?php endif; ?>
-                                        <a href="https://wa.me/<?= htmlspecialchars($phone) ?>?text=<?= $waText ?>" target="_blank" rel="noopener" class="wa-btn-emerald" style="padding:4px 9px; font-size:11px;" title="1-Click WhatsApp Direct Chat">
-                                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
-                                            <span>Chat</span>
-                                        </a>
+                                        <?php if ($isDemoData): ?>
+                                            <button type="button" class="wa-btn-pale" style="padding:4px 9px; font-size:11px;" disabled title="Demo contacts cannot be messaged">Demo contact</button>
+                                        <?php else: ?>
+                                            <a href="https://wa.me/<?= htmlspecialchars($phone) ?>?text=<?= $waText ?>" target="_blank" rel="noopener" class="wa-btn-emerald" style="padding:4px 9px; font-size:11px;" title="Open WhatsApp chat">
+                                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
+                                                <span>Chat</span>
+                                            </a>
+                                        <?php endif; ?>
                                     </div>
                                 </td>
                             </tr>

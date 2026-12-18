@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling product data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * index.php — DT Brand's Products Management Suite (Wholesale Desktop & WooCommerce Hybrid)
@@ -17,19 +23,21 @@ $categoriesList = ProductCatalog::getCategories();
 $totalCategoriesCount = count($categoriesList);
 
 $brandsList = [];
+$requestedBrandId = filter_var($_GET['brand_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: 0;
+$requestedBrandName = is_string($_GET['brand'] ?? null) ? trim((string)$_GET['brand']) : '';
 $pdo = Database::getConnection();
 if ($pdo !== null && !Database::isMockMode()) {
     try {
-        $brandsList = Database::query("SELECT id, name, slug FROM product_brands WHERE status = 'active' ORDER BY name ASC");
+        $brandsList = Database::query("SELECT id, name, slug FROM product_brands WHERE status = 'active' OR id = ? ORDER BY name ASC", [$requestedBrandId]);
     } catch (\Throwable $e) {}
 }
-if (empty($brandsList)) {
-    $brandsList = [
-        ['name' => "DT Brand's"],
-        ['name' => "Jai Hanuman Tex"],
-        ['name' => "Harmit Ethnic"],
-        ['name' => "Virasat Silk Mills"]
-    ];
+if ($requestedBrandId <= 0 && $requestedBrandName !== '') {
+    foreach ($brandsList as $brandOption) {
+        if (strcasecmp((string)($brandOption['name'] ?? ''), $requestedBrandName) === 0) {
+            $requestedBrandId = (int)($brandOption['id'] ?? 0);
+            break;
+        }
+    }
 }
 
 $totalCatalogValuation = 0;
@@ -405,7 +413,7 @@ $active_subnav = "";
                     <select class="wp-select" id="wpBrandFilter" onchange="applyWpFilters()" style="height:28px; font-size:11.5px; padding:0 6px; border-radius:4px; border:1px solid #c3c4c7; min-width:110px;">
                         <option value="">Filter by brand</option>
                         <?php foreach ($brandsList as $bOpt): ?>
-                            <option value="<?= htmlspecialchars((string)$bOpt['name']) ?>"><?= htmlspecialchars((string)$bOpt['name']) ?></option>
+                            <option value="<?= (int)($bOpt['id'] ?? 0) ?>" <?= $requestedBrandId === (int)($bOpt['id'] ?? 0) ? 'selected' : '' ?>><?= htmlspecialchars((string)($bOpt['name'] ?? '')) ?></option>
                         <?php endforeach; ?>
                     </select>
 
@@ -472,7 +480,7 @@ $active_subnav = "";
                                 $revCount = (int)($p['reviews_count'] ?? 50);
                                 $brandName = !empty($p['brand']) ? $p['brand'] : "DT Brand's";
                                 ?>
-                                <tr id="<?= $rowId ?>" data-cat="<?= htmlspecialchars($catName) ?>" data-brand="<?= htmlspecialchars($brandName) ?>" data-stock="<?= $isOut ? 'Out of stock' : ($isLow ? 'Low stock' : 'In stock') ?>" data-status="Featured" data-featured="1" style="border-bottom:1px solid #f0f0f1; transition:background 0.15s;" onmouseover="this.style.background='#FDFBF7'" onmouseout="this.style.background='transparent'">
+                                <tr id="<?= $rowId ?>" data-cat="<?= htmlspecialchars($catName) ?>" data-brand-id="<?= (int)($p['brand_id'] ?? 0) ?>" data-brand="<?= htmlspecialchars($brandName) ?>" data-stock="<?= $isOut ? 'Out of stock' : ($isLow ? 'Low stock' : 'In stock') ?>" data-status="Featured" data-featured="1" style="border-bottom:1px solid #f0f0f1; transition:background 0.15s;" onmouseover="this.style.background='#FDFBF7'" onmouseout="this.style.background='transparent'">
                                     <td style="text-align: center; padding:8px 6px;">
                                         <input type="checkbox" class="wp-row-check" value="<?= $p['id'] ?>" style="cursor:pointer; width:14px; height:14px;">
                                     </td>
@@ -489,15 +497,15 @@ $active_subnav = "";
                                             $cp = (isset($p['customer_price']) && (float)$p['customer_price'] > 0) ? (float)$p['customer_price'] : 0;
                                             $sp = (isset($p['sale_price']) && (float)$p['sale_price'] > 0) ? (float)$p['sale_price'] : 0;
                                             ?>
-                                            <a href="javascript:void(0)" onclick="openProductQuickEdit(<?= $p['id'] ?>, '<?= addslashes($p['title']) ?>', '<?= $sku ?>', <?= $rp ?>, <?= $cp ?>, <?= $sp ?>, <?= $wp ?>, <?= $qty ?>, '<?= addslashes($catName) ?>', '<?= $p['status'] ?? 'in_stock' ?>')" style="color:#8A681F; font-weight:700;">Quick Edit</a>
+                                            <a href="javascript:void(0)" onclick="openProductQuickEdit(<?= (int)$p['id'] ?>, <?= htmlspecialchars(json_encode((string)$p['title'], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode((string)$sku, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>, <?= $rp ?>, <?= $cp ?>, <?= $sp ?>, <?= $wp ?>, <?= $qty ?>, <?= htmlspecialchars(json_encode((string)$catName, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode((string)($p['status'] ?? 'in_stock'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>)" style="color:#8A681F; font-weight:700;">Quick Edit</a>
                                             <span style="color:#c3c4c7;">|</span>
-                                            <a href="javascript:void(0)" onclick="duplicateProductRow('<?= $rowId ?>')" style="color:#1D4ED8; font-weight:600;">Duplicate</a>
+                                            <a href="javascript:void(0)" onclick="duplicateProductRow(<?= htmlspecialchars(json_encode((string)$rowId, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>)" style="color:#1D4ED8; font-weight:600;">Duplicate</a>
                                             <span style="color:#c3c4c7;">|</span>
-                                            <a href="/product.php?id=<?= $p['id'] ?>" target="_blank" style="color:#1D4ED8; font-weight:600;">View</a>
+                                            <a href="/product.php?id=<?= $p['id'] ?>" target="_blank" rel="noopener noreferrer" style="color:#1D4ED8; font-weight:600;">View</a>
                                             <span style="color:#c3c4c7;">|</span>
-                                            <a href="javascript:void(0)" onclick="shareProductWhatsApp('<?= addslashes($p['title']) ?>', '<?= $sku ?>', '₹<?= number_format($wp) ?>')" style="color:#15803D; font-weight:700;">WhatsApp</a>
+                                            <a href="javascript:void(0)" onclick="shareProductWhatsApp(<?= htmlspecialchars(json_encode((string)$p['title'], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode((string)$sku, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode((string)'₹' . number_format($wp), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>)" style="color:#15803D; font-weight:700;">WhatsApp</a>
                                             <span style="color:#c3c4c7;">|</span>
-                                            <a href="javascript:void(0)" onclick="trashProductRow('<?= $rowId ?>', '<?= addslashes($p['title']) ?>')" style="color:#DC2626; font-weight:600;">Trash</a>
+                                            <a href="javascript:void(0)" onclick="trashProductRow(<?= htmlspecialchars(json_encode((string)$rowId, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode((string)$p['title'], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>)" style="color:#DC2626; font-weight:600;">Trash</a>
                                         </div>
                                     </td>
                                     <td style="padding:8px 8px;"><code class="prod-sku-val" style="background:#f0f0f1; padding:2px 5px; border-radius:3px; font-size:11px;"><?= htmlspecialchars($sku) ?></code></td>
@@ -532,10 +540,10 @@ $active_subnav = "";
                                         <?php endif; ?>
                                     </td>
                                     <td style="padding:8px 8px;"><a href="/admin/products/categories/" class="prod-cat-link" style="color:#8A681F; font-weight:600; text-decoration:none; font-size:11.5px;"><?= htmlspecialchars($catName) ?></a></td>
-                                    <td style="padding:8px 8px; font-size:11.5px;"><strong class="prod-brand-val">DT Signature</strong></td>
+                                    <td style="padding:8px 8px; font-size:11.5px;"><strong class="prod-brand-val"><?= htmlspecialchars($brandName) ?></strong></td>
                                     <td style="padding:8px 8px; font-size:11.5px;"><span style="color:#D4AF37; font-weight:700; display:inline-flex; align-items:center; gap:2px;"><span><?= number_format($rating, 1) ?></span><svg width="10" height="10" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></span> <span style="color:#646970; font-size:10.5px;">(<?= $revCount ?>)</span></td>
                                     <td style="text-align: center; padding:8px 6px;">
-                                        <button type="button" class="wp-star-btn active" title="Toggle Featured" onclick="toggleFeaturedProduct(this, '<?= $rowId ?>', '<?= addslashes($p['title']) ?>')" style="display:inline-flex; align-items:center; justify-content:center; padding:0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="#8A681F" stroke-width="1.2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></button>
+                                        <button type="button" class="wp-star-btn active" title="Toggle Featured" onclick="toggleFeaturedProduct(this, <?= htmlspecialchars(json_encode((string)$rowId, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode((string)$p['title'], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>)" style="display:inline-flex; align-items:center; justify-content:center; padding:0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="#8A681F" stroke-width="1.2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></button>
                                     </td>
                                     <td style="padding:8px 10px; font-size:11px;">
                                         <span class="prod-status-text" style="color:<?= ($statusText === 'Draft') ? '#64748B' : '#15803D' ?>; font-weight:700;"><?= $statusText ?></span><br>
@@ -595,7 +603,7 @@ $active_subnav = "";
                                     <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
                                     <span>Edit</span>
                                 </a>
-                                <button type="button" class="dt-btn-action-sm emerald" onclick="shareProductWhatsApp('<?= addslashes($p['title']) ?>', '<?= $sku ?>', '₹<?= number_format($wp) ?>')" style="flex:1; height:26px; font-size:11px; justify-content:center;">
+                                <button type="button" class="dt-btn-action-sm emerald" onclick="shareProductWhatsApp(<?= htmlspecialchars(json_encode((string)$p['title'], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode((string)$sku, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode((string)'₹' . number_format($wp), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>)" style="flex:1; height:26px; font-size:11px; justify-content:center;">
                                     <svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor"><path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946.003-6.556 5.338-11.891 11.893-11.891 3.181.001 6.167 1.24 8.413 3.488 2.245 2.248 3.481 5.236 3.48 8.414-.003 6.557-5.338 11.892-11.893 11.892-1.99-.001-3.951-.5-5.688-1.448l-6.305 1.654zm6.597-3.807c1.676.995 3.276 1.591 5.392 1.592 5.448 0 9.886-4.434 9.889-9.885.002-5.462-4.415-9.89-9.881-9.892-5.452 0-9.887 4.434-9.889 9.884-.001 2.225.651 3.891 1.746 5.634l-.999 3.648 3.742-.981z"/></svg>
                                     <span>WhatsApp</span>
                                 </button>
@@ -668,7 +676,7 @@ $active_subnav = "";
 </div>
 
 <script>
-window.DT_AVAILABLE_CATEGORIES = <?php echo json_encode(array_values($categoriesList)); ?>;
+window.DT_AVAILABLE_CATEGORIES = <?php echo json_encode(array_values($categoriesList), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE); ?>;
 
 // Global fetch wrapper with CSRF token for admin actions
 window.dtAdminFetch = async function(url, options = {}) {
@@ -795,11 +803,11 @@ function applyWpFilters() {
     rows.forEach(r => {
         const rCat = (r.getAttribute('data-cat') || r.textContent).toLowerCase();
         const rStock = (r.getAttribute('data-stock') || r.textContent).toLowerCase();
-        const rBrand = (r.getAttribute('data-brand') || r.textContent).toLowerCase();
+        const rBrandId = r.getAttribute('data-brand-id') || '';
 
         const matchesCat = !cat || rCat.includes(cat);
         const matchesStock = !stock || rStock.includes(stock);
-        const matchesBrand = !brand || rBrand.includes(brand);
+        const matchesBrand = !brand || rBrandId === brand;
 
         if (matchesCat && matchesStock && matchesBrand) {
             r.style.display = '';
@@ -813,6 +821,10 @@ function applyWpFilters() {
         window.showToast(`Filters applied: ${matchCount} products matched`);
     }
 }
+
+document.addEventListener('DOMContentLoaded', function() {
+    if (document.getElementById('wpBrandFilter')?.value) applyWpFilters();
+});
 
 /* ── INLINE QUICK EDIT FOR PRODUCT ROW (100% Dynamic Real Categories & 5-Role Pricing) ── */
 function openProductQuickEdit(id, title, sku, retail, custPrice, salePrice, wholesale, stock, category, status) {
@@ -914,7 +926,7 @@ function saveProductQuickEdit(id) {
         window.showToast('Saving quick edits to live database...');
     }
 
-    fetch('/api/products.php', {
+    window.dtAdminFetch('/api/products.php', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: params.toString()
@@ -968,7 +980,7 @@ function toggleFeaturedProduct(btn, rowId, productName) {
     params.append('id', prodId);
     params.append('is_featured', isFeatured);
 
-    fetch('/api/products.php', {
+    window.dtAdminFetch('/api/products.php', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: params.toString()
@@ -1036,7 +1048,7 @@ function processBulkAction(action) {
         params.append('ids', ids.join(','));
         params.append('is_featured', makeFeatured ? 1 : 0);
 
-        fetch('/api/products.php', {
+        window.dtAdminFetch('/api/products.php', {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             body: params.toString()
@@ -1076,7 +1088,7 @@ function processBulkAction(action) {
             return;
         }
 
-        fetch('/api/products.php', {
+        window.dtAdminFetch('/api/products.php', {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             body: 'action=bulk_delete&ids=' + encodeURIComponent(ids.join(','))

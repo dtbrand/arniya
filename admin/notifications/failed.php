@@ -5,11 +5,13 @@
  * DT Brand's & Jai Hanuman Tex
  */
 
+/* Require the admin guard before handling notification settings or records. */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) require_once $__dtg;
+require_once $__dtg;
 
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/NotificationManager.php';
@@ -20,8 +22,10 @@ use DTBrand\NotificationManager;
 $page_title = "Failed Messages & Dead-Letter Queue";
 $active_nav = "notifications";
 $active_subnav = "failed";
+$notificationDemoMode = Database::isMockMode();
 
 $failedMessages = NotificationManager::getFailedMessages();
+$failedMessagesStatus = NotificationManager::getLastLogsDataStatus();
 $failedIds = array_map(fn($m) => (int)$m['id'], $failedMessages);
 ?>
 <!DOCTYPE html>
@@ -42,6 +46,9 @@ $failedIds = array_map(fn($m) => (int)$m['id'], $failedMessages);
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php if ($notificationDemoMode): ?>
+            <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">Demo mode: sample notification records are shown. Provider checks and delivery actions do not contact providers, and template changes are unavailable until the database is connected.</div>
+            <?php endif; ?>
 
             <!-- Page Header -->
             <div class="adm-page-head" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:18px;">
@@ -49,23 +56,26 @@ $failedIds = array_map(fn($m) => (int)$m['id'], $failedMessages);
                     <h1 class="adm-page-title" style="display:flex; align-items:center; gap:10px; margin:0;">
                         <span>Failed Messages &amp; Dead-Letter Queue (DLQ)</span>
                         <span class="adm-badge" style="background:#FEF2F2; color:#DC2626; border:1px solid #FECACA; font-weight:800; font-size:0.7rem;">
-                            <?= count($failedMessages) ?> FAILED
+                            <?= in_array($failedMessagesStatus, ['unavailable', 'query_error'], true) ? 'N/A' : count($failedMessages) ?> FAILED
                         </span>
                     </h1>
                     <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">
-                        Inspect gateway transmission rejections, telecom DLT routing errors, and execute instant single or batch message recovery.
+                        Review saved failed notification logs. Provider delivery and live retry are not implemented.
                     </p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:8px;">
                     <a href="/admin/notifications/" class="dt-btn dt-btn-pale" style="text-decoration:none; height:34px; font-size:12px; font-weight:700;">&larr; Hub</a>
                     <?php if (!empty($failedMessages)): ?>
-                        <button type="button" id="btnBatchRetry" class="dt-btn dt-btn-gold" style="height:34px; font-size:12px; font-weight:800; display:inline-flex; align-items:center; gap:6px;" onclick="triggerBatchRetry()">
+                        <button type="button" id="btnBatchRetry" class="dt-btn <?= $notificationDemoMode ? 'dt-btn-gold' : 'dt-btn-pale' ?>" style="height:34px; font-size:12px; font-weight:800; display:inline-flex; align-items:center; gap:6px;" <?= $notificationDemoMode ? 'onclick="triggerBatchRetry()"' : 'disabled title="Live notification retry is not implemented"' ?>>
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#111827" stroke-width="2.8"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
-                            <span>Batch Retry All (<?= count($failedMessages) ?>)</span>
+                            <span><?= $notificationDemoMode ? 'Batch retry demo rows' : 'Retry unavailable' ?> (<?= count($failedMessages) ?>)</span>
                         </button>
                     <?php endif; ?>
                 </div>
             </div>
+            <?php if (in_array($failedMessagesStatus, ['unavailable', 'query_error'], true)): ?>
+            <div role="alert" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #FECACA;border-radius:10px;background:#FEF2F2;color:#991B1B;font-weight:600;">Failed notification data could not be read. An empty queue cannot be confirmed.</div>
+            <?php endif; ?>
 
             <!-- Dead-Letter Queue Status Alert Banner -->
             <div class="adm-card" style="margin-bottom:18px; padding:16px 20px; border-left:4px solid #DC2626; background:#FFFBFB;">
@@ -75,9 +85,9 @@ $failedIds = array_map(fn($m) => (int)$m['id'], $failedMessages);
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
                         </div>
                         <div>
-                            <strong style="font-size:0.95rem; color:#991B1B; display:block;">Dead-Letter Queue Message Isolation Protocol</strong>
+                            <strong style="font-size:0.95rem; color:#991B1B; display:block;">Failed notification log records</strong>
                             <p style="margin:2px 0 0 0; font-size:0.8rem; color:#7F1D1D; line-height:1.4;">
-                                Messages rejected due to transient carrier downtime, rate limits, or DLT route re-alignments are retained with full payload integrity. Retrying routes through our primary fallback cluster.
+                                These records show saved failure details. Automatic provider fallback and live redelivery are unavailable. Demo retry only changes sample data in memory.
                             </p>
                         </div>
                     </div>
@@ -104,8 +114,8 @@ $failedIds = array_map(fn($m) => (int)$m['id'], $failedMessages);
                                 <tr>
                                     <td colspan="7" style="text-align:center; padding:36px; color:#15803D;">
                                         <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="2" style="margin-bottom:8px;"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
-                                        <div style="font-size:0.95rem; font-weight:800; color:#15803D;">Zero Failed Messages in Queue!</div>
-                                        <div style="font-size:0.78rem; color:#64748B; margin-top:2px;">All multi-channel notifications are successfully delivered to recipients.</div>
+                                        <div style="font-size:0.95rem; font-weight:800; color:<?= in_array($failedMessagesStatus, ['unavailable', 'query_error'], true) ? '#991B1B' : '#15803D' ?>;"><?= in_array($failedMessagesStatus, ['unavailable', 'query_error'], true) ? 'Failed message data unavailable' : 'No failed messages found' ?></div>
+                                        <div style="font-size:0.78rem; color:#64748B; margin-top:2px;"><?= in_array($failedMessagesStatus, ['unavailable', 'query_error'], true) ? 'Reconnect the notification database and refresh this queue.' : 'No failed notification records match this queue.' ?></div>
                                     </td>
                                 </tr>
                             <?php else: ?>
@@ -133,7 +143,7 @@ $failedIds = array_map(fn($m) => (int)$m['id'], $failedMessages);
                                         </td>
                                         <td style="max-width:260px;">
                                             <div style="color:#B91C1C; font-size:0.75rem; font-weight:700; line-height:1.35; background:#FEF2F2; border:1px solid #FECACA; padding:4px 8px; border-radius:4px;">
-                                                <?= htmlspecialchars($f['error_message'] ?: 'Carrier rejected transmission.') ?>
+                                                <?= htmlspecialchars($f['error_message'] ?: 'No failure detail recorded.') ?>
                                             </div>
                                         </td>
                                         <td style="font-size:0.78rem; color:#64748B;">
@@ -146,9 +156,9 @@ $failedIds = array_map(fn($m) => (int)$m['id'], $failedMessages);
                                             <?= htmlspecialchars(date('d M H:i', strtotime($f['sent_at']))) ?>
                                         </td>
                                         <td style="text-align:right;">
-                                            <button type="button" class="dt-btn dt-btn-gold dt-btn-sm" style="display:inline-flex; align-items:center; gap:4px;" onclick="window.DTNotifications.retryMessage(<?= (int)$f['id'] ?>, this)">
+                                            <button type="button" class="dt-btn <?= $notificationDemoMode ? 'dt-btn-gold' : 'dt-btn-pale' ?> dt-btn-sm" style="display:inline-flex; align-items:center; gap:4px;" <?= $notificationDemoMode ? 'onclick="window.DTNotifications.retryMessage(' . (int)$f['id'] . ', this)"' : 'disabled title="Live notification retry is not implemented"' ?>>
                                                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#111827" stroke-width="2.5"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
-                                                <span>Retry</span>
+                                                <span><?= $notificationDemoMode ? 'Demo retry' : 'Unavailable' ?></span>
                                             </button>
                                         </td>
                                     </tr>

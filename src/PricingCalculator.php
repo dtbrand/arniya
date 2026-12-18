@@ -3,6 +3,7 @@
 namespace DTBrand;
 
 require_once __DIR__ . '/Money.php';
+require_once __DIR__ . '/Database.php';
 
 /**
  * PricingCalculator — Core B2B, Wholesale, and Retail Price Calculation Engine
@@ -10,6 +11,30 @@ require_once __DIR__ . '/Money.php';
  */
 class PricingCalculator
 {
+    /** Return the tax rate saved by the store, ignoring shopper-supplied rates. */
+    public static function getConfiguredGstRate(): float
+    {
+        $db = Database::getConnection();
+        if ($db === null || Database::isMockMode()) return 5.0;
+
+        try {
+            $stmt = $db->prepare("SELECT `value` FROM `settings` WHERE `key_name` = ? LIMIT 1");
+            $stmt->execute(['tax_rate']);
+            $value = $stmt->fetchColumn();
+            if ($value === false) {
+                $stmt->execute(['gst_rate']);
+                $value = $stmt->fetchColumn();
+            }
+            if (is_numeric($value)) {
+                $rate = (float)$value;
+                if (is_finite($rate) && $rate >= 0 && $rate <= 100) return $rate;
+            }
+        } catch (\Throwable $e) {
+            error_log('Configured GST rate lookup failed; using the store default.');
+        }
+        return 5.0;
+    }
+
     /**
      * Default B2B wholesale quantity tier discounts
      */

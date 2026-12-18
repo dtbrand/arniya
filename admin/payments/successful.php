@@ -1,13 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted with dual relative fallback) */
-$__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+/* Require the admin guard before handling payment records. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = __DIR__ . '/../includes/adminguard.php';
-    if (!is_file($__dtg)) {
-        $__dtg = dirname(__DIR__, 2) . '/admin/includes/adminguard.php';
-    }
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) require_once $__dtg;
+require_once $__dtg;
 
 /**
  * successful.php - DT Brand's Admin Settled & Verified Collections
@@ -23,6 +21,7 @@ $active_subnav = "successful";
 $pdo = Database::getConnection();
 $settledTransactions = [];
 $totalSettledAmount = 0.0;
+$settledDataAvailable = $pdo !== null && !Database::isMockMode();
 
 if ($pdo !== null && !Database::isMockMode()) {
     try {
@@ -36,7 +35,10 @@ if ($pdo !== null && !Database::isMockMode()) {
         foreach ($settledTransactions as $t) {
             $totalSettledAmount += (float)$t['amount'];
         }
-    } catch (\Throwable $e) {}
+    } catch (\Throwable $e) {
+        error_log('Settled payments ledger query failed: ' . $e->getMessage());
+        $settledDataAvailable = false;
+    }
 }
 
 $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1.5px; display:inline-block;"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>';
@@ -62,9 +64,9 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title">
                         <span>Settled Payments Ledger</span>
-                        <span class="adm-badge success"><?= $rupeeSvg ?> <?= number_format($totalSettledAmount, 2) ?> Verified</span>
+                        <span class="adm-badge <?= $settledDataAvailable ? 'success' : 'amber' ?>"><?= $settledDataAvailable ? $rupeeSvg . ' ' . number_format($totalSettledAmount, 2) . ' Captured' : 'DATA UNAVAILABLE' ?></span>
                     </h1>
-                    <p class="adm-page-subtitle">All 100% captured and verified transactions across Instant UPI, Cards, NetBanking, and COD.</p>
+                    <p class="adm-page-subtitle">Captured payment transactions recorded in the payment ledger.</p>
                 </div>
                 <div class="adm-page-actions">
                     <a href="/admin/payments/" class="dt-btn dt-btn-pale" style="text-decoration:none; height:32px; font-size:12px; font-weight:700; display:inline-flex; align-items:center; gap:6px;">
@@ -74,6 +76,12 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                     <a href="/admin/payments/pending.php" class="dt-btn dt-btn-pale" style="text-decoration:none; height:32px; font-size:12px; font-weight:700; display:inline-flex; align-items:center; gap:6px;">Pending Queue</a>
                 </div>
             </div>
+
+            <?php if (!$settledDataAvailable): ?>
+                <div role="status" style="margin:0 0 16px; padding:14px 16px; border:1px solid #F59E0B; border-radius:10px; background:#FFFBEB; color:#78350F;">
+                    <strong>Payment ledger unavailable.</strong> The live payment database could not be read, so no collection total or transaction list can be verified.
+                </div>
+            <?php endif; ?>
 
             <div class="adm-table-card">
                 <div class="adm-table-toolbar">
@@ -121,7 +129,7 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                             <?php else: ?>
                                 <tr>
                                     <td colspan="8" style="text-align:center; padding:35px; color:#64748B;">
-                                        No settled transactions in database yet.
+                                        <?= $settledDataAvailable ? 'No captured transactions in the payment ledger yet.' : 'Transaction data is unavailable until the live payment database can be read.' ?>
                                     </td>
                                 </tr>
                             <?php endif; ?>

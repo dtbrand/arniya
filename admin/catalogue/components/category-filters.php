@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling catalogue data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * category-filters.php — Catalogue Filter Toolbar Component
@@ -12,7 +18,6 @@
             <option value="">Bulk actions</option>
             <option value="activate">Activate Selected</option>
             <option value="deactivate">Deactivate Selected</option>
-            <option value="feature">Mark as Featured</option>
             <option value="delete">Delete Selected</option>
         </select>
         <button type="button" class="dt-btn-action-sm pale-gold" onclick="window.DT_CATALOGUE.applyBulkAction('catBulkActionSelect', 'cat-row-chk')" style="height:28px; font-size:11px; padding:0 10px;">
@@ -21,8 +26,8 @@
 
         <select class="wp-select" id="catStatusFilter" onchange="if(window.DT_FILTERS) window.DT_FILTERS.applyStatusFilter(this.value)" style="height:28px; font-size:11.5px; padding:0 6px; border-radius:4px; border:1px solid #c3c4c7;">
             <option value="">Filter by status</option>
-            <option value="active">Active (14)</option>
-            <option value="inactive">Inactive (2)</option>
+            <option value="active">Active</option>
+            <option value="inactive">Inactive</option>
         </select>
     </div>
 

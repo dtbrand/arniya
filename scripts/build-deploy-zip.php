@@ -8,15 +8,30 @@
  * Excludes dev files, tests, node_modules, vendor, backups, etc.
  * 
  * Usage: php scripts/build-deploy-zip.php
- * Output: Desktop/DT_Brand_Deploy_YYYYMMDD_HHMMSS.zip
+ * Output: build/deploy-zips/DT_Brand_Deploy_<unique>.zip (ignored by Git)
  */
 
 declare(strict_types=1);
 
-$basePath = dirname(__DIR__);
-$timestamp = date('Ymd_His');
+$basePath = realpath(dirname(__DIR__)) ?: dirname(__DIR__);
+$buildRoot = $basePath . '/build';
+if (!is_dir($buildRoot) && !mkdir($buildRoot, 0755, true) && !is_dir($buildRoot)) {
+    fwrite(STDERR, "ERROR: Could not create the ignored project build directory.\n");
+    exit(1);
+}
+$resolvedBuildRoot = realpath($buildRoot);
+if ($resolvedBuildRoot === false || !str_starts_with($resolvedBuildRoot, $basePath . DIRECTORY_SEPARATOR)) {
+    fwrite(STDERR, "ERROR: Build output directory must remain inside the project.\n");
+    exit(1);
+}
+$zipDir = $resolvedBuildRoot . '/deploy-zips';
+if (!is_dir($zipDir) && !mkdir($zipDir, 0755, true) && !is_dir($zipDir)) {
+    fwrite(STDERR, "ERROR: Could not create the deployment ZIP output directory.\n");
+    exit(1);
+}
+$timestamp = date('Ymd_His') . '_' . bin2hex(random_bytes(4));
 $deployName = "DT_Brand_Deploy_{$timestamp}";
-$zipPath = "C:/Users/sai/Desktop/{$deployName}.zip";
+$zipPath = $zipDir . '/' . $deployName . '.zip';
 
 echo "═══════════════════════════════════════════════════════════════\n";
 echo " DT BRAND'S DEPLOYMENT ZIP BUILDER\n";
@@ -25,16 +40,21 @@ echo "════════════════════════�
 echo "Source: {$basePath}\n";
 echo "Output: {$zipPath}\n\n";
 
-// ─── Cleanup any existing ZIP ───
 if (file_exists($zipPath)) {
-    unlink($zipPath);
-    echo "Removed existing ZIP.\n";
+    fwrite(STDERR, "ERROR: Unique output path already exists; no files were changed.\n");
+    exit(1);
 }
 
 // ─── Initialize ZipArchive ───
+if (!class_exists(ZipArchive::class)) {
+    fwrite(STDERR, "ERROR: PHP ZipArchive extension is required to build this artifact.\n");
+    exit(1);
+}
 $zip = new ZipArchive();
-if ($zip->open($zipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
-    die("Failed to create ZIP archive.\n");
+$zipOpenResult = $zip->open($zipPath, ZipArchive::CREATE);
+if ($zipOpenResult !== true) {
+    fwrite(STDERR, "ERROR: Could not create the deployment ZIP archive.\n");
+    exit(1);
 }
 
 echo "Creating ZIP archive...\n";
@@ -120,9 +140,10 @@ $excludeFiles = [
     'DT_Brand_Deployment_*.zip',
     'image.png',
     'AGENTS.md',
+    '.env',
 ];
 
-$excludeExtensions = ['log', 'tmp', 'cache', 'bak', 'orig', 'map'];
+$excludeExtensions = ['log', 'tmp', 'cache', 'bak', 'orig', 'map', 'sqlite', 'db'];
 
 $count = 0;
 $bytes = 0;
@@ -161,7 +182,7 @@ foreach ($includeDirs as $dir) {
     
     foreach ($it as $file) {
         /** @var SplFileInfo $file */
-        if (!$file->isFile()) continue;
+        if (!$file->isFile() || $file->isLink()) continue;
         
         $rel = $dir . '/' . str_replace('\\', '/', substr($file->getPathname(), strlen($from) + 1));
         $base = basename($rel);
@@ -190,7 +211,12 @@ foreach ($includeDirs as $dir) {
         }
         
         $target = $rel;
-        $zip->addFile($file->getPathname(), $target);
+        if (!$zip->addFile($file->getPathname(), $target)) {
+            $zip->close();
+            @unlink($zipPath);
+            fwrite(STDERR, "ERROR: Could not add deployment file: {$rel}\n");
+            exit(1);
+        }
         $count++;
         $bytes += $file->getSize();
     }
@@ -204,7 +230,12 @@ foreach ($rootFiles as $name) {
             $skipped++;
             continue;
         }
-        $zip->addFile($from, $name);
+        if (!$zip->addFile($from, $name)) {
+            $zip->close();
+            @unlink($zipPath);
+            fwrite(STDERR, "ERROR: Could not add root deployment file: {$name}\n");
+            exit(1);
+        }
         $count++;
         $bytes += filesize($from);
     } else {
@@ -218,13 +249,27 @@ $writableDirs = [
     'assets/images/uploads',
 ];
 foreach ($writableDirs as $w) {
-    $zip->addEmptyDir($w);
-    $zip->addFromString($w . '/.gitkeep', '');
+    $uploadGuardExists = $w === 'assets/images/uploads' && is_file($basePath . '/assets/images/uploads/.htaccess');
+    if ((!$uploadGuardExists && !$zip->addEmptyDir($w)) || !$zip->addFromString($w . '/.gitkeep', '')) {
+        $zip->close();
+        @unlink($zipPath);
+        fwrite(STDERR, "ERROR: Could not add writable runtime directory: {$w}\n");
+        exit(1);
+    }
     $count += 2;
 }
 
 // ─── Finalize ───
-$zip->close();
+if (!$zip->close()) {
+    @unlink($zipPath);
+    fwrite(STDERR, "ERROR: ZIP archive could not be finalized; incomplete file removed.\n");
+    exit(1);
+}
+if (!is_file($zipPath) || filesize($zipPath) <= 0) {
+    @unlink($zipPath);
+    fwrite(STDERR, "ERROR: ZIP output is empty or unavailable.\n");
+    exit(1);
+}
 
 $sizeMB = round($bytes / 1048576, 2);
 

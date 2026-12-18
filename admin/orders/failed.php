@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) { require_once $__dtg; } elseif (is_file(__DIR__ . '/../includes/adminguard.php')) { require_once __DIR__ . '/../includes/adminguard.php'; }
+/* Require the admin guard before handling order data. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * failed.php — Failed Orders Filtered View
@@ -9,7 +15,8 @@ $page_title = "Failed Orders";
 $active_nav = "orders";
 $active_subnav = "failed";
 $active_status_key = "failed";
-$filter_status = "failed";
+$filter_status = "all";
+$filter_payment_status = "failed";
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -45,10 +52,10 @@ $filter_status = "failed";
 require_once __DIR__ . '/../../src/OrderManager.php';
 $orders_all = \DTBrand\OrderManager::getAll();
 $matching_count = count(array_filter($orders_all, function($o) use ($active_status_key) {
-    return ($o['status'] ?? '') === $active_status_key;
+    return strtolower((string)($o['payment_status'] ?? '')) === 'failed';
 }));
 ?>
-                                <strong><?php echo number_format($matching_count); ?></strong> Failed
+                                <strong><?php echo \DTBrand\OrderManager::wasLastGetAllReadAvailable() ? number_format($matching_count) : '—'; ?></strong> Failed
                             </span>
                         </h1>
                         <p class="dt-orders-subtitle">Orders with gateway timeouts, card authorization drops, or bank declines.</p>

@@ -15,13 +15,16 @@ if (!file_exists(__DIR__ . '/.installed')) {
 require_once __DIR__ . '/src/ProductCatalog.php';
 require_once __DIR__ . '/src/Database.php';
 require_once __DIR__ . '/src/Auth.php';
+require_once __DIR__ . '/src/ContentManager.php';
+require_once __DIR__ . '/src/BannerRenderer.php';
 
 use DTBrand\ProductCatalog;
 use DTBrand\Database;
 use DTBrand\Auth;
+use DTBrand\ContentManager;
 
 // ── Dynamic Database-First Catalog Loader with Role-Based Visibility ──
-$currentUser = Auth::getCurrentUser();
+$currentUser = Auth::getVerifiedCurrentUser();
 $currentUserRole = 'guest';
 if (Auth::isAdminLoggedIn()) {
     $currentUserRole = 'admin';
@@ -30,28 +33,126 @@ if (Auth::isAdminLoggedIn()) {
 }
 
 $products = ProductCatalog::getForRole($currentUserRole);
+$homeReelProducts = array_values(array_filter($products ?? [], static function ($rp) {
+    return !empty($rp['has_video']) || !empty($rp['video']) || !empty($rp['videos']) || !empty($rp['embed']) || !empty($rp['embeds']);
+}));
+$dealProducts = [];
+$dealDiscounts = [];
+$dealMaxDiscount = 0;
+foreach (($products ?? []) as $dealCandidate) {
+    $dealDisplay = ProductCatalog::getPriceDisplay($dealCandidate, $currentUserRole);
+    $dealBase = (float)($dealDisplay['base_price'] ?? 0);
+    $dealEffective = (float)($dealDisplay['effective_price'] ?? 0);
+    $dealStock = (int)($dealCandidate['stock_qty'] ?? 0);
+    $dealPct = ($dealBase > $dealEffective && $dealBase > 0) ? (int)round((($dealBase - $dealEffective) / $dealBase) * 100) : 0;
+    if ($dealPct > 0 && $dealStock > 0 && !empty($dealCandidate['in_stock']) && !empty($dealDisplay['is_purchasable']) && $dealEffective > 0) {
+        $dealId = (int)($dealCandidate['id'] ?? 0);
+        $dealProducts[] = $dealCandidate;
+        $dealDiscounts[$dealId] = $dealPct;
+        $dealMaxDiscount = max($dealMaxDiscount, $dealPct);
+    }
+}
+$homeCollections = ContentManager::getCuratedCollections(true);
 
 $dbCategories = [];
+$dbApprovedReviews = [];
+$reviewsReadAvailable = false;
 $db = Database::getConnection();
 if ($db !== null && !Database::isMockMode()) {
     try {
         $dbCategories = Database::query("SELECT * FROM categories WHERE status = 'active' ORDER BY display_order ASC");
     } catch (\Exception $e) {}
+    try {
+        $reviewStmt = $db->query("SELECT r.*, p.title AS product_title FROM reviews r LEFT JOIN products p ON p.id = r.product_id WHERE r.status = 'approved' AND r.rating BETWEEN 1 AND 5 AND TRIM(COALESCE(r.review_text, '')) <> '' ORDER BY r.id DESC LIMIT 6");
+        $dbApprovedReviews = $reviewStmt->fetchAll(\PDO::FETCH_ASSOC);
+        $reviewsReadAvailable = true;
+    } catch (\Throwable $e) {
+        $dbApprovedReviews = [];
+        error_log('Homepage review read failed: ' . $e->getMessage());
+    }
+}
+$homeHeroSlides = [];
+if ($db !== null && !Database::isMockMode()) {
+    foreach (ContentManager::getBanners(true, 'hero_slider') as $homeBanner) {
+        $slideTitle = trim((string)($homeBanner['title'] ?? ''));
+        if ($slideTitle === '') continue;
+        $slideImage = trim((string)($homeBanner['image_url'] ?? ($homeBanner['image'] ?? ($homeBanner['image_mobile'] ?? ''))));
+        $localImagePath = (string)(parse_url($slideImage, PHP_URL_PATH) ?: '');
+        $safeLocalImage = str_starts_with($slideImage, '/assets/images/') && !preg_match('#(?:^|/)\.\.(?:/|$)#', $localImagePath);
+        $safeRemoteImage = str_starts_with(strtolower($slideImage), 'https://') && filter_var($slideImage, FILTER_VALIDATE_URL) !== false;
+        if (!$safeLocalImage && !$safeRemoteImage) $slideImage = '/assets/images/no-image.svg';
+        $mobileSlideImage = trim((string)($homeBanner['image_mobile'] ?? ''));
+        $mobileImagePath = (string)(parse_url($mobileSlideImage, PHP_URL_PATH) ?: '');
+        $safeLocalMobileImage = str_starts_with($mobileSlideImage, '/assets/images/') && !preg_match('#(?:^|/)\.\.(?:/|$)#', $mobileImagePath);
+        $safeRemoteMobileImage = str_starts_with(strtolower($mobileSlideImage), 'https://') && filter_var($mobileSlideImage, FILTER_VALIDATE_URL) !== false;
+        if (!$safeLocalMobileImage && !$safeRemoteMobileImage) $mobileSlideImage = $slideImage;
+        $slideLink = trim((string)($homeBanner['cta_url'] ?? ($homeBanner['cta_link'] ?? '/shop')));
+        $safeLocalLink = str_starts_with($slideLink, '/') && !str_starts_with($slideLink, '//')
+            && !preg_match('/[\r\n\x00]/', $slideLink) && !str_contains($slideLink, '\\');
+        $safeRemoteLink = str_starts_with(strtolower($slideLink), 'https://') && filter_var($slideLink, FILTER_VALIDATE_URL) !== false;
+        if (!$safeLocalLink && !$safeRemoteLink) $slideLink = '/shop';
+        $homeHeroSlides[] = [
+            'title' => $slideTitle,
+            'subtitle' => trim((string)($homeBanner['subtitle'] ?? ($homeBanner['tagline'] ?? ''))),
+            'badge' => trim((string)($homeBanner['badge_text'] ?? ($homeBanner['badge'] ?? ''))),
+            'image' => $slideImage,
+            'image_mobile' => $mobileSlideImage,
+            'link' => $slideLink,
+            'cta' => trim((string)($homeBanner['button_text'] ?? ($homeBanner['cta_text'] ?? 'Explore Collection'))),
+        ];
+    }
+}
+$csrfToken = Auth::generateCsrfToken();
+$homeSeo = [];
+if ($db !== null && !Database::isMockMode()) {
+    try {
+        $seoStmt = $db->prepare('SELECT meta_title, meta_description, og_title, og_description, canonical_url FROM seo_metadata WHERE page_route = ? LIMIT 1');
+        $seoStmt->execute(['/']);
+        $homeSeo = $seoStmt->fetch(\PDO::FETCH_ASSOC) ?: [];
+    } catch (\Throwable $e) {
+        $homeSeo = [];
+    }
+}
+$homeSeoTitle = trim((string)($homeSeo['meta_title'] ?? '')) ?: "DT Brand's — Premium Ethnic Wear, Reseller & Wholesale Hub";
+$homeSeoDescription = trim((string)($homeSeo['meta_description'] ?? '')) ?: "Shop ethnic wear and explore DT Brand's product catalogue.";
+$homeOgTitle = trim((string)($homeSeo['og_title'] ?? '')) ?: $homeSeoTitle;
+$homeOgDescription = trim((string)($homeSeo['og_description'] ?? '')) ?: $homeSeoDescription;
+$homeOgImage = trim((string)($homeSeo['og_image'] ?? ''));
+if (str_starts_with($homeOgImage, '/assets/images/') && !preg_match('#(?:^|/)\.\.(?:/|$)#', $homeOgImage)) {
+    $homeOgImage = 'https://jaihanumantex.in' . $homeOgImage;
+} elseif (!preg_match('#^https://#i', $homeOgImage) || !filter_var($homeOgImage, FILTER_VALIDATE_URL)) {
+    $homeOgImage = 'https://jaihanumantex.in/assets/images/logo.png';
+}
+$homeCanonical = trim((string)($homeSeo['canonical_url'] ?? ''));
+if (!filter_var($homeCanonical, FILTER_VALIDATE_URL) || !preg_match('#^https?://#i', $homeCanonical)) {
+    $homeCanonical = 'https://jaihanumantex.in/';
 }
 
 $categoriesList = [];
+$categoriesDetails = ProductCatalog::getCategoriesWithDetails();
 if (!empty($dbCategories)) {
     foreach ($dbCategories as $idx => $c) {
         $cName = $c['name'];
         $cCount = count(ProductCatalog::filter(['category' => $cName, 'role' => $currentUserRole]));
+        if ($cCount < 1) continue;
+        $rawImg = trim((string)($c['image'] ?? ''));
+        $isMissingAsset = ($rawImg === '' || preg_match('#/(category-sarees|hero-banner)\.png$#i', $rawImg) || (strpos($rawImg, '/assets/') === 0 && !is_file(__DIR__ . $rawImg)));
+        if ($isMissingAsset) {
+            $detailMatch = null;
+            foreach ($categoriesDetails as $cd) {
+                if (strcasecmp((string)($cd['name'] ?? ''), $cName) === 0 && !empty($cd['image'])) {
+                    $detailMatch = $cd['image'];
+                    break;
+                }
+            }
+            $rawImg = $detailMatch ?: '/assets/images/no-image.svg';
+        }
         $categoriesList[] = [
             'name' => $cName,
             'slug' => $c['slug'] ?? strtolower(str_replace(' ', '-', $cName)),
-            'count' => $cCount . ' Designs',
-            'img' => !empty($c['image']) ? $c['image'] : ('/assets/images/product' . (($idx % 6) + 1) . '.png'),
-            'price_from' => 'Direct Surat Wholesale',
-            'badge' => 'Verified Mill',
-            'tagline' => !empty($c['description']) ? (strlen($c['description']) > 40 ? substr($c['description'], 0, 40) . '...' : $c['description']) : 'Authentic Collection'
+            'count' => $cCount . ' Products',
+            'img' => $rawImg,
+            'tagline' => !empty($c['description']) ? (strlen($c['description']) > 40 ? substr($c['description'], 0, 40) . '...' : $c['description']) : 'Browse available products'
         ];
     }
 }
@@ -63,36 +164,34 @@ if (empty($categoriesList)) {
         $categoriesList[] = [
             'name' => $cName,
             'slug' => strtolower(str_replace(' ', '-', $cName)),
-            'count' => $cCount . ' Designs',
-            'img' => '/assets/images/product' . (($idx % 6) + 1) . '.png',
-            'price_from' => 'Direct Surat Wholesale',
-            'badge' => 'Verified Mill',
-            'tagline' => 'Handcrafted Authentic Weaves'
+            'count' => $cCount . ' Products',
+            'img' => '/assets/images/no-image.svg',
+            'tagline' => 'Browse available products'
         ];
     }
 }
 
-$categoriesDetails = ProductCatalog::getCategoriesWithDetails();
 $total_products = count($products);
 ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <meta name="description" content="Shop direct from Surat manufacturers — sarees, kurtis, lehengas, suits, reseller margins & wholesale lots at DT Brand's." />
-    <title>DT Brand's — Premium Ethnic Wear, Reseller & Wholesale Hub</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="<?= htmlspecialchars($homeSeoDescription, ENT_QUOTES, 'UTF-8') ?>" />
+    <link rel="canonical" href="<?= htmlspecialchars($homeCanonical, ENT_QUOTES, 'UTF-8') ?>">
+    <title><?= htmlspecialchars($homeSeoTitle, ENT_QUOTES, 'UTF-8') ?></title>
 
     <!-- ════ OPEN GRAPH & SOCIAL PREVIEW ENGINE ════ -->
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="DT Brand's &amp; Jai Hanuman Tex">
-    <meta property="og:title" content="DT Brand's — Direct Surat Handloom Ethnic Wear Manufacturer">
-    <meta property="og:description" content="Shop direct from Surat weavers & manufacturers — sarees, kurtis, lehengas, suits, reseller margins & wholesale lots at DT Brand's.">
-    <meta property="og:url" content="https://<?= htmlspecialchars($_SERVER['HTTP_HOST'] ?? 'jaihanumantex.in', ENT_QUOTES, 'UTF-8') ?>/">
-    <meta property="og:image" content="https://<?= htmlspecialchars($_SERVER['HTTP_HOST'] ?? 'jaihanumantex.in', ENT_QUOTES, 'UTF-8') ?>/assets/images/logo.png">
+    <meta property="og:title" content="<?= htmlspecialchars($homeOgTitle, ENT_QUOTES, 'UTF-8') ?>">
+    <meta property="og:description" content="<?= htmlspecialchars($homeOgDescription, ENT_QUOTES, 'UTF-8') ?>">
+    <meta property="og:url" content="https://jaihanumantex.in/">
+    <meta property="og:image" content="<?= htmlspecialchars($homeOgImage, ENT_QUOTES, 'UTF-8') ?>">
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="DT Brand's — Direct Surat Handloom Ethnic Wear Manufacturer">
-    <meta name="twitter:description" content="Shop direct from Surat weavers & manufacturers — sarees, kurtis, lehengas, suits, reseller margins & wholesale lots at DT Brand's.">
+    <meta name="twitter:title" content="<?= htmlspecialchars($homeOgTitle, ENT_QUOTES, 'UTF-8') ?>">
+    <meta name="twitter:description" content="<?= htmlspecialchars($homeOgDescription, ENT_QUOTES, 'UTF-8') ?>">
 
     <!-- ════ SCHEMA.ORG RICH SNIPPET STRUCTURED DATA ════ -->
     <script type="application/ld+json">
@@ -100,8 +199,8 @@ $total_products = count($products);
       "@context": "https://schema.org",
       "@type": "ClothingStore",
       "name": "DT Brand's & Jai Hanuman Tex",
-      "url": "https://<?= htmlspecialchars($_SERVER['HTTP_HOST'] ?? 'jaihanumantex.in', ENT_QUOTES, 'UTF-8') ?>/",
-      "logo": "https://<?= htmlspecialchars($_SERVER['HTTP_HOST'] ?? 'jaihanumantex.in', ENT_QUOTES, 'UTF-8') ?>/assets/images/logo.png",
+      "url": "https://jaihanumantex.in/",
+      "logo": "https://jaihanumantex.in/assets/images/logo.png",
       "description": "Direct Surat Handloom Ethnic Wear Manufacturer, Wholesaler and Reseller Hub.",
       "telephone": "+91-70463-63528",
       "priceRange": "₹₹",
@@ -113,7 +212,7 @@ $total_products = count($products);
       },
       "potentialAction": {
         "@type": "SearchAction",
-        "target": "https://<?= htmlspecialchars($_SERVER['HTTP_HOST'] ?? 'jaihanumantex.in', ENT_QUOTES, 'UTF-8') ?>/shop?q={search_term_string}",
+        "target": "https://jaihanumantex.in/shop?q={search_term_string}",
         "query-input": "required name=search_term_string"
       }
     }
@@ -121,19 +220,24 @@ $total_products = count($products);
     
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
 
     <link rel="manifest" href="/manifest.json">
     <meta name="theme-color" content="#8A681F">
+    <meta name="csrf-token" content="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
     <link rel="stylesheet" href="/assets/css/home.css?v=<?php echo @filemtime(__DIR__ . '/assets/css/home.css') ?: '3.2.1'; ?>">
 
     <!-- ════════════ GLOBAL DATA BOOTSTRAP ════════════ -->
     <script>
-        window.shopProductsData = <?php echo json_encode(array_values($products)); ?>;
+        <?php $safeJsonFlags = JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE; ?>
+        window.DT_CSRF_TOKEN = <?= json_encode($csrfToken, $safeJsonFlags) ?>;
+        window.DT_CURRENT_USER = <?= json_encode($currentUser ? ['id' => (int)$currentUser['id'], 'name' => (string)($currentUser['name'] ?? ''), 'type' => $currentUserRole] : null, $safeJsonFlags | JSON_UNESCAPED_UNICODE) ?>;
+        window.shopProductsData = <?php echo json_encode(array_values($products), $safeJsonFlags); ?>;
         window.allProducts = window.shopProductsData;
+        <?php $GLOBALS['dt_all_products_bootstrapped'] = true; ?>
         window.catalogProducts = window.allProducts;
         window.products = window.allProducts;
-        window.allCategories = <?php echo json_encode($categoriesDetails); ?>;
+        window.allCategories = <?php echo json_encode($categoriesDetails, $safeJsonFlags); ?>;
         window.openQuickView = function(id) { if(typeof window.openQV === 'function') window.openQV(id); };
         window.openQuickViewModal = function(id) { if(typeof window.openQV === 'function') window.openQV(id); };
     </script>
@@ -151,45 +255,61 @@ $total_products = count($products);
             <div class="coyu-video-slider" id="coyuHeroVideoSlider">
                 <div class="coyu-video-track">
 
-                    <!-- Slide 1: Primary Brand Showcase (Server Video 1) -->
-                    <div class="coyu-video-slide active" data-slide-index="0">
+                    <?php if ($homeHeroSlides): ?>
+                    <?php foreach ($homeHeroSlides as $heroIndex => $heroSlide): ?>
+                    <div class="coyu-video-slide<?php echo $heroIndex === 0 ? ' active' : ''; ?>" data-slide-index="<?php echo (int)$heroIndex; ?>">
                         <div class="coyu-video-slide-media">
-                            <img src="/assets/images/uploads/dt_20260828_213539_afb8ec67.jpg" alt="Curated Fresh Always on Trend" class="coyu-video-poster" onerror="this.onerror=null; this.src='/assets/images/product1.png';" />
-                            <video class="coyu-video-bg" loop muted playsinline preload="auto">
-                                <source src="/assets/images/uploads/dt_20260828_014351_46a2137a.mp4" type="video/mp4">
-                            </video>
+                            <picture>
+                                <?php if (($heroSlide['image_mobile'] ?? $heroSlide['image']) !== $heroSlide['image']): ?><source media="(max-width: 640px)" srcset="<?php echo htmlspecialchars($heroSlide['image_mobile'], ENT_QUOTES, 'UTF-8'); ?>"><?php endif; ?>
+                                <img src="<?php echo htmlspecialchars($heroSlide['image'], ENT_QUOTES, 'UTF-8'); ?>" alt="<?php echo htmlspecialchars($heroSlide['title'], ENT_QUOTES, 'UTF-8'); ?>" class="coyu-video-poster" <?php echo $heroIndex === 0 ? 'fetchpriority="high"' : 'loading="lazy"'; ?> decoding="async" />
+                            </picture>
                         </div>
                         <div class="coyu-video-overlay"></div>
                         <div class="coyu-slide-content">
-                            <span class="coyu-slide-badge"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>NEW ARRIVALS 2026</span>
-                            <h1 class="coyu-slide-slogan">Curated. Fresh. Always on Trend.</h1>
-                            <p class="coyu-slide-sub">Direct Surat Mill Weaves • Pure Silk, Handloom Korvai & Festive Craftsmanship</p>
+                            <?php if ($heroSlide['badge'] !== ''): ?><span class="coyu-slide-badge"><?php echo htmlspecialchars($heroSlide['badge'], ENT_QUOTES, 'UTF-8'); ?></span><?php endif; ?>
+                            <<?php echo $heroIndex === 0 ? 'h1' : 'h2'; ?> class="coyu-slide-slogan"><?php echo htmlspecialchars($heroSlide['title'], ENT_QUOTES, 'UTF-8'); ?></<?php echo $heroIndex === 0 ? 'h1' : 'h2'; ?>>
+                            <?php if ($heroSlide['subtitle'] !== ''): ?><p class="coyu-slide-sub"><?php echo htmlspecialchars($heroSlide['subtitle'], ENT_QUOTES, 'UTF-8'); ?></p><?php endif; ?>
+                            <div class="coyu-slide-cta-row">
+                                <a href="<?php echo htmlspecialchars($heroSlide['link'], ENT_QUOTES, 'UTF-8'); ?>" class="coyu-slide-cta-primary"><span><?php echo htmlspecialchars($heroSlide['cta'], ENT_QUOTES, 'UTF-8'); ?></span><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg></a>
+                            </div>
+                        </div>
+                    </div>
+                    <?php endforeach; ?>
+                    <?php else: ?>
+                    <!-- Static hero is retained until live banners are configured. -->
+                    <!-- Slide 1: Primary Brand Showcase -->
+                    <div class="coyu-video-slide active" data-slide-index="0">
+                        <div class="coyu-video-slide-media">
+                            <img src="/assets/images/product1.png" alt="Ethnic wear collection" class="coyu-video-poster" decoding="async" />
+                        </div>
+                        <div class="coyu-video-overlay"></div>
+                        <div class="coyu-slide-content">
+                            <span class="coyu-slide-badge">FEATURED COLLECTION</span>
+                            <h1 class="coyu-slide-slogan">Explore the DT Brand's Collection</h1>
+                            <p class="coyu-slide-sub">Browse ethnic wear and products currently available in our catalog.</p>
                             <div class="coyu-slide-cta-row">
                                 <a href="/shop" class="coyu-slide-cta-primary">
                                     <span>Explore Collection</span>
                                     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg>
                                 </a>
-                                <button type="button" class="coyu-slide-cta-secondary" onclick="if(typeof window.openReelsModal==='function') window.openReelsModal(0);">
+                                <?php if (!empty($homeReelProducts)): ?><button type="button" class="coyu-slide-cta-secondary" onclick="if(typeof window.openReelsModal==='function') window.openReelsModal(0);">
                                     <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
-                                    <span>Watch Live Draping</span>
-                                </button>
+                                    <span>Watch Product Videos</span>
+                                </button><?php endif; ?>
                             </div>
                         </div>
                     </div>
 
-                    <!-- Slide 2: Surat Wholesale & Reseller Advantage (Server Video 2) -->
+                    <!-- Slide 2: Surat Wholesale & Reseller Advantage -->
                     <div class="coyu-video-slide" data-slide-index="1">
                         <div class="coyu-video-slide-media">
-                            <img src="/assets/images/uploads/dt_20260828_213617_6463526c.jpg" alt="Surat Mill Factory Rates" class="coyu-video-poster" onerror="this.onerror=null; this.src='/assets/images/product2.png';" />
-                            <video class="coyu-video-bg" loop muted playsinline preload="metadata">
-                                <source src="/assets/images/uploads/dt_20260828_213600_8d474427.mp4" type="video/mp4">
-                            </video>
+                            <img src="/assets/images/product2.png" alt="Wholesale and reseller catalog" class="coyu-video-poster" loading="lazy" decoding="async" />
                         </div>
                         <div class="coyu-video-overlay"></div>
                         <div class="coyu-slide-content">
-                            <span class="coyu-slide-badge"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>FACTORY DIRECT B2B</span>
-                            <h2 class="coyu-slide-slogan">Surat Factory Rates. Zero Middlemen.</h2>
-                            <p class="coyu-slide-sub">Wholesale Single Saree & Bulk Booking • Resell with 40%+ Profit Margins</p>
+                            <span class="coyu-slide-badge">B2B CATALOG</span>
+                            <h2 class="coyu-slide-slogan">Wholesale & Reseller Catalog</h2>
+                            <p class="coyu-slide-sub">Explore wholesale products and current trade pricing in the catalog.</p>
                             <div class="coyu-slide-cta-row">
                                 <a href="/reseller" class="coyu-slide-cta-primary">
                                     <span>Start Reselling</span>
@@ -203,68 +323,68 @@ $total_products = count($products);
                         </div>
                     </div>
 
+                    <?php endif; ?>
+
                 </div>
 
                 <!-- Desktop Prev / Next Nav Arrows -->
-                <button type="button" class="coyu-slider-arrow prev" aria-label="Previous Slide">
+                <button type="button" class="coyu-slider-arrow prev" aria-label="Previous Slide"<?php echo count($homeHeroSlides) === 1 ? ' hidden' : ''; ?>>
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><polyline points="15 18 9 12 15 6"></polyline></svg>
                 </button>
-                <button type="button" class="coyu-slider-arrow next" aria-label="Next Slide">
+                <button type="button" class="coyu-slider-arrow next" aria-label="Next Slide"<?php echo count($homeHeroSlides) === 1 ? ' hidden' : ''; ?>>
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><polyline points="9 18 15 12 9 6"></polyline></svg>
-                </button>
-
-                <!-- Sound Mute/Unmute Toggle -->
-                <button type="button" class="coyu-sound-toggle" aria-label="Toggle Video Audio" title="Toggle Sound">
-                    <svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>
                 </button>
 
                 <!-- Slider Indicators / Progress Bars -->
                 <div class="coyu-slider-indicators">
-                    <div class="coyu-indicator-bar active" data-index="0"><div class="coyu-indicator-fill"></div></div>
-                    <div class="coyu-indicator-bar" data-index="1"><div class="coyu-indicator-fill"></div></div>
+                    <?php $heroIndicatorCount = $homeHeroSlides ? count($homeHeroSlides) : 2; for ($heroIndicator = 0; $heroIndicator < $heroIndicatorCount; $heroIndicator++): ?>
+                    <div class="coyu-indicator-bar<?php echo $heroIndicator === 0 ? ' active' : ''; ?>" data-index="<?php echo $heroIndicator; ?>"><div class="coyu-indicator-fill"></div></div>
+                    <?php endfor; ?>
                 </div>
             </div>
         </div>
     </section>
 
+    <?= \DTBrand\BannerRenderer::render('promo_banner', 'dt-placement-banner--strip') ?>
+
     <!-- ════════════ SECTION 2: QUICK ACCESS BAR (COYU ROUNDED OVERLAP CARD SHEET) ════════════ -->
     <section class="home-quick-access-section" aria-label="Quick Access">
         <div class="home-section-container">
             <div class="quick-access-grid">
-                <a href="#section-trending" class="quick-card card-shop" onclick="document.getElementById('section-trending').scrollIntoView({behavior:'smooth'}); return false;">
+                <a href="/shop.php" class="quick-card card-shop">
                     <div class="quick-card-icon-wrap icon-shop">
                         <svg viewBox="0 0 24 24" class="quick-card-svg"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
                     </div>
                     <div class="quick-card-info">
                         <span class="quick-card-badge badge-shop">Storefront</span>
                         <h3 class="quick-card-title">Shop Collection</h3>
-                        <p class="quick-card-sub">Latest 2026 Ethnic Wear</p>
+                        <p class="quick-card-sub">Browse products currently in the catalog</p>
                     </div>
                     <span class="quick-card-arrow" aria-hidden="true">
                         <svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"></polyline></svg>
                     </span>
                 </a>
 
-                <a href="/reseller" class="quick-card card-reseller">
+                <a href="/reseller.php" class="quick-card card-reseller">
                     <div class="quick-card-icon-wrap icon-reseller">
                         <svg viewBox="0 0 24 24" class="quick-card-svg"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
                     </div>
                     <div class="quick-card-info">
-                        <span class="quick-card-badge badge-reseller">Zero Investment</span>
+                        <span class="quick-card-badge badge-reseller">Reseller Account</span>
                         <h3 class="quick-card-title">Start Reselling</h3>
-                        <p class="quick-card-sub">Earn Margins on WhatsApp</p>
+                        <p class="quick-card-sub">Share products and manage referrals</p>
                     </div>
                     <span class="quick-card-arrow" aria-hidden="true">
                         <svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"></polyline></svg>
                     </span>
                 </a>
 
-                <a href="/wholesale" class="quick-card card-wholesale">
+                <a href="/wholesale.php" class="quick-card card-wholesale">
                     <div class="quick-card-icon-wrap icon-wholesale">
                         <svg viewBox="0 0 24 24" class="quick-card-svg"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
                     </div>
                     <div class="quick-card-info">
-                        <span class="quick-card-badge badge-wholesale">Factory Rates</span>
+                        <span class="quick-card-badge badge-wholesale">Trade Pricing</span>
                         <h3 class="quick-card-title">Buy Wholesale</h3>
                         <p class="quick-card-sub">Bulk Lots & Quantity Slabs</p>
                     </div>
@@ -273,24 +393,25 @@ $total_products = count($products);
                     </span>
                 </a>
 
-                <a href="#section-offers" class="quick-card card-offers" onclick="document.getElementById('section-offers').scrollIntoView({behavior:'smooth'}); return false;">
+                <?php if (!empty($dealProducts)): ?><a href="#section-deals" class="quick-card card-offers">
                     <div class="quick-card-icon-wrap icon-offers">
                         <svg viewBox="0 0 24 24" class="quick-card-svg"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path><line x1="7" y1="7" x2="7.01" y2="7"></line></svg>
                     </div>
                     <div class="quick-card-info">
-                        <span class="quick-card-badge badge-offers">Save Up to 35%</span>
+                        <span class="quick-card-badge badge-offers">Current Offers</span>
                         <h3 class="quick-card-title">Special Offers</h3>
-                        <p class="quick-card-sub">Festive & Clearance Codes</p>
+                        <p class="quick-card-sub">Browse current catalog discounts</p>
                     </div>
                     <span class="quick-card-arrow" aria-hidden="true">
                         <svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"></polyline></svg>
                     </span>
-                </a>
+                </a><?php endif; ?>
             </div>
         </div>
     </section>
 
     <!-- ════════════ SECTION 5: SHOP BY CATEGORY (SMART LUXURY SCROLL RAIL) ════════════ -->
+    <?php if (!empty($categoriesList)): ?>
     <section class="home-section home-category-section" id="section-categories">
         <div class="home-section-container">
             <div class="home-section-header home-cat-section-header">
@@ -315,19 +436,19 @@ $total_products = count($products);
             <div class="home-cat-carousel-wrap">
                 <div class="home-cat-scroll-track" id="homeCatScrollTrack">
                     <?php foreach ($categoriesList as $cat): ?>
-                    <article class="home-cat-card" onclick="window.location.href='/shop.php?category=<?= urlencode($cat['name']) ?>';" role="button" tabindex="0">
+                    <a class="home-cat-card" href="/shop.php?category=<?= rawurlencode((string)$cat['name']) ?>">
                         <div class="home-cat-card-img-wrap">
-                            <img src="<?= $cat['img'] ?>" alt="<?= $cat['name'] ?>" loading="lazy" class="home-cat-card-img" />
+                            <img src="<?= htmlspecialchars((string)$cat['img'], ENT_QUOTES, 'UTF-8') ?>" alt="<?= htmlspecialchars((string)$cat['name'], ENT_QUOTES, 'UTF-8') ?>" loading="lazy" class="home-cat-card-img" />
                         </div>
                         <div class="home-cat-card-body">
-                            <h3 class="home-cat-card-name"><?= $cat['name'] ?></h3>
-                            <p class="home-cat-card-tagline"><?= $cat['tagline'] ?? 'Exclusive Collection' ?></p>
+                            <h3 class="home-cat-card-name"><?= htmlspecialchars((string)$cat['name'], ENT_QUOTES, 'UTF-8') ?></h3>
+                            <p class="home-cat-card-tagline"><?= htmlspecialchars((string)($cat['tagline'] ?? 'Browse available products'), ENT_QUOTES, 'UTF-8') ?></p>
                             <div class="home-cat-card-footer">
-                                <span class="home-cat-card-count"><?= $cat['count'] ?></span>
+                                <span class="home-cat-card-count"><?= (int)$cat['count'] ?></span>
                                 <span class="home-cat-explore-btn">Explore &rsaquo;</span>
                             </div>
                         </div>
-                    </article>
+                    </a>
                     <?php endforeach; ?>
                 </div>
 
@@ -338,6 +459,7 @@ $total_products = count($products);
             </div>
         </div>
     </section>
+    <?php endif; ?>
 
     <!-- ════════════ SECTION 6: TRENDING NOW (MAIN STOREFRONT LISTING) ════════════ -->
     <?php if (!empty($products)): ?>
@@ -367,71 +489,86 @@ $total_products = count($products);
             <?php foreach ($products as $p): ?>
             <?php
                 $badge_class = !empty($p['badge']) ? 'badge-'.strtolower(preg_replace('/[^a-z0-9]/', '', $p['badge'])) : '';
-                $pCols = !empty($p['colors']) ? $p['colors'] : [$p['color']];
-                $pSizes = !empty($p['size']) ? $p['size'] : ['Free Size'];
+                $homePriceDisplay = ProductCatalog::getPriceDisplay($p, $currentUserRole);
+                $homeBasePrice = (float)($homePriceDisplay['base_price'] ?? 0);
+                $homeEffectivePrice = (float)($homePriceDisplay['effective_price'] ?? 0);
+                $homeDiscountPct = !empty($homePriceDisplay['show_sale']) && $homeBasePrice > $homeEffectivePrice && $homeBasePrice > 0
+                    ? (int)round((($homeBasePrice - $homeEffectivePrice) / $homeBasePrice) * 100)
+                    : 0;
+                $homeProductInStock = !empty($p['in_stock']) && (int)($p['stock_qty'] ?? 0) > 0;
+                $pCols = array_values(array_filter((array)($p['colors'] ?? []), static fn($c) => trim((string)$c) !== ''));
+                $pSizes = array_values(array_filter((array)($p['size'] ?? []), static fn($s) => trim((string)$s) !== ''));
             ?>
-            <article class="product-card" role="listitem" data-product-id="<?= $p['id'] ?>" data-category="<?= htmlspecialchars($p['category']) ?>" data-price="<?= $p['price'] ?>" data-color="<?= htmlspecialchars($p['color']) ?>" data-discount="<?= $p['discount'] ?>">
+            <article class="product-card" role="listitem" data-product-id="<?= (int)$p['id'] ?>" data-category="<?= htmlspecialchars((string)$p['category'], ENT_QUOTES, 'UTF-8') ?>" data-price="<?= $homeEffectivePrice ?>" data-color="<?= htmlspecialchars((string)$p['color'], ENT_QUOTES, 'UTF-8') ?>" data-discount="<?= $homeDiscountPct ?>">
                 <div class="card-image-wrap">
-                    <a href="/product.php?id=<?= $p['id'] ?>" style="display:block;width:100%;height:100%;">
-                        <img src="<?= htmlspecialchars($p['image']) ?>" alt="<?= htmlspecialchars($p['name']) ?>" class="card-img" loading="lazy" onerror="this.onerror=null; this.src='/assets/images/product1.png';" />
+                    <a href="/product.php?id=<?= (int)$p['id'] ?>" style="display:block;width:100%;height:100%;">
+                        <img src="<?= htmlspecialchars($p['image']) ?>" alt="<?= htmlspecialchars((string)$p['name'], ENT_QUOTES, 'UTF-8') ?>" class="card-img" loading="lazy" onerror="this.onerror=null; this.src='/assets/images/no-image.svg';" />
                     </a>
 
                     <?php if (!empty($p['badge'])): ?>
                     <span class="card-badge <?= $badge_class ?>"><?= htmlspecialchars($p['badge']) ?></span>
                     <?php endif; ?>
 
-                    <button class="card-wishlist-btn" data-id="<?= $p['id'] ?>" aria-label="Wishlist <?= htmlspecialchars($p['name']) ?>" onclick="event.preventDefault();event.stopPropagation();if(typeof window.dtToggleWishlist==='function'){window.dtToggleWishlist(<?= $p['id'] ?>);}else if(typeof window.toggleWishlistProduct==='function'){window.toggleWishlistProduct(<?= $p['id'] ?>);}">
+                    <button class="card-wishlist-btn" data-id="<?= (int)$p['id'] ?>" aria-label="Wishlist <?= htmlspecialchars((string)$p['name'], ENT_QUOTES, 'UTF-8') ?>" onclick="event.preventDefault();event.stopPropagation();if(typeof window.dtToggleWishlist==='function'){window.dtToggleWishlist(<?= (int)$p['id'] ?>);}else if(typeof window.toggleWishlistProduct==='function'){window.toggleWishlistProduct(<?= (int)$p['id'] ?>);}">
                         <svg viewBox="0 0 24 24"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
                     </button>
 
-                    <button class="card-mobile-qv-btn quick-view-btn" data-id="<?= $p['id'] ?>" aria-label="Quick View" onclick="openQuickViewModal(<?= $p['id'] ?>)">
+                    <button type="button" class="card-mobile-qv-btn quick-view-btn" data-id="<?= (int)$p['id'] ?>" aria-label="Quick view <?= htmlspecialchars((string)$p['name'], ENT_QUOTES, 'UTF-8') ?>" onclick="openQuickViewModal(<?= (int)$p['id'] ?>)">
                         <svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
                     </button>
 
-                    <div class="card-quick-view" aria-hidden="true">
-                        <button class="quick-view-btn" onclick="openQuickViewModal(<?= $p['id'] ?>)">Quick View</button>
+                    <div class="card-quick-view">
+                        <button type="button" class="quick-view-btn" aria-label="Quick view <?= htmlspecialchars((string)$p['name'], ENT_QUOTES, 'UTF-8') ?>" onclick="openQuickViewModal(<?= (int)$p['id'] ?>)">Quick View</button>
                     </div>
 
                     <!-- 1-Tap Share Button (Opens SmartShare) -->
-                    <button type="button" class="card-share-btn" data-id="<?= $p['id'] ?>" aria-label="Share <?= htmlspecialchars($p['name']) ?>" title="Share on WhatsApp" onclick="event.stopPropagation();event.preventDefault();if(typeof window.shareProductCard==='function'){window.shareProductCard(<?= $p['id'] ?>);}">
+                    <button type="button" class="card-share-btn" data-id="<?= (int)$p['id'] ?>" aria-label="Share <?= htmlspecialchars((string)$p['name'], ENT_QUOTES, 'UTF-8') ?>" title="Share on WhatsApp" onclick="event.stopPropagation();event.preventDefault();if(typeof window.shareProductCard==='function'){window.shareProductCard(<?= (int)$p['id'] ?>);}">
                         <svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
                     </button>
 
-                    <span class="card-cat-photo-tag"><?= htmlspecialchars($p['category']) ?></span>
+                    <span class="card-cat-photo-tag"><?= htmlspecialchars((string)$p['category'], ENT_QUOTES, 'UTF-8') ?></span>
                 </div>
 
                 <div class="card-body">
                     <div class="card-sku-rating-row">
-                        <span class="card-sku-text"><?= $p['sku'] ?></span>
-                        <span class="card-rating-badge" style="display:inline-flex; align-items:center; gap:4px;"><svg width="10" height="10" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><span><?= number_format($p['rating'], 1) ?> (<?= $p['reviews_count'] ?>)</span></span>
+                        <span class="card-sku-text"><?= htmlspecialchars((string)$p['sku'], ENT_QUOTES, 'UTF-8') ?></span>
+                        <?php if ((int)($p['reviews_count'] ?? 0) > 0 && (float)($p['rating'] ?? 0) > 0): ?>
+                        <span class="card-rating-badge" style="display:inline-flex; align-items:center; gap:4px;"><svg width="10" height="10" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><span><?= number_format((float)$p['rating'], 1) ?> (<?= (int)$p['reviews_count'] ?>)</span></span>
+                        <?php else: ?><span class="card-rating-badge">No reviews yet</span><?php endif; ?>
                     </div>
 
                     <h3 class="card-name">
-                        <a href="/product.php?id=<?= $p['id'] ?>">
-                            <?= htmlspecialchars($p['name']) ?>
+                        <a href="/product.php?id=<?= (int)$p['id'] ?>">
+                            <?= htmlspecialchars((string)$p['name'], ENT_QUOTES, 'UTF-8') ?>
                         </a>
                     </h3>
 
                     <div class="card-info-text-row">
-                        <span class="card-colors-text"><?= count($pCols) ?> Colours</span>
-                        <span class="card-sizes-text"><?= htmlspecialchars(implode(', ', $pSizes)) ?></span>
+                        <span class="card-colors-text"><?= $pCols ? count($pCols) . ' colors' : 'Color details on request' ?></span>
+                        <span class="card-sizes-text"><?= htmlspecialchars($pSizes ? implode(', ', $pSizes) : 'Size details on request', ENT_QUOTES, 'UTF-8') ?></span>
                     </div>
 
                     <div class="card-price-row">
-                        <span class="card-price">₹<?= number_format($p['price']) ?></span>
-                        <?php if (!empty($p['old_price'])): ?>
-                        <span class="card-old-price">₹<?= number_format($p['old_price']) ?></span>
+                        <?php if (!empty($homePriceDisplay['is_purchasable']) && $homeEffectivePrice > 0): ?>
+                        <span class="card-price">₹<?= number_format($homeEffectivePrice) ?></span>
+                        <?php if ($homeDiscountPct > 0): ?>
+                        <span class="card-old-price">₹<?= number_format($homeBasePrice) ?></span>
                         <?php endif; ?>
-                        <?php if (!empty($p['discount'])): ?>
-                        <span class="card-price-discount"><?= $p['discount'] ?>% OFF</span>
+                        <?php else: ?>
+                        <span class="card-price"><?= htmlspecialchars((string)($homePriceDisplay['price_label'] ?? ''), ENT_QUOTES, 'UTF-8') ?: 'Price unavailable' ?></span>
+                        <?php endif; ?>
+                        <?php if ($homeDiscountPct > 0): ?>
+                        <span class="card-price-discount"><?= $homeDiscountPct ?>% OFF</span>
                         <?php endif; ?>
                     </div>
 
                     <div class="card-btn-row">
-                        <button type="button" class="card-add-cart-btn" data-id="<?= $p['id'] ?>" onclick="event.preventDefault();event.stopPropagation();if(typeof window.dtAddToCart==='function'){window.dtAddToCart(<?= $p['id'] ?>);}else if(typeof window.addToCart==='function'){window.addToCart(<?= $p['id'] ?>,1);}">
+                        <?php if ($homeProductInStock && !empty($homePriceDisplay['is_purchasable']) && $homeEffectivePrice > 0): ?>
+                        <button type="button" class="card-add-cart-btn" data-id="<?= (int)$p['id'] ?>" onclick="event.preventDefault();event.stopPropagation();if(typeof window.dtAddToCart==='function'){window.dtAddToCart(<?= (int)$p['id'] ?>);}else if(typeof window.addToCart==='function'){window.addToCart(<?= (int)$p['id'] ?>,1);}">
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
                             <span>Add to Cart</span>
                         </button>
+                        <?php else: ?><a class="card-add-cart-btn" href="/product.php?id=<?= (int)$p['id'] ?>"><?= $homeProductInStock ? 'View Details' : 'Out of Stock' ?></a><?php endif; ?>
                     </div>
                 </div>
             </article>
@@ -441,78 +578,92 @@ $total_products = count($products);
     </section>
     <?php endif; /* end Trending Now */ ?>
 
-    <!-- ════════════ SECTION 11: DEAL OF THE DAY (WITH COUNTDOWN) ════════════ -->
-    <?php
-    $dealProducts = array_filter($products, function($p){ return !empty($p['discount']) && (int)$p['discount'] > 0; });
-    if (empty($dealProducts)) $dealProducts = $products;
-    $dealProducts = array_values($dealProducts);
-    ?>
+    <!-- ════════════ SECTION 11: CURRENT CATALOG OFFERS ════════════ -->
     <?php if (!empty($dealProducts)): ?>
     <section class="home-section home-deals-section" id="section-deals">
         <div class="home-section-container">
             <div class="home-deal-header">
                 <div class="deal-header-left">
-                    <span class="home-section-tag deal-tag"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>LIMITED TIME FLASH SALE</span>
-                    <h2 class="home-section-title">Deal of the Day — Up to 30% OFF</h2>
+                    <span class="home-section-tag deal-tag"><span class="deal-live-dot" aria-hidden="true"></span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>CURRENT CATALOG OFFERS</span>
+                    <h2 class="home-section-title deal-section-title">Current Offers — Up to <?= (int)$dealMaxDiscount ?>% OFF</h2>
+                    <p class="deal-section-subtitle">Available discounts and prices are based on your account pricing.</p>
                 </div>
                 <div class="deal-header-actions">
-                    <div class="deal-countdown-box" id="dealCountdownBox">
-                        <span class="countdown-label">Ends in:</span>
-                        <div class="countdown-digits">
-                            <span class="cd-box"><strong id="cdHours">08</strong><small>hrs</small></span> :
-                            <span class="cd-box"><strong id="cdMins">45</strong><small>mins</small></span> :
-                            <span class="cd-box"><strong id="cdSecs">20</strong><small>secs</small></span>
-                        </div>
-                    </div>
                     <div class="deal-slider-arrows">
-                        <button type="button" class="deal-nav-arrow deal-nav-prev dt-btn dt-btn-pale" id="dealScrollPrevBtn" onclick="if(typeof scrollDealsRail==='function') scrollDealsRail(-1);" aria-label="Previous deals" style="display:inline-flex; align-items:center; justify-content:center;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"></polyline></svg></button>
-                        <button type="button" class="deal-nav-arrow deal-nav-next dt-btn dt-btn-pale" id="dealScrollNextBtn" onclick="if(typeof scrollDealsRail==='function') scrollDealsRail(1);" aria-label="Next deals" style="display:inline-flex; align-items:center; justify-content:center;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg></button>
+                        <button type="button" class="deal-nav-arrow deal-nav-prev dt-btn dt-btn-pale" id="dealScrollPrevBtn" onclick="if(typeof scrollDealsRail==='function') scrollDealsRail(-1);" aria-label="Previous deals"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"></polyline></svg></button>
+                        <button type="button" class="deal-nav-arrow deal-nav-next dt-btn dt-btn-pale" id="dealScrollNextBtn" onclick="if(typeof scrollDealsRail==='function') scrollDealsRail(1);" aria-label="Next deals"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg></button>
                     </div>
                 </div>
             </div>
 
-            <!-- 1 Line Continuous Scroll on Desktop / 2 Lines Synchronized Scroll on Mobile -->
+            <!-- 1 Line Continuous Scroll on Desktop / Smooth 2-Row Rail on Mobile -->
             <div class="home-deals-grid" id="homeDealsGrid">
-                <?php foreach (array_slice($dealProducts, 0, 10) as $p): ?>
+                <?php foreach (array_slice($dealProducts, 0, 10) as $p):
+                    $dealDisplay = ProductCatalog::getPriceDisplay($p, $currentUserRole);
+                    $dealPrice = (float)($dealDisplay['effective_price'] ?? 0);
+                    $dealMrp = (float)($dealDisplay['base_price'] ?? 0);
+                    $dealSavings = max(0, $dealMrp - $dealPrice);
+                    $dealStockQty = (int)($p['stock_qty'] ?? 0);
+                ?>
                 <div class="home-deal-card">
                     <div class="deal-card-img-wrap">
-                        <span class="deal-card-badge-top">SAVE <?= $p['discount'] ?>%</span>
-                        <a href="/product.php?id=<?= $p['id'] ?>">
-                            <img src="<?= $p['image'] ?>" alt="<?= $p['name'] ?>" class="deal-card-img" loading="lazy" />
+                        <span class="deal-card-badge-top">SAVE <?= (int)($dealDiscounts[(int)$p['id']] ?? 0) ?>%</span>
+                        <a href="/product.php?id=<?= (int)$p['id'] ?>" class="deal-card-img-link">
+                            <img src="<?= htmlspecialchars((string)$p['image']) ?>" alt="<?= htmlspecialchars((string)$p['name']) ?>" class="deal-card-img" loading="lazy" />
                         </a>
-                        <button type="button" class="deal-card-wish-btn card-wishlist-btn" data-id="<?= $p['id'] ?>" onclick="event.preventDefault();event.stopPropagation();if(typeof window.dtToggleWishlist==='function'){window.dtToggleWishlist(<?= $p['id'] ?>);}else if(typeof window.toggleWishlistProduct==='function'){window.toggleWishlistProduct(<?= $p['id'] ?>);}" aria-label="Add to wishlist">
+                        <?php if (!empty($p['rating'])): ?>
+                        <span class="deal-img-rating-pill" aria-label="Rating <?= htmlspecialchars((string)$p['rating']) ?>">
+                            <svg width="10" height="10" viewBox="0 0 24 24" fill="#D4AF37" stroke="none"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+                            <span><?= htmlspecialchars((string)$p['rating']) ?></span>
+                        </span>
+                        <?php endif; ?>
+                        <button type="button" class="deal-card-qv-btn" onclick="event.preventDefault();event.stopPropagation();if(typeof window.openQV==='function'){window.openQV(<?= (int)$p['id'] ?>);}" aria-label="Quick view <?= htmlspecialchars((string)$p['name']) ?>" title="Quick View">
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                        </button>
+                        <button type="button" class="deal-card-wish-btn card-wishlist-btn" data-id="<?= (int)$p['id'] ?>" onclick="event.preventDefault();event.stopPropagation();if(typeof window.dtToggleWishlist==='function'){window.dtToggleWishlist(<?= (int)$p['id'] ?>);}else if(typeof window.toggleWishlistProduct==='function'){window.toggleWishlistProduct(<?= (int)$p['id'] ?>);}" aria-label="Add to wishlist">
                             <svg viewBox="0 0 24 24"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
                         </button>
                     </div>
                     <div class="deal-card-body">
                         <div class="deal-sku-row">
-                            <span class="deal-sku-text"><?= $p['sku'] ?></span>
-                            <span class="deal-rating-badge" style="display:inline-flex; align-items:center; gap:3px;"><svg width="10" height="10" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><span><?= $p['rating'] ?></span></span>
+                            <span class="deal-sku-text"><?= htmlspecialchars((string)$p['sku']) ?></span>
+                            <?php if ($dealSavings > 0): ?>
+                            <span class="deal-save-chip">Save ₹<?= number_format($dealSavings) ?></span>
+                            <?php endif; ?>
                         </div>
                         <h4 class="deal-card-title">
-                            <a href="/product.php?id=<?= $p['id'] ?>"><?= htmlspecialchars($p['name']) ?></a>
+                            <a href="/product.php?id=<?= (int)$p['id'] ?>"><?= htmlspecialchars((string)$p['name']) ?></a>
                         </h4>
                         <div class="deal-card-prices">
-                            <span class="deal-sale-price">₹<?= number_format($p['price']) ?></span>
-                            <span class="deal-mrp">₹<?= number_format($p['old_price']) ?></span>
+                            <span class="deal-sale-price">₹<?= number_format($dealPrice) ?></span>
+                            <?php if ($dealMrp > $dealPrice): ?>
+                            <span class="deal-mrp">₹<?= number_format($dealMrp) ?></span>
+                            <?php endif; ?>
                         </div>
                         <div class="deal-stock-bar-wrap">
-                            <div class="deal-stock-bar" style="width: <?= min(90, max(30, ($p['in_stock'] % 70) + 25)) ?>%;"></div>
-                            <span class="deal-stock-text"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#DC2626" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:3px;"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 3z"></path></svg>Only <?= max(3, $p['in_stock'] % 12) ?> sets left</span>
+                            <span class="deal-stock-text"><span class="deal-stock-dot"></span><?= $dealStockQty ?> in stock</span>
                         </div>
-                        <button type="button" class="deal-btn-claim card-add-cart-btn" data-id="<?= $p['id'] ?>" onclick="event.preventDefault();event.stopPropagation();if(typeof window.dtAddToCart==='function'){window.dtAddToCart(<?= $p['id'] ?>);}else if(typeof window.addToCart==='function'){window.addToCart(<?= $p['id'] ?>,1);}">
-                            <span>Claim Deal</span>
-                            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg>
+                        <button type="button" class="deal-btn-claim card-add-cart-btn" data-id="<?= (int)$p['id'] ?>" onclick="event.preventDefault();event.stopPropagation();if(typeof window.dtAddToCart==='function'){window.dtAddToCart(<?= (int)$p['id'] ?>);}else if(typeof window.addToCart==='function'){window.addToCart(<?= (int)$p['id'] ?>,1);}">
+                            <svg class="deal-btn-bag" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
+                            <span>Add to Cart</span>
+                            <svg class="deal-btn-arrow" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg>
                         </button>
                     </div>
                 </div>
                 <?php endforeach; ?>
+            </div>
+            <div class="deal-rail-footer">
+                <div class="deal-rail-progress" aria-hidden="true">
+                    <div class="deal-rail-progress-fill" id="dealRailProgressFill"></div>
+                </div>
+                <a href="/shop.php?sort=discount" class="deal-view-all-link">Browse Products by Discount <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg></a>
             </div>
         </div>
     </section>
     <?php endif; ?>
 
     <!-- ════════════ SECTION 19: COLLECTION BANNERS ════════════ -->
+    <?php if (!empty($homeCollections)): ?>
     <section class="home-section" id="section-collections">
         <div class="home-section-container">
             <div class="home-section-header">
@@ -523,46 +674,39 @@ $total_products = count($products);
             </div>
 
             <div class="collections-banner-grid">
-                <div class="col-banner-card col-bridal" onclick="window.location.href='/shop.php?category=Lehengas';">
-                    <div class="col-banner-content">
-                        <span class="col-tag">BRIDAL COUTURE</span>
-                        <h3 class="col-title">Royal Velvet & Zardozi Lehengas</h3>
-                        <span class="col-link">Explore Bridal <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:middle; margin-left:4px;"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg></span>
-                    </div>
-                </div>
-
-                <div class="col-banner-card col-festive" onclick="window.location.href='/shop.php?category=Sarees';">
-                    <div class="col-banner-content">
-                        <span class="col-tag">FESTIVE SILKS</span>
-                        <h3 class="col-title">Heritage Banarasi & Kanjivaram</h3>
-                        <span class="col-link">Explore Silks <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:middle; margin-left:4px;"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg></span>
-                    </div>
-                </div>
-
-                <div class="col-banner-card col-party" onclick="window.location.href='/shop.php?category=Kurtis';">
-                    <div class="col-banner-content">
-                        <span class="col-tag">PARTY WEAR</span>
-                        <h3 class="col-title">Anarkali & Sharara Sets</h3>
-                        <span class="col-link">Explore Kurtis <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:middle; margin-left:4px;"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg></span>
-                    </div>
-                </div>
+                <?php foreach (array_slice($homeCollections, 0, 6) as $homeCollection):
+                    $homeCollectionTitle = (string)($homeCollection['title'] ?? 'Collection');
+                    $homeCollectionSlug = trim((string)($homeCollection['slug'] ?? ''));
+                    if (!preg_match('/^[a-z0-9]+(?:-[a-z0-9]+)*$/', $homeCollectionSlug)) continue;
+                    $homeCollectionImage = trim((string)($homeCollection['image_url'] ?? ''));
+                    if (!preg_match('#^(https://|/)#i', $homeCollectionImage)) $homeCollectionImage = '';
+                ?>
+                <a class="col-banner-card" href="/collection/<?= rawurlencode($homeCollectionSlug) ?>" style="text-decoration:none;">
+                    <?php if ($homeCollectionImage !== ''): ?><img src="<?= htmlspecialchars($homeCollectionImage, ENT_QUOTES, 'UTF-8') ?>" alt="" loading="lazy" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;"><?php endif; ?>
+                    <span class="col-banner-content">
+                        <?php if (!empty($homeCollection['badge'])): ?><span class="col-tag"><?= htmlspecialchars((string)$homeCollection['badge'], ENT_QUOTES, 'UTF-8') ?></span><?php endif; ?>
+                        <span class="col-title" style="display:block;"><?= htmlspecialchars($homeCollectionTitle, ENT_QUOTES, 'UTF-8') ?></span>
+                        <?php if (!empty($homeCollection['tagline'])): ?><span class="col-link"><?= htmlspecialchars((string)$homeCollection['tagline'], ENT_QUOTES, 'UTF-8') ?></span><?php endif; ?>
+                    </span>
+                </a>
+                <?php endforeach; ?>
             </div>
         </div>
     </section>
+    <?php endif; ?>
 
-    <!-- ════════════ SECTION 20: RECOMMENDED FOR YOU (2-LINE HORIZONTAL SCROLL) ════════════ -->
+    <!-- ════════════ SECTION 20: CATALOG BROWSE (2-LINE HORIZONTAL SCROLL) ════════════ -->
     <?php if (!empty($products)): ?>
     <section class="home-section rec-section" id="section-recommended">
         <div class="home-section-container">
             <!-- Luxury Section Header with Badges, Subtitle and Controls -->
             <div class="rec-section-header">
                 <div class="rec-header-titles">
-                    <div class="rec-ai-badge-wrap">
-                        <span class="rec-ai-badge"><span class="rec-sparkle"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></span> AI PERSONALIZED PICKS</span>
-                        <span class="rec-match-pill">● 98% Match Rate</span>
+                    <div class="rec-label-wrap">
+                        <span class="rec-label-pill">CATALOG PICKS</span>
                     </div>
-                    <h2 class="home-section-title rec-title" id="recommendedTitle">Recommended For You</h2>
-                    <p class="rec-subtitle">Tailored ethnic collections curated from Surat looms based on your browsing & boutique trends.</p>
+                    <h2 class="home-section-title rec-title" id="recommendedTitle">Browse the Collection</h2>
+                    <p class="rec-subtitle">Explore products currently available in our catalog.</p>
                 </div>
                 
                 <div class="rec-header-controls">
@@ -580,47 +724,80 @@ $total_products = count($products);
             <!-- Category Filter Pills Bar -->
             <div class="rec-filter-pills-bar">
                 <button type="button" class="rec-filter-pill active" onclick="window.filterRecommendedCategory('All', this)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>All Picks (<?= count($products) ?>)</button>
-                <?php foreach ($categoriesList as $catItem): ?>
-                <button type="button" class="rec-filter-pill" onclick="window.filterRecommendedCategory('<?= htmlspecialchars($catItem['name']) ?>', this)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><path d="M2 4l3 12h14l3-12-6 7-4-7-4 7-6-7zm3 16h14"></path></svg><?= htmlspecialchars($catItem['name']) ?></button>
+                <?php foreach ($categoriesList as $catItem): $recCategoryName = (string)($catItem['name'] ?? ''); ?>
+                <button type="button" class="rec-filter-pill" data-category-filter="<?= htmlspecialchars($recCategoryName, ENT_QUOTES, 'UTF-8') ?>" onclick="window.filterRecommendedCategory(this.dataset.categoryFilter, this)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><path d="M2 4l3 12h14l3-12-6 7-4-7-4 7-6-7zm3 16h14"></path></svg><?= htmlspecialchars($recCategoryName, ENT_QUOTES, 'UTF-8') ?></button>
                 <?php endforeach; ?>
             </div>
 
             <!-- 2-Line Horizontal Scrolling Multi-Row Track (Desktop: 5 per row, Mobile: 2 per row) -->
             <div class="rec-scroll-wrap" id="recScrollWrap">
                 <div class="rec-scroll-track" id="recommendedGrid">
-                    <?php 
-                    // Duplicate products for rich continuous 2-row multi-page scroll
-                    $allRecProducts = array_merge($products, $products);
-                    foreach ($allRecProducts as $idx => $p): 
-                        $aiScore = 95 + ($idx % 5);
-                        $profit = !empty($p['reseller_profit']) ? $p['reseller_profit'] : round($p['price'] * 0.4);
-                        $oldP = !empty($p['old_price']) ? $p['old_price'] : round($p['price'] * 1.5);
-                        $disc = !empty($p['discount']) ? $p['discount'] : round((($oldP - $p['price']) / $oldP) * 100);
-                        $rating = !empty($p['rating']) ? $p['rating'] : '4.9';
-                        $reviews = !empty($p['reviews_count']) ? $p['reviews_count'] : 84;
+                    <?php
+                    foreach ($products as $p):
+                        $recPrice = ProductCatalog::getPriceDisplay($p, $currentUserRole);
+                        $recBasePrice = (float)($recPrice['base_price'] ?? 0);
+                        $recEffectivePrice = (float)($recPrice['effective_price'] ?? 0);
+                        $recDiscountPct = !empty($recPrice['show_sale']) && $recBasePrice > $recEffectivePrice && $recBasePrice > 0
+                            ? (int)round((($recBasePrice - $recEffectivePrice) / $recBasePrice) * 100)
+                            : 0;
+                        $recRating = (float)($p['rating'] ?? 0);
+                        $recReviewCount = (int)($p['reviews_count'] ?? 0);
+                        $recInStock = !empty($p['in_stock']) && (int)($p['stock_qty'] ?? 0) > 0;
                     ?>
-                    <article class="rec-card" data-category="<?= htmlspecialchars($p['category']) ?>" data-product-id="<?= $p['id'] ?>">
+                    <article class="rec-card" data-category="<?= htmlspecialchars((string)$p['category'], ENT_QUOTES, 'UTF-8') ?>" data-product-id="<?= (int)$p['id'] ?>">
                         <!-- Pure Luxury Image Showcase with Badges & Action Overlays -->
                         <div class="rec-img-wrap">
-                            <a href="/product.php?id=<?= $p['id'] ?>" class="rec-img-link" title="<?= htmlspecialchars($p['name']) ?>">
-                                <img src="<?= $p['image'] ?>" alt="<?= htmlspecialchars($p['name']) ?>" class="rec-card-img" loading="lazy" />
+                            <a href="/product.php?id=<?= (int)$p['id'] ?>" class="rec-img-link" title="<?= htmlspecialchars((string)$p['name'], ENT_QUOTES, 'UTF-8') ?>">
+                        <img src="<?= htmlspecialchars((string)$p['image'], ENT_QUOTES, 'UTF-8') ?>" alt="<?= htmlspecialchars((string)$p['name'], ENT_QUOTES, 'UTF-8') ?>" class="rec-card-img" loading="lazy" />
                             </a>
                             
-                            <!-- AI Match & Discount Badges -->
+                            <!-- Only show a discount when the saved role price has a real sale. -->
                             <div class="rec-badges-top">
-                                <span class="rec-badge-ai"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:3px;"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><?= $aiScore ?>% Match</span>
-                                <span class="rec-badge-disc"><?= $disc ?>% OFF</span>
+                                <?php if ($recDiscountPct > 0): ?><span class="rec-badge-disc"><?= $recDiscountPct ?>% OFF</span><?php endif; ?>
                             </div>
 
                             <!-- Quick Action Buttons Overlay -->
                             <div class="rec-overlay-actions">
-                                <button type="button" class="rec-action-btn rec-wishlist-btn card-wishlist-btn" data-id="<?= $p['id'] ?>" onclick="event.preventDefault();event.stopPropagation();if(typeof window.dtToggleWishlist==='function'){window.dtToggleWishlist(<?= $p['id'] ?>);}else if(typeof window.toggleWishlistProduct==='function'){window.toggleWishlistProduct(<?= $p['id'] ?>);}" aria-label="Add to Wishlist" title="Add to Wishlist">
+                                <button type="button" class="rec-action-btn rec-wishlist-btn card-wishlist-btn" data-id="<?= (int)$p['id'] ?>" onclick="event.preventDefault();event.stopPropagation();if(typeof window.dtToggleWishlist==='function'){window.dtToggleWishlist(<?= (int)$p['id'] ?>);}else if(typeof window.toggleWishlistProduct==='function'){window.toggleWishlistProduct(<?= (int)$p['id'] ?>);}" aria-label="Add to Wishlist" title="Add to Wishlist">
                                     <svg viewBox="0 0 24 24"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
                                 </button>
-                                <button type="button" class="rec-action-btn rec-quickview-btn" onclick="if(typeof openQuickView==='function'){openQuickView(<?= $p['id'] ?>);}else{window.location.href='/product.php?id=<?= $p['id'] ?>';} event.stopPropagation();" aria-label="Quick View" title="Quick View">
+                                <button type="button" class="rec-action-btn rec-quickview-btn" onclick="if(typeof openQuickView==='function'){openQuickView(<?= (int)$p['id'] ?>);}else{window.location.href='/product.php?id=<?= (int)$p['id'] ?>';} event.stopPropagation();" aria-label="Quick View" title="Quick View">
                                     <svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                                 </button>
                             </div>
+                        </div>
+
+                        <div class="rec-card-body">
+                            <div class="rec-card-meta">
+                                <span class="rec-card-cat"><?= htmlspecialchars((string)$p['category'], ENT_QUOTES, 'UTF-8') ?></span>
+                                <span class="rec-card-rating">
+                                    <?php if ($recReviewCount > 0 && $recRating > 0): ?>
+                                    <svg width="10" height="10" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+                                    <?= number_format($recRating, 1) ?> (<?= $recReviewCount ?>)
+                                    <?php else: ?>No reviews yet<?php endif; ?>
+                                </span>
+                            </div>
+                            <h3 class="rec-card-title">
+                                <a href="/product.php?id=<?= (int)$p['id'] ?>"><?= htmlspecialchars((string)$p['name'], ENT_QUOTES, 'UTF-8') ?></a>
+                            </h3>
+                            <div class="rec-card-price-row">
+                                <?php if (!empty($recPrice['is_purchasable']) && $recEffectivePrice > 0): ?>
+                                <span class="rec-card-price">₹<?= number_format($recEffectivePrice) ?></span>
+                                <?php if ($recDiscountPct > 0): ?>
+                                <span class="rec-card-mrp">₹<?= number_format($recBasePrice) ?></span>
+                                <?php endif; ?>
+                                <?php else: ?>
+                                <span class="rec-card-price-label"><?= htmlspecialchars((string)($recPrice['price_label'] ?? ''), ENT_QUOTES, 'UTF-8') ?: 'Price unavailable' ?></span>
+                                <?php endif; ?>
+                            </div>
+                            <?php if ($recInStock && !empty($recPrice['is_purchasable']) && $recEffectivePrice > 0): ?>
+                            <button type="button" class="rec-card-add-btn card-add-cart-btn" data-id="<?= (int)$p['id'] ?>" onclick="event.preventDefault();event.stopPropagation();if(typeof window.dtAddToCart==='function'){window.dtAddToCart(<?= (int)$p['id'] ?>);}else if(typeof window.addToCart==='function'){window.addToCart(<?= (int)$p['id'] ?>,1);}">
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
+                                <span>Add to Cart</span>
+                            </button>
+                            <?php else: ?>
+                            <a class="rec-card-add-btn" href="/product.php?id=<?= (int)$p['id'] ?>"><?= $recInStock ? 'View Details' : 'Out of Stock' ?></a>
+                            <?php endif; ?>
                         </div>
                     </article>
                     <?php endforeach; ?>
@@ -667,466 +844,64 @@ $total_products = count($products);
         </div>
     </section>
 
-    <!-- ════════════ SECTION 26: VERIFIED BUYER FEEDBACK (1-LINE HORIZONTAL SCROLL) ════════════ -->
+    <!-- ════════════ SECTION 26: PUBLISHED CUSTOMER REVIEWS ════════════ -->
+    <?php if (!empty($reviewsReadAvailable)): ?>
     <section class="home-section section-reviews-luxury" id="section-reviews">
         <div class="home-section-container">
             <div class="home-section-header rev-header-flex">
                 <div>
-                    <span class="home-section-tag rev-section-tag">
-                        <svg viewBox="0 0 24 24" class="tag-live-icon"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
-                        VERIFIED BUYER FEEDBACK
-                    </span>
-                    <h2 class="home-section-title">What Our Customers, Resellers & Wholesalers Say</h2>
-                    <p class="home-section-desc">Over 50,000+ verified buyers across India rate us 4.9/5 stars for authenticity, margin & express speed.</p>
+                    <span class="home-section-tag rev-section-tag">CUSTOMER FEEDBACK</span>
+                    <h2 class="home-section-title">Reviews from Our Customers</h2>
+                    <p class="home-section-desc">Approved reviews shared by customers.</p>
                 </div>
-                
-                <div class="rev-header-controls">
-                    <!-- Tab Filter Navigation -->
-                    <div class="reviews-tab-nav">
-                        <button type="button" class="rev-tab-pill active" onclick="switchReviewTab('customers', this)">
-                            <span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>Retail Boutiques & Shops</span>
-                        </button>
-                        <button type="button" class="rev-tab-pill" onclick="switchReviewTab('resellers', this)">
-                            <span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>Reseller Partners</span>
-                        </button>
-                        <button type="button" class="rev-tab-pill" onclick="switchReviewTab('wholesale', this)">
-                            <span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><path d="M2 20a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8l-7 5V8l-7 5V4L2 8z"></path></svg>Wholesale Boutiques</span>
-                        </button>
-                    </div>
-
-                    <!-- 1-Tap Navigation Arrows -->
-                    <div class="rev-nav-arrows">
-                        <button type="button" class="rev-arrow-btn dt-btn dt-btn-pale" onclick="slideReviews('left')" aria-label="Previous Reviews" style="display:inline-flex; align-items:center; justify-content:center;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"></polyline></svg></button>
-                        <button type="button" class="rev-arrow-btn dt-btn dt-btn-pale" onclick="slideReviews('right')" aria-label="Next Reviews" style="display:inline-flex; align-items:center; justify-content:center;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg></button>
-                    </div>
+                <?php if (count($dbApprovedReviews) > 1): ?>
+                <div class="rev-nav-arrows">
+                    <button type="button" class="rev-arrow-btn dt-btn dt-btn-pale" onclick="slideReviews('left')" aria-label="Previous reviews" style="display:inline-flex;align-items:center;justify-content:center;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"></polyline></svg></button>
+                    <button type="button" class="rev-arrow-btn dt-btn dt-btn-pale" onclick="slideReviews('right')" aria-label="Next reviews" style="display:inline-flex;align-items:center;justify-content:center;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg></button>
                 </div>
+                <?php endif; ?>
             </div>
-
-            <!-- 1-Line Scrolling Tracks Container -->
             <div class="reviews-track-wrap">
-                <!-- Retailer & Boutique Reviews Track (1-Line) -->
                 <div class="reviews-track active" id="tab-reviews-customers">
-                    <!-- Retailer 1: Home Boutique -->
-                    <div class="review-card">
+                    <?php if ($dbApprovedReviews): foreach ($dbApprovedReviews as $revRow):
+                        $revName = trim((string)($revRow['customer_name'] ?? 'Customer')) ?: 'Customer';
+                        $revRating = max(1, min(5, (int)($revRow['rating'] ?? 1)));
+                        $revText = trim((string)($revRow['review_text'] ?? ''));
+                        if ($revText === '') continue;
+                        $revProd = trim((string)($revRow['product_title'] ?? '')) ?: 'Product review';
+                        $revInitial = strtoupper(substr($revName, 0, 1));
+                        $revVerified = !empty($revRow['verified_buyer']);
+                    ?>
+                    <article class="review-card">
                         <div class="rev-card-top">
                             <div class="rev-stars-box">
-                                <span class="rev-stars" style="display:inline-flex; align-items:center; gap:2px;"><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></span>
-                                <span class="rev-score-badge">5.0</span>
+                                <span class="rev-stars" aria-label="<?= $revRating ?> out of 5 stars" style="display:inline-flex;align-items:center;gap:2px;">
+                                    <?php for ($si = 0; $si < $revRating; $si++): ?><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><?php endfor; ?>
+                                </span>
+                                <span class="rev-score-badge"><?= number_format((float)$revRating, 1) ?></span>
                             </div>
-                            <span class="rev-verified-badge rev-badge-retailer">
-                                <svg viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
-                                Home Boutique
-                            </span>
+                            <span class="rev-verified-badge rev-badge-retailer"><?= $revVerified ? 'Verified Purchase' : 'Approved Review' ?></span>
                         </div>
-                        
-                        <div class="rev-product-pill">
-                            <svg viewBox="0 0 24 24"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
-                            <span>Small Batch 4pc Trial Lot • Silk Sarees</span>
-                        </div>
-
-                        <div class="rev-text-wrap">
-                            <p class="rev-text">"I run a home boutique in Mumbai. DT Brand's 4-piece low MOQ lots let me curate fresh Surat silk sarees every 10 days without blocking huge capital. My boutique clients are thrilled with the rich zari finish!"</p>
-                            <button type="button" class="rev-read-more-btn" onclick="toggleReviewCard(this)"><span>... Read Full</span> <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg></button>
-                        </div>
-
+                        <div class="rev-product-pill"><span><?= htmlspecialchars($revProd, ENT_QUOTES, 'UTF-8') ?></span></div>
+                        <div class="rev-text-wrap"><p class="rev-text">&ldquo;<?= htmlspecialchars($revText, ENT_QUOTES, 'UTF-8') ?>&rdquo;</p></div>
                         <div class="rev-author-row">
-                            <div class="rev-avatar rev-av-gold">PS</div>
-                            <div class="rev-author-meta">
-                                <h5 class="rev-name">Pooja Sharma</h5>
-                                <span class="rev-location"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:3px;"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>Mumbai • Owner, Pooja Designer Home Boutique</span>
-                            </div>
-                            <div class="rev-quote-watermark"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" opacity="0.25"><path d="M6 17h3l2-4V7H5v6h3l-2 4zm8 0h3l2-4V7h-6v6h3l-2 4z"/></svg></div>
+                            <div class="rev-avatar rev-av-gold" aria-hidden="true"><?= htmlspecialchars($revInitial, ENT_QUOTES, 'UTF-8') ?></div>
+                            <div class="rev-author-meta"><h5 class="rev-name"><?= htmlspecialchars($revName, ENT_QUOTES, 'UTF-8') ?></h5><span class="rev-location">Customer review</span></div>
                         </div>
-                    </div>
-
-                    <!-- Retailer 2: Small Shop Owner -->
-                    <div class="review-card">
-                        <div class="rev-card-top">
-                            <div class="rev-stars-box">
-                                <span class="rev-stars" style="display:inline-flex; align-items:center; gap:2px;"><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></span>
-                                <span class="rev-score-badge">5.0</span>
-                            </div>
-                            <span class="rev-verified-badge rev-badge-retailer">
-                                <svg viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
-                                Small Shop Owner
-                            </span>
-                        </div>
-                        
-                        <div class="rev-product-pill">
-                            <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-                            <span>100% GST ITC Invoices • Direct Surat Rates</span>
-                        </div>
-
-                        <div class="rev-text-wrap">
-                            <p class="rev-text">"Opening our small saree shop in Ahmedabad was made completely hassle-free with DT Brand. Authentic manufacturer pricing, fast 48-hour door delivery, and genuine GST ITC bills for full input tax credit."</p>
-                            <button type="button" class="rev-read-more-btn" onclick="toggleReviewCard(this)"><span>... Read Full</span> <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg></button>
-                        </div>
-
-                        <div class="rev-author-row">
-                            <div class="rev-avatar rev-av-amber">AP</div>
-                            <div class="rev-author-meta">
-                                <h5 class="rev-name">Ananya Patel</h5>
-                                <span class="rev-location"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:3px;"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>Ahmedabad • Owner, Ananya Ethnic Wear Shop</span>
-                            </div>
-                            <div class="rev-quote-watermark"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" opacity="0.25"><path d="M6 17h3l2-4V7H5v6h3l-2 4zm8 0h3l2-4V7h-6v6h3l-2 4z"/></svg></div>
-                        </div>
-                    </div>
-
-                    <!-- Retailer 3: Boutique Designer -->
-                    <div class="review-card">
-                        <div class="rev-card-top">
-                            <div class="rev-stars-box">
-                                <span class="rev-stars" style="display:inline-flex; align-items:center; gap:2px;"><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></span>
-                                <span class="rev-score-badge">5.0</span>
-                            </div>
-                            <span class="rev-verified-badge rev-badge-retailer">
-                                <svg viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
-                                Boutique Designer
-                            </span>
-                        </div>
-                        
-                        <div class="rev-product-pill">
-                            <svg viewBox="0 0 24 24"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
-                            <span>Mix & Match Lots • Bridal Velvet Lehengas</span>
-                        </div>
-
-                        <div class="rev-text-wrap">
-                            <p class="rev-text">"We stock bridal lehengas and festive kurti sets for our boutique clients. The craftsmanship and heavy zardozi embroidery are flawless. 9 out of 10 walk-in customers buy on their first visit!"</p>
-                            <button type="button" class="rev-read-more-btn" onclick="toggleReviewCard(this)"><span>... Read Full</span> <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg></button>
-                        </div>
-
-                        <div class="rev-author-row">
-                            <div class="rev-avatar rev-av-emerald">RK</div>
-                            <div class="rev-author-meta">
-                                <h5 class="rev-name">Ritu Kapoor</h5>
-                                <span class="rev-location"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:3px;"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>Delhi • Founder, Ritu Bridal Studio & Boutique</span>
-                            </div>
-                            <div class="rev-quote-watermark"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" opacity="0.25"><path d="M6 17h3l2-4V7H5v6h3l-2 4zm8 0h3l2-4V7h-6v6h3l-2 4z"/></svg></div>
-                        </div>
-                    </div>
-
-                    <!-- Retailer 4: Town Retail Shop -->
-                    <div class="review-card">
-                        <div class="rev-card-top">
-                            <div class="rev-stars-box">
-                                <span class="rev-stars" style="display:inline-flex; align-items:center; gap:2px;"><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></span>
-                                <span class="rev-score-badge">5.0</span>
-                            </div>
-                            <span class="rev-verified-badge rev-badge-retailer">
-                                <svg viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
-                                Town Retail Shop
-                            </span>
-                        </div>
-                        
-                        <div class="rev-product-pill">
-                            <svg viewBox="0 0 24 24"><rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 8"/></svg>
-                            <span>Express Courier • Door Counter Delivery</span>
-                        </div>
-
-                        <div class="rev-text-wrap">
-                            <p class="rev-text">"For our town retail counter, ordering 8 to 16 sarees weekly has doubled our profit margins. The packaging is sturdy with zero damage, and the margin gives us a huge edge over local traders."</p>
-                            <button type="button" class="rev-read-more-btn" onclick="toggleReviewCard(this)"><span>... Read Full</span> <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg></button>
-                        </div>
-
-                        <div class="rev-author-row">
-                            <div class="rev-avatar rev-av-indigo">MS</div>
-                            <div class="rev-author-meta">
-                                <h5 class="rev-name">Meenakshi Sundaram</h5>
-                                <span class="rev-location"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:3px;"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>Chennai • Owner, Sri Meenakshi Retail Silks</span>
-                            </div>
-                            <div class="rev-quote-watermark"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" opacity="0.25"><path d="M6 17h3l2-4V7H5v6h3l-2 4zm8 0h3l2-4V7h-6v6h3l-2 4z"/></svg></div>
-                        </div>
-                    </div>
-
-                    <!-- Retailer 5: Home Studio Seller -->
-                    <div class="review-card">
-                        <div class="rev-card-top">
-                            <div class="rev-stars-box">
-                                <span class="rev-stars" style="display:inline-flex; align-items:center; gap:2px;"><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></span>
-                                <span class="rev-score-badge">5.0</span>
-                            </div>
-                            <span class="rev-verified-badge rev-badge-retailer">
-                                <svg viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
-                                Home Studio Seller
-                            </span>
-                        </div>
-                        
-                        <div class="rev-product-pill">
-                            <svg viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-                            <span>HD Draping Videos • Advance Client Bookings</span>
-                        </div>
-
-                        <div class="rev-text-wrap">
-                            <p class="rev-text">"As a home boutique seller, having HD model draping videos and zero-watermark photos lets me take advance pre-orders effortlessly. DT Brand is our most reliable sourcing partner."</p>
-                            <button type="button" class="rev-read-more-btn" onclick="toggleReviewCard(this)"><span>... Read Full</span> <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg></button>
-                        </div>
-
-                        <div class="rev-author-row">
-                            <div class="rev-avatar rev-av-purple">SM</div>
-                            <div class="rev-author-meta">
-                                <h5 class="rev-name">Shreya Mukherjee</h5>
-                                <span class="rev-location"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:3px;"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>Kolkata • Owner, Shreya Boutique & Studio</span>
-                            </div>
-                            <div class="rev-quote-watermark"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" opacity="0.25"><path d="M6 17h3l2-4V7H5v6h3l-2 4zm8 0h3l2-4V7h-6v6h3l-2 4z"/></svg></div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Reseller Reviews Track (1-Line) -->
-                <div class="reviews-track" id="tab-reviews-resellers" style="display:none;">
-                    <!-- Reseller 1 -->
-                    <div class="review-card">
-                        <div class="rev-card-top">
-                            <div class="rev-stars-box">
-                                <span class="rev-stars" style="display:inline-flex; align-items:center; gap:2px;"><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></span>
-                                <span class="rev-score-badge">5.0</span>
-                            </div>
-                            <span class="rev-verified-badge rev-badge-reseller">
-                                <svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
-                                Top Reseller
-                            </span>
-                        </div>
-                        
-                        <div class="rev-product-pill rev-pill-profit">
-                            <svg viewBox="0 0 24 24"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
-                            <span>Monthly Margin: ₹48,200 Pure Profit</span>
-                        </div>
-
-                        <div class="rev-text-wrap">
-                            <p class="rev-text">"I started reselling DT Brand's sarees on WhatsApp 4 months ago. Last month I earned ₹48,200 pure margin! Customers love the unbranded white-label packaging."</p>
-                            <button type="button" class="rev-read-more-btn" onclick="toggleReviewCard(this)"><span>... Read Full</span> <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg></button>
-                        </div>
-
-                        <div class="rev-author-row">
-                            <div class="rev-avatar rev-av-emerald">SM</div>
-                            <div class="rev-author-meta">
-                                <h5 class="rev-name">Sunita Mehta</h5>
-                                <span class="rev-location"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:3px;"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>Pune • WhatsApp Reseller (₹48k/mo)</span>
-                            </div>
-                            <div class="rev-quote-watermark"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" opacity="0.25"><path d="M6 17h3l2-4V7H5v6h3l-2 4zm8 0h3l2-4V7h-6v6h3l-2 4z"/></svg></div>
-                        </div>
-                    </div>
-
-                    <!-- Reseller 2 -->
-                    <div class="review-card">
-                        <div class="rev-card-top">
-                            <div class="rev-stars-box">
-                                <span class="rev-stars" style="display:inline-flex; align-items:center; gap:2px;"><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></span>
-                                <span class="rev-score-badge">5.0</span>
-                            </div>
-                            <span class="rev-verified-badge rev-badge-reseller">
-                                <svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
-                                Top Reseller
-                            </span>
-                        </div>
-                        
-                        <div class="rev-product-pill rev-pill-profit">
-                            <svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
-                            <span>1-Tap Social Smart Share</span>
-                        </div>
-
-                        <div class="rev-text-wrap">
-                            <p class="rev-text">"1-tap WhatsApp sharing makes it effortless. The photos have zero watermarks, so my clients believe I stock everything in my own boutique."</p>
-                            <button type="button" class="rev-read-more-btn" onclick="toggleReviewCard(this)"><span>... Read Full</span> <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg></button>
-                        </div>
-
-                        <div class="rev-author-row">
-                            <div class="rev-avatar rev-av-rose">KG</div>
-                            <div class="rev-author-meta">
-                                <h5 class="rev-name">Kavita Gupta</h5>
-                                <span class="rev-location"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:3px;"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>Jaipur • Instagram Boutique Owner</span>
-                            </div>
-                            <div class="rev-quote-watermark"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" opacity="0.25"><path d="M6 17h3l2-4V7H5v6h3l-2 4zm8 0h3l2-4V7h-6v6h3l-2 4z"/></svg></div>
-                        </div>
-                    </div>
-
-                    <!-- Reseller 3 -->
-                    <div class="review-card">
-                        <div class="rev-card-top">
-                            <div class="rev-stars-box">
-                                <span class="rev-stars" style="display:inline-flex; align-items:center; gap:2px;"><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></span>
-                                <span class="rev-score-badge">5.0</span>
-                            </div>
-                            <span class="rev-verified-badge rev-badge-reseller">
-                                <svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
-                                Top Reseller
-                            </span>
-                        </div>
-                        
-                        <div class="rev-product-pill rev-pill-profit">
-                            <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
-                            <span>Weekly Direct Bank Payouts</span>
-                        </div>
-
-                        <div class="rev-text-wrap">
-                            <p class="rev-text">"Payouts are credited directly to my bank account every Monday without fail. I have made over ₹1.4 Lakh total profit in 6 months."</p>
-                            <button type="button" class="rev-read-more-btn" onclick="toggleReviewCard(this)"><span>... Read Full</span> <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg></button>
-                        </div>
-
-                        <div class="rev-author-row">
-                            <div class="rev-avatar rev-av-cyan">DN</div>
-                            <div class="rev-author-meta">
-                                <h5 class="rev-name">Deepa Nair</h5>
-                                <span class="rev-location"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:3px;"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>Kochi • Verified Reseller</span>
-                            </div>
-                            <div class="rev-quote-watermark"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" opacity="0.25"><path d="M6 17h3l2-4V7H5v6h3l-2 4zm8 0h3l2-4V7h-6v6h3l-2 4z"/></svg></div>
-                        </div>
-                    </div>
-
-                    <!-- Reseller 4 -->
-                    <div class="review-card">
-                        <div class="rev-card-top">
-                            <div class="rev-stars-box">
-                                <span class="rev-stars" style="display:inline-flex; align-items:center; gap:2px;"><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></span>
-                                <span class="rev-score-badge">5.0</span>
-                            </div>
-                            <span class="rev-verified-badge rev-badge-reseller">
-                                <svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
-                                Top Reseller
-                            </span>
-                        </div>
-                        
-                        <div class="rev-product-pill rev-pill-profit">
-                            <svg viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-                            <span>HD Live Video Reels Media</span>
-                        </div>
-
-                        <div class="rev-text-wrap">
-                            <p class="rev-text">"High-definition video reels and model draping clips help me close 8-10 saree orders every single day on Facebook Marketplace."</p>
-                            <button type="button" class="rev-read-more-btn" onclick="toggleReviewCard(this)"><span>... Read Full</span> <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg></button>
-                        </div>
-
-                        <div class="rev-author-row">
-                            <div class="rev-avatar rev-av-gold">PV</div>
-                            <div class="rev-author-meta">
-                                <h5 class="rev-name">Preeti Verma</h5>
-                                <span class="rev-location"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:3px;"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>Lucknow • Social Seller</span>
-                            </div>
-                            <div class="rev-quote-watermark"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" opacity="0.25"><path d="M6 17h3l2-4V7H5v6h3l-2 4zm8 0h3l2-4V7h-6v6h3l-2 4z"/></svg></div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Wholesale Reviews Track (1-Line) -->
-                <div class="reviews-track" id="tab-reviews-wholesale" style="display:none;">
-                    <!-- Wholesale 1 -->
-                    <div class="review-card">
-                        <div class="rev-card-top">
-                            <div class="rev-stars-box">
-                                <span class="rev-stars" style="display:inline-flex; align-items:center; gap:2px;"><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></span>
-                                <span class="rev-score-badge">5.0</span>
-                            </div>
-                            <span class="rev-verified-badge rev-badge-wholesale">
-                                <svg viewBox="0 0 24 24"><path d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg>
-                                Wholesale Buyer
-                            </span>
-                        </div>
-                        
-                        <div class="rev-product-pill rev-pill-b2b">
-                            <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-                            <span>Monthly 100+ Pieces Lot • GST Invoices</span>
-                        </div>
-
-                        <div class="rev-text-wrap">
-                            <p class="rev-text">"We order 50–100 pieces monthly for our 3 retail boutiques in Hyderabad. The tiered volume slabs save us over 20% compared to local middleman traders."</p>
-                            <button type="button" class="rev-read-more-btn" onclick="toggleReviewCard(this)"><span>... Read Full</span> <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg></button>
-                        </div>
-
-                        <div class="rev-author-row">
-                            <div class="rev-avatar rev-av-indigo">VR</div>
-                            <div class="rev-author-meta">
-                                <h5 class="rev-name">Venkatesh Rao</h5>
-                                <span class="rev-location"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:3px;"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>Hyderabad • Retail Showroom Chain</span>
-                            </div>
-                            <div class="rev-quote-watermark"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" opacity="0.25"><path d="M6 17h3l2-4V7H5v6h3l-2 4zm8 0h3l2-4V7h-6v6h3l-2 4z"/></svg></div>
-                        </div>
-                    </div>
-
-                    <!-- Wholesale 2 -->
-                    <div class="review-card">
-                        <div class="rev-card-top">
-                            <div class="rev-stars-box">
-                                <span class="rev-stars" style="display:inline-flex; align-items:center; gap:2px;"><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></span>
-                                <span class="rev-score-badge">5.0</span>
-                            </div>
-                            <span class="rev-verified-badge rev-badge-wholesale">
-                                <svg viewBox="0 0 24 24"><path d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg>
-                                Wholesale Buyer
-                            </span>
-                        </div>
-                        
-                        <div class="rev-product-pill rev-pill-b2b">
-                            <svg viewBox="0 0 24 24"><rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/></svg>
-                            <span>Pan-India Transport Parcel Delivery</span>
-                        </div>
-
-                        <div class="rev-text-wrap">
-                            <p class="rev-text">"Best factory pricing straight from the Surat loom. GST billing is prompt, and transit parcel delivery to Kolkata is 100% insured and reliable."</p>
-                            <button type="button" class="rev-read-more-btn" onclick="toggleReviewCard(this)"><span>... Read Full</span> <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg></button>
-                        </div>
-
-                        <div class="rev-author-row">
-                            <div class="rev-avatar rev-av-amber">MS</div>
-                            <div class="rev-author-meta">
-                                <h5 class="rev-name">Mukesh Shah</h5>
-                                <span class="rev-location"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:3px;"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>Surat & Kolkata • Textile Trader</span>
-                            </div>
-                            <div class="rev-quote-watermark"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" opacity="0.25"><path d="M6 17h3l2-4V7H5v6h3l-2 4zm8 0h3l2-4V7h-6v6h3l-2 4z"/></svg></div>
-                        </div>
-                    </div>
-
-                    <!-- Wholesale 3 -->
-                    <div class="review-card">
-                        <div class="rev-card-top">
-                            <div class="rev-stars-box">
-                                <span class="rev-stars" style="display:inline-flex; align-items:center; gap:2px;"><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></span>
-                                <span class="rev-score-badge">5.0</span>
-                            </div>
-                            <span class="rev-verified-badge rev-badge-wholesale">
-                                <svg viewBox="0 0 24 24"><path d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg>
-                                Wholesale Buyer
-                            </span>
-                        </div>
-                        
-                        <div class="rev-product-pill rev-pill-b2b">
-                            <svg viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
-                            <span>Low MOQ Trial Packs (4-8 Pcs)</span>
-                        </div>
-
-                        <div class="rev-text-wrap">
-                            <p class="rev-text">"Mix & match catalog trial lots allow us to test trending bridal colors with zero inventory risk. Our boutique sales doubled within 90 days."</p>
-                            <button type="button" class="rev-read-more-btn" onclick="toggleReviewCard(this)"><span>... Read Full</span> <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg></button>
-                        </div>
-
-                        <div class="rev-author-row">
-                            <div class="rev-avatar rev-av-purple">SD</div>
-                            <div class="rev-author-meta">
-                                <h5 class="rev-name">Sangeeta Deshmukh</h5>
-                                <span class="rev-location"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:3px;"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>Nagpur, Maharashtra • Boutique Owner</span>
-                            </div>
-                            <div class="rev-quote-watermark"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" opacity="0.25"><path d="M6 17h3l2-4V7H5v6h3l-2 4zm8 0h3l2-4V7h-6v6h3l-2 4z"/></svg></div>
-                        </div>
-                    </div>
+                    </article>
+                    <?php endforeach; else: ?>
+                    <p class="reviews-empty-state">No approved customer reviews are available yet.</p>
+                    <?php endif; ?>
                 </div>
             </div>
-
-            <!-- Real-Time Progress Scrollbar -->
-            <div class="rev-scrollbar-track" id="revScrollbarTrack">
-                <div class="rev-scrollbar-thumb" id="revScrollbarThumb"></div>
-            </div>
+            <?php if (count($dbApprovedReviews) > 1): ?>
+            <div class="rev-scrollbar-track" id="revScrollbarTrack"><div class="rev-scrollbar-thumb" id="revScrollbarThumb"></div></div>
+            <?php endif; ?>
         </div>
     </section>
+    <?php endif; ?>
 
-    <!-- ════════════ SECTION 29: INSTAGRAM REELS & VIDEO FEED ════════════ -->
-    <?php
-    $homeReelProducts = array_values(array_filter($products ?? [], static function ($rp) {
-        return !empty($rp['has_video']) || !empty($rp['video']) || !empty($rp['videos']) || !empty($rp['embed']) || !empty($rp['embeds']);
-    }));
-    // If no products have explicitly tagged videos, but products exist in catalog, display actual catalog products
-    if (empty($homeReelProducts) && !empty($products)) {
-        $homeReelProducts = $products;
-    }
-    ?>
+    <!-- ════════════ SECTION 29: PRODUCT VIDEO FEED ════════════ -->
     <?php if (!empty($homeReelProducts)): ?>
     <section class="home-section section-reels-luxury" id="section-reels">
         <div class="home-section-container">
@@ -1136,13 +911,13 @@ $total_products = count($products);
                         <svg viewBox="0 0 24 24" class="tag-live-icon"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
                         REAL PRODUCT VIDEOS
                     </span>
-                    <h2 class="home-section-title">Watch Live Draping & Craftsmanship</h2>
-                    <p class="home-section-desc">Experience 100% authentic silk luster, zari shine, and model draping before you buy.</p>
+                    <h2 class="home-section-title">Watch Product Videos</h2>
+                    <p class="home-section-desc">View product media and craftsmanship details before you buy.</p>
                 </div>
                 
                 <div class="reels-header-controls">
                     <button type="button" class="reels-open-all-btn dt-btn dt-btn-gold" onclick="if(typeof window.openReelsModal==='function') window.openReelsModal(0);">
-                        <span>Watch Full Reels</span>
+                        <span>Watch Product Videos</span>
                         <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
                     </button>
                     <!-- 1-Tap Navigation Arrows -->
@@ -1162,19 +937,20 @@ $total_products = count($products);
                         $rName = trim((string)($rp['name'] ?? $rp['title'] ?? ''));
                         $rFabric = trim((string)($rp['fabric'] ?? ''));
                         $rCat = trim((string)($rp['category'] ?? ''));
-                        $rPrice = (float)($rp['effective_customer_price'] ?? $rp['price'] ?? $rp['customer_price'] ?? 0);
+                        $rPriceDisplay = ProductCatalog::getPriceDisplay($rp, $currentUserRole);
+                        $rPrice = (float)($rPriceDisplay['effective_price'] ?? 0);
                         $rReviews = (int)($rp['reviews_count'] ?? 0);
-                        $hasVid = !empty($rp['has_video']) || !empty($rp['video']) || !empty($rp['videos']);
+                        $hasVid = !empty($rp['has_video']) || !empty($rp['video']) || !empty($rp['videos']) || !empty($rp['embed']) || !empty($rp['embeds']);
                     ?>
-                    <div class="home-reel-card" onclick="if(typeof window.openReelsModal==='function') window.openReelsModal(<?php echo (int)$rIdx; ?>);" role="button" tabindex="0">
+                    <div class="home-reel-card" onclick="if(typeof window.openReelsModal==='function') window.openReelsModal(<?php echo (int)$rIdx; ?>);" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();if(typeof window.openReelsModal==='function') window.openReelsModal(<?php echo (int)$rIdx; ?>);}" role="button" tabindex="0">
                         <div class="reel-media-box">
                             <img src="<?php echo htmlspecialchars($rImg); ?>" alt="<?php echo htmlspecialchars($rName); ?>" class="reel-img" loading="lazy"<?php echo $rImg === '/assets/images/no-image.svg' ? ' style="opacity:.45;"' : ''; ?> />
                             <div class="reel-top-bar">
-                                <span class="reel-live-tag"><span class="reel-pulse-dot<?php echo $hasVid ? '' : ' gold'; ?>"></span> <?php echo $hasVid ? 'LIVE VIDEO' : 'ORIGINAL'; ?></span>
+                                <span class="reel-live-tag"><span class="reel-pulse-dot"></span> PRODUCT VIDEO</span>
                                 <?php if ($rReviews > 0): ?>
                                 <span class="reel-views-pill">
-                                    <svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-                                    <?php echo number_format($rReviews); ?>
+                                    <svg viewBox="0 0 24 24"><path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8l-6.2 3.2L7 14.2 2 9.3l6.9-1L12 2z"/></svg>
+                                    <?php echo number_format($rReviews); ?> reviews
                                 </span>
                                 <?php endif; ?>
                             </div>
@@ -1217,11 +993,11 @@ $total_products = count($products);
                     </div>
                     <div>
                         <h3 class="home-wa-title">Need Styling Advice, Reseller Support or Wholesale Quotes?</h3>
-                        <p class="home-wa-sub">Our fashion stylists and B2B managers are available live on WhatsApp.</p>
+                        <p class="home-wa-sub">Message us for product, reseller, and wholesale support.</p>
                     </div>
                 </div>
                 <div class="home-wa-right">
-                    <a href="https://api.whatsapp.com/send?phone=917046363528&text=Hi%2C%20I%20would%20like%20to%20know%20more%20about%20DT%20Brand%20products%2C%20reselling%20and%20wholesale." target="_blank" class="home-wa-btn">
+                    <a href="https://api.whatsapp.com/send?phone=917046363528&text=Hi%2C%20I%20would%20like%20to%20know%20more%20about%20DT%20Brand%20products%2C%20reselling%20and%20wholesale." target="_blank" rel="noopener noreferrer" class="home-wa-btn">
                         <span>Chat on WhatsApp</span>
                         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>
                     </a>
@@ -1240,7 +1016,7 @@ $total_products = count($products);
 
 <!-- ════════════ MASTER MODAL SYSTEM INTEGRATIONS ════════════ -->
 <!-- ════ GLOBAL REAL-TIME CART & WISHLIST SYNC ENGINE ════ -->
-<script src="/assets/js/dt-cart-sync.js?v=<?= time() ?>"></script>
+<script src="/assets/js/dt-cart-sync.js?v=<?= @filemtime(__DIR__ . '/assets/js/dt-cart-sync.js') ?: '3.3.0' ?>"></script>
 
 <?php include_once __DIR__ . '/Shared/quickview.php'; ?>
 <?php include_once __DIR__ . '/Shared/smartshare.php'; ?>
@@ -1253,7 +1029,7 @@ $total_products = count($products);
 <div class="toast-container" id="toastContainer" aria-live="assertive" aria-atomic="true"></div>
 
 <!-- ════════════ MASTER ENGINE SCRIPT ════════════ -->
-<script src="/assets/js/home.js?v=<?php echo time(); ?>"></script>
+<script src="/assets/js/home.js?v=<?= @filemtime(__DIR__ . '/assets/js/home.js') ?: '3.3.0' ?>"></script>
 
 </body>
 </html>

@@ -15,6 +15,7 @@ require_once __DIR__ . '/../src/OrderManager.php';
 require_once __DIR__ . '/../src/ReviewManager.php';
 require_once __DIR__ . '/../src/DiscountEngine.php';
 require_once __DIR__ . '/../src/Auth.php';
+require_once __DIR__ . '/_sqlite_compat.php';
 
 use DTBrand\Database;
 use DTBrand\ProductCatalog;
@@ -101,7 +102,7 @@ assertTest("Store Settings has Company Profile submenu", strpos($sidebarContent,
 assertTest("Store Settings has Payment Gateways submenu", strpos($sidebarContent, 'Payment Gateways Setup') !== false);
 assertTest("Store Settings has Shipping Setup submenu", strpos($sidebarContent, 'Shipping Logistics Setup') !== false || strpos($sidebarContent, 'Shipping &amp; Logistics Setup') !== false || strpos($sidebarContent, 'Shipping & Logistics Setup') !== false);
 
-assertTest("Reports has GST & GSTR-1 Ledger submenu", strpos($sidebarContent, 'GST &amp; GSTR-1 Ledger') !== false || strpos($sidebarContent, 'GST & GSTR-1 Ledger') !== false);
+assertTest("Reports has a recorded order tax summary submenu", strpos($sidebarContent, 'Recorded Order Tax Summary') !== false);
 assertTest("Users has Audit & Activity Logs submenu", strpos($sidebarContent, 'Audit &amp; Activity Logs') !== false || strpos($sidebarContent, 'Audit & Activity Logs') !== false);
 assertTest("CMS Pages has Homepage CMS submenu", strpos($sidebarContent, 'Homepage CMS') !== false);
 
@@ -113,12 +114,10 @@ echo "==========================================================================
 // establish an in-memory SQLite test fixture for full CRUD and business logic verification.
 $activePdo = Database::getConnection();
 if ($activePdo === null || Database::isMockMode()) {
-    $sqlite = new \PDO('sqlite::memory:');
+    $sqlite = dt_test_sqlite_pdo();
     $sqlite->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
     $sqlite->setAttribute(\PDO::ATTR_DEFAULT_FETCH_MODE, \PDO::FETCH_ASSOC);
-    if (method_exists($sqlite, 'sqliteCreateFunction')) {
-        $sqlite->sqliteCreateFunction('NOW', function() { return date('Y-m-d H:i:s'); });
-    }
+    dt_test_sqlite_create_function($sqlite, 'NOW', static function() { return date('Y-m-d H:i:s'); });
 
     $sqlite->exec("
         CREATE TABLE IF NOT EXISTS categories (
@@ -174,6 +173,7 @@ if ($activePdo === null || Database::isMockMode()) {
         CREATE TABLE IF NOT EXISTS customers (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT,
+            business_name TEXT,
             phone TEXT UNIQUE,
             email TEXT,
             password TEXT,
@@ -183,7 +183,9 @@ if ($activePdo === null || Database::isMockMode()) {
             city TEXT,
             state TEXT,
             gstin TEXT,
+            gst_verified INTEGER DEFAULT 0,
             pan TEXT,
+            kyc_status TEXT DEFAULT 'unverified',
             credit_limit REAL DEFAULT 0,
             outstanding_balance REAL DEFAULT 0,
             total_orders INTEGER DEFAULT 0,
@@ -263,6 +265,20 @@ if ($activePdo === null || Database::isMockMode()) {
             status TEXT,
             created_at TEXT
         );
+        CREATE TABLE IF NOT EXISTS inventory_ledger (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            product_id INTEGER NOT NULL,
+            variant_id INTEGER NULL,
+            sku TEXT NULL,
+            movement_type TEXT NOT NULL,
+            previous_qty INTEGER NOT NULL DEFAULT 0,
+            adjustment_qty INTEGER NOT NULL DEFAULT 0,
+            new_qty INTEGER NOT NULL DEFAULT 0,
+            reason TEXT NULL,
+            reference_id TEXT NULL,
+            operator TEXT NULL,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
         CREATE TABLE IF NOT EXISTS reviews (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             product_id INTEGER,
@@ -336,6 +352,9 @@ if ($activePdo === null || Database::isMockMode()) {
 
         INSERT INTO coupons (code, title, discount_type, discount_value, min_order_value, status, created_at)
         VALUES ('FESTIVE500', 'Festive Offer ₹500 OFF', 'flat', 500.00, 2999.00, 'active', datetime('now'));
+
+        INSERT INTO coupons (code, title, discount_type, discount_value, min_order_value, max_discount, status, created_at)
+        VALUES ('FESTIVE25', 'Test Festive 25% Coupon', 'percentage', 25.00, 1999.00, 1500.00, 'active', datetime('now'));
     ");
 
     Database::setPdo($sqlite, false);
@@ -359,6 +378,17 @@ assertTest("ReviewManager::getReviews returns reviews", is_array($reviews) && co
 
 $reviewStats = ReviewManager::getReviewStats();
 assertTest("ReviewManager::getReviewStats returns valid stats", isset($reviewStats['total']) && isset($reviewStats['avg_rating']));
+$savedReviewFixture = $sqlite->query('SELECT product_id, customer_name, rating, review_title, review_text, status, verified_buyer, created_at FROM reviews LIMIT 1')->fetch(PDO::FETCH_ASSOC);
+$sqlite->exec('DELETE FROM reviews');
+$emptySavedReviews = ReviewManager::getReviews();
+$emptySavedReviewStats = ReviewManager::getReviewStats();
+$emptyReviewSource = ReviewManager::getDataStatus();
+assertTest("ReviewManager does not substitute demo testimonials for a valid empty database", $emptySavedReviews === [] && ($emptyReviewSource['reviews'] ?? '') === 'database');
+assertTest("ReviewManager reports zero saved-review metrics for a valid empty database", ($emptySavedReviewStats['total'] ?? -1) === 0 && ($emptySavedReviewStats['avg_rating'] ?? -1) === 0.0 && ($emptyReviewSource['stats'] ?? '') === 'database');
+if (is_array($savedReviewFixture)) {
+    $restoreReview = $sqlite->prepare('INSERT INTO reviews (product_id, customer_name, rating, review_title, review_text, status, verified_buyer, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+    $restoreReview->execute(array_values($savedReviewFixture));
+}
 
 $discounts = DiscountEngine::getAllCoupons();
 assertTest("DiscountEngine::getAllCoupons returns coupon definitions", is_array($discounts) && count($discounts) > 0);
@@ -410,6 +440,7 @@ echo "==========================================================================
 
 // 1. Create a test order
 $testOrderData = [
+    'idempotency_key' => 'admin-suite-' . bin2hex(random_bytes(8)),
     'customer_name' => 'Agent Test Wholesale Partner',
     'customer_phone' => '+91 91704 63528',
     'customer_email' => 'agent.order.' . time() . '@jaihanumantex.in',
@@ -421,6 +452,7 @@ $testOrderData = [
     'items' => [
         [
             'product_id' => 1,
+            'variant_id' => 1,
             'quantity' => 2
         ]
     ]
@@ -431,6 +463,30 @@ assertTest("OrderManager::createOrder succeeds", isset($orderRes['success']) && 
 
 $testOrderId = (int)($orderRes['id'] ?? 0);
 $testOrderNumber = (string)($orderRes['order_number'] ?? '');
+
+$sameRetry = OrderManager::createOrder($testOrderData);
+assertTest(
+    "OrderManager reuses the matching durable idempotency request",
+    !empty($sameRetry['success']) && (int)($sameRetry['id'] ?? 0) === $testOrderId
+);
+
+$changedRetryData = $testOrderData;
+$changedRetryData['items'][0]['quantity'] = 1;
+$changedRetry = OrderManager::createOrder($changedRetryData);
+assertTest(
+    "OrderManager rejects reuse of an idempotency key for a changed cart",
+    empty($changedRetry['success']) && !empty($changedRetry['idempotency_conflict'])
+);
+
+$changedExplicitRetryData = $testOrderData;
+unset($changedExplicitRetryData['idempotency_key']);
+$changedExplicitRetryData['order_number'] = $testOrderNumber;
+$changedExplicitRetryData['items'][0]['quantity'] = 3;
+$changedExplicitRetry = OrderManager::createOrder($changedExplicitRetryData);
+assertTest(
+    "OrderManager rejects explicit order-number reuse for a changed checkout payload",
+    empty($changedExplicitRetry['success']) && !empty($changedExplicitRetry['idempotency_conflict'])
+);
 
 if ($testOrderId > 0) {
     // 2. Details lookup
@@ -444,8 +500,133 @@ if ($testOrderId > 0) {
     // 4. Bulk Update Status
     $bulkUpdRes = OrderManager::bulkUpdateStatus([$testOrderId], 'delivered');
     assertTest("OrderManager::bulkUpdateStatus updates order to delivered", isset($bulkUpdRes['success']) && $bulkUpdRes['success'] === true && ($bulkUpdRes['updated_count'] ?? 0) >= 1);
+    $backwardFulfillmentRejected = OrderManager::updateStatus($testOrderId, 'processing') === false;
+    $statusAfterBackwardAttempt = OrderManager::getOrderDetails($testOrderId)['fulfillment_status'] ?? '';
+    assertTest(
+        "Fulfillment status cannot move backward from delivered to processing",
+        $backwardFulfillmentRejected && $statusAfterBackwardAttempt === 'delivered'
+    );
+    $unverifiedRefundRejected = OrderManager::updateStatus($testOrderId, 'refunded') === false;
+    $statusAfterUnverifiedRefund = OrderManager::getOrderDetails($testOrderId)['fulfillment_status'] ?? '';
+    assertTest(
+        "Generic order status mutation cannot mark an order refunded without a verified refund flow",
+        $unverifiedRefundRejected && $statusAfterUnverifiedRefund === 'delivered'
+    );
+    $returnInitiatedAccepted = OrderManager::updateStatus($testOrderId, 'return_initiated');
+    $returnInitiatedStatus = OrderManager::getOrderDetails($testOrderId)['fulfillment_status'] ?? '';
+    assertTest("Return Initiated status offered by the admin UI is accepted by the backend", $returnInitiatedAccepted && $returnInitiatedStatus === 'return_initiated');
+    OrderManager::updateStatus($testOrderId, 'delivered');
+
+    $cancelTestData = $testOrderData;
+    $cancelTestData['idempotency_key'] = 'cancel-stock-' . bin2hex(random_bytes(6));
+    $cancelTestData['customer_phone'] = '+91 91704 63529';
+    $cancelTestData['customer_email'] = 'agent.cancel.' . time() . '@jaihanumantex.in';
+    $cancelTestData['items'] = [[
+        'product_id' => 1,
+        'variant_id' => 1,
+        'color' => 'Royal Red',
+        'size' => 'Free Size',
+        'quantity' => 1
+    ]];
+    $cancelOrder = OrderManager::createOrder($cancelTestData);
+    $cancelOrderId = (int)($cancelOrder['id'] ?? 0);
+    $orderTestDb = Database::getConnection();
+    $productStockBeforeCancel = (int)$orderTestDb->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn();
+    $variantStockBeforeCancel = (int)$orderTestDb->query('SELECT stock_qty FROM product_variants WHERE id = 1')->fetchColumn();
+    $cancelled = $cancelOrderId > 0 && OrderManager::updateStatus($cancelOrderId, 'cancelled');
+    $productStockAfterCancel = (int)$orderTestDb->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn();
+    $variantStockAfterCancel = (int)$orderTestDb->query('SELECT stock_qty FROM product_variants WHERE id = 1')->fetchColumn();
+    assertTest(
+        "Cancelling an unpaid order restores product and variant stock",
+        $cancelled && $productStockAfterCancel === $productStockBeforeCancel + 1 && $variantStockAfterCancel === $variantStockBeforeCancel + 1
+    );
+    OrderManager::updateStatus($cancelOrderId, 'cancelled');
+    $productStockAfterRepeatedCancel = (int)$orderTestDb->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn();
+    $variantStockAfterRepeatedCancel = (int)$orderTestDb->query('SELECT stock_qty FROM product_variants WHERE id = 1')->fetchColumn();
+    assertTest(
+        "Repeated cancellation does not restore the same stock twice",
+        $productStockAfterRepeatedCancel === $productStockAfterCancel && $variantStockAfterRepeatedCancel === $variantStockAfterCancel
+    );
+    $cancelledOrderReopened = OrderManager::updateStatus($cancelOrderId, 'processing');
+    $statusAfterReopenAttempt = OrderManager::getOrderDetails($cancelOrderId)['fulfillment_status'] ?? '';
+    assertTest(
+        "A late status callback cannot reopen a cancelled order",
+        !$cancelledOrderReopened && $statusAfterReopenAttempt === 'cancelled'
+    );
+    $bulkMixedStatus = OrderManager::bulkUpdateStatus([$testOrderId, $cancelOrderId], 'return_initiated');
+    assertTest(
+        "Bulk status reports successful and blocked order IDs separately",
+        ($bulkMixedStatus['success'] ?? false) === true
+            && ($bulkMixedStatus['partial'] ?? false) === true
+            && ($bulkMixedStatus['updated_ids'] ?? []) === [(string)$testOrderId]
+            && ($bulkMixedStatus['failed_ids'] ?? []) === [(string)$cancelOrderId]
+            && ($bulkMixedStatus['failed_count'] ?? 0) === 1
+    );
+    OrderManager::updateStatus($testOrderId, 'delivered');
+    OrderManager::deleteOrder($cancelOrderId);
+
+    $capturedCancelData = $cancelTestData;
+    $capturedCancelData['idempotency_key'] = 'captured-cancel-' . bin2hex(random_bytes(6));
+    $capturedCancelData['customer_phone'] = '+91 91704 63530';
+    $capturedCancelData['customer_email'] = 'agent.captured.cancel.' . time() . '@jaihanumantex.in';
+    $capturedCancelOrder = OrderManager::createOrder($capturedCancelData);
+    $capturedCancelId = (int)($capturedCancelOrder['id'] ?? 0);
+    $capturedOrderDetails = $capturedCancelId > 0 ? OrderManager::getOrderDetails($capturedCancelId) : null;
+    if ($capturedOrderDetails) {
+        $orderTestDb->prepare("INSERT INTO payment_transactions (order_id, order_number, transaction_id, amount, status, created_at) VALUES (?, ?, ?, ?, 'captured', datetime('now'))")
+            ->execute([$capturedCancelId, $capturedOrderDetails['order_number'], 'capture-before-order-reconcile-' . $capturedCancelId, (float)$capturedOrderDetails['total_amount']]);
+    }
+    $productStockBeforeCapturedCancel = (int)$orderTestDb->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn();
+    $capturedCancelApplied = $capturedCancelId > 0 && OrderManager::updateStatus($capturedCancelId, 'cancelled');
+    $productStockAfterCapturedCancel = (int)$orderTestDb->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn();
+    $capturedStatus = $capturedCancelId > 0 ? (OrderManager::getOrderDetails($capturedCancelId)['fulfillment_status'] ?? '') : '';
+    assertTest(
+        "Cancellation is blocked while a captured gateway payment awaits reconciliation",
+        !$capturedCancelApplied && $capturedStatus !== 'cancelled'
+            && $productStockAfterCapturedCancel === $productStockBeforeCapturedCancel,
+        'status=' . (string)$capturedStatus . ', cancelled=' . (int)$capturedCancelApplied
+            . ', stock=' . $productStockBeforeCapturedCancel . '->' . $productStockAfterCapturedCancel
+    );
+    assertTest(
+        "An order with a payment ledger record cannot be deleted before reconciliation",
+        $capturedCancelId > 0 && OrderManager::deleteOrder($capturedCancelId) === false
+    );
+    $orderTestDb->prepare('DELETE FROM payment_transactions WHERE order_id = ?')->execute([$capturedCancelId]);
+    if ($capturedCancelId > 0) OrderManager::updateStatus($capturedCancelId, 'cancelled');
+    if ($capturedCancelId > 0) OrderManager::deleteOrder($capturedCancelId);
+
+    // Exercise the cancellable pre-shipment paid-order path. Delivered orders
+    // are intentionally blocked from cancellation by the fulfillment rules.
+    $orderTestDb->prepare("UPDATE orders SET payment_status = 'paid', fulfillment_status = 'processing' WHERE id = ?")->execute([$testOrderId]);
+    assertTest(
+        "OrderManager refuses to permanently delete a paid order",
+        OrderManager::deleteOrder($testOrderId) === false
+    );
+    $protectedBulkDelete = OrderManager::bulkDeleteOrders([$testOrderId, 'MISSING-ORDER-REGRESSION']);
+    assertTest(
+        "Bulk delete reports protected and missing orders as failures",
+        ($protectedBulkDelete['success'] ?? true) === false
+            && ($protectedBulkDelete['deleted_count'] ?? -1) === 0
+            && ($protectedBulkDelete['failed_count'] ?? 0) === 2
+            && ($protectedBulkDelete['failed_ids'] ?? []) === [(string)$testOrderId, 'MISSING-ORDER-REGRESSION']
+    );
+    assertTest("OrderManager does not report a nonexistent order as deleted", OrderManager::deleteOrder('MISSING-ORDER-REGRESSION') === false);
+    $paidCancelStockBefore = (int)$orderTestDb->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn();
+    $paidCancelApplied = OrderManager::updateStatus($testOrderId, 'cancelled');
+    $paidCancelDetails = OrderManager::getOrderDetails($testOrderId);
+    $paidCancelStockAfter = (int)$orderTestDb->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn();
+    assertTest(
+        "Paid order cancellation records refund follow-up and does not restock inventory",
+        $paidCancelApplied
+            && ($paidCancelDetails['fulfillment_status'] ?? '') === 'cancelled'
+            && strpos((string)($paidCancelDetails['notes'] ?? ''), '[paid_order_cancel_refund_required]') !== false
+            && $paidCancelStockAfter === $paidCancelStockBefore
+    );
+    $orderTestDb->prepare("UPDATE orders SET payment_status = 'pending', fulfillment_status = 'processing', notes = REPLACE(notes, '[paid_order_cancel_refund_required]', '') WHERE id = ?")
+        ->execute([$testOrderId]);
 
     // 5. Delete Order
+    OrderManager::updateStatus($testOrderId, 'cancelled');
     $deleteOrderOk = OrderManager::deleteOrder($testOrderId);
     assertTest("OrderManager::deleteOrder permanently removes order", $deleteOrderOk === true);
 
@@ -506,8 +687,20 @@ echo "\n========================================================================
 echo "8. CUSTOMER ADDRESS BOOK & MULTI-DESTINATION MANAGEMENT TEST\n";
 echo "================================================================================\n";
 
-// 1. Save warehouse shipping address
-$addrRes1 = Auth::saveAddress(1, [
+// 1. Resolve valid live customer ID for foreign key compliance
+$addrCustId = 101;
+try {
+    $pdoAddr = \DTBrand\Database::getConnection();
+    if ($pdoAddr) {
+        $firstCustId = (int)$pdoAddr->query("SELECT id FROM customers ORDER BY id ASC LIMIT 1")->fetchColumn();
+        if ($firstCustId > 0) {
+            $addrCustId = $firstCustId;
+        }
+    }
+} catch (\Throwable $e) {}
+
+// Save warehouse shipping address
+$addrRes1 = Auth::saveAddress($addrCustId, [
     'recipient_name' => 'Surat Central Depot Godown',
     'phone' => '+91 91704 63528',
     'address_line1' => 'Plot 88, GIDC Industrial Estate, Pandesara',
@@ -521,7 +714,7 @@ $addrRes1 = Auth::saveAddress(1, [
 assertTest("Auth::saveAddress saves customer warehouse destination", isset($addrRes1['success']) && $addrRes1['success'] === true, json_encode($addrRes1));
 
 // 2. Save official billing address
-$addrRes2 = Auth::saveAddress(1, [
+$addrRes2 = Auth::saveAddress($addrCustId, [
     'recipient_name' => 'Rajesh Wholesalers Corporate HQ',
     'phone' => '+91 98250 12345',
     'address_line1' => 'Shop 104, Millennium Textile Market, Ring Road',
@@ -535,7 +728,7 @@ $addrRes2 = Auth::saveAddress(1, [
 assertTest("Auth::saveAddress saves customer official billing address", isset($addrRes2['success']) && $addrRes2['success'] === true, json_encode($addrRes2));
 
 // 3. Retrieve all saved addresses
-$allAddresses = Auth::getCustomerAddresses(1);
+$allAddresses = Auth::getCustomerAddresses($addrCustId);
 assertTest("Auth::getCustomerAddresses retrieves all saved addresses", is_array($allAddresses) && count($allAddresses) >= 2);
 assertTest("First address in list is designated billing address", isset($allAddresses[0]['address_type']) && $allAddresses[0]['address_type'] === 'billing');
 assertTest("Billing address has is_default set to 1", !empty($allAddresses[0]['is_default']));
@@ -565,8 +758,8 @@ assertTest("DeveloperManager::generateCurlSnippet outputs dynamic cURL command",
 
 // 3. API Health & Latency Telemetry
 $apiHealth = $devManager->getApiHealth();
-assertTest("DeveloperManager::getApiHealth computes health score", isset($apiHealth['health_score']) && is_numeric($apiHealth['health_score']));
-assertTest("DeveloperManager::getApiHealth computes uptime percent", isset($apiHealth['uptime_percent']) && is_numeric($apiHealth['uptime_percent']));
+assertTest("DeveloperManager::getApiHealth does not claim unmeasured endpoint health", ($apiHealth['status'] ?? '') === 'unavailable' && array_key_exists('health_score', $apiHealth) && $apiHealth['health_score'] === null);
+assertTest("DeveloperManager::getApiHealth does not claim unmeasured uptime", array_key_exists('uptime_percent', $apiHealth) && $apiHealth['uptime_percent'] === null && ($apiHealth['uptime_percent_formatted'] ?? '') === 'Unavailable');
 
 // 4. Queue Stats & Job Execution
 $queueStats = $devManager->getQueueStats();
@@ -576,7 +769,7 @@ assertTest("DeveloperManager::getQueueJobs returns job list", is_array($queueJob
 
 // 5. Webhook Events & Dispatch
 $webhooks = $devManager->getWebhookEvents();
-assertTest("DeveloperManager::getWebhookEvents returns event ledger", is_array($webhooks) && count($webhooks) >= 1);
+assertTest("DeveloperManager::getWebhookEvents returns saved event rows, including a valid empty ledger", is_array($webhooks));
 
 // 6. Route Map & Audit
 $routes = $devManager->getRouteMap();
@@ -597,7 +790,7 @@ assertTest("DeveloperManager::getDiagnostics evaluates system health status", is
 $apiKeys = $devManager->getApiKeys();
 assertTest("DeveloperManager::getApiKeys retrieves API key credentials", is_array($apiKeys));
 $testKey = $devManager->createApiKey('Test Suite Runner Key', 'read_only', ['catalog:read'], 60, 1);
-assertTest("DeveloperManager::createApiKey generates encrypted key record", isset($testKey['key_record']['id']) && !empty($testKey['plain_token']));
+assertTest("DeveloperManager::createApiKey does not claim unsupported persistence", ($testKey['status'] ?? '') === 'unavailable' && empty($testKey['success']) && ($testKey['plain_token'] ?? null) === null);
 if (!empty($testKey['key_record']['id'])) {
     $revokeOk = $devManager->revokeApiKey((int)$testKey['key_record']['id']);
     assertTest("DeveloperManager::revokeApiKey deactivates test key", $revokeOk === true);
@@ -631,8 +824,8 @@ assertTest("SystemManager::getStorageInfo returns disk usage metrics", isset($st
 
 // 4. Migration Governance
 $migrations = $sysManager->getMigrationHistory();
-assertTest("SystemManager::getMigrationHistory returns verified migrations ledger", is_array($migrations) && count($migrations) > 0);
-assertTest("First migration history record has valid applied status", ($migrations[0]['status'] ?? '') === 'applied');
+assertTest("SystemManager::getMigrationHistory returns recorded migrations only", is_array($migrations));
+assertTest("Migration history does not claim files are applied without a ledger", empty($migrations) || ($migrations[0]['status'] ?? '') === 'applied');
 
 // 5. Cache & OPcache
 $cacheStats = $sysManager->getCacheStats();
@@ -652,12 +845,16 @@ assertTest("SystemManager::getBackupHistory retrieves snapshot backups list", is
 $settings = $sysManager->getSettings();
 assertTest("SystemManager::getSettings returns full configuration dictionary", is_array($settings) && isset($settings['general']));
 $generalSettings = $sysManager->getSettings('general');
-assertTest("SystemManager::getSettings('general') returns section array", is_array($generalSettings) && !empty($generalSettings['site_name']));
+assertTest("SystemManager::getSettings('general') returns persisted section shape", is_array($generalSettings) && array_key_exists('site_name', $generalSettings));
 
 // 9. Dangerous Operations Gatekeeper
 $_SESSION['admin_user'] = ['id' => 1, 'role' => 'super_admin', 'name' => 'Gautam Sethi'];
 $_SESSION['csrf_token'] = 'test_token_2026';
-$verifyDangerous = $sysManager->verifyDangerousOperation('maintenance_toggle', 'Gautam@9006', 'test_token_2026');
+$sqlite->exec('CREATE TABLE IF NOT EXISTS admin_users (id INTEGER PRIMARY KEY, password_hash TEXT NOT NULL)');
+$testReauthPassword = 'Local-Test-Reauth-Only-2026!';
+$reauthInsert = $sqlite->prepare('INSERT OR REPLACE INTO admin_users (id, password_hash) VALUES (1, ?)');
+$reauthInsert->execute([password_hash($testReauthPassword, PASSWORD_DEFAULT)]);
+$verifyDangerous = $sysManager->verifyDangerousOperation('maintenance_toggle', $testReauthPassword, 'test_token_2026');
 assertTest("SystemManager::verifyDangerousOperation verifies super_admin password", !empty($verifyDangerous['verified']) && !empty($verifyDangerous['allowed']));
 
 // 10. Database Optimization
@@ -687,16 +884,51 @@ foreach ($settingsFiles as $sf) {
     assertTest("Settings file exists: {$sf}", file_exists(__DIR__ . '/../' . $sf));
 }
 
-// 2. Shared Loader & dt_set Helper
-require_once __DIR__ . '/../admin/settings/_shared.php';
+// 2. Pure value helper; protected page loader requires a real admin session.
+require_once __DIR__ . '/../admin/settings/value_helpers.php';
 $testFallback = dt_set('non_existent_key_for_test', 'Default Value');
 assertTest("dt_set helper returns fallback when key absent", $testFallback === 'Default Value');
 
 // 3. Multi-Gateway Payment Configuration
 require_once __DIR__ . '/../src/PaymentManager.php';
 use DTBrand\PaymentManager;
+$gatewayFixtureDb = Database::getConnection();
+if ($gatewayFixtureDb instanceof PDO && $gatewayFixtureDb->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+    // This suite uses an isolated in-memory database when the configured
+    // production database is unavailable. Seed the gateway schema there so
+    // the assertions exercise PaymentManager's database path, not its fallback.
+    $gatewayFixtureDb->exec("CREATE TABLE IF NOT EXISTS payment_gateways (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        gateway_key TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        description TEXT NULL,
+        is_active INTEGER NOT NULL DEFAULT 0,
+        is_test_mode INTEGER NOT NULL DEFAULT 1,
+        is_recommended INTEGER NOT NULL DEFAULT 0,
+        config_json TEXT NULL,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NULL
+    )");
+    $gatewayCount = (int)$gatewayFixtureDb->query('SELECT COUNT(*) FROM payment_gateways')->fetchColumn();
+    if ($gatewayCount === 0) {
+        $gatewayInsert = $gatewayFixtureDb->prepare('INSERT INTO payment_gateways (gateway_key, name, description, is_active, is_test_mode, is_recommended, config_json, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+        $gatewayFixtures = [
+            ['direct_upi', 'Direct UPI', 'Fixture UPI gateway', 1, 1, 1, json_encode(['upi_vpa' => '917046363528@okaxis', 'upi_name' => "DT Brand's & Jai Hanuman Tex", 'mcc' => '5691']), 10],
+            ['razorpay', 'Razorpay', 'Fixture card gateway', 1, 1, 0, json_encode(['key_id' => 'rzp_test_fixture']), 20],
+            ['cashfree', 'Cashfree', 'Fixture online gateway', 1, 1, 0, json_encode(['app_id' => 'cf_fixture']), 30],
+            ['cod', 'Cash on Delivery', 'Fixture delivery gateway', 1, 1, 0, json_encode(['handling_fee' => 0, 'min_order' => 299, 'max_order' => 25000]), 40],
+            ['whatsapp_pay', 'WhatsApp Pay', 'Fixture WhatsApp gateway', 1, 1, 0, json_encode(['phone' => '917046363528']), 50]
+        ];
+        foreach ($gatewayFixtures as $gatewayFixture) {
+            $gatewayInsert->execute($gatewayFixture);
+        }
+    }
+}
 $gateways = PaymentManager::getAllGateways(false);
 assertTest("PaymentManager::getAllGateways returns registered gateways", is_array($gateways) && count($gateways) >= 4);
+if ($gatewayFixtureDb instanceof PDO && $gatewayFixtureDb->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+    assertTest("PaymentManager reads gateway rows from the SQLite fixture", ($gateways['direct_upi']['name'] ?? '') === 'Direct UPI');
+}
 assertTest("Direct UPI gateway is registered", isset($gateways['direct_upi']));
 assertTest("Razorpay gateway is registered", isset($gateways['razorpay']));
 assertTest("Cashfree gateway is registered", isset($gateways['cashfree']));
@@ -762,14 +994,19 @@ assertTest("WhatsApp API get_info returns success", ($waInfo['success'] ?? false
 assertTest("WhatsApp API official number is 917046363528", ($waInfo['whatsapp_number'] ?? '') === '917046363528');
 
 $waBcast = callWaApiSuite(['action' => 'broadcast', 'audience' => 'wholesale', 'message' => 'Festive Silk Alert'], 'POST');
-assertTest("WhatsApp API broadcast returns success and queued status", ($waBcast['success'] ?? false) === true && ($waBcast['status'] ?? '') === 'queued');
-assertTest("WhatsApp API broadcast returns recipient count", ($waBcast['recipients_count'] ?? 0) > 0);
+assertTest("WhatsApp API refuses fake broadcast success until provider dispatch is configured", ($waBcast['success'] ?? true) === false && ($waBcast['error'] ?? '') === 'whatsapp_provider_unavailable');
 
 $waPing = callWaApiSuite(['action' => 'test_ping']);
-assertTest("WhatsApp API test_ping returns operational status", ($waPing['success'] ?? false) === true && ($waPing['status'] ?? '') === 'operational');
+assertTest("WhatsApp API test_ping does not claim an unconfigured gateway is operational", ($waPing['success'] ?? true) === false && ($waPing['error'] ?? '') === 'whatsapp_provider_unavailable');
 
 $waTpls = callWaApiSuite(['action' => 'get_templates']);
-assertTest("WhatsApp API get_templates returns verified templates", ($waTpls['success'] ?? false) === true && count($waTpls['templates'] ?? []) >= 3);
+assertTest("WhatsApp API get_templates returns saved or mock templates", ($waTpls['success'] ?? false) === true && count($waTpls['templates'] ?? []) >= 3);
+
+$campaignsAdminSource = (string)file_get_contents(__DIR__ . '/../admin/marketing/campaigns.php');
+assertTest("Marketing campaign hub does not present fabricated delivery or revenue metrics", !str_contains($campaignsAdminSource, '48,500 Contacts') && !str_contains($campaignsAdminSource, '99.2% WhatsApp Delivery') && !str_contains($campaignsAdminSource, '₹8,40,000') && str_contains($campaignsAdminSource, 'Campaign creation unavailable'));
+$waHubSource = (string)file_get_contents(__DIR__ . '/../admin/whatsapp/index.php');
+$waLeadSource = (string)file_get_contents(__DIR__ . '/../admin/whatsapp/leads.php');
+assertTest("WhatsApp CRM demo contacts cannot open real chat links", str_contains($waHubSource, '$isDemoData || $cPhone ===') && str_contains($waLeadSource, 'if ($isDemoData):'));
 
 // Zero raw dialogs in WhatsApp CRM files
 $waRawConfirm = false;
@@ -926,6 +1163,16 @@ assertTest("api/products.php GET list returns products payload", is_array($prodA
 
 $prodApiGet = callProductApiSuite(['id' => 1], 'GET');
 assertTest("api/products.php GET single product retrieves valid item", is_array($prodApiGet) && ((int)($prodApiGet['id'] ?? ($prodApiGet['product']['id'] ?? 0)) === 1));
+
+$refundPageContent = file_get_contents(__DIR__ . '/../admin/orders/refunds.php');
+assertTest(
+    "Refund queue includes only settled/partial refunds and explicitly flagged refund follow-ups",
+    strpos($refundPageContent, "o.payment_status IN ('refunded', 'partially_refunded')") !== false
+        && strpos($refundPageContent, '[paid_order_cancel_refund_required]') !== false
+        && strpos($refundPageContent, '[late_payment_after_cancel_refund_required]') !== false
+        && strpos($refundPageContent, "OR o.fulfillment_status = 'cancelled'") === false
+);
+assertTest("Refund queue labels unresolved paid cancellations as Refund Follow-up Required", strpos($refundPageContent, "'Refund Follow-up Required'") !== false);
 
 echo "\n================================================================================\n";
 echo "SUMMARY: {$passed} PASSED, {$failed} FAILED\n";

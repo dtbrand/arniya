@@ -42,7 +42,7 @@
     };
     /** POST to the category API; rejects unless the server reports success. */
     function post(payload) {
-        return fetch('/api/categories.php', {
+        return window.dtAdminFetch('/api/categories.php', {
             method: 'POST',
             credentials: 'same-origin',
             headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
@@ -70,7 +70,7 @@
     function upload(file) {
         var fd = new FormData();
         fd.append('file', file);
-        return fetch('/api/upload.php', {
+        return window.dtAdminFetch('/api/upload.php', {
             method: 'POST',
             credentials: 'same-origin',
             headers: { 'X-Requested-With': 'XMLHttpRequest' },
@@ -220,7 +220,7 @@
                 true
             );
         } else {
-            doDel();
+            toast('The delete confirmation is unavailable. Reload the page and try again.', 'error');
         }
     };
 

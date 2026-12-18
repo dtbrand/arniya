@@ -5,16 +5,19 @@
  * Section 34: Admin Users / Roles / Permissions
  */
 
+/* Require the admin guard before reading or changing staff access. */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) require_once $__dtg;
+require_once $__dtg;
 
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/AdminSecurityManager.php';
 
 use DTBrand\AdminSecurityManager;
+use DTBrand\Database;
 
 $secManager = AdminSecurityManager::getInstance();
 $page_title = "Granular Role-Permission Matrix Studio";
@@ -22,6 +25,7 @@ $active_nav = "users";
 $current_subnav = "permissions";
 
 $roles = $secManager->getRoles();
+$roleCountsAreLive = ($secManager->getReadStatus('roles') === 'database');
 $currentRoleSlug = strtolower(trim((string)($_GET['role'] ?? 'admin')));
 $roleSlugs = array_column($roles, 'slug');
 if (!in_array($currentRoleSlug, $roleSlugs, true)) {
@@ -31,13 +35,17 @@ if (!in_array($currentRoleSlug, $roleSlugs, true)) {
 $modules = AdminSecurityManager::MODULES;
 $actions = AdminSecurityManager::ACTIONS;
 $assignedPerms = $secManager->getRolePermissions($currentRoleSlug);
+$permissionsReadStatus = $secManager->getRolePermissionsReadStatus();
 
 $sessionRole = strtolower((string)($_SESSION['admin_user']['role'] ?? $_SESSION['admin_role'] ?? 'admin'));
 $isSuper = ($sessionRole === 'super_admin');
+$canEditPermissions = $isSuper && $currentRoleSlug !== 'super_admin' && $permissionsReadStatus === 'database' && !Database::isMockMode();
 ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <meta name="csrf-token" content="<?= htmlspecialchars(function_exists('dt_csrf_token') ? dt_csrf_token() : '', ENT_QUOTES, 'UTF-8') ?>">
+
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Granular Permissions Matrix — DT Brand's Admin</title>
@@ -100,8 +108,8 @@ $isSuper = ($sessionRole === 'super_admin');
                         Roles Roster
                     </a>
                     <?php if ($isSuper && $currentRoleSlug !== 'super_admin'): ?>
-                    <button type="button" id="btnSavePerms" onclick="dtSavePermissionsMatrix('<?php echo htmlspecialchars($currentRoleSlug); ?>')" class="dt-btn-gold">
-                        Save Permission Matrix
+                    <button type="button" id="btnSavePerms" onclick="dtSavePermissionsMatrix(<?php echo htmlspecialchars(json_encode((string)($currentRoleSlug), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)" class="dt-btn-gold" <?php echo $canEditPermissions ? '' : 'disabled title="Persistent permission storage is unavailable"'; ?>>
+                        <?php echo $canEditPermissions ? 'Save Permission Matrix' : 'Save unavailable'; ?>
                     </button>
                     <?php endif; ?>
                 </div>
@@ -113,7 +121,11 @@ $isSuper = ($sessionRole === 'super_admin');
                 <a href="?role=<?php echo urlencode($r['slug']); ?>" class="dt-role-tab <?php echo $currentRoleSlug === $r['slug'] ? 'active' : ''; ?>">
                     <?php echo htmlspecialchars($r['name']); ?>
                     <span class="dt-badge <?php echo $r['slug'] === 'super_admin' ? 'gold' : 'info'; ?>" style="font-size:0.7rem; padding:1px 6px;">
-                        <?php echo (int)$r['user_count']; ?>
+                        <?php if ($roleCountsAreLive): ?>
+                            <?php echo (int)$r['user_count']; ?>
+                        <?php else: ?>
+                            <span aria-label="Live account count unavailable" title="Live account count unavailable">—</span>
+                        <?php endif; ?>
                     </span>
                 </a>
                 <?php endforeach; ?>
@@ -121,6 +133,12 @@ $isSuper = ($sessionRole === 'super_admin');
 
             <!-- Permission Matrix Container -->
             <div class="adm-card" style="border-radius:0 8px 8px 8px; border-top-color:#D4AF37;">
+
+                <?php if (in_array($permissionsReadStatus, ['demo', 'unavailable', 'query_error'], true)): ?>
+                <div role="alert" style="padding:14px 20px;background:#FFFBEB;border-bottom:1px solid #FDE68A;color:#713F12;font-weight:600;">
+                    <?php if ($permissionsReadStatus === 'query_error'): ?>Saved permissions could not be read. The displayed empty matrix is not proof that no grants exist; editing is disabled.<?php elseif ($permissionsReadStatus === 'demo'): ?>Demo mode: this matrix shows baseline examples, not saved role grants. Editing is disabled.<?php else: ?>Permission storage is unavailable. The displayed baseline is not confirmed saved policy; editing is disabled.<?php endif; ?>
+                </div>
+                <?php endif; ?>
                 
                 <!-- Notice Banner -->
                 <div style="padding:14px 20px; background:#FAF5E8; border-bottom:1px solid #E6CA65; display:flex; justify-content:space-between; align-items:center;">
@@ -137,7 +155,7 @@ $isSuper = ($sessionRole === 'super_admin');
                         </div>
                     </div>
 
-                    <?php if ($currentRoleSlug !== 'super_admin' && $isSuper): ?>
+                    <?php if ($canEditPermissions): ?>
                     <div style="display:flex; gap:8px;">
                         <button type="button" onclick="dtToggleAllPermissions(true)" class="dt-btn-pale" style="font-size:0.75rem; padding:4px 10px;">Select All</button>
                         <button type="button" onclick="dtToggleAllPermissions(false)" class="dt-btn-pale" style="font-size:0.75rem; padding:4px 10px;">Clear All</button>
@@ -173,7 +191,7 @@ $isSuper = ($sessionRole === 'super_admin');
                                     } elseif (isset($assignedPerms[$mod]) && in_array($act, $assignedPerms[$mod], true)) {
                                         $isAllowed = true;
                                     }
-                                    $isDisabled = ($currentRoleSlug === 'super_admin' || !$isSuper);
+                                    $isDisabled = ($currentRoleSlug === 'super_admin' || !$canEditPermissions);
                                 ?>
                                 <td>
                                     <input type="checkbox" 
@@ -192,12 +210,12 @@ $isSuper = ($sessionRole === 'super_admin');
                 </div>
 
                 <!-- Bottom Action Bar -->
-                <?php if ($currentRoleSlug !== 'super_admin' && $isSuper): ?>
+                <?php if ($canEditPermissions): ?>
                 <div style="padding:16px 20px; background:#FAFAFA; border-top:1px solid #E2E8F0; display:flex; justify-content:space-between; align-items:center;">
                     <span style="font-size:0.78rem; color:#64748B;">
                         Policy enforcement is immediate upon saving. Logged-in staff will adopt new authorizations dynamically.
                     </span>
-                    <button type="button" onclick="dtSavePermissionsMatrix('<?php echo htmlspecialchars($currentRoleSlug); ?>')" class="dt-btn-gold">
+                    <button type="button" onclick="dtSavePermissionsMatrix(<?php echo htmlspecialchars(json_encode((string)($currentRoleSlug), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)" class="dt-btn-gold">
                         Save Permission Matrix
                     </button>
                 </div>

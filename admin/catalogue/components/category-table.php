@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling catalogue data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * category-table.php — Category Table Component
@@ -11,8 +17,25 @@ require_once __DIR__ . '/../../../src/Database.php';
 use DTBrand\ProductCatalog;
 use DTBrand\Database;
 
-$categoriesList = ProductCatalog::getCategoriesWithDetails();
-$allProducts = ProductCatalog::getAll(true);
+$categoriesList = [];
+$categoryLoadError = false;
+$subcategoryCountsByCategory = [];
+$categoryDb = Database::getConnection();
+if ($categoryDb === null || Database::isMockMode()) {
+    $categoryLoadError = true;
+} else {
+    try {
+        $categoriesList = ProductCatalog::getCategoriesWithDetails(false);
+        $subcategoryRows = Database::query('SELECT category_id, COUNT(*) AS subcategory_count FROM subcategories GROUP BY category_id');
+        foreach ($subcategoryRows as $subcategoryRow) {
+            $subcategoryCountsByCategory[(int)$subcategoryRow['category_id']] = (int)$subcategoryRow['subcategory_count'];
+        }
+    } catch (\Throwable $e) {
+        $categoriesList = [];
+        $subcategoryCountsByCategory = [];
+        $categoryLoadError = true;
+    }
+}
 $totalCatCount = count($categoriesList);
 ?>
 <div class="dt-cat-card">
@@ -43,48 +66,52 @@ $totalCatCount = count($categoriesList);
                     <th>Slug</th>
                     <th>Subcategories</th>
                     <th>Products</th>
-                    <th>Featured</th>
-                    <th>Display Style</th>
+                    <th>Media</th>
                     <th>Status</th>
                     <th style="text-align:right;">Actions</th>
                 </tr>
             </thead>
             <tbody>
+                <?php if ($categoryLoadError): ?>
+                    <tr><td colspan="9" style="padding:18px; color:#B45309;">Category data is unavailable. Check the database connection and catalogue tables.</td></tr>
+                <?php elseif (!$categoriesList): ?>
+                    <tr><td colspan="9" style="padding:18px; color:#64748b;">No categories have been saved yet.</td></tr>
+                <?php else: ?>
                 <?php foreach ($categoriesList as $idx => $cat): ?>
                     <?php
-                    $catId = $cat['id'] ?? ($idx + 1);
-                    $catName = $cat['name'] ?? 'Category';
-                    $catSlug = $cat['slug'] ?? strtolower(str_replace(' ', '-', $catName));
-                    $catImg = !empty($cat['image']) ? $cat['image'] : ('/assets/images/product' . (($idx % 6) + 1) . '.png');
+                    $catId = (int)($cat['id'] ?? ($idx + 1));
+                    $catName = (string)($cat['name'] ?? 'Category');
+                    $catSlug = (string)($cat['slug'] ?? strtolower(str_replace(' ', '-', $catName)));
+                    $catImg = !empty($cat['has_image']) ? (string)($cat['image'] ?? '') : '';
                     
                     // Count real products matching this category
-                    $matchingProds = count(array_filter($allProducts, function($p) use ($catName) {
-                        return strtolower($p['category'] ?? '') === strtolower($catName);
-                    }));
+                    $matchingProds = (int)($cat['products_count'] ?? 0);
                     $skuDisplay = $matchingProds > 0 ? "{$matchingProds} SKUs" : "0 SKUs";
+                    $catStatus = strtolower((string)($cat['status'] ?? '')) === 'active' ? 'Active' : 'Inactive';
+                    $mediaLabel = !empty($cat['banner_image']) ? 'Banner set' : (!empty($cat['has_image']) ? 'Image set' : 'No media');
                     ?>
-                    <tr id="cat-row-<?= $catId ?>" data-status="active">
+                    <tr id="cat-row-<?= $catId ?>" data-status="<?= $catStatus === 'Active' ? 'active' : 'inactive' ?>">
                         <td style="text-align:center;"><input type="checkbox" class="cat-row-chk" value="<?= $catId ?>"></td>
-                        <td><img src="<?= htmlspecialchars($catImg) ?>" onerror="this.src='/assets/images/product1.png';" style="width:36px; height:36px; border-radius:4px; object-fit:cover; border:1px solid #e2e8f0;"></td>
+                        <td><?php if ($catImg !== ''): ?><img src="<?= htmlspecialchars($catImg, ENT_QUOTES, 'UTF-8') ?>" onerror="this.src='/assets/images/no-image.svg';" style="width:36px; height:36px; border-radius:4px; object-fit:cover; border:1px solid #e2e8f0;"><?php else: ?><span style="color:#64748b;">—</span><?php endif; ?></td>
                         <td>
-                            <a href="/admin/catalogue/categories/view.php?id=<?= $catId ?>" style="font-weight:700; color:#181512; text-decoration:none; font-size:12.5px;"><?= htmlspecialchars($catName) ?></a>
-                            <div style="font-size:11px; color:#64748b; margin-top:2px;">Surat Central Depot Master Line</div>
+                            <a href="/admin/catalogue/categories/view.php?id=<?= $catId ?>" style="font-weight:700; color:#181512; text-decoration:none; font-size:12.5px;"><?= htmlspecialchars((string)$catName, ENT_QUOTES, 'UTF-8') ?></a>
+                            <div style="font-size:11px; color:#64748b; margin-top:2px;">Catalog category</div>
                         </td>
-                        <td><code style="font-size:11px; background:#f1f5f9; padding:2px 5px; border-radius:3px;"><?= htmlspecialchars($catSlug) ?></code></td>
-                        <td><span class="dt-badge blue">Direct Root</span></td>
+                        <td><code style="font-size:11px; background:#f1f5f9; padding:2px 5px; border-radius:3px;"><?= htmlspecialchars((string)$catSlug, ENT_QUOTES, 'UTF-8') ?></code></td>
+                        <td><span class="dt-badge blue"><?= (int)($subcategoryCountsByCategory[$catId] ?? 0) ?></span></td>
                         <td><strong><?= $skuDisplay ?></strong></td>
-                        <td><button type="button" class="wp-star-btn active" onclick="window.DT_CATEGORIES.toggleFeatured(this, <?= $catId ?>, '<?= addslashes($catName) ?>')" title="Toggle Featured"><svg width="12" height="12" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></button></td>
-                        <td><span class="dt-badge gold">Banner + Grid</span></td>
-                        <td><span class="dt-badge green">Active</span></td>
+                        <td><span class="dt-badge gold"><?= htmlspecialchars($mediaLabel, ENT_QUOTES, 'UTF-8') ?></span></td>
+                        <td><span class="dt-badge <?= $catStatus === 'Active' ? 'green' : 'red' ?>"><?= $catStatus ?></span></td>
                         <td style="text-align:right;">
                             <div style="display:inline-flex; gap:4px;">
                                 <a href="/admin/catalogue/categories/view.php?id=<?= $catId ?>" class="dt-btn-action-sm pale-gold" style="height:24px; padding:0 8px; font-size:11px;">View</a>
                                 <a href="/admin/catalogue/categories/edit.php?id=<?= $catId ?>" class="dt-btn-action-sm pale-gold" style="height:24px; padding:0 8px; font-size:11px;">Edit</a>
-                                <button type="button" class="dt-btn-action-sm danger" onclick="window.DT_CATALOGUE.deleteRow('cat-row-<?= $catId ?>', '<?= addslashes($catName) ?>')" style="height:24px; padding:0 6px; display:inline-flex; align-items:center; justify-content:center;" title="Delete Category"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
+                                <button type="button" class="dt-btn-action-sm danger" onclick="window.DT_CATALOGUE.deleteRow(<?php echo htmlspecialchars(json_encode((string)('cat-row-' . (string)$catId), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($catName), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)" style="height:24px; padding:0 6px; display:inline-flex; align-items:center; justify-content:center;" title="Delete Category"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
                             </div>
                         </td>
                     </tr>
                 <?php endforeach; ?>
+                <?php endif; ?>
             </tbody>
         </table>
     </div>

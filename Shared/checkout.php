@@ -7,16 +7,19 @@
 require_once __DIR__ . '/../src/ProductCatalog.php';
 require_once __DIR__ . '/../src/Database.php';
 require_once __DIR__ . '/../src/PaymentManager.php';
+require_once __DIR__ . '/../src/PricingCalculator.php';
 require_once __DIR__ . '/../src/Auth.php';
 require_once __DIR__ . '/../src/CustomerManager.php';
+require_once __DIR__ . '/../src/BannerRenderer.php';
 
 use DTBrand\ProductCatalog;
 use DTBrand\PaymentManager;
+use DTBrand\PricingCalculator;
 use DTBrand\Auth;
 use DTBrand\CustomerManager;
 
 Auth::initSession();
-$coCurrentUser = Auth::getCurrentUser();
+$coCurrentUser = Auth::getVerifiedCurrentUser();
 $coCustomerProfile = null;
 $coSavedAddresses = [];
 
@@ -35,16 +38,23 @@ if (Auth::isAdminLoggedIn()) {
 if ($coRole === 'wholesaler') { $coRole = 'wholesale'; }
 if ($coRole === '' || $coRole === 'retail') { $coRole = 'customer'; }
 
-$dbProductsForCheckout = ProductCatalog::getForRole($coRole);
+$dbProductsForCheckout = empty($GLOBALS['dt_all_products_bootstrapped']) ? ProductCatalog::getForRole($coRole) : null;
 $paymentGateways = PaymentManager::getPublicConfig();
+$checkoutGstRate = PricingCalculator::getConfiguredGstRate();
 ?>
 <script>
-window.allProducts = <?php echo json_encode($dbProductsForCheckout); ?>;
-window.paymentGatewaysConfig = <?php echo json_encode($paymentGateways); ?>;
-window.DT_LOGGED_USER = <?php echo json_encode($coCurrentUser ?: null); ?>;
-window.DT_CUSTOMER_PROFILE = <?php echo json_encode($coCustomerProfile ?: null); ?>;
-window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? []); ?>;
+<?php if ($dbProductsForCheckout !== null): $GLOBALS['dt_all_products_bootstrapped'] = true; ?>
+if (!window.allProducts || !window.allProducts.length) {
+    window.allProducts = <?php echo json_encode($dbProductsForCheckout, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE); ?>;
+}
+<?php endif; ?>
+window.paymentGatewaysConfig = <?php echo json_encode($paymentGateways, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE); ?>;
+window.DT_CHECKOUT_GST_RATE = <?= json_encode($checkoutGstRate, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT); ?>;
+window.DT_LOGGED_USER = <?php echo json_encode($coCurrentUser ?: null, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE); ?>;
+window.DT_CUSTOMER_PROFILE = <?php echo json_encode($coCustomerProfile ?: null, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE); ?>;
+window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? [], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE); ?>;
 </script>
+<script src="/assets/js/lib/qrcode-generator.js?v=<?= @filemtime(__DIR__ . '/../assets/js/lib/qrcode-generator.js') ?: '2.0.4' ?>"></script>
 
 <!-- ════════════════════════════════════════════════════
      NEXT-LEVEL LUXURY CHECKOUT STYLES
@@ -1064,7 +1074,7 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? []); ?>;
         <!-- Header -->
         <div class="co-header">
             <div class="co-header-brand">
-                <img src="/assets/images/logo.png" onerror="this.onerror=null; this.src='/Shared/Asset/images/logo.png';" alt="DT Brand's" style="height:34px; width:auto; max-width:130px; object-fit:contain;">
+                <img src="/assets/images/logo.png" onerror="this.onerror=null; this.src='/assets/images/no-image.svg';" alt="DT Brand's" style="height:34px; width:auto; max-width:130px; object-fit:contain;">
                 <div class="co-title-group">
                     <h2>Secure Luxury Checkout</h2>
                     <span>DT Brand's &amp; Jai Hanuman Tex</span>
@@ -1074,6 +1084,8 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? []); ?>;
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
             </button>
         </div>
+
+        <?= \DTBrand\BannerRenderer::render('checkout_offer', 'dt-placement-banner--checkout') ?>
 
         <!-- Progress Steps -->
         <div class="co-progress-bar">
@@ -1204,7 +1216,7 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? []); ?>;
                     </div>
                     <div class="co-payment-options">
                         
-                        <!-- Option 1: Instant Direct UPI (Recommended - 0% Fee) -->
+                        <!-- Option 1: Instant Direct UPI -->
                         <div class="co-pay-option selected" data-method="direct_upi" onclick="window.selectPaymentMethod('direct_upi')">
                             <div class="co-pay-radio"></div>
                             <div class="co-pay-icon upi">
@@ -1213,9 +1225,9 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? []); ?>;
                             <div class="co-pay-text">
                                 <div class="co-pay-name">
                                     <span>Instant UPI / Apps / QR</span>
-                                    <span class="co-pay-tag"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="vertical-align:middle; margin-right:3px;"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"></path></svg>Recommended (0% Fee)</span>
+                                    <span class="co-pay-tag" data-recommended-badge hidden>Recommended</span>
                                 </div>
-                                <div class="co-pay-desc">Auto-opens GPay, PhonePe, Paytm, CRED on mobile or dynamic QR on desktop</div>
+                                <div class="co-pay-desc">Pay using the saved UPI details, an app link, or the order QR when enabled</div>
                             </div>
                         </div>
 
@@ -1229,24 +1241,37 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? []); ?>;
                                 <div class="co-pay-name">
                                     <span>Credit / Debit Cards &amp; NetBanking</span>
                                     <span class="co-pay-tag">50+ Banks</span>
+                                    <span class="co-pay-tag" data-recommended-badge hidden>Recommended</span>
                                 </div>
                                 <div class="co-pay-desc">Visa, Mastercard, RuPay, NetBanking, Wallets &amp; EMI</div>
                             </div>
                         </div>
 
-                        <!-- Option 3: Cash on Delivery (COD) -->
+                        <!-- Option 3: Cashfree hosted checkout -->
+                        <div class="co-pay-option" data-method="cashfree" onclick="window.selectPaymentMethod('cashfree')">
+                            <div class="co-pay-radio"></div>
+                            <div class="co-pay-icon cards">
+                                <svg viewBox="0 0 24 24"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"></rect><line x1="1" y1="10" x2="23" y2="10"></line></svg>
+                            </div>
+                            <div class="co-pay-text">
+                                <div class="co-pay-name"><span>Secure Online Payment</span><span class="co-pay-tag">Cashfree</span><span class="co-pay-tag" data-recommended-badge hidden>Recommended</span></div>
+                                <div class="co-pay-desc">Cards, UPI, and NetBanking through Cashfree checkout</div>
+                            </div>
+                        </div>
+
+                        <!-- Option 4: Cash on Delivery (COD) -->
                         <div class="co-pay-option" data-method="cod" onclick="window.selectPaymentMethod('cod')">
                             <div class="co-pay-radio"></div>
                             <div class="co-pay-icon cod">
                                 <svg viewBox="0 0 24 24"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
                             </div>
                             <div class="co-pay-text">
-                                <div class="co-pay-name"><span>Cash on Delivery (COD)</span></div>
+                                <div class="co-pay-name"><span>Cash on Delivery (COD)</span><span class="co-pay-tag" data-recommended-badge hidden>Recommended</span></div>
                                 <div class="co-pay-desc">Pay in cash upon doorstep courier delivery</div>
                             </div>
                         </div>
 
-                        <!-- Option 4: Direct WhatsApp Concierge Order -->
+                        <!-- Option 5: Direct WhatsApp Concierge Order -->
                         <div class="co-pay-option" data-method="whatsapp" onclick="window.selectPaymentMethod('whatsapp')">
                             <div class="co-pay-radio"></div>
                             <div class="co-pay-icon wa">
@@ -1255,9 +1280,10 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? []); ?>;
                             <div class="co-pay-text">
                                 <div class="co-pay-name">
                                     <span>Direct WhatsApp Order &amp; Pay</span>
-                                    <span class="co-pay-tag">Stylist Help</span>
+                                    <span class="co-pay-tag">Order request</span>
+                                    <span class="co-pay-tag" data-recommended-badge hidden>Recommended</span>
                                 </div>
-                                <div class="co-pay-desc">Instant booking with live concierge stylist on WhatsApp (+91 70463 63528)</div>
+                                <div class="co-pay-desc">Review and send your order details in WhatsApp</div>
                             </div>
                         </div>
 
@@ -1280,7 +1306,7 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? []); ?>;
 
                 <!-- Coupon Box -->
                 <div class="co-coupon-wrap">
-                    <input type="text" id="coCouponInput" class="co-coupon-input" placeholder="Promo code (e.g. ROYAL10)">
+                    <input type="text" id="coCouponInput" class="co-coupon-input" placeholder="Promo code (e.g. FESTIVE25 or ROYAL10)">
                     <button class="co-coupon-btn" id="coApplyCouponBtn">Apply</button>
                 </div>
                 <div id="coCouponMessage" style="font-size: 0.72rem; font-weight: 700; display: none;"></div>
@@ -1295,13 +1321,17 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? []); ?>;
                         <span>Luxury Discount</span>
                         <span id="coDiscountVal">-₹0</span>
                     </div>
+                    <div class="co-price-row" id="coPaymentFeeRow" style="display:none;">
+                        <span>Cash on Delivery Fee</span>
+                        <span id="coPaymentFeeVal">₹0</span>
+                    </div>
                     <div class="co-price-row">
                         <span style="display:inline-flex; align-items:center; gap:5px;"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#D4AF37" stroke-width="2.5"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"></path></svg>Express Priority Delivery</span>
                         <span style="color: var(--co-green); font-weight: 800;">FREE DISPATCH</span>
                     </div>
                     <div class="co-price-row">
-                        <span>GST &amp; Taxes</span>
-                        <span style="color: #15803D; font-weight: 800;">Included (100% Tax Paid)</span>
+                        <span>GST (<?= htmlspecialchars(rtrim(rtrim(number_format($checkoutGstRate, 2, '.', ''), '0'), '.') ) ?>%)</span>
+                        <span id="coGstVal">₹0</span>
                     </div>
                     <div class="co-price-row total">
                         <span>Grand Total</span>
@@ -1356,6 +1386,7 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? []); ?>;
                     <div style="font-size:0.75rem; color:#475569; font-weight:600; margin-bottom:10px;">
                         Scan with <strong>Google Pay, PhonePe, Paytm, BHIM, CRED</strong>
                     </div>
+                    <p id="coUpiQrError" hidden role="status" style="font-size:0.75rem;color:#991B1B;">The order QR could not be generated. Use a UPI app link or copy the UPI ID.</p>
                 </div>
 
                 <!-- Mobile 1-Tap App Launcher Buttons -->
@@ -1382,7 +1413,7 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? []); ?>;
                     <label style="font-size:0.76rem; font-weight:800; color:#111827; display:block; margin-bottom:5px;">Enter 12-Digit UPI UTR / Reference No. (after paying):</label>
                     <div style="display:flex; gap:6px;">
                         <input type="text" id="coUpiUtrInput" class="co-input" placeholder="e.g. 423891028392" maxlength="12" style="font-size:0.84rem; font-weight:800; letter-spacing:0.06em;">
-                        <button type="button" id="coSubmitUtrBtn" class="co-coupon-btn dt-btn dt-btn-gold" style="white-space:nowrap;" onclick="submitUpiUtr()">Submit &amp; Confirm</button>
+                        <button type="button" id="coSubmitUtrBtn" class="co-coupon-btn dt-btn dt-btn-gold" style="white-space:nowrap;" onclick="submitUpiUtr()">Submit UTR for Review</button>
                     </div>
                 </div>
             </div>
@@ -1426,17 +1457,23 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? []); ?>;
     var upiTimerInterval = null;
     var coIsPlacingOrder = false;
     var coActiveOrderNumber = null;
-    window.coActiveOrderNumber = null;
-
-    var BRAND_WHATSAPP_NUMBER = '917046363528';
+    try { coActiveOrderNumber = sessionStorage.getItem('dt_checkout_pending_order_number') || null; } catch (e) {}
+    window.coActiveOrderNumber = coActiveOrderNumber;
 
     /* Global open/close triggers */
     window.openCheckout = function() {
         var modal = document.getElementById('checkoutBackdrop');
         if (!modal) return;
         if (typeof window.closeCartDrawer === 'function') window.closeCartDrawer();
+        if (typeof window.closeWishlistDrawer === 'function') window.closeWishlistDrawer();
+        if (typeof window.closeQV === 'function') window.closeQV();
 
-        var cart = window.cartState || JSON.parse(localStorage.getItem('dtbrands_cart') || '[]');
+        var cart = [];
+        try {
+            cart = JSON.parse(localStorage.getItem('dtbrands_cart') || '[]') || [];
+        } catch(e) { cart = window.cartState || []; }
+        window.cartState = cart;
+
         if (!cart || cart.length === 0) {
             showCoNotice('Your shopping bag is empty! Add items to checkout.', false);
             return;
@@ -1452,8 +1489,13 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? []); ?>;
         modal.removeAttribute('inert');
         modal.setAttribute('aria-hidden', 'false');
         modal.classList.add('active');
-        document.body.style.overflow = 'hidden';
+        if (typeof window.dtSyncBodyScrollLock === 'function') {
+            window.dtSyncBodyScrollLock();
+        } else {
+            document.body.style.overflow = 'hidden';
+        }
     };
+    window.openCheckoutModal = window.openCheckout;
 
     /* ── Logged-in Customer Profile & Saved Address Book Controller ── */
     function syncCheckoutAuthUser() {
@@ -1737,7 +1779,11 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? []); ?>;
             modal.setAttribute('aria-hidden', 'true');
             modal.setAttribute('inert', '');
         }
-        document.body.style.overflow = '';
+        if (typeof window.dtSyncBodyScrollLock === 'function') {
+            window.dtSyncBodyScrollLock();
+        } else {
+            document.body.style.overflow = '';
+        }
         if (upiTimerInterval) clearInterval(upiTimerInterval);
         coIsPlacingOrder = false;
         var placeBtn = document.getElementById('coPlaceOrderBtn');
@@ -1777,12 +1823,15 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? []); ?>;
                 btnTxt.textContent = 'Proceed to Pay (Instant UPI)';
             } else if (method === 'razorpay') {
                 btnTxt.textContent = 'Pay with Cards / NetBanking';
+            } else if (method === 'cashfree') {
+                btnTxt.textContent = 'Pay Securely with Cashfree';
             } else if (method === 'cod') {
                 btnTxt.textContent = 'Confirm Cash on Delivery Order';
             } else {
                 btnTxt.textContent = 'Confirm & Order via WhatsApp';
             }
         }
+        if (typeof window.renderCheckoutItems === 'function') window.renderCheckoutItems();
     };
 
     /* Render Cart Items */
@@ -1796,40 +1845,74 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? []); ?>;
         if (countEl) countEl.textContent = totalQty;
 
         if (cart.length === 0) {
-            listContainer.innerHTML = '<div style="text-align:center;padding:20px;font-size:0.8rem;color:#8E877D;">Your bag is empty</div>';
+            listContainer.textContent = '';
+            var emptyState = document.createElement('div');
+            emptyState.style.cssText = 'text-align:center;padding:20px;font-size:0.8rem;color:#8E877D;';
+            emptyState.textContent = 'Your bag is empty';
+            listContainer.appendChild(emptyState);
             return;
         }
 
         var subtotal = 0;
-        var html = '';
+        listContainer.textContent = '';
 
         cart.forEach(function(item) {
-            var priceNum = parseInt(String(item.price).replace(/[^0-9]/g, ''), 10) || 0;
-            var qty = item.qty || 1;
+            var priceNum = parseFloat(String(item.price || '0').replace(/[^0-9.]/g, '')) || 0;
+            var qty = parseInt(item.qty || item.quantity || 1, 10) || 1;
             var itemTotal = priceNum * qty;
             subtotal += itemTotal;
-            var imgSrc = item.image || item.img || '/assets/images/product1.png';
-            var itemName = item.name || item.title || 'Ethnic Attire';
+            var itemName = String(item.name || item.title || 'Ethnic Attire');
+            var imageCandidate = String(item.image || item.img || '/assets/images/no-image.svg').trim();
+            var imageUrl = '/assets/images/no-image.svg';
+            try {
+                if (imageCandidate.startsWith('/') && !imageCandidate.startsWith('//')) {
+                    imageUrl = imageCandidate;
+                } else {
+                    var parsedImageUrl = new URL(imageCandidate, window.location.origin);
+                    if (parsedImageUrl.protocol === 'https:' || parsedImageUrl.protocol === 'http:') imageUrl = parsedImageUrl.href;
+                }
+            } catch (e) {}
 
-            html += `
-                <div class="co-item-row">
-                    <img src="${imgSrc}" alt="${itemName}" class="co-item-img" onerror="this.src='/assets/images/product1.png';">
-                    <div class="co-item-info">
-                        <div class="co-item-name">${itemName}</div>
-                        <div class="co-item-meta">Size: <strong>${item.size || 'Free Size'}</strong> | Color: <strong>${item.color || 'Standard'}</strong> | Qty: <strong>${qty}</strong></div>
-                        <div class="co-item-price">₹${itemTotal.toLocaleString('en-IN')}</div>
-                    </div>
-                </div>
-            `;
+            var row = document.createElement('div');
+            row.className = 'co-item-row';
+            var image = document.createElement('img');
+            image.className = 'co-item-img';
+            image.alt = itemName;
+            image.src = imageUrl;
+            image.onerror = function() { image.onerror = null; image.src = '/assets/images/product1.png'; };
+            var info = document.createElement('div');
+            info.className = 'co-item-info';
+            var name = document.createElement('div');
+            name.className = 'co-item-name';
+            name.textContent = itemName;
+            var meta = document.createElement('div');
+            meta.className = 'co-item-meta';
+            meta.textContent = 'Size: ' + String(item.size || 'Free Size') + ' | Color: ' + String(item.color || 'Standard') + ' | Qty: ' + qty;
+            var price = document.createElement('div');
+            price.className = 'co-item-price';
+            price.textContent = '₹' + itemTotal.toLocaleString('en-IN');
+            info.appendChild(name);
+            info.appendChild(meta);
+            info.appendChild(price);
+            row.appendChild(image);
+            row.appendChild(info);
+            listContainer.appendChild(row);
         });
 
-        listContainer.innerHTML = html;
-
-        var grandTotal = Math.max(0, subtotal - appliedDiscountAmount);
+        var codFee = activePaymentMethod === 'cod'
+            ? Math.max(0, Number(window.paymentGatewaysConfig?.cod?.config?.handling_fee || 0))
+            : 0;
+        var taxableAmount = Math.max(0, subtotal - appliedDiscountAmount);
+        var gstRate = Math.max(0, Number(window.DT_CHECKOUT_GST_RATE || 0));
+        var gstAmount = Math.round((taxableAmount * gstRate + Number.EPSILON) * 100) / 100;
+        var grandTotal = taxableAmount + gstAmount + codFee;
         var subtotalEl = document.getElementById('coSubtotalVal');
         var discountRow = document.getElementById('coDiscountRow');
         var discountEl = document.getElementById('coDiscountVal');
         var grandTotalEl = document.getElementById('coGrandTotalVal');
+        var feeRow = document.getElementById('coPaymentFeeRow');
+        var feeEl = document.getElementById('coPaymentFeeVal');
+        var gstEl = document.getElementById('coGstVal');
 
         if (subtotalEl) subtotalEl.textContent = '₹' + subtotal.toLocaleString('en-IN');
         if (discountRow && discountEl) {
@@ -1840,48 +1923,108 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? []); ?>;
                 discountRow.style.display = 'none';
             }
         }
+        if (feeRow && feeEl) {
+            feeRow.style.display = codFee > 0 ? 'flex' : 'none';
+            feeEl.textContent = '₹' + codFee.toLocaleString('en-IN');
+        }
+        if (gstEl) gstEl.textContent = '₹' + gstAmount.toLocaleString('en-IN');
         if (grandTotalEl) grandTotalEl.textContent = '₹' + grandTotal.toLocaleString('en-IN');
     };
 
-    /* Coupon Logic */
+    /* Coupon Logic — Server-Verified via DiscountEngine (/api/coupons.php) */
     function applyCoupon() {
         var input = document.getElementById('coCouponInput');
         var msg = document.getElementById('coCouponMessage');
+        var applyBtn = document.getElementById('coApplyCouponBtn');
         if (!input) return;
 
         var code = input.value.trim().toUpperCase();
-        var cart = window.cartState || JSON.parse(localStorage.getItem('dtbrands_cart') || '[]');
-        var subtotal = cart.reduce(function(sum, item) {
-            var priceNum = parseInt(String(item.price).replace(/[^0-9]/g, ''), 10) || 0;
-            return sum + (priceNum * (item.qty || 1));
-        }, 0);
-
-        if (code === 'ROYAL10') {
-            appliedDiscountAmount = Math.round(subtotal * 0.10);
-            appliedCouponCode = 'ROYAL10';
-            if (msg) {
-                msg.style.display = 'block';
-                msg.style.color = '#15803D';
-                msg.textContent = 'Coupon ROYAL10 applied! 10% Royal Festive discount saved.';
-            }
-        } else if (code === 'FESTIVE500') {
-            appliedDiscountAmount = Math.min(subtotal, 500);
-            appliedCouponCode = 'FESTIVE500';
-            if (msg) {
-                msg.style.display = 'block';
-                msg.style.color = '#15803D';
-                msg.textContent = 'Coupon FESTIVE500 applied! Flat ₹500 discount saved.';
-            }
-        } else {
+        if (!code) {
             appliedDiscountAmount = 0;
             appliedCouponCode = '';
             if (msg) {
                 msg.style.display = 'block';
                 msg.style.color = '#DC2626';
-                msg.textContent = 'Invalid Coupon Code. Try "ROYAL10" for 10% off!';
+                msg.textContent = 'Please enter a coupon code.';
             }
+            window.renderCheckoutItems();
+            return;
         }
-        window.renderCheckoutItems();
+
+        var cart = window.cartState || JSON.parse(localStorage.getItem('dtbrands_cart') || '[]');
+        var subtotal = cart.reduce(function(sum, item) {
+            var priceNum = parseFloat(String(item.price || '0').replace(/[^0-9.]/g, '')) || 0;
+            return sum + (priceNum * (parseInt(item.qty || item.quantity || 1, 10) || 1));
+        }, 0);
+
+        var resolvedChannel = 'customer';
+        if (window.DT_LOGGED_USER && (window.DT_LOGGED_USER.type || window.DT_LOGGED_USER.role)) {
+            resolvedChannel = String(window.DT_LOGGED_USER.type || window.DT_LOGGED_USER.role).toLowerCase();
+            if (resolvedChannel === 'wholesale') resolvedChannel = 'wholesaler';
+        } else if (window.location.pathname.indexOf('wholesale') !== -1) {
+            resolvedChannel = 'wholesaler';
+        } else if (window.location.pathname.indexOf('retailer') !== -1) {
+            resolvedChannel = 'retailer';
+        } else if (window.location.pathname.indexOf('reseller') !== -1) {
+            resolvedChannel = 'reseller';
+        }
+
+        var phoneEl = document.getElementById('coWhatsApp');
+        var phoneVal = phoneEl ? phoneEl.value.trim() : '';
+        var custId = (window.DT_LOGGED_USER && window.DT_LOGGED_USER.id) ? String(window.DT_LOGGED_USER.id) : '';
+
+        if (applyBtn) {
+            applyBtn.disabled = true;
+            applyBtn.textContent = 'Checking...';
+        }
+
+        var qs = new URLSearchParams({
+            action: 'validate',
+            code: code,
+            subtotal: String(subtotal),
+            channel: resolvedChannel
+        });
+        if (phoneVal) qs.set('phone', phoneVal);
+        if (custId) qs.set('customer_id', custId);
+
+        fetch('/api/coupons.php?' + qs.toString(), { credentials: 'same-origin' })
+            .then(function(r) { return r.json(); })
+            .then(function(res) {
+                if (res && res.success && Number(res.discount) > 0) {
+                    appliedDiscountAmount = Math.round(Number(res.discount));
+                    appliedCouponCode = res.code || code;
+                    if (msg) {
+                        msg.style.display = 'block';
+                        msg.style.color = '#15803D';
+                        msg.textContent = res.message || ('Coupon ' + appliedCouponCode + ' applied! You saved ₹' + appliedDiscountAmount.toLocaleString('en-IN') + '.');
+                    }
+                } else {
+                    appliedDiscountAmount = 0;
+                    appliedCouponCode = '';
+                    if (msg) {
+                        msg.style.display = 'block';
+                        msg.style.color = '#DC2626';
+                        msg.textContent = (res && res.message) ? res.message : 'Invalid or inapplicable coupon code. Try FESTIVE25 or ROYAL10.';
+                    }
+                }
+                window.renderCheckoutItems();
+            })
+            .catch(function() {
+                appliedDiscountAmount = 0;
+                appliedCouponCode = '';
+                if (msg) {
+                    msg.style.display = 'block';
+                    msg.style.color = '#DC2626';
+                    msg.textContent = 'Unable to verify coupon right now. Please try again.';
+                }
+                window.renderCheckoutItems();
+            })
+            .finally(function() {
+                if (applyBtn) {
+                    applyBtn.disabled = false;
+                    applyBtn.textContent = 'Apply';
+                }
+            });
     }
 
     /* Master Order Placement — With Enterprise Idempotency & Double-Submission Locking */
@@ -1913,15 +2056,24 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? []); ?>;
         coIsPlacingOrder = true;
 
         var subtotal = cart.reduce(function(sum, item) {
-            var p = parseInt(String(item.price).replace(/[^0-9]/g, ''), 10) || 0;
-            return sum + (p * (item.qty || 1));
+            var p = parseFloat(String(item.price || '0').replace(/[^0-9.]/g, '')) || 0;
+            return sum + (p * (parseInt(item.qty || item.quantity || 1, 10) || 1));
         }, 0);
-        var grandTotal = Math.max(0, subtotal - appliedDiscountAmount);
+        var codFee = activePaymentMethod === 'cod'
+            ? Math.max(0, Number(window.paymentGatewaysConfig?.cod?.config?.handling_fee || 0))
+            : 0;
+        var taxableAmount = Math.max(0, subtotal - appliedDiscountAmount);
+        var gstRate = Math.max(0, Number(window.DT_CHECKOUT_GST_RATE || 0));
+        var gstAmount = Math.round((taxableAmount * gstRate + Number.EPSILON) * 100) / 100;
+        var grandTotal = taxableAmount + gstAmount + codFee;
 
         // Reuse active session order number if user switches gateways, otherwise generate fresh
         if (!coActiveOrderNumber) {
-            var randomHex = Math.floor(100000 + Math.random() * 900000);
-            coActiveOrderNumber = 'DT-ORD-' + randomHex;
+            var randomPart = (window.crypto && typeof window.crypto.randomUUID === 'function')
+                ? window.crypto.randomUUID().replace(/-/g, '').slice(0, 16).toUpperCase()
+                : Date.now().toString(36).toUpperCase() + Math.floor(100000 + Math.random() * 900000);
+            coActiveOrderNumber = 'DT-ORD-' + randomPart;
+            try { sessionStorage.setItem('dt_checkout_pending_order_number', coActiveOrderNumber); } catch (e) {}
         }
         var orderNum = coActiveOrderNumber;
         window.coActiveOrderNumber = orderNum;
@@ -1966,11 +2118,16 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? []); ?>;
         var saveRow = document.getElementById('coSaveAddressRow');
         var saveCheckbox = document.getElementById('coSaveAddressCheckbox');
         if (saveRow && saveRow.style.display !== 'none' && saveCheckbox && saveCheckbox.checked && window.DT_LOGGED_USER) {
+            var csrfTok = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || window.DT_CSRF_TOKEN || '';
             fetch('/api/auth.php', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-Token': csrfTok
+                },
                 body: JSON.stringify({
                     action: 'save_address',
+                    csrf_token: csrfTok,
                     is_new: 1,
                     recipient_name: fullName,
                     phone: whatsApp,
@@ -1991,7 +2148,9 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? []); ?>;
 
         // 1. Save or Reuse Base Order in MySQL with full Idempotency
         var orderFormData = new URLSearchParams();
+        var checkoutCsrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || window.DT_CSRF_TOKEN || '';
         orderFormData.append('action', 'create');
+        if (checkoutCsrfToken) orderFormData.append('csrf_token', checkoutCsrfToken);
         orderFormData.append('order_number', orderNum);
         orderFormData.append('customer_name', fullName);
         orderFormData.append('customer_phone', whatsApp);
@@ -2017,21 +2176,65 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? []); ?>;
         orderFormData.append('items', JSON.stringify(cart));
 
         fetch('/api/orders.php', { method: 'POST', body: orderFormData })
-        .then(function(r) { return r.json(); })
+        .then(function(r) {
+            return r.json().catch(function() { return {}; }).then(function(res) {
+                if (!r.ok || !res || !res.success) {
+                    var orderError = new Error((res && res.message) || 'Could not create order in database. Please verify your items and address.');
+                    orderError.idempotencyConflict = !!(res && res.idempotency_conflict);
+                    throw orderError;
+                }
+                return res;
+            });
+        })
         .then(function(res) {
+            if (res && res.checkout && Array.isArray(res.checkout.items)) {
+                cart = res.checkout.items.map(function(item) {
+                    var qty = parseInt(item.qty || item.quantity || 1, 10) || 1;
+                    var lineTotal = Number(item.subtotal ?? item.total_price ?? 0);
+                    return Object.assign({}, item, {
+                        qty: qty,
+                        quantity: qty,
+                        price: qty > 0 && Number.isFinite(lineTotal) ? lineTotal / qty : Number(item.unit_price || 0),
+                        name: item.name || item.title || 'Ethnic Attire'
+                    });
+                });
+                window.cartState = cart;
+                orderPayload.items = cart;
+                try { localStorage.setItem('dtbrands_cart', JSON.stringify(cart)); } catch (e) {}
+                if (Number.isFinite(Number(res.checkout.discount))) appliedDiscountAmount = Number(res.checkout.discount);
+                if (typeof window.renderCheckoutItems === 'function') window.renderCheckoutItems();
+            }
+            var serverTotal = Number(res && res.checkout && res.checkout.grand_total || res && res.order && res.order.total_amount || 0);
+            if (Number.isFinite(serverTotal) && serverTotal > 0) {
+                grandTotal = serverTotal;
+                orderPayload.amount = serverTotal;
+                var serverTotalEl = document.getElementById('coGrandTotalVal');
+                if (serverTotalEl) serverTotalEl.textContent = '₹' + serverTotal.toLocaleString('en-IN');
+                if (res.checkout && Number.isFinite(Number(res.checkout.gst_amount))) {
+                    var serverGstEl = document.getElementById('coGstVal');
+                    if (serverGstEl) serverGstEl.textContent = '₹' + Number(res.checkout.gst_amount).toLocaleString('en-IN');
+                }
+            }
             if (res.order && res.order.order_number) {
                 orderNum = res.order.order_number;
                 coActiveOrderNumber = orderNum;
                 window.coActiveOrderNumber = orderNum;
+                try { sessionStorage.setItem('dt_checkout_pending_order_number', orderNum); } catch (e) {}
                 orderPayload.order_number = orderNum;
             }
             return fetch('/api/payment/create_order.php', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(orderPayload)
+                body: JSON.stringify(Object.assign({}, orderPayload, { csrf_token: checkoutCsrfToken }))
+            }).then(function(r) {
+                return r.json().catch(function() { return {}; }).then(function(data) {
+                    if (!r.ok || !data || !data.success) {
+                        throw new Error((data && (data.error || data.message)) || 'Payment gateway initialization failed.');
+                    }
+                    return data;
+                });
             });
         })
-        .then(function(r) { return r.json(); })
         .then(function(data) {
             coIsPlacingOrder = false;
             if (placeBtn) {
@@ -2055,6 +2258,8 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? []); ?>;
                 launchUpiStudio(data.data, currentOrderData);
             } else if (activePaymentMethod === 'razorpay' && data.success) {
                 launchRazorpayCheckout(data, currentOrderData);
+            } else if (activePaymentMethod === 'cashfree' && data.success) {
+                launchCashfreeCheckout(data, currentOrderData);
             } else {
                 // COD / WhatsApp Order Finalization
                 completeOrderSuccess(orderNum, currentOrderData);
@@ -2062,22 +2267,18 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? []); ?>;
         })
         .catch(function(err) {
             coIsPlacingOrder = false;
+            if (err && err.idempotencyConflict) {
+                coActiveOrderNumber = null;
+                window.coActiveOrderNumber = null;
+                try { sessionStorage.removeItem('dt_checkout_pending_order_number'); } catch (e) {}
+            }
             if (placeBtn) {
                 placeBtn.disabled = false;
                 placeBtn.style.opacity = '1';
                 placeBtn.style.cursor = 'pointer';
                 window.selectPaymentMethod(activePaymentMethod);
             }
-            // Fallback: Direct WhatsApp Order Routing
-            completeOrderSuccess(orderNum, {
-                order_number: orderNum,
-                amount: grandTotal,
-                customer_name: fullName,
-                customer_phone: whatsApp,
-                address: `${address}, ${city}, ${state} - ${pincode}`,
-                note: note,
-                cart: cart
-            });
+            showCoNotice((err && err.message) ? err.message : 'Unable to place order right now. Please try again.', false);
         });
     }
 
@@ -2090,9 +2291,27 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? []); ?>;
         document.getElementById('coUpiModalOrderNum').textContent = 'Order #' + order.order_number;
         document.getElementById('coUpiVpaText').textContent = upiData.upi_vpa;
 
-        // Dynamic QR image
-        var qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(upiData.upi_uri)}`;
-        document.getElementById('coUpiDynamicQrImg').src = qrUrl;
+        // Render order-specific payment data locally so order details are not
+        // sent to an external QR image service.
+        var directUpiConfig = window.paymentGatewaysConfig?.direct_upi?.config || {};
+        var qrSection = document.getElementById('coUpiQrSection');
+        var qrImage = document.getElementById('coUpiDynamicQrImg');
+        var qrError = document.getElementById('coUpiQrError');
+        var showOrderQr = directUpiConfig.dynamic_qr === true || Number(directUpiConfig.dynamic_qr) === 1;
+        if (qrSection) qrSection.hidden = !showOrderQr;
+        if (qrError) qrError.hidden = true;
+        if (qrImage) qrImage.removeAttribute('src');
+        if (showOrderQr) {
+            try {
+                if (typeof window.qrcode !== 'function') throw new Error('QR generator unavailable');
+                var qr = window.qrcode(0, 'M');
+                qr.addData(upiData.upi_uri, 'Byte');
+                qr.make();
+                if (qrImage) qrImage.src = qr.createDataURL(4, 4);
+            } catch (qrGenerationError) {
+                if (qrError) qrError.hidden = false;
+            }
+        }
 
         // Mobile Deep Links
         document.getElementById('coDirectUpiIntentBtn').href = upiData.upi_uri;
@@ -2103,8 +2322,9 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? []); ?>;
 
         modal.classList.add('active');
 
-        // On mobile devices, automatically trigger deep link
-        if (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.innerWidth <= 768) {
+        // Only hand off automatically when the administrator enabled it.
+        var autoOpenApp = directUpiConfig.auto_open_app === true || Number(directUpiConfig.auto_open_app) === 1;
+        if (autoOpenApp && (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.innerWidth <= 768)) {
             setTimeout(function() {
                 window.location.href = upiData.upi_uri;
             }, 300);
@@ -2159,7 +2379,7 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? []); ?>;
     window.submitUpiUtr = function() {
         var utrInput = document.getElementById('coUpiUtrInput');
         var utr = utrInput ? utrInput.value.trim() : '';
-        if (!utr || utr.length < 6) {
+        if (!/^\d{12}$/.test(utr)) {
             showCoNotice('Please enter your 12-digit UPI Transaction Reference / UTR Number.', false);
             if (utrInput) utrInput.focus();
             return;
@@ -2175,21 +2395,26 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? []); ?>;
             body: JSON.stringify({
                 gateway: 'direct_upi',
                 order_number: currentOrderData.order_number,
-                utr_reference: utr
+                utr_reference: utr,
+                csrf_token: document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || window.DT_CSRF_TOKEN || ''
             })
         })
-        .then(r => r.json())
-        .then(data => {
-            btn.innerText = 'Submit & Confirm';
-            btn.disabled = false;
-            document.getElementById('coUpiModalOverlay').classList.remove('active');
-            completeOrderSuccess(currentOrderData.order_number, currentOrderData, utr);
+        .then(function(r) {
+            return r.json().catch(function() { return {}; }).then(function(data) {
+                btn.innerText = 'Submit & Confirm';
+                btn.disabled = false;
+                if (!r.ok || !data || data.success === false) {
+                    showCoNotice((data && (data.message || data.error)) || 'UTR verification failed. Please double-check your 12-digit UTR number.', false);
+                    return;
+                }
+                document.getElementById('coUpiModalOverlay').classList.remove('active');
+                completeOrderSuccess(currentOrderData.order_number, currentOrderData, utr);
+            });
         })
-        .catch(err => {
+        .catch(function() {
             btn.innerText = 'Submit & Confirm';
             btn.disabled = false;
-            document.getElementById('coUpiModalOverlay').classList.remove('active');
-            completeOrderSuccess(currentOrderData.order_number, currentOrderData, utr);
+            showCoNotice('Network error while verifying UTR. Please try again.', false);
         });
     };
 
@@ -2230,12 +2455,24 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? []); ?>;
                             order_number: order.order_number,
                             razorpay_order_id: response.razorpay_order_id,
                             razorpay_payment_id: response.razorpay_payment_id,
-                            razorpay_signature: response.razorpay_signature
+                            razorpay_signature: response.razorpay_signature,
+                            csrf_token: document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || window.DT_CSRF_TOKEN || ''
                         })
                     })
-                    .then(r => r.json())
-                    .then(() => completeOrderSuccess(order.order_number, order, response.razorpay_payment_id))
-                    .catch(() => completeOrderSuccess(order.order_number, order, response.razorpay_payment_id));
+                    .then(function(r) {
+                        return r.json().catch(function() { return {}; }).then(function(data) {
+                            if (!r.ok || !data || data.success !== true) {
+                                throw new Error((data && (data.message || data.error)) || 'Payment was received but could not yet be verified. Please contact support before retrying.');
+                            }
+                            return data;
+                        });
+                    })
+                    .then(function() {
+                        completeOrderSuccess(order.order_number, order, response.razorpay_payment_id);
+                    })
+                    .catch(function(err) {
+                        showCoNotice((err && err.message) || 'Payment verification is pending. Please check your order status before retrying.', false);
+                    });
                 }
             };
             var rzp = new Razorpay(options);
@@ -2252,28 +2489,134 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? []); ?>;
         }
     }
 
+    /* ── Cashfree Hosted Checkout ── */
+    function launchCashfreeCheckout(cfData, order) {
+        try {
+            sessionStorage.setItem('dt_cashfree_return_' + order.order_number, JSON.stringify(order));
+        } catch (e) {}
+        function openCashfree() {
+            if (typeof Cashfree !== 'function') {
+                showCoNotice('Cashfree checkout could not load. Your order is saved and payment is still pending.', false);
+                return;
+            }
+            var cashfree = Cashfree({ mode: cfData.environment === 'sandbox' ? 'sandbox' : 'production' });
+            cashfree.checkout({
+                paymentSessionId: cfData.payment_session_id,
+                redirectTarget: '_modal'
+            }).then(function(result) {
+                if (result && result.paymentDetails) {
+                    return fetch('/api/payment/verify.php', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            gateway: 'cashfree',
+                            order_number: order.order_number,
+                            cf_order_id: cfData.cf_order_id,
+                            csrf_token: document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || window.DT_CSRF_TOKEN || ''
+                        })
+                    }).then(function(r) {
+                        return r.json().catch(function() { return {}; }).then(function(data) {
+                            if (!r.ok || !data || data.success !== true) {
+                                throw new Error((data && (data.message || data.error)) || 'Cashfree payment is awaiting server verification.');
+                            }
+                            completeOrderSuccess(order.order_number, order, data.gateway_payment_id || '');
+                        });
+                    }).catch(function(err) {
+                        showCoNotice((err && err.message) || 'Payment verification is pending. Check your order status before retrying.', false);
+                    });
+                }
+                if (result && result.error) {
+                    showCoNotice(result.error.message || 'Cashfree payment was not completed.', false);
+                }
+            }).catch(function() {
+                showCoNotice('Cashfree checkout closed before payment confirmation. Your order is still pending.', false);
+            });
+        }
+
+        if (typeof Cashfree === 'function') {
+            openCashfree();
+            return;
+        }
+        var script = document.createElement('script');
+        script.src = 'https://sdk.cashfree.com/js/v3/cashfree.js';
+        script.onload = openCashfree;
+        script.onerror = function() { showCoNotice('Cashfree checkout could not load. Your order is saved and payment is still pending.', false); };
+        document.head.appendChild(script);
+    }
+
     /* Complete Order Success Screen & WhatsApp Sync */
     function completeOrderSuccess(orderNum, order, refId) {
         coIsPlacingOrder = false;
         coActiveOrderNumber = null;
         window.coActiveOrderNumber = null;
+        try { sessionStorage.removeItem('dt_checkout_pending_order_number'); } catch (e) {}
         var successOverlay = document.getElementById('coSuccessOverlay');
         var successOrderId = document.getElementById('coSuccessOrderId');
         var successWaLink = document.getElementById('coSuccessWhatsAppLink');
+        var successDescription = document.getElementById('coSuccessDesc');
 
         if (successOrderId) successOrderId.textContent = '#' + orderNum;
+        if (successDescription) {
+            var descriptions = {
+                direct_upi: 'Your order is saved. The UTR was submitted and payment is awaiting verification before dispatch.',
+                cod: 'Your order is saved. Payment is due to the courier at delivery (Cash on Delivery).',
+                whatsapp: 'Your order request is saved and is awaiting confirmation from our WhatsApp team.',
+                razorpay: 'Payment was verified by the server and your order is saved.',
+                cashfree: 'Payment was verified by the server and your order is saved.'
+            };
+            successDescription.textContent = descriptions[activePaymentMethod] || 'Your order has been saved.';
+        }
 
         // Build luxury WhatsApp invoice text
         var itemsTxt = '';
         (order.cart || []).forEach(function(it, i) {
-            var p = parseInt(String(it.price).replace(/[^0-9]/g, ''), 10) || 0;
-            var q = it.qty || 1;
+            var p = parseFloat(String(it.price || '0').replace(/[^0-9.]/g, '')) || 0;
+            var q = parseInt(it.qty || it.quantity || 1, 10) || 1;
             itemsTxt += `${i + 1}. *${it.name || 'Ethnic Attire'}* (Size: ${it.size || 'Free Size'}, Qty: ${q}) — ₹${(p * q).toLocaleString('en-IN')}\n`;
         });
 
-        var upiDeep = `upi://pay?pa=917046363528@okaxis&pn=DT%20Brands&am=${order.amount}&cu=INR&tr=${orderNum}`;
+        var whatsappConfig = window.paymentGatewaysConfig && window.paymentGatewaysConfig.whatsapp_pay
+            ? window.paymentGatewaysConfig.whatsapp_pay.config || {}
+            : {};
+        var directUpiGateway = window.paymentGatewaysConfig && window.paymentGatewaysConfig.direct_upi
+            ? window.paymentGatewaysConfig.direct_upi
+            : null;
+        var directUpiConfig = directUpiGateway ? (directUpiGateway.config || {}) : {};
+        var includeUpiLink = activePaymentMethod === 'whatsapp'
+            && !!directUpiGateway
+            && (whatsappConfig.auto_upi_link === true || Number(whatsappConfig.auto_upi_link) === 1);
+        var upiDeep = '';
+        if (includeUpiLink) {
+            var upiParams = new URLSearchParams();
+            upiParams.set('pa', String(directUpiConfig.upi_vpa || '917046363528@okaxis'));
+            upiParams.set('pn', String(directUpiConfig.upi_name || "DT Brand's & Jai Hanuman Tex"));
+            upiParams.set('mc', String(directUpiConfig.mcc || '5691'));
+            upiParams.set('am', Number(order.amount || 0).toFixed(2));
+            upiParams.set('cu', 'INR');
+            upiParams.set('tr', String(orderNum));
+            upiParams.set('tn', 'Order ' + String(orderNum));
+            upiDeep = 'upi://pay?' + upiParams.toString();
+        }
+        var welcomeNote = String(whatsappConfig.welcome_msg || '').trim();
+        var whatsappNumber = String(whatsappConfig.phone || '917046363528').replace(/\D/g, '');
+        if (!/^\d{10,15}$/.test(whatsappNumber)) whatsappNumber = '917046363528';
+        var paymentStatusLine = {
+            direct_upi: '*Payment Status:* UTR submitted; awaiting verification\n',
+            cod: '*Payment Status:* Pay on delivery (COD)\n',
+            whatsapp: '*Payment Status:* Awaiting team confirmation\n',
+            razorpay: '*Payment Status:* Verified by server\n',
+            cashfree: '*Payment Status:* Verified by server\n'
+        }[activePaymentMethod] || '*Payment Status:* Please confirm with our team\n';
+        var nextAction = activePaymentMethod === 'direct_upi'
+            ? 'Please verify the submitted UTR before processing this order.'
+            : activePaymentMethod === 'cod'
+                ? 'Please confirm this COD order and its delivery schedule.'
+                : activePaymentMethod === 'whatsapp'
+                    ? 'Please confirm this order request and payment details.'
+                    : 'Please confirm the order and share dispatch tracking.';
 
-        var msg = `👑 *DT BRAND'S ETHNIC LUXURY — ORDER CONFIRMATION*\n\n` +
+        var msg = (welcomeNote ? welcomeNote + '\n\n' : '') +
+                  `👑 *DT BRAND'S ETHNIC LUXURY — ORDER CONFIRMATION*\n\n` +
                   `🔖 *Order Number:* #${orderNum}\n` +
                   `👤 *Customer Name:* ${order.customer_name}\n` +
                   `📞 *WhatsApp:* +91 ${order.customer_phone}\n` +
@@ -2284,20 +2627,32 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? []); ?>;
                   `───────────────\n` +
                   `✨ *GRAND TOTAL:* ₹${order.amount.toLocaleString('en-IN')}\n` +
                   `💳 *Payment Method:* ${activePaymentMethod.toUpperCase()}` + (refId ? ` (Ref/UTR: ${refId})` : '') + `\n` +
-                  `⚡ *Instant UPI Link:* ${upiDeep}\n\n` +
-                  `Please confirm order booking and dispatch tracking. Thank you! 🙏`;
+                  paymentStatusLine +
+                  (includeUpiLink ? `⚡ *Instant UPI Link:* ${upiDeep}\n` : '') +
+                  `\n${nextAction} Thank you! 🙏`;
 
-        var waUrl = `https://api.whatsapp.com/send?phone=${BRAND_WHATSAPP_NUMBER}&text=${encodeURIComponent(msg)}`;
+        var waUrl = `https://api.whatsapp.com/send?phone=${whatsappNumber}&text=${encodeURIComponent(msg)}`;
 
         if (successWaLink) successWaLink.href = waUrl;
         if (successOverlay) successOverlay.classList.add('active');
 
-        // Clear cart
+        // Clear cart and sync all storefront widgets + SQL backend immediately without reload
         localStorage.removeItem('dtbrands_cart');
         window.cartState = [];
+        try {
+            var csrfMeta = document.querySelector('meta[name="csrf-token"]');
+            var csrfTok = (csrfMeta && csrfMeta.getAttribute('content')) || window.DT_CSRF_TOKEN || '';
+            fetch('/api/cart.php', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfTok },
+                body: JSON.stringify({ action: 'clear', csrf_token: csrfTok })
+            }).catch(function() {});
+        } catch (e) {}
+        if (typeof window.dtSyncBadges === 'function') window.dtSyncBadges();
         if (typeof window.updateGlobalBadges === 'function') window.updateGlobalBadges();
-        if (typeof window.syncBadges === 'function') window.syncBadges();
         if (typeof window.renderCart === 'function') window.renderCart();
+        if (typeof window.renderCartPage === 'function') window.renderCartPage();
 
         if (activePaymentMethod === 'whatsapp') {
             window.open(waUrl, '_blank');
@@ -2307,6 +2662,76 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? []); ?>;
     /* Event Listeners */
     document.addEventListener('DOMContentLoaded', function() {
         syncCheckoutAuthUser();
+
+        var availableGateways = window.paymentGatewaysConfig || {};
+        var gatewayForMethod = {
+            direct_upi: 'direct_upi',
+            razorpay: 'razorpay',
+            cashfree: 'cashfree',
+            cod: 'cod',
+            whatsapp: 'whatsapp_pay'
+        };
+        var visibleMethods = [];
+        var recommendedMethod = '';
+        document.querySelectorAll('.co-pay-option[data-method]').forEach(function(option) {
+            var gatewayKey = gatewayForMethod[option.dataset.method];
+            var gateway = gatewayKey ? availableGateways[gatewayKey] : null;
+            var isAvailable = !!gateway;
+            option.style.display = isAvailable ? '' : 'none';
+            if (isAvailable) {
+                visibleMethods.push(option.dataset.method);
+                var isRecommended = gateway.is_recommended === true || Number(gateway.is_recommended) === 1;
+                var badge = option.querySelector('[data-recommended-badge]');
+                if (badge) badge.hidden = !isRecommended;
+                if (isRecommended && recommendedMethod === '') recommendedMethod = option.dataset.method;
+            }
+        });
+        if (recommendedMethod && visibleMethods.indexOf(recommendedMethod) !== -1) {
+            window.selectPaymentMethod(recommendedMethod);
+        } else if (visibleMethods.length && visibleMethods.indexOf(activePaymentMethod) === -1) {
+            window.selectPaymentMethod(visibleMethods[0]);
+        }
+
+        var cashfreeReturnParams = new URLSearchParams(window.location.search);
+        var returnedCfOrder = cashfreeReturnParams.get('cashfree_order_id') || '';
+        var returnedAppOrder = cashfreeReturnParams.get('app_order_number') || '';
+        if (returnedCfOrder && returnedAppOrder) {
+            fetch('/api/payment/verify.php', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    gateway: 'cashfree',
+                    order_number: returnedAppOrder,
+                    cf_order_id: returnedCfOrder,
+                    csrf_token: document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || window.DT_CSRF_TOKEN || ''
+                })
+            }).then(function(r) {
+                return r.json().catch(function() { return {}; }).then(function(data) {
+                    if (!r.ok || !data || data.success !== true) {
+                        throw new Error((data && (data.message || data.error)) || 'Cashfree payment is still awaiting confirmation.');
+                    }
+                    var savedOrder = null;
+                    try {
+                        savedOrder = JSON.parse(sessionStorage.getItem('dt_cashfree_return_' + returnedAppOrder) || 'null');
+                        sessionStorage.removeItem('dt_cashfree_return_' + returnedAppOrder);
+                    } catch (e) {}
+                    if (savedOrder) {
+                        window.selectPaymentMethod('cashfree');
+                        completeOrderSuccess(returnedAppOrder, savedOrder, data.gateway_payment_id || '');
+                    } else {
+                        showCoNotice('Cashfree confirmed payment for order #' + returnedAppOrder + '.', true);
+                    }
+                });
+            }).catch(function(err) {
+                showCoNotice((err && err.message) || 'Payment verification is pending. Please check the order status before retrying.', false);
+            }).finally(function() {
+                var cleanUrl = new URL(window.location.href);
+                cleanUrl.searchParams.delete('cashfree_order_id');
+                cleanUrl.searchParams.delete('app_order_number');
+                cleanUrl.searchParams.delete('status');
+                window.history.replaceState({}, '', cleanUrl);
+            });
+        }
 
         var closeBtn = document.getElementById('closeCheckoutBtn');
         if (closeBtn) closeBtn.addEventListener('click', window.closeCheckout);
@@ -2330,6 +2755,16 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? []); ?>;
 
         var placeBtn = document.getElementById('coPlaceOrderBtn');
         if (placeBtn) placeBtn.addEventListener('click', handlePlaceOrder);
+
+        ['coDirectUpiIntentBtn', 'coGpayLink', 'coPhonepeLink', 'coPaytmLink', 'coCredLink'].forEach(function(id) {
+            var a = document.getElementById(id);
+            if (a) {
+                a.addEventListener('click', function(e) {
+                    var href = a.getAttribute('href') || '#';
+                    if (href === '#') e.preventDefault();
+                });
+            }
+        });
     });
 
 })();

@@ -1,10 +1,12 @@
 <?php
 /* DT admin access guard (auto-inserted) */
+/* Require the admin guard before reading or moderating reviews. */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) require_once $__dtg;
+require_once $__dtg;
 
 /**
  * approved.php - DT Brand's Admin Approved Customer Reviews & Live Testimonials
@@ -111,7 +113,7 @@ $approvedCount = count($approvedReviews);
                                 $isVerified = !empty($r['verified_buyer']);
                                 $hasReply = !empty($r['store_reply']);
                                 ?>
-                                <tr id="appReviewRow_<?= $rId ?>">
+                                <tr id="appReviewRow_<?= (int)$rId ?>">
                                     <td>
                                         <div style="font-weight:700; color:#181512; display:flex; align-items:center; gap:4px;">
                                             <span><?= htmlspecialchars($r['customer_name'] ?? 'Customer') ?></span>
@@ -153,7 +155,7 @@ $approvedCount = count($approvedReviews);
 
                                         <!-- Store Reply Bubble -->
                                         <?php if ($hasReply): ?>
-                                            <div class="dt-reply-bubble" id="replyBox_<?= $rId ?>">
+                                            <div class="dt-reply-bubble" id="replyBox_<?= (int)$rId ?>">
                                                 <div style="font-size:11px; font-weight:700; color:#8A681F; margin-bottom:2px; display:flex; justify-content:space-between;">
                                                     <span>Official DT Brand's Reply:</span>
                                                     <span style="color:#64748B; font-weight:400;"><?= htmlspecialchars($r['store_replied_by'] ?? 'Admin') ?></span>
@@ -163,8 +165,8 @@ $approvedCount = count($approvedReviews);
                                                 </div>
                                             </div>
                                         <?php else: ?>
-                                            <div id="replyBox_<?= $rId ?>" style="margin-top:6px;">
-                                                <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="font-size:10.5px; padding:2px 8px; height:24px;" onclick="promptReply(<?= $rId ?>)">
+                                            <div id="replyBox_<?= (int)$rId ?>" style="margin-top:6px;">
+                                                <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="font-size:10.5px; padding:2px 8px; height:24px;" onclick="promptReply(<?= (int)$rId ?>)">
                                                     <span>+ Add Store Reply</span>
                                                 </button>
                                             </div>
@@ -173,14 +175,14 @@ $approvedCount = count($approvedReviews);
                                     <td><span class="adm-badge success">Live on PDP</span></td>
                                     <td style="text-align:right;">
                                         <div style="display:inline-flex; gap:6px;">
-                                            <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="display:inline-flex; align-items:center; gap:4px;" onclick="promptReply(<?= $rId ?>)">
+                                            <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="display:inline-flex; align-items:center; gap:4px;" onclick="promptReply(<?= (int)$rId ?>)">
                                                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
                                                 <span><?= $hasReply ? 'Edit Reply' : 'Reply' ?></span>
                                             </button>
-                                            <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" onclick="unpublishReview(<?= $rId ?>)">
+                                            <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" onclick="unpublishReview(<?= (int)$rId ?>)">
                                                 <span>Unpublish</span>
                                             </button>
-                                            <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="color:#DC2626; border-color:#FECACA; background:#FEF2F2;" onclick="deleteReview(<?= $rId ?>)">
+                                            <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="color:#DC2626; border-color:#FECACA; background:#FEF2F2;" onclick="deleteReview(<?= (int)$rId ?>)">
                                                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
                                             </button>
                                         </div>
@@ -203,73 +205,73 @@ function toast(m, type) {
 }
 
 function promptReply(id) {
-    const reply = prompt('Enter official store reply to display publicly under this customer review:');
-    if (reply === null || reply.trim() === '') return;
+    window.dtShowPromptModal('Enter official store reply to display publicly under this customer review:', '', function(reply) {
+        if (!reply || !reply.trim()) return;
+        const params = new URLSearchParams();
+        params.append('action', 'reply');
+        params.append('id', id);
+        params.append('reply', reply.trim());
 
-    const params = new URLSearchParams();
-    params.append('action', 'reply');
-    params.append('id', id);
-    params.append('reply', reply.trim());
-
-    fetch('/api/reviews.php', { method: 'POST', body: params })
-        .then(res => res.json())
-        .then(data => {
-            if (!data || !data.success) {
-                toast('Could not save store reply: ' + ((data && data.message) ? data.message : 'Please try again.'));
-                return;
-            }
-            toast('Official store reply published successfully!');
-            setTimeout(() => location.reload(), 600);
-        })
-        .catch(() => {
-            toast('Network error — reply not saved.');
-        });
+        window.dtAdminFetch('/api/reviews.php', { method: 'POST', body: params })
+            .then(res => res.json())
+            .then(data => {
+                if (!data || !data.success) {
+                    toast('Could not save store reply: ' + ((data && data.message) ? data.message : 'Please try again.'));
+                    return;
+                }
+                toast('Official store reply published successfully!');
+                setTimeout(() => location.reload(), 600);
+            })
+            .catch(() => {
+                toast('Network error — reply not saved.');
+            });
+    });
 }
 
 function unpublishReview(id) {
-    if (!confirm('Unpublish this review from the storefront and move back to the moderation queue?')) return;
+    window.dtShowConfirmModal('Unpublish this review from the storefront and move back to the moderation queue?', function() {
+        const params = new URLSearchParams();
+        params.append('action', 'unpublish');
+        params.append('id', id);
 
-    const params = new URLSearchParams();
-    params.append('action', 'unpublish');
-    params.append('id', id);
-
-    fetch('/api/reviews.php', { method: 'POST', body: params })
-        .then(res => res.json())
-        .then(data => {
-            if (!data || !data.success) {
-                toast('Could not unpublish review: ' + ((data && data.message) ? data.message : 'Please try again.'));
-                return;
-            }
-            const r = document.getElementById('appReviewRow_' + id);
-            if (r) r.remove();
-            toast('Review unpublished and returned to pending queue.');
-        })
-        .catch(() => {
-            toast('Network error during unpublish.');
-        });
+        window.dtAdminFetch('/api/reviews.php', { method: 'POST', body: params })
+            .then(res => res.json())
+            .then(data => {
+                if (!data || !data.success) {
+                    toast('Could not unpublish review: ' + ((data && data.message) ? data.message : 'Please try again.'));
+                    return;
+                }
+                const r = document.getElementById('appReviewRow_' + id);
+                if (r) r.remove();
+                toast('Review unpublished and returned to pending queue.');
+            })
+            .catch(() => {
+                toast('Network error during unpublish.');
+            });
+    });
 }
 
 function deleteReview(id) {
-    if (!confirm('Are you sure you want to permanently delete this customer review?')) return;
+    window.dtShowConfirmModal('Are you sure you want to permanently delete this customer review?', function() {
+        const params = new URLSearchParams();
+        params.append('action', 'delete');
+        params.append('id', id);
 
-    const params = new URLSearchParams();
-    params.append('action', 'delete');
-    params.append('id', id);
-
-    fetch('/api/reviews.php', { method: 'POST', body: params })
-        .then(res => res.json())
-        .then(data => {
-            if (!data || !data.success) {
-                toast('Could not delete review: ' + ((data && data.message) ? data.message : 'Please try again.'));
-                return;
-            }
-            const r = document.getElementById('appReviewRow_' + id);
-            if (r) r.remove();
-            toast('Review permanently deleted.');
-        })
-        .catch(() => {
-            toast('Network error during deletion.');
-        });
+        window.dtAdminFetch('/api/reviews.php', { method: 'POST', body: params })
+            .then(res => res.json())
+            .then(data => {
+                if (!data || !data.success) {
+                    toast('Could not delete review: ' + ((data && data.message) ? data.message : 'Please try again.'));
+                    return;
+                }
+                const r = document.getElementById('appReviewRow_' + id);
+                if (r) r.remove();
+                toast('Review permanently deleted.');
+            })
+            .catch(() => {
+                toast('Network error during deletion.');
+            });
+    });
 }
 </script>
 <script src="/admin/assets/js/admin.js?v=<?= @filemtime(__DIR__ . '/../assets/js/admin.js') ?: '3.2.1' ?>"></script>

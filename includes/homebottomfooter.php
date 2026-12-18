@@ -53,7 +53,13 @@ body.sort-open .home-smart-bottom-footer {
     .home-smart-bottom-footer {
         display: block !important;
     }
-    body {
+    html {
+        scroll-padding-bottom: 100px;
+    }
+    body:not(:has(.dt-master-footer)) {
+        padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px)) !important;
+    }
+    body:has(.dt-master-footer) {
         padding-bottom: 0 !important;
     }
 }
@@ -213,7 +219,7 @@ body.sort-open .home-smart-bottom-footer {
     transition: transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.28s ease;
 }
 
-.smart-hero-bubble svg {
+.smart-hero-bubble > svg {
     width: 24px;
     height: 24px;
     stroke: #FFFFFF;
@@ -239,23 +245,41 @@ body.sort-open .home-smart-bottom-footer {
 /* ── STYLED ANIMATED VECTOR HOT BADGE ── */
 .smart-hero-hot-badge {
     position: absolute;
-    top: -5px;
-    right: -6px;
-    background: linear-gradient(135deg, #EF4444 0%, #DC2626 50%, #991B1B 100%);
+    top: -6px;
+    right: -14px;
+    background: linear-gradient(135deg, #EF4444 0%, #DC2626 55%, #991B1B 100%);
     color: #FFFFFF;
-    font-size: 0.48rem;
+    font-size: 0.45rem;
     font-weight: 900;
+    line-height: 1;
     letter-spacing: 0.05em;
-    padding: 1.5px 5.5px;
-    border-radius: 12px;
+    padding: 2.5px 5.5px;
+    border-radius: 999px;
     border: 1.5px solid #181512;
-    box-shadow: 0 2px 8px rgba(239, 68, 68, 0.6), 0 0 8px rgba(239, 68, 68, 0.4);
+    box-shadow: 0 2px 8px rgba(220, 38, 38, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.25);
     display: inline-flex;
     align-items: center;
-    gap: 2px;
+    justify-content: center;
+    gap: 2.5px;
     z-index: 12;
-    animation: hotBadgePulse 1.8s infinite ease-in-out;
+    animation: hotBadgePulse 2.2s infinite ease-in-out;
     text-transform: uppercase;
+    pointer-events: none;
+    white-space: nowrap;
+}
+
+.smart-hero-hot-badge svg {
+    width: 8px !important;
+    height: 8px !important;
+    min-width: 8px;
+    fill: #FDE68A !important;
+    stroke: #FFFFFF !important;
+    stroke-width: 1.7;
+    animation: none !important;
+    filter: none !important;
+    flex-shrink: 0;
+    display: block;
+    margin: 0 !important;
 }
 
 @keyframes hotBadgePulse {
@@ -464,14 +488,53 @@ body.sort-open .home-smart-bottom-footer {
     flex-shrink: 0;
 }
 
+/* Search Input inside Mobile Drawer */
+.home-menu-search-wrap {
+    position: relative;
+    margin-bottom: 14px;
+}
+.home-menu-search-wrap svg {
+    position: absolute;
+    left: 11px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 14px;
+    height: 14px;
+    stroke: #C5A859;
+    fill: none;
+    stroke-width: 2.2;
+    pointer-events: none;
+}
+.home-menu-search-input {
+    width: 100%;
+    height: 36px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(212, 175, 55, 0.24);
+    border-radius: 10px;
+    padding: 0 30px 0 32px;
+    color: #FAF5E8;
+    font-size: 0.76rem;
+    font-weight: 500;
+    outline: none;
+    box-sizing: border-box;
+    transition: border-color 0.2s ease, background 0.2s ease;
+}
+.home-menu-search-input::placeholder {
+    color: #9C9286;
+}
+.home-menu-search-input:focus {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: #D4AF37;
+}
+
 /* Category Sections (Reseller TailAdmin Style) */
 .home-menu-cat-title {
-    font-size: 0.60rem;
+    font-size: 0.58rem;
     font-weight: 900;
-    letter-spacing: 0.1em;
+    letter-spacing: 0.11em;
     text-transform: uppercase;
-    color: #8A681F;
-    margin: 14px 4px 6px;
+    color: #C5A859;
+    margin: 14px 4px 7px;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -489,13 +552,13 @@ body.sort-open .home-smart-bottom-footer {
 .home-menu-link {
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 9px 12px;
+    gap: 11px;
+    padding: 9px 11px;
     border-radius: 10px;
     text-decoration: none;
-    color: #D6CFC7;
+    color: #E2DBD2;
     font-size: 0.78rem;
-    font-weight: 700;
+    font-weight: 600;
     transition: all 0.2s ease;
     border: 1px solid transparent;
 }
@@ -503,14 +566,14 @@ body.sort-open .home-smart-bottom-footer {
 .home-menu-link:hover,
 .home-menu-link.active {
     background: rgba(212, 175, 55, 0.12);
-    border-color: rgba(212, 175, 55, 0.3);
+    border-color: rgba(212, 175, 55, 0.32);
     color: #F5D77F;
-    transform: translateX(3px);
+    transform: translateX(2px);
 }
 
-.home-menu-link svg {
-    width: 17px;
-    height: 17px;
+.home-menu-link > svg {
+    width: 16px;
+    height: 16px;
     stroke: currentColor;
     stroke-width: 2;
     fill: none;
@@ -522,12 +585,22 @@ body.sort-open .home-smart-bottom-footer {
 
 .home-menu-link-badge {
     margin-left: auto;
-    font-size: 0.56rem;
-    font-weight: 900;
-    padding: 2px 6px;
-    border-radius: 6px;
-    letter-spacing: 0.04em;
+    font-size: 0.54rem;
+    font-weight: 800;
+    padding: 2px 7px;
+    border-radius: 999px;
+    letter-spacing: 0.05em;
     text-transform: uppercase;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    line-height: 1.1;
+}
+
+.home-menu-link-badge.subtle {
+    background: rgba(212, 175, 55, 0.12);
+    color: #F5D77F;
+    border: 1px solid rgba(212, 175, 55, 0.26);
 }
 
 .home-menu-link-badge.gold {
@@ -538,11 +611,22 @@ body.sort-open .home-smart-bottom-footer {
 .home-menu-link-badge.hot {
     background: linear-gradient(135deg, #EF4444 0%, #DC2626 100%);
     color: #FFFFFF;
+    box-shadow: 0 2px 8px rgba(220, 38, 38, 0.35);
+}
+
+.home-menu-link-badge.hot svg {
+    width: 9px;
+    height: 9px;
+    fill: #FDE68A;
+    stroke: #FFFFFF;
+    stroke-width: 1.6;
+    flex-shrink: 0;
 }
 
 .home-menu-link-badge.green {
-    background: #10B981;
-    color: #FFFFFF;
+    background: rgba(16, 185, 129, 0.16);
+    color: #6EE7B7;
+    border: 1px solid rgba(16, 185, 129, 0.35);
 }
 
 /* ── Category Accordions (Nested Sub-Category Style) ── */
@@ -600,15 +684,26 @@ body.sort-open .home-smart-bottom-footer {
     min-width: 0;
 }
 
+.home-menu-accordion-title span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 .home-menu-accordion-title svg {
-    width: 17px;
-    height: 17px;
-    stroke: currentColor;
+    width: 16px;
+    height: 16px;
+    stroke: #C5A859;
     stroke-width: 2;
     fill: none;
     stroke-linecap: round;
     stroke-linejoin: round;
     flex-shrink: 0;
+}
+
+.home-menu-accordion-item.open .home-menu-accordion-title svg,
+.home-menu-accordion-header:hover .home-menu-accordion-title svg {
+    stroke: #F5D77F;
 }
 
 .home-menu-accordion-meta {
@@ -702,9 +797,9 @@ body.sort-open .home-smart-bottom-footer {
 
 /* Footer Action */
 .home-menu-footer {
-    padding: 12px 14px;
+    padding: 12px 14px max(12px, env(safe-area-inset-bottom, 12px));
     border-top: 1px solid rgba(212, 175, 55, 0.2);
-    background: rgba(0, 0, 0, 0.25);
+    background: rgba(0, 0, 0, 0.35);
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -790,6 +885,22 @@ $defaultCategorySubs = [
         ['name' => 'Flared Anarkali & Angrakha', 'badge' => 'FLARED', 'badge_cls' => 'gold'],
         ['name' => 'Pure Cotton Daily Kurtis', 'badge' => 'COMFORT', 'badge_cls' => 'green'],
         ['name' => 'Straight Cut Office Wear', 'badge' => 'DAILY', 'badge_cls' => 'green'],
+    ],
+    'organza-tissue' => [
+        ['name' => 'Floral Hand-Painted Organza', 'badge' => 'FLORAL', 'badge_cls' => 'gold'],
+        ['name' => 'Scalloped Zari Tissue Silk', 'badge' => 'TRENDING', 'badge_cls' => 'gold'],
+    ],
+    'bridal-lehengas' => [
+        ['name' => 'Crimson Zardozi Bridal Sets', 'badge' => 'BRIDAL', 'badge_cls' => 'gold'],
+        ['name' => 'Maroon Velvet Reception Wear', 'badge' => 'ROYAL', 'badge_cls' => 'gold'],
+    ],
+    'designer-kurtis' => [
+        ['name' => 'Chanderi Foil Festive Sets', 'badge' => 'FESTIVE', 'badge_cls' => 'gold'],
+        ['name' => 'Mirror-Work Sharara Ensembles', 'badge' => 'PARTY', 'badge_cls' => 'green'],
+    ],
+    'patola-heritage' => [
+        ['name' => 'Patan Double Ikat Patola', 'badge' => 'HERITAGE', 'badge_cls' => 'gold'],
+        ['name' => 'Navratan Silk Patola Sarees', 'badge' => 'CLASSIC', 'badge_cls' => 'green'],
     ]
 ];
 
@@ -824,6 +935,12 @@ $currentSubParam = $_GET['subcategory'] ?? ($_GET['sub'] ?? '');
                 </div>
                 <span class="home-menu-tier-badge" id="homeMenuTierBadge">SIGN IN</span>
             </div>
+
+            <!-- Live Quick Search inside Drawer -->
+            <form class="home-menu-search-wrap" onsubmit="event.preventDefault(); var q=document.getElementById('homeDrawerSearchInput').value.trim(); if(q){ toggleHomeMobileMenu(false); window.location.href='/shop.php?search=' + encodeURIComponent(q); }">
+                <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+                <input type="search" id="homeDrawerSearchInput" class="home-menu-search-input" placeholder="Search sarees, lehengas, kurtis..." oninput="filterHomeDrawerMenu(this.value)" autocomplete="off" />
+            </form>
 
             <!-- SECTION 1: STOREFRONT & WEAVES -->
             <div class="home-menu-cat-title">
@@ -861,30 +978,34 @@ $currentSubParam = $_GET['subcategory'] ?? ($_GET['sub'] ?? '');
                 ];
 
                 foreach ($drawerCategories as $dc): 
-                    $dcName = $dc['name'] ?? '';
+                    $dcName = trim((string)($dc['name'] ?? ''));
                     if ($dcName === '' || strtolower($dcName) === 'all') continue;
-                    $dcSlug = strtolower($dc['slug'] ?? $dcName);
+                    $dcSlug = strtolower((string)($dc['slug'] ?? preg_replace('/[^a-z0-9]+/', '-', strtolower($dcName))));
                     $isDActive = (strtolower($currentCatParam) === strtolower($dcName) || strtolower(str_replace('-', ' ', $currentCatParam)) === strtolower($dcName));
-                    $dcBadge = (int)($dc['products_count'] ?? 0) > 0 ? (int)$dc['products_count'] . '+' : 'COLLECTION';
+                    $dcCount = (int)($dc['products_count'] ?? 0);
+                    $dcBadge = $dcCount > 0 ? (string)$dcCount : 'NEW';
+                    $displayLabel = preg_match('/\b(collection|kurtis|lehengas|sarees)$/i', $dcName) ? $dcName : ($dcName . ' Collection');
                     $iconSvg = $catIconMap[$dcSlug] ?? '<svg viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>';
                     
-                    // Match subcategories
+                    // Match subcategories cleanly
                     $subs = $categorySubMap[$dcSlug] ?? ($categorySubMap[strtolower($dcName)] ?? ($defaultCategorySubs[$dcSlug] ?? []));
                     $hasSubs = !empty($subs);
                 ?>
-                <div class="home-menu-accordion-item <?= ($isDActive && $hasSubs) ? 'open' : '' ?>">
-                    <div class="home-menu-accordion-header <?= $isDActive ? 'active' : '' ?>" onclick="<?= $hasSubs ? 'toggleMenuAccordion(this)' : 'window.location.href=\'/shop.php?category=' . urlencode($dcName) . '\'' ?>">
+                <div class="home-menu-accordion-item <?= ($isDActive && $hasSubs) ? 'open' : '' ?>" data-menu-search="<?= htmlspecialchars(strtolower($dcName . ' ' . $displayLabel)) ?>">
+                    <button type="button" class="home-menu-accordion-header <?= $isDActive ? 'active' : '' ?>" onclick="<?= $hasSubs ? 'toggleMenuAccordion(this)' : 'toggleHomeMobileMenu(false); window.location.href=\'/shop.php?category=' . urlencode($dcName) . '\'' ?>" aria-expanded="<?= ($isDActive && $hasSubs) ? 'true' : 'false' ?>">
                         <div class="home-menu-accordion-title">
                             <?= $iconSvg ?>
-                            <span><?= htmlspecialchars($dcName) ?> Collection</span>
+                            <span><?= htmlspecialchars($displayLabel) ?></span>
                         </div>
                         <div class="home-menu-accordion-meta">
-                            <span class="home-menu-link-badge gold"><?= htmlspecialchars($dcBadge) ?></span>
+                            <span class="home-menu-link-badge subtle"><?= htmlspecialchars($dcBadge) ?></span>
                             <?php if ($hasSubs): ?>
                             <svg class="home-menu-accordion-arrow" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                            <?php else: ?>
+                            <svg class="home-menu-accordion-arrow" viewBox="0 0 24 24" style="transform:rotate(-90deg);opacity:.7;"><polyline points="6 9 12 15 18 9"></polyline></svg>
                             <?php endif; ?>
                         </div>
-                    </div>
+                    </button>
                     <?php if ($hasSubs): ?>
                     <div class="home-menu-accordion-panel">
                         <ul class="home-menu-sub-list">
@@ -920,10 +1041,10 @@ $currentSubParam = $_GET['subcategory'] ?? ($_GET['sub'] ?? '');
             <!-- VIDEO REELS LINK -->
             <ul class="home-menu-list" style="margin-top:10px;">
                 <li>
-                    <a href="javascript:void(0)" onclick="toggleHomeMobileMenu(false); if(typeof window.openReelsModal==='function') window.openReelsModal(0);" class="home-menu-link">
+                    <a href="javascript:void(0)" onclick="toggleHomeMobileMenu(false); if(typeof window.openReelsModal==='function'){window.openReelsModal(0);}else{window.location.href='/#section-reels';}" class="home-menu-link">
                         <svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="18" rx="4"></rect><line x1="2" y1="8" x2="22" y2="8"></line><polygon points="10 12 15 15 10 18" fill="currentColor"></polygon></svg>
                         <span>Video Reels Stream</span>
-                        <span class="home-menu-link-badge hot"><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:2px;"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 3z"></path></svg>HOT</span>
+                        <span class="home-menu-link-badge hot"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 3z"></path></svg><span>HOT</span></span>
                     </a>
                 </li>
             </ul>
@@ -970,16 +1091,17 @@ $currentSubParam = $_GET['subcategory'] ?? ($_GET['sub'] ?? '');
             </div>
             <ul class="home-menu-list">
                 <li>
-                    <a href="javascript:void(0)" onclick="toggleHomeMobileMenu(false); if(typeof openWishlistDrawer==='function') openWishlistDrawer();" class="home-menu-link">
+                    <a href="javascript:void(0)" onclick="toggleHomeMobileMenu(false); if(typeof window.openWishlistDrawer==='function'){window.openWishlistDrawer();}else{window.location.href='/wishlist.php';}" class="home-menu-link">
                         <svg viewBox="0 0 24 24"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
                         <span>Saved Masterpieces</span>
-                        <span class="home-menu-link-badge gold" id="homeDrawerWishlistBadge" style="display:none;">0</span>
+                        <span class="home-menu-link-badge subtle" id="homeDrawerWishlistBadge" style="display:none;">0</span>
                     </a>
                 </li>
                 <li>
-                    <a href="javascript:void(0)" onclick="toggleHomeMobileMenu(false); if(typeof openCartDrawer==='function') openCartDrawer();" class="home-menu-link">
+                    <a href="javascript:void(0)" onclick="toggleHomeMobileMenu(false); if(typeof window.openCartDrawer==='function'){window.openCartDrawer();}else{window.location.href='/cart.php';}" class="home-menu-link">
                         <svg viewBox="0 0 24 24"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
                         <span>My Shopping Bag</span>
+                        <span class="home-menu-link-badge subtle" id="homeDrawerCartBadge" style="display:none;">0</span>
                     </a>
                 </li>
                 <li>
@@ -1011,7 +1133,7 @@ $currentSubParam = $_GET['subcategory'] ?? ($_GET['sub'] ?? '');
 
         <!-- Footer Action (WhatsApp Concierge) -->
         <div class="home-menu-footer">
-            <a href="https://api.whatsapp.com/send?phone=917046363528&text=Hi%2C%20I%20need%20assistance%20with%20DT%20Brand%20catalog." target="_blank" class="dt-btn dt-btn-emerald home-menu-wa-btn">
+            <a href="https://api.whatsapp.com/send?phone=917046363528&text=Hi%2C%20I%20need%20assistance%20with%20DT%20Brand%20catalog." target="_blank" rel="noopener noreferrer" class="dt-btn dt-btn-emerald home-menu-wa-btn">
                 <svg viewBox="0 0 24 24" width="18" height="18" fill="#FFFFFF"><path d="M12.04 2c-5.46 0-9.91 4.45-9.91 9.91 0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.816 9.816 0 0 0 12.04 2z"></path></svg>
                 <span>WhatsApp Stylist Concierge</span>
                 <span style="font-size:0.52rem; background:rgba(255,255,255,0.25); padding:1px 5px; border-radius:8px; font-weight:900;">LIVE 24/7</span>
@@ -1061,7 +1183,7 @@ $currentSubParam = $_GET['subcategory'] ?? ($_GET['sub'] ?? '');
                     <polygon points="10 12 15 15 10 18" fill="currentColor"></polygon>
                 </svg>
                 <!-- Animated Glowing HOT Badge -->
-                <span class="smart-hero-hot-badge"><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:2px;"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 3z"></path></svg>HOT</span>
+                <span class="smart-hero-hot-badge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 3z"></path></svg><span>HOT</span></span>
             </div>
             <span class="smart-nav-hero-label">Reels</span>
         </a>
@@ -1097,25 +1219,52 @@ $currentSubParam = $_GET['subcategory'] ?? ($_GET['sub'] ?? '');
     window.toggleHomeMobileMenu = function(show) {
         var backdrop = document.getElementById('homeMenuDrawerBackdrop');
         if (!backdrop) return;
-        if (typeof show === 'undefined') {
-            backdrop.classList.toggle('active');
-        } else if (show) {
+        var shouldOpen = typeof show === 'undefined' ? !backdrop.classList.contains('active') : !!show;
+        if (shouldOpen) {
             backdrop.classList.add('active');
             document.body.style.overflow = 'hidden';
+            syncSmartWishlistCounter();
             syncDrawerUserState();
         } else {
             backdrop.classList.remove('active');
-            document.body.style.overflow = '';
+            if (typeof window.dtSyncBodyScrollLock === 'function') window.dtSyncBodyScrollLock();
+            else document.body.style.overflow = '';
         }
     };
 
-    // Toggle Category Accordion Submenu
+    // Toggle Category Accordion Submenu (Single-Open Clean Expand)
     window.toggleMenuAccordion = function(headerElem) {
         if (!headerElem) return;
         var item = headerElem.closest('.home-menu-accordion-item');
         if (!item) return;
         var isOpen = item.classList.contains('open');
+        document.querySelectorAll('.home-menu-accordion-item.open').forEach(function(other) {
+            if (other !== item) {
+                other.classList.remove('open');
+                var h = other.querySelector('.home-menu-accordion-header');
+                if (h) h.setAttribute('aria-expanded', 'false');
+            }
+        });
         item.classList.toggle('open', !isOpen);
+        headerElem.setAttribute('aria-expanded', !isOpen ? 'true' : 'false');
+    };
+
+    // Instant Live Filter Inside Mobile Navigation Drawer
+    window.filterHomeDrawerMenu = function(rawQuery) {
+        var q = String(rawQuery || '').trim().toLowerCase();
+        var accItems = document.querySelectorAll('#homeMenuDrawer .home-menu-accordion-item');
+        accItems.forEach(function(item) {
+            var text = (item.getAttribute('data-menu-search') || item.textContent || '').toLowerCase();
+            var match = q === '' || text.indexOf(q) !== -1;
+            item.style.display = match ? '' : 'none';
+            if (q !== '' && match && item.querySelector('.home-menu-accordion-panel')) {
+                item.classList.add('open');
+            }
+        });
+        document.querySelectorAll('#homeMenuDrawer .home-menu-list li').forEach(function(li) {
+            var text = (li.textContent || '').toLowerCase();
+            li.style.display = (q === '' || text.indexOf(q) !== -1) ? '' : 'none';
+        });
     };
 
     window.handleSmartFooterAction = function(e, targetUrl, actionKey) {
@@ -1169,38 +1318,68 @@ $currentSubParam = $_GET['subcategory'] ?? ($_GET['sub'] ?? '');
         }
     };
 
-    // Live Wishlist Counter Synchronizer
+    // Live Wishlist & Cart Counter Synchronizer (Bottom Bar + Mobile Menu Drawer)
     function syncSmartWishlistCounter() {
         try {
-            var wishlist = JSON.parse(localStorage.getItem('dt_wishlist') || localStorage.getItem('dtbrands_wishlist') || '[]');
-            var count = Array.isArray(wishlist) ? wishlist.length : 0;
+            var wishlist = JSON.parse(localStorage.getItem('dtbrands_wishlist') || localStorage.getItem('dt_wishlist') || '[]');
+            var wishCount = Array.isArray(wishlist) ? wishlist.length : 0;
+            var cart = JSON.parse(localStorage.getItem('dtbrands_cart') || '[]');
+            var cartCount = Array.isArray(cart) ? cart.reduce(function(s, x) { return s + (parseInt(x.qty || x.quantity, 10) || 1); }, 0) : 0;
+
             var badge = document.getElementById('smartWishlistBadge');
             if (badge) {
-                badge.textContent = count;
-                badge.style.display = count > 0 ? 'flex' : 'none';
+                badge.textContent = wishCount;
+                badge.style.display = wishCount > 0 ? 'flex' : 'none';
+            }
+            var dWish = document.getElementById('homeDrawerWishlistBadge');
+            if (dWish) {
+                dWish.textContent = wishCount;
+                dWish.style.display = wishCount > 0 ? 'inline-flex' : 'none';
+            }
+            var dCart = document.getElementById('homeDrawerCartBadge');
+            if (dCart) {
+                dCart.textContent = cartCount;
+                dCart.style.display = cartCount > 0 ? 'inline-flex' : 'none';
             }
         } catch(err) {}
     }
 
-    // Sync Drawer User Name, Role & Tier
+    // Sync Drawer User Name, Role & Tier (PHP Session + localStorage)
     function syncDrawerUserState() {
-        var userRaw = localStorage.getItem('dtbrands_user') || localStorage.getItem('dt_user');
+        var userObj = (window.DT_CURRENT_USER && window.DT_CURRENT_USER.id) ? window.DT_CURRENT_USER : null;
+        if (!userObj) {
+            try {
+                var userRaw = localStorage.getItem('dtbrands_user') || localStorage.getItem('dt_user');
+                if (userRaw) userObj = JSON.parse(userRaw);
+            } catch(e) {}
+        }
         var nameEl = document.getElementById('homeMenuUserName');
         var tierEl = document.getElementById('homeMenuUserTier');
         var badgeEl = document.getElementById('homeMenuTierBadge');
         var avatarWrap = document.querySelector('.home-menu-user-avatar-wrap');
-        if (userRaw && nameEl) {
-            try {
-                var user = JSON.parse(userRaw);
-                var uName = user.name || user.full_name || 'VIP Member';
-                nameEl.textContent = uName;
-                var role = user.role || 'Member';
-                if (tierEl) tierEl.innerHTML = '<span style="display:inline-flex; align-items:center; gap:4px;"><svg width="11" height="11" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><span>Verified ' + (role.charAt(0).toUpperCase() + role.slice(1)) + '</span></span>';
-                if (badgeEl) badgeEl.textContent = role.toUpperCase();
-                if (avatarWrap && user.avatar) {
-                    avatarWrap.innerHTML = '<img src="' + user.avatar + '" alt="' + uName + '" onerror="this.onerror=null; this.src=\'/assets/images/product1.png\';">';
+        if (userObj && nameEl) {
+            var uName = userObj.name || userObj.full_name || 'VIP Member';
+            nameEl.textContent = uName;
+            var role = String(userObj.type || userObj.role || 'Member');
+            if (tierEl) {
+                tierEl.innerHTML = '<span style="display:inline-flex; align-items:center; gap:4px;"><svg width="11" height="11" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><span></span></span>';
+                tierEl.querySelector('span span').textContent = 'Verified ' + role.charAt(0).toUpperCase() + role.slice(1);
+            }
+            if (badgeEl) badgeEl.textContent = role.toUpperCase();
+            if (avatarWrap && userObj.avatar) {
+                var avatarUrl = '';
+                try {
+                    var parsedAvatarUrl = new URL(String(userObj.avatar), window.location.origin);
+                    if (parsedAvatarUrl.protocol === 'https:' || parsedAvatarUrl.protocol === 'http:') avatarUrl = parsedAvatarUrl.href;
+                } catch(e) {}
+                if (avatarUrl) {
+                    var avatarImg = document.createElement('img');
+                    avatarImg.src = avatarUrl;
+                    avatarImg.alt = String(uName);
+                    avatarImg.onerror = function() { this.onerror = null; this.src = '/assets/images/no-image.svg'; };
+                    avatarWrap.replaceChildren(avatarImg);
                 }
-            } catch(e) {}
+            }
         } else if (nameEl) {
             nameEl.textContent = 'Welcome Guest Shopper';
             if (tierEl) tierEl.innerHTML = '<span style="display:inline-flex; align-items:center; gap:4px;"><svg width="11" height="11" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><span>Tap to Sign In / Register</span></span>';
@@ -1227,6 +1406,8 @@ $currentSubParam = $_GET['subcategory'] ?? ($_GET['sub'] ?? '');
             syncSmartWishlistCounter();
             syncDrawerUserState();
         });
+        window.addEventListener('dt:cart-updated', syncSmartWishlistCounter);
+        window.addEventListener('dt:wishlist-updated', syncSmartWishlistCounter);
     }
 
     window.syncSmartWishlistCounter = syncSmartWishlistCounter;

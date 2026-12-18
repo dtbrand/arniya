@@ -12,7 +12,7 @@ use DTBrand\ProductCatalog;
 use DTBrand\Auth;
 
 Auth::initSession();
-$wishlistCurrentUser = Auth::getCurrentUser();
+$wishlistCurrentUser = Auth::getVerifiedCurrentUser();
 $wishlistRole = 'guest';
 if (Auth::isAdminLoggedIn()) {
     $wishlistRole = 'admin';
@@ -22,13 +22,16 @@ if (Auth::isAdminLoggedIn()) {
 if ($wishlistRole === 'wholesaler') { $wishlistRole = 'wholesale'; }
 if ($wishlistRole === '' || $wishlistRole === 'retail') { $wishlistRole = 'customer'; }
 
-$dbProductsForWishlist = ProductCatalog::getForRole($wishlistRole);
-?>
+if (empty($GLOBALS['dt_all_products_bootstrapped'])) {
+    $dbProductsForWishlist = ProductCatalog::getForRole($wishlistRole);
+    $GLOBALS['dt_all_products_bootstrapped'] = true;
+    ?>
 <script>
 if (!window.allProducts || !window.allProducts.length) {
-    window.allProducts = <?php echo json_encode($dbProductsForWishlist); ?>;
+    window.allProducts = <?php echo json_encode($dbProductsForWishlist, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE); ?>;
 }
 </script>
+<?php } ?>
 <style>
 /* ── Wishlist Drawer Base Styles ── */
 .wishlist-drawer-backdrop {
@@ -53,13 +56,27 @@ if (!window.allProducts || !window.allProducts.length) {
     transform: translateX(0);
 }
 
-.wd-header { display: flex; align-items: center; justify-content: space-between; padding: 10px 18px; height: 50px; border-bottom: 1.5px solid var(--dark-gold, #8A681F); background: #FFFFFF; flex-shrink: 0; }
+.wd-header { display: flex; align-items: center; justify-content: space-between; padding: 12px 18px; height: 56px; border-bottom: 1.5px solid rgba(138,104,31,0.35); background: linear-gradient(180deg, #FFFFFF 0%, #FAF6EE 100%); flex-shrink: 0; }
 .wd-title { font-family: var(--font-serif, 'Cinzel', serif); font-size: 1.02rem; color: var(--dark-gold, #8A681F); font-weight: 700; margin: 0; line-height: 1.1; }
-.wd-subtitle { font-size: 0.58rem; color: var(--mid-text, #5A5348); font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; display: block; margin-top: 1px; }
-.wd-close-btn { width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--soft-platinum, #E5E3DE); background: #FAF8F4; font-size: 1.2rem; color: var(--dark-gold, #8A681F); cursor: pointer; transition: all 0.2s; display: flex; align-items: center; justify-content: center; line-height: 1; flex-shrink: 0; }
+.wd-subtitle { font-size: 0.6rem; color: var(--mid-text, #5A5348); font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; display: block; margin-top: 2px; }
+.wd-close-btn { width: 32px; height: 32px; border-radius: 50%; border: 1px solid rgba(138,104,31,0.25); background: #FFFFFF; font-size: 1.2rem; color: var(--dark-gold, #8A681F); cursor: pointer; transition: all 0.2s; display: flex; align-items: center; justify-content: center; line-height: 1; flex-shrink: 0; box-shadow: 0 2px 6px rgba(0,0,0,0.06); }
 .wd-close-btn:hover { color: #FFFFFF; background: var(--dark-gold, #8A681F); border-color: var(--dark-gold, #8A681F); transform: rotate(90deg); }
 
-.wd-body { padding: 18px 22px; flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+.wd-body { padding: 14px 16px 20px; flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+
+.wd-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; background: #FFFFFF; border: 1px solid rgba(138,104,31,0.2); border-radius: 10px; }
+.wd-toolbar-count { font-size: 0.72rem; font-weight: 700; color: #5A5348; }
+.wd-toolbar-actions { display: flex; align-items: center; gap: 8px; }
+.wd-move-all-btn { padding: 5px 11px; border-radius: 999px; background: linear-gradient(135deg, #B8860B 0%, #D4AF37 100%); color: #111827; border: 1px solid #8A681F; font-size: 0.66rem; font-weight: 800; cursor: pointer; }
+.wd-clear-btn { padding: 5px 10px; border-radius: 999px; background: #FEF2F2; color: #DC2626; border: 1px solid #FECACA; font-size: 0.66rem; font-weight: 700; cursor: pointer; }
+
+.wd-quick-cats { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 14px; }
+.wd-quick-chip { padding: 5px 11px; border-radius: 999px; background: #FFFFFF; border: 1px solid rgba(138,104,31,0.26); color: #6F5218; font-size: 0.66rem; font-weight: 700; text-decoration: none; transition: all 0.2s ease; }
+.wd-quick-chip:hover { background: #FAF3E0; border-color: #8A681F; color: #1C1917; }
+
+.wd-atelier-foot { margin-top: auto; padding: 12px; background: rgba(255,255,255,0.85); border: 1px solid rgba(138,104,31,0.18); border-radius: 12px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; width: 100%; box-sizing: border-box; }
+.wd-atelier-pill { font-size: 0.6rem; font-weight: 700; color: #5A5348; display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.wd-atelier-pill strong { color: #8A681F; font-size: 0.64rem; }
 
 /* ── Wishlist Item Card ── */
 .wd-item { display: flex; gap: 14px; background: #FFFFFF; padding: 12px; border-radius: 12px; border: 1.5px solid rgba(138,104,31,0.2); align-items: center; transition: all 0.25s ease; }
@@ -79,8 +96,8 @@ if (!window.allProducts || !window.allProducts.length) {
 
 /* ── Animated Empty Wishlist Styles ── */
 .wd-empty-container {
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
-    padding: 24px 12px 10px; text-align: center; width: 100%;
+    display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
+    padding: 18px 4px 4px; text-align: center; width: 100%; flex: 1;
 }
 .wd-empty-icon-wrap {
     position: relative; width: 96px; height: 96px;
@@ -145,8 +162,9 @@ if (!window.allProducts || !window.allProducts.length) {
     margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between;
 }
 .wd-rec-track {
-    display: flex; gap: 14px; overflow-x: auto;
-    padding: 4px 2px 10px; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+    display: flex; gap: 12px; overflow-x: auto;
+    padding: 6px 4px 12px; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+    scroll-padding-left: 4px;
     cursor: grab; user-select: none; scroll-behavior: auto;
 }
 .wd-rec-track.active-drag {
@@ -317,7 +335,7 @@ if (!window.allProducts || !window.allProducts.length) {
     <div class="wishlist-drawer-content">
         <div class="wd-header">
             <div style="display:flex; align-items:center; gap:10px;">
-                <img src="/assets/images/logo.png" onerror="this.onerror=null; this.src='/Shared/Asset/images/logo.png';" alt="DT Brand's" style="height:28px; width:auto; max-width:120px; object-fit:contain;">
+                <img src="/assets/images/logo.png" onerror="this.onerror=null; this.src='/assets/images/no-image.svg';" alt="DT Brand's" style="height:28px; width:auto; max-width:120px; object-fit:contain;">
                 <div>
                     <h3 class="wd-title" style="margin:0; font-size:0.95rem;">Saved Wishlist</h3>
                     <span class="wd-subtitle" id="wishlistBadgeSub" style="font-size:0.56rem;">0 Saved Items</span>
@@ -335,10 +353,22 @@ if (!window.allProducts || !window.allProducts.length) {
 <script>
 /* ── Wishlist Controller with Smooth Auto-Slide & Touch/Mouse Drag ── */
 (function() {
+    function escapeWishlistHtml(value) {
+        return String(value == null ? '' : value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+    }
+    function safeWishlistImage(value) {
+        try {
+            var url = new URL(String(value || '/assets/images/no-image.svg'), window.location.origin);
+            return (url.protocol === 'https:' || url.protocol === 'http:') ? url.href : '/assets/images/no-image.svg';
+        } catch(e) { return '/assets/images/no-image.svg'; }
+    }
     function loadWishlist() {
         try {
             var raw = localStorage.getItem('dtbrands_wishlist');
-            if (raw !== null) return JSON.parse(raw);
+            if (raw !== null) {
+                var parsed = JSON.parse(raw);
+                return Array.isArray(parsed) ? parsed.filter(function(item) { return item && typeof item === 'object'; }) : [];
+            }
         } catch(e) {}
         return []; // Always start with empty wishlist for new visitors
     }
@@ -347,10 +377,14 @@ if (!window.allProducts || !window.allProducts.length) {
         try {
             localStorage.setItem('dtbrands_wishlist', JSON.stringify(list));
         } catch(e) {}
+        window.wishlistState = list;
+        if (typeof window.updateGlobalBadges === 'function') window.updateGlobalBadges();
+        if (typeof window.dtSyncBadges === 'function') window.dtSyncBadges('wish_render');
     }
 
     window.wishlistState = loadWishlist();
 
+    var _wishRecRaf = 0;
     window.attachWishlistAutoSlider = function(track) {
         if (!track || track._wishlistAutoAttached) return;
         track._wishlistAutoAttached = true;
@@ -359,18 +393,30 @@ if (!window.allProducts || !window.allProducts.length) {
         var isDown = false;
         var startX = 0;
         var startScrollLeft = 0;
-        var scrollSpeed = 0.6; // smooth, gentle auto-slide
+        var scrollSpeed = 0.6;
 
         function autoStep() {
-            if (!isPaused && !isDown && track.isConnected) {
+            var modal = document.getElementById('wishlistDrawerModal');
+            if (!modal || !modal.classList.contains('active') || !track.isConnected) {
+                _wishRecRaf = 0;
+                return;
+            }
+            if (!isPaused && !isDown) {
                 track.scrollLeft += scrollSpeed;
                 if (track.scrollLeft >= track.scrollWidth - track.clientWidth - 1) {
                     track.scrollLeft = 0;
                 }
             }
-            requestAnimationFrame(autoStep);
+            _wishRecRaf = requestAnimationFrame(autoStep);
         }
-        requestAnimationFrame(autoStep);
+        track._startAuto = function() {
+            if (_wishRecRaf) cancelAnimationFrame(_wishRecRaf);
+            var modal = document.getElementById('wishlistDrawerModal');
+            if (modal && modal.classList.contains('active')) {
+                _wishRecRaf = requestAnimationFrame(autoStep);
+            }
+        };
+        track._startAuto();
 
         /* Desktop Mouse Drag */
         track.addEventListener('mouseenter', function() { isPaused = true; });
@@ -419,29 +465,32 @@ if (!window.allProducts || !window.allProducts.length) {
 
         if (!wrap) return;
 
-        var items = window.wishlistState || [];
+        var items = Array.isArray(window.wishlistState) ? window.wishlistState.filter(function(item) { return item && typeof item === 'object'; }) : [];
 
         if (items.length === 0) {
-            /* Render Animated Floating Heart SVG Empty Wishlist + Recommended Product Slider */
-            var products = window.allProducts || [
-                { id: 2, name: 'Banarasi Zari Saree', price: 8499, image: '/Shared/Asset/images/product2.png' },
-                { id: 4, name: 'Georgette Bloom Saree', price: 3299, image: '/Shared/Asset/images/product4.png' },
-                { id: 6, name: 'Bridal Zardosi Lehenga', price: 24999, image: '/Shared/Asset/images/product6.png' },
-                { id: 7, name: 'Mustard Block Print', price: 1899, image: '/Shared/Asset/images/product7.png' }
-            ];
+            if (wrap.dataset.emptyRendered === '1' && document.getElementById('wdRecTrack')) {
+                if (typeof window.updateGlobalBadges === 'function') window.updateGlobalBadges();
+                return;
+            }
+            wrap.dataset.emptyRendered = '1';
 
-            var fullList = products.concat(products);
+            /* Render Animated Floating Heart SVG Empty Wishlist + Live Recommended Product Slider */
+            var products = (window.allProducts || window.catalogProducts || window.products || []).filter(function(p) { return p && typeof p === 'object'; });
+
+            var fullList = products.slice(0, 6);
 
             var sliderCardsHtml = fullList.map(function(p) {
-                var imgSrc = p.image || p.img || '/assets/images/product1.png';
+                var imgSrc = escapeWishlistHtml(safeWishlistImage(p.image || p.img));
+                var productId = Number(p.id) || 0;
+                var productName = escapeWishlistHtml(p.name || 'Ethnic Wear');
                 return '<div class="wd-rec-card">' +
-                    '<div class="wd-rec-img-wrap">' +
-                        '<img src="' + imgSrc + '" alt="' + (p.name || 'Ethnic Saree') + '" class="wd-rec-img" onerror="this.onerror=null; this.src=\'/assets/images/product1.png\';" />' +
-                    '</div>' +
-                    '<h5 class="wd-rec-title">' + (p.name || 'Ethnic Wear') + '</h5>' +
+                    '<a href="/product.php?id=' + productId + '" class="wd-rec-img-wrap" style="text-decoration:none;">' +
+                        '<img src="' + imgSrc + '" alt="' + escapeWishlistHtml(p.name || 'Ethnic Saree') + '" class="wd-rec-img" loading="lazy" decoding="async" onerror="this.onerror=null; this.src=\'/assets/images/no-image.svg\';" />' +
+                    '</a>' +
+                    '<h5 class="wd-rec-title"><a href="/product.php?id=' + productId + '" style="color:inherit;text-decoration:none;">' + productName + '</a></h5>' +
                     '<div class="wd-rec-price-row">' +
                         '<span class="wd-rec-price">₹' + Number(p.price || 2999).toLocaleString('en-IN') + '</span>' +
-                        '<button class="wd-rec-add-btn" onclick="window.addRecToWishlist(' + p.id + ')"><svg viewBox="0 0 24 24"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg> <span>SAVE</span></button>' +
+                        '<button class="wd-rec-add-btn" onclick="window.addRecToWishlist(' + productId + ')"><svg viewBox="0 0 24 24"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg> <span>SAVE</span></button>' +
                     '</div>' +
                 '</div>';
             }).join('');
@@ -456,9 +505,15 @@ if (!window.allProducts || !window.allProducts.length) {
                     '</div>' +
                     '<h4 class="wd-empty-title">YOUR WISHLIST IS EMPTY</h4>' +
                     '<p class="wd-empty-desc">Save your favorite ethnic luxury sarees, kurtis & lehengas to shop anytime.</p>' +
-                    '<button class="wd-explore-btn" onclick="window.closeWishlistDrawer(); window.scrollTo({top: 500, behavior: \'smooth\'});">' +
+                    '<button class="wd-explore-btn" onclick="window.closeWishlistDrawer(); window.location.href=\'/shop.php\';">' +
                         '<span>EXPLORE CATALOGUE</span> <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>' +
                     '</button>' +
+                    '<div class="wd-quick-cats">' +
+                        '<a href="/shop.php?category=Saree" class="wd-quick-chip">Banarasi Sarees</a>' +
+                        '<a href="/shop.php?category=Lehenga" class="wd-quick-chip">Bridal Lehengas</a>' +
+                        '<a href="/shop.php?category=Kurti" class="wd-quick-chip">Kurti Sets</a>' +
+                        '<a href="/shop.php?category=Gown" class="wd-quick-chip">Ethnic Gowns</a>' +
+                    '</div>' +
 
                     '<div class="wd-recommend-section">' +
                         '<div class="wd-rec-head">' +
@@ -469,24 +524,42 @@ if (!window.allProducts || !window.allProducts.length) {
                             sliderCardsHtml +
                         '</div>' +
                     '</div>' +
+
+                    '<div class="wd-atelier-foot">' +
+                        '<div class="wd-atelier-pill"><strong>Silk Mark</strong><span>100% Certified</span></div>' +
+                        '<div class="wd-atelier-pill"><strong>Surat Mill</strong><span>Direct Pricing</span></div>' +
+                        '<div class="wd-atelier-pill"><strong>Pan-India</strong><span>Fast Dispatch</span></div>' +
+                    '</div>' +
                 '</div>';
 
             setTimeout(function() {
                 var track = document.getElementById('wdRecTrack');
-                if (track) window.attachWishlistAutoSlider(track);
+                if (track) {
+                    track.scrollLeft = 0;
+                    window.attachWishlistAutoSlider(track);
+                }
             }, 60);
 
         } else {
-            var html = '';
+            wrap.dataset.emptyRendered = '0';
+            var html = '<div class="wd-toolbar">' +
+                '<span class="wd-toolbar-count">' + items.length + ' Saved Item' + (items.length === 1 ? '' : 's') + '</span>' +
+                '<div class="wd-toolbar-actions">' +
+                    '<button type="button" class="wd-move-all-btn" onclick="window.moveAllWishlistToBag()">Move All to Bag</button>' +
+                    '<button type="button" class="wd-clear-btn" onclick="window.clearAllWishlist()">Clear</button>' +
+                '</div>' +
+            '</div>';
             items.forEach(function(item, idx) {
-                var imgUrl = item.image || '/Shared/Asset/images/product1.png';
+                var imgUrl = escapeWishlistHtml(safeWishlistImage(item.image));
+                var productId = Number(item.id) || 0;
+                var itemName = escapeWishlistHtml(item.name || 'Product');
 
                 html += '<div class="wd-item" data-index="' + idx + '">' +
-                    '<img src="' + imgUrl + '" alt="' + item.name + '" class="wd-item-img" />' +
+                    '<a href="/product.php?id=' + productId + '"><img src="' + imgUrl + '" alt="' + itemName + '" class="wd-item-img" /></a>' +
                     '<div class="wd-item-info">' +
-                        '<h4 class="wd-item-title">' + item.name + '</h4>' +
-                        '<span class="wd-item-meta">' + (item.category || 'Ethnic Wear') + ' &bull; ' + (item.fabric || 'Pure Silk') + ' &bull; ' + (item.color || 'Standard') + '</span>' +
-                        '<span class="wd-item-price">₹' + Number(item.price).toLocaleString('en-IN') + (item.old_price ? ' <span class="wd-item-old">₹' + Number(item.old_price).toLocaleString('en-IN') + '</span>' : '') + '</span>' +
+                        '<h4 class="wd-item-title"><a href="/product.php?id=' + productId + '" style="color:inherit;text-decoration:none;">' + itemName + '</a></h4>' +
+                        '<span class="wd-item-meta">' + escapeWishlistHtml(item.category || 'Ethnic Wear') + (item.fabric ? ' &bull; ' + escapeWishlistHtml(item.fabric) : '') + (item.color ? ' &bull; ' + escapeWishlistHtml(item.color) : '') + '</span>' +
+                        '<span class="wd-item-price">₹' + Number(item.price || 0).toLocaleString('en-IN') + (item.old_price && item.old_price > item.price ? ' <span class="wd-item-old">₹' + Number(item.old_price).toLocaleString('en-IN') + '</span>' : '') + '</span>' +
                         '<div class="wd-actions">' +
                             '<button class="wd-move-bag-btn" onclick="window.moveToBag(' + idx + ')"><svg viewBox="0 0 24 24"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg> <span>MOVE TO BAG</span></button>' +
                             '<button class="wd-remove-btn" onclick="window.removeFromWishlist(' + idx + ')"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg> <span>Remove</span></button>' +
@@ -511,21 +584,63 @@ if (!window.allProducts || !window.allProducts.length) {
         }
     };
 
+    window.moveAllWishlistToBag = function() {
+        var items = loadWishlist();
+        if (!items.length) return;
+        items.forEach(function(item) {
+            if (typeof window.dtAddToCart === 'function') {
+                window.dtAddToCart(item, { qty: 1, openDrawer: false });
+            }
+        });
+        saveWishlist([]);
+        window.renderWishlist();
+        window.closeWishlistDrawer();
+        if (typeof window.openCartDrawer === 'function') window.openCartDrawer();
+        var csrfTok = (document.querySelector('meta[name="csrf-token"]')?.getAttribute('content')) || window.DT_CSRF_TOKEN || '';
+        fetch('/api/wishlist.php', {
+            method: 'POST', credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfTok },
+            body: JSON.stringify({ action: 'clear', csrf_token: csrfTok })
+        }).catch(function(){});
+    };
+
+    window.clearAllWishlist = function() {
+        saveWishlist([]);
+        window.renderWishlist();
+        var csrfTok = (document.querySelector('meta[name="csrf-token"]')?.getAttribute('content')) || window.DT_CSRF_TOKEN || '';
+        fetch('/api/wishlist.php', {
+            method: 'POST', credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfTok },
+            body: JSON.stringify({ action: 'clear', csrf_token: csrfTok })
+        }).catch(function(){});
+        if (typeof window.showToast === 'function') window.showToast('Wishlist cleared');
+    };
+
     window.removeFromWishlist = function(idx) {
+        window.wishlistState = loadWishlist();
         if (!window.wishlistState[idx]) return;
-        window.wishlistState.splice(idx, 1);
+        var removed = window.wishlistState.splice(idx, 1)[0];
         saveWishlist(window.wishlistState);
         window.renderWishlist();
+        if (typeof window.dtRemoveWishlistItem === 'function' && removed && removed.id) {
+            window.dtRemoveWishlistItem(removed.id);
+        }
         if (typeof window.showToast === 'function') window.showToast('Item removed from wishlist');
     };
 
     window.moveToBag = function(idx) {
+        window.wishlistState = loadWishlist();
         if (!window.wishlistState[idx]) return;
         var item = window.wishlistState.splice(idx, 1)[0];
         saveWishlist(window.wishlistState);
         window.renderWishlist();
 
-        if (typeof window.addToCart === 'function') {
+        if (typeof window.dtRemoveWishlistItem === 'function' && item && item.id) {
+            window.dtRemoveWishlistItem(item.id);
+        }
+        if (typeof window.dtAddToCart === 'function') {
+            window.dtAddToCart(item, { qty: 1, openDrawer: true });
+        } else if (typeof window.addToCart === 'function') {
             window.addToCart(item);
         }
         window.closeWishlistDrawer();
@@ -533,8 +648,12 @@ if (!window.allProducts || !window.allProducts.length) {
 
         window.toggleWishlistProduct = function(productOrId) {
         if (!productOrId) return false;
+        if (typeof window.dtToggleWishlist === 'function') {
+            return window.dtToggleWishlist(productOrId);
+        }
+        window.wishlistState = loadWishlist();
         var p = (typeof productOrId === 'object' && productOrId !== null) ? productOrId :
-            ((window.allProducts || window.catalogProducts || window.products || []).find(function(x) { return x.id == productOrId || String(x.id) === String(productOrId); }) || { id: productOrId, name: 'Saved Item', price: 2999, image: '/Shared/Asset/images/product1.png' });
+            ((window.allProducts || window.catalogProducts || window.products || []).find(function(x) { return x.id == productOrId || String(x.id) === String(productOrId); }) || { id: productOrId, name: 'Saved Item', price: 2999, image: '/assets/images/no-image.svg' });
         
         var idx = (window.wishlistState || []).findIndex(function(item) { return item && (item.id == p.id || String(item.id) === String(p.id)); });
         var added = false;
@@ -549,22 +668,35 @@ if (!window.allProducts || !window.allProducts.length) {
         }
         saveWishlist(window.wishlistState);
         if (typeof window.renderWishlist === 'function') window.renderWishlist();
-        if (typeof window.updateGlobalBadges === 'function') window.updateGlobalBadges();
         return added;
     };
 
     window.openWishlistDrawer = function() {
         var modal = document.getElementById('wishlistDrawerModal');
         if (modal) {
+            window.wishlistState = loadWishlist();
+            if (typeof window.renderWishlist === 'function') window.renderWishlist();
             modal.removeAttribute('inert');
             modal.classList.add('active');
             modal.setAttribute('aria-hidden', 'false');
-            document.body.style.overflow = 'hidden';
+            modal.style.setProperty('display', 'flex', 'important');
+            modal.style.setProperty('opacity', '1', 'important');
+            modal.style.setProperty('visibility', 'visible', 'important');
+            modal.style.setProperty('pointer-events', 'auto', 'important');
+            if (typeof window.dtSyncBodyScrollLock === 'function') {
+                window.dtSyncBodyScrollLock();
+            } else {
+                document.body.style.overflow = 'hidden';
+            }
+            setTimeout(function() {
+                var t = document.getElementById('wdRecTrack');
+                if (t) {
+                    t.scrollLeft = 0;
+                    if (typeof t._startAuto === 'function') t._startAuto();
+                }
+            }, 20);
         }
     };
-
-    window.openWishlist = window.openWishlistDrawer;
-    window.closeWishlist = window.closeWishlistDrawer;
 
     window.closeWishlistDrawer = function() {
         var modal = document.getElementById('wishlistDrawerModal');
@@ -575,9 +707,20 @@ if (!window.allProducts || !window.allProducts.length) {
             modal.classList.remove('active');
             modal.setAttribute('aria-hidden', 'true');
             modal.setAttribute('inert', '');
-            document.body.style.overflow = '';
+            modal.style.removeProperty('display');
+            modal.style.removeProperty('opacity');
+            modal.style.removeProperty('visibility');
+            modal.style.removeProperty('pointer-events');
+            if (typeof window.dtSyncBodyScrollLock === 'function') {
+                window.dtSyncBodyScrollLock();
+            } else {
+                document.body.style.overflow = '';
+            }
         }
     };
+
+    window.openWishlist = window.openWishlistDrawer;
+    window.closeWishlist = window.closeWishlistDrawer;
 
     /* Bind events on DOM Load */
     document.addEventListener('DOMContentLoaded', function() {

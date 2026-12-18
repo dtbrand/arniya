@@ -4,6 +4,13 @@
 
     var products = window.shopProductsData || [];
     window.allProducts = products;
+    var shopPriceMin = Number.isFinite(Number(window.shopPriceMin)) ? Number(window.shopPriceMin) : 0;
+    var shopPriceMax = Number.isFinite(Number(window.shopPriceMax)) && Number(window.shopPriceMax) > shopPriceMin
+        ? Number(window.shopPriceMax) : 30000;
+    var shopPriceGap = Math.min(500, shopPriceMax - shopPriceMin);
+    function hasActivePriceFilter(state) {
+        return state.minPrice > shopPriceMin || state.maxPrice < shopPriceMax;
+    }
 
     /* ── Global Luxury Designer Toast Helper ── */
     window.showToast = function (msg, explicitType) {
@@ -21,6 +28,7 @@
 
         var lower = raw.toLowerCase();
         var badgeType = explicitType || 'success';
+        if (['cart', 'wishlist', 'filter', 'order', 'success'].indexOf(badgeType) === -1) badgeType = 'success';
         var iconSvg = '';
 
         if (explicitType === 'cart' || lower.indexOf('cart') !== -1 || lower.indexOf('bag') !== -1 || lower.indexOf('lot') !== -1 || lower.indexOf('pcs') !== -1) {
@@ -47,7 +55,7 @@
         t.innerHTML = '<div class="ws-toast-icon-badge toast-icon-badge badge-' + badgeType + '">' +
             iconSvg +
             '</div>' +
-            '<div class="ws-toast-msg toast-msg">' + cleanText + '</div>' +
+            '<div class="ws-toast-msg toast-msg">' + dtEsc(cleanText) + '</div>' +
             '<button type="button" class="ws-toast-close-btn toast-close-btn" aria-label="Close" style="display:inline-flex; align-items:center; justify-content:center;"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>' +
             '<div class="ws-toast-progress toast-progress"></div>';
 
@@ -114,12 +122,16 @@
         sizes: [],
         fabrics: [],
         subcategories: (window.initialSubCategory && window.initialSubCategory !== 'All') ? [window.initialSubCategory] : [],
-        minPrice: 500,
-        maxPrice: 30000,
+        minPrice: shopPriceMin,
+        maxPrice: shopPriceMax,
         minDiscount: 0,
         availability: [],
         sortBy: 'recommended'
     };
+    var requestedSort = new URLSearchParams(window.location.search).get('sort');
+    if (['recommended', 'newest', 'price_asc', 'price_desc', 'discount'].indexOf(requestedSort) !== -1) {
+        window.masterFilterState.sortBy = requestedSort;
+    }
 
     /* ── Master Sub-Category Curated Dictionary & Keyword Map ── */
     var defaultSubCategoryMap = {
@@ -300,6 +312,15 @@
             .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
 
+    function dtSafeMediaUrl(value) {
+        try {
+            var url = new URL(String(value || DT_NO_IMAGE), window.location.origin);
+            return (url.protocol === 'https:' || url.protocol === 'http:') ? url.href : DT_NO_IMAGE;
+        } catch (e) {
+            return DT_NO_IMAGE;
+        }
+    }
+
     /* ── Render Round Sub-Categories Slider with Auto-Conversion ── */
     window.renderSubCategories = function(mainCat) {
         var track = document.getElementById('catSliderTrack');
@@ -333,7 +354,7 @@
 
             var circleContent = '';
             if (item.img) {
-                circleContent = '<img src="' + dtEsc(item.img) + '" alt="' + dtEsc(item.label) + '" loading="lazy" onerror="this.onerror=null;this.src=\'' + DT_NO_IMAGE + '\';this.style.opacity=\'.5\';" />';
+                circleContent = '<img src="' + dtEsc(dtSafeMediaUrl(item.img)) + '" alt="' + dtEsc(item.label) + '" loading="lazy" onerror="this.onerror=null;this.src=\'' + DT_NO_IMAGE + '\';this.style.opacity=\'.5\';" />';
             } else {
                 circleContent = '<span class="cat-icon" aria-hidden="true" style="display:flex;align-items:center;justify-content:center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></span>';
             }
@@ -572,6 +593,11 @@
                 sortedCards.sort(function(a, b) {
                     var pA = parseInt(a.dataset.price) || 0, pB = parseInt(b.dataset.price) || 0;
                     var dA = parseInt(a.dataset.discount||'0'), dB = parseInt(b.dataset.discount||'0');
+                    if (st.sortBy === 'newest') {
+                        var createdA = Date.parse(a.dataset.createdAt || '') || 0;
+                        var createdB = Date.parse(b.dataset.createdAt || '') || 0;
+                        return (createdB - createdA) || (parseInt(b.dataset.productId || '0') - parseInt(a.dataset.productId || '0'));
+                    }
                     if (st.sortBy === 'price_asc') return pA - pB;
                     if (st.sortBy === 'price_desc') return pB - pA;
                     if (st.sortBy === 'discount') return dB - dA;
@@ -621,7 +647,7 @@
         if (st.category && st.category !== 'All') {
             tags.push({ label: st.category, type: 'category', val: st.category });
         }
-        if (st.minPrice > 500 || st.maxPrice < 30000) {
+        if (hasActivePriceFilter(st)) {
             tags.push({ label: '₹' + st.minPrice.toLocaleString('en-IN') + ' - ₹' + st.maxPrice.toLocaleString('en-IN'), type: 'price' });
         }
         if (st.colors && st.colors.length > 0) {
@@ -644,9 +670,13 @@
         if (tags.length > 0) {
             bar.classList.add('has-tags');
             wrap.innerHTML = tags.map(function(t) {
-                return '<span class="active-filter-tag">' + t.label + 
-                       ' <button onclick="removeFilterTag(\'' + t.type + '\', \'' + (t.val || '') + '\')" aria-label="Remove filter" style="display:inline-flex;align-items:center;justify-content:center;line-height:1;"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button></span>';
+                return '<span class="active-filter-tag">' + dtEsc(t.label) +
+                       ' <button type="button" data-filter-type="' + dtEsc(t.type) + '" data-filter-value="' + dtEsc(t.val || '') + '" aria-label="Remove filter" style="display:inline-flex;align-items:center;justify-content:center;line-height:1;"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="18" x2="18" y2="6"></line></svg></button></span>';
             }).join('');
+            wrap.onclick = function(event) {
+                var button = event.target.closest('button[data-filter-type]');
+                if (button) window.removeFilterTag(button.dataset.filterType, button.dataset.filterValue || '');
+            };
         } else {
             bar.classList.remove('has-tags');
             wrap.innerHTML = '';
@@ -688,9 +718,9 @@
                 }
             }
         } else if (type === 'price') {
-            st.minPrice = 500; st.maxPrice = 30000;
+            st.minPrice = shopPriceMin; st.maxPrice = shopPriceMax;
             var sfMin = document.getElementById('sfPriceMin'), sfMax = document.getElementById('sfPriceMax');
-            if (sfMin) { sfMin.value = 500; sfMax.value = 30000; }
+            if (sfMin && sfMax) { sfMin.value = shopPriceMin; sfMax.value = shopPriceMax; updateSfRange.call(sfMin); }
         } else if (type === 'color') {
             st.colors = st.colors.filter(function(x){ return x !== val; });
         } else if (type === 'size') {
@@ -715,7 +745,7 @@
         var st = window.masterFilterState;
         
         // Active total count badge
-        var totalActive = (st.category !== 'All' ? 1 : 0) + st.colors.length + st.sizes.length + st.fabrics.length + (st.minDiscount > 0 ? 1 : 0) + st.availability.length + ((st.minPrice > 500 || st.maxPrice < 30000) ? 1 : 0);
+        var totalActive = (st.category !== 'All' ? 1 : 0) + st.colors.length + st.sizes.length + st.fabrics.length + (st.minDiscount > 0 ? 1 : 0) + st.availability.length + (hasActivePriceFilter(st) ? 1 : 0);
         var mainBadge = document.getElementById('sfActiveBadge');
         if (mainBadge) {
             mainBadge.style.display = totalActive > 0 ? 'inline-flex' : 'none';
@@ -724,7 +754,7 @@
 
         // Section Badges
         updateSecBadge('sec-category', 'badge-category', st.category !== 'All', st.category);
-        updateSecBadge('sec-price', 'badge-price', st.minPrice > 500 || st.maxPrice < 30000, 'Custom');
+        updateSecBadge('sec-price', 'badge-price', hasActivePriceFilter(st), 'Custom');
         updateSecBadge('sec-color', 'badge-color', st.colors.length > 0, st.colors.length);
         updateSecBadge('sec-size', 'badge-size', st.sizes.length > 0, st.sizes.length);
         updateSecBadge('sec-fabric', 'badge-fabric', st.fabrics.length > 0, st.fabrics.length);
@@ -750,6 +780,7 @@
             var val = sw.dataset.sfVal;
             var isActive = st.colors.indexOf(val) !== -1;
             sw.classList.toggle('active', isActive);
+            sw.setAttribute('aria-pressed', isActive ? 'true' : 'false');
         });
     }
 
@@ -850,8 +881,8 @@
         var mn = parseInt(sfMin.value), mx = parseInt(sfMax.value);
         var lo = parseInt(sfMin.min),   hi = parseInt(sfMin.max);
 
-        if (mn > mx - 500) {
-            if (this === sfMin) mn = mx - 500; else mx = mn + 500;
+        if (mn > mx - shopPriceGap) {
+            if (this === sfMin) mn = mx - shopPriceGap; else mx = mn + shopPriceGap;
             sfMin.value = mn; sfMax.value = mx;
         }
 
@@ -914,13 +945,13 @@
             sizes: [],
             subcategories: [],
             fabrics: [],
-            minPrice: 500,
-            maxPrice: 30000,
+            minPrice: shopPriceMin,
+            maxPrice: shopPriceMax,
             minDiscount: 0,
             availability: [],
             sortBy: 'recommended'
         };
-        if (sfMin) { sfMin.value = 500; sfMax.value = 30000; updateSfRange.call(sfMin); }
+        if (sfMin && sfMax) { sfMin.value = shopPriceMin; sfMax.value = shopPriceMax; updateSfRange.call(sfMin); }
         document.querySelectorAll('.main-cat-tab').forEach(function(t){ t.classList.toggle('active', t.dataset.cat === 'All'); });
         window.renderSubCategories('All');
         window.applyMasterFilters();
@@ -931,6 +962,7 @@
     /* Top Sort Selection */
     var ptbSort = document.getElementById('ptbSortSelect');
     if (ptbSort) {
+        ptbSort.value = window.masterFilterState.sortBy;
         ptbSort.addEventListener('change', function() {
             window.masterFilterState.sortBy = ptbSort.value;
             window.applyMasterFilters();
@@ -943,9 +975,14 @@
         pGrid.addEventListener('click', function (e) {
             var wishBtn = e.target.closest('.card-wishlist-btn');
             if (wishBtn) {
+                if (wishBtn.hasAttribute('onclick')) return;
                 e.stopPropagation();
                 e.preventDefault();
                 var id = wishBtn.dataset.id;
+                if (typeof window.dtToggleWishlist === 'function') {
+                    window.dtToggleWishlist(id);
+                    return;
+                }
                 var p = products.find(function(x){ return x.id == id; });
                 if (p && typeof window.toggleWishlistProduct === 'function') {
                     var added = window.toggleWishlistProduct(p);
@@ -1012,58 +1049,44 @@
 
     /* ── Hero Banner Slider Controller ── */
     var bannerTrack = document.getElementById('heroBannerTrack');
-    var bannerDots = document.querySelectorAll('.hero-banner-dot');
+    var bannerDots = bannerTrack ? bannerTrack.parentElement.querySelectorAll('.hero-banner-dot') : [];
+    var bannerSlides = bannerTrack ? bannerTrack.querySelectorAll('.hero-banner-slide') : [];
     var bannerCurrent = 0;
-    var bannerTotal = 3;
-    var bannerTimer = null;
+    var bannerTotal = bannerSlides.length;
 
     function goToBanner(idx) {
-        if (!bannerTrack) return;
+        if (!bannerTrack || bannerTotal < 1) return;
         bannerCurrent = (idx + bannerTotal) % bannerTotal;
         bannerTrack.style.transform = 'translateX(-' + (bannerCurrent * 100) + '%)';
+        bannerSlides.forEach(function(slide, sIdx) {
+            var inactive = sIdx !== bannerCurrent;
+            slide.setAttribute('aria-hidden', inactive ? 'true' : 'false');
+            slide.inert = inactive;
+        });
         bannerDots.forEach(function(dot, dIdx) {
             dot.classList.toggle('active', dIdx === bannerCurrent);
+            dot.setAttribute('aria-pressed', dIdx === bannerCurrent ? 'true' : 'false');
         });
-    }
-
-    function startBannerAutoplay() {
-        stopBannerAutoplay();
-        bannerTimer = setInterval(function() {
-            goToBanner(bannerCurrent + 1);
-        }, 4500);
-    }
-
-    function stopBannerAutoplay() {
-        if (bannerTimer) clearInterval(bannerTimer);
     }
 
     var prevBannerBtn = document.getElementById('heroBannerPrevBtn');
     var nextBannerBtn = document.getElementById('heroBannerNextBtn');
-    if (prevBannerBtn) prevBannerBtn.addEventListener('click', function(e) { e.stopPropagation(); goToBanner(bannerCurrent - 1); startBannerAutoplay(); });
-    if (nextBannerBtn) nextBannerBtn.addEventListener('click', function(e) { e.stopPropagation(); goToBanner(bannerCurrent + 1); startBannerAutoplay(); });
+    if (prevBannerBtn) prevBannerBtn.addEventListener('click', function(e) { e.stopPropagation(); goToBanner(bannerCurrent - 1); });
+    if (nextBannerBtn) nextBannerBtn.addEventListener('click', function(e) { e.stopPropagation(); goToBanner(bannerCurrent + 1); });
 
     bannerDots.forEach(function(dot) {
         dot.addEventListener('click', function(e) {
             e.stopPropagation();
             var s = parseInt(dot.dataset.slide);
             goToBanner(s);
-            startBannerAutoplay();
         });
     });
 
-    var bannerContainer = document.getElementById('heroBannerContainer');
-    if (bannerContainer) {
-        bannerContainer.addEventListener('mouseenter', stopBannerAutoplay);
-        bannerContainer.addEventListener('mouseleave', startBannerAutoplay);
-        startBannerAutoplay();
-    }
-
     /* Mobile Touch Swipe for Banner */
-    if (bannerTrack) {
+    if (bannerTrack && bannerTotal > 1) {
         var touchStartX = 0, touchEndX = 0;
         bannerTrack.addEventListener('touchstart', function(e) {
             touchStartX = e.changedTouches[0].screenX;
-            stopBannerAutoplay();
         }, { passive: true });
 
         bannerTrack.addEventListener('touchend', function(e) {
@@ -1073,7 +1096,6 @@
                 if (diff > 0) goToBanner(bannerCurrent + 1);
                 else goToBanner(bannerCurrent - 1);
             }
-            startBannerAutoplay();
         }, { passive: true });
     }
 
@@ -1094,6 +1116,11 @@
         window.renderSubCategories(catName);
         window.applyMasterFilters();
         if (typeof window.syncMobileFilterUI === 'function') window.syncMobileFilterUI();
+        var grid = document.getElementById('productsGrid');
+        if (grid) {
+            var top = grid.getBoundingClientRect().top + window.pageYOffset - 90;
+            window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+        }
     };
 
     /* Initial Sub-Categories and Master Filter Execution */

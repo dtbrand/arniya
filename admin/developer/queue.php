@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before exposing developer diagnostics. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * admin/developer/queue.php — Background Job Queue Studio & Worker Monitor
@@ -42,6 +48,7 @@ $page_title = 'Queue & Background Jobs — DT Brand\'s Developer Studio';
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php if (\DTBrand\Database::isMockMode()): ?><div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">Demo mode: API health, queue, and webhook rows are sample records. HTTP probes, job execution, webhook delivery, and API key management are unavailable.</div><?php endif; ?>
 
             <div class="dev-container">
                 <!-- Page Header -->
@@ -112,8 +119,8 @@ $page_title = 'Queue & Background Jobs — DT Brand\'s Developer Studio';
                             <span>Active Workers</span>
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2.2"><rect x="2" y="2" width="20" height="8" rx="2" ry="2"></rect><rect x="2" y="14" width="20" height="8" rx="2" ry="2"></rect><line x1="6" y1="6" x2="6.01" y2="6"></line><line x1="6" y1="18" x2="6.01" y2="18"></line></svg>
                         </div>
-                        <div class="dev-kpi-value"><?= $stats['active_workers'] ?></div>
-                        <div class="dev-kpi-sub">Worker Queue Latency: <?= $stats['queue_latency_ms'] ?>ms</div>
+                        <div class="dev-kpi-value"><?= $stats['active_workers'] === null ? 'Unavailable' : (int)$stats['active_workers'] ?></div>
+                        <div class="dev-kpi-sub">Worker queue latency: <?= $stats['queue_latency_ms'] === null ? 'Unavailable' : (int)$stats['queue_latency_ms'] . 'ms' ?></div>
                     </div>
                 </div>
 
@@ -191,15 +198,15 @@ $page_title = 'Queue & Background Jobs — DT Brand\'s Developer Studio';
                                         </td>
                                         <td style="text-align:right;">
                                             <div style="display:inline-flex; gap:6px;">
-                                                <button class="dt-btn-pale" onclick="DevStudio.showPayloadModal('Job <?= htmlspecialchars($job['job_id']) ?> Payload', <?= htmlspecialchars(json_encode($job['payload_json'])) ?>)">
+                                                <button class="dt-btn-pale" onclick="DevStudio.showPayloadModal(<?= htmlspecialchars(json_encode('Job ' . (string)$job['job_id'] . ' Payload', JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode($job['payload_json'])) ?>)">
                                                     Payload
                                                 </button>
                                                 <?php if ($st === 'pending'): ?>
-                                                    <button class="dt-btn-gold" style="padding:4px 10px; font-size:0.75rem;" onclick="DevStudio.runQueueJob('<?= htmlspecialchars($job['job_id']) ?>', this)">
+                                                    <button class="dt-btn-gold" style="padding:4px 10px; font-size:0.75rem;" onclick="DevStudio.runQueueJob(<?php echo htmlspecialchars(json_encode((string)($job['job_id'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, this)">
                                                         Run Now
                                                     </button>
                                                 <?php elseif ($st === 'failed'): ?>
-                                                    <button class="dt-btn-pale" style="padding:4px 10px; font-size:0.75rem; border-color:#DC2626; color:#DC2626;" onclick="retryJob('<?= htmlspecialchars($job['job_id']) ?>', this)">
+                                                    <button class="dt-btn-pale" style="padding:4px 10px; font-size:0.75rem; border-color:#DC2626; color:#DC2626;" onclick="retryJob(<?php echo htmlspecialchars(json_encode((string)($job['job_id'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, this)">
                                                         Retry
                                                     </button>
                                                 <?php endif; ?>

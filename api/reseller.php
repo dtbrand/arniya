@@ -21,6 +21,7 @@ require_once __DIR__ . '/../src/OrderManager.php';
 require_once __DIR__ . '/../src/ProductCatalog.php';
 require_once __DIR__ . '/../src/PricingCalculator.php';
 require_once __DIR__ . '/_guard.php';
+require_once __DIR__ . '/_b2b_helpers.php';
 
 use DTBrand\Database;
 use DTBrand\Auth;
@@ -33,36 +34,128 @@ try {
     Auth::initSession();
     $pdo = Database::getConnection();
     $rawInput = file_get_contents('php://input');
-    $jsonData = json_decode($rawInput, true) ?: [];
+    $decodedInput = json_decode($rawInput, true);
+    $jsonData = is_array($decodedInput) ? $decodedInput : [];
     $data = !empty($jsonData) ? $jsonData : $_REQUEST;
 
-    $action = $data['action'] ?? ($_GET['action'] ?? 'get_dashboard');
+    $rawAction = $data['action'] ?? ($_GET['action'] ?? 'get_dashboard');
+    if (!is_string($rawAction) || strlen($rawAction) > 60) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => 'invalid_action', 'message' => 'Action must be bounded plain text.']);
+        exit;
+    }
+    $action = trim($rawAction);
+    $validationData = array_merge($_GET, $data);
+    foreach (['user_id', 'customer_id', 'product_id', 'id', 'address_id', 'transaction_id', 'lead_id'] as $field) {
+        if (!array_key_exists($field, $validationData)) continue;
+        $value = $validationData[$field];
+        if (!(is_int($value) && $value >= 0) && !(is_string($value) && preg_match('/^[0-9]{1,10}$/D', $value))) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_id', 'field' => $field, 'message' => 'Reseller customer, product, address, and transaction IDs must be non-negative integers.']);
+            exit;
+        }
+    }
+    foreach (['csrf_token', '_csrf', 'phone', 'mobile', 'whatsapp', 'name', 'company_name', 'business_name', 'email', 'city', 'state', 'gstin', 'gst_number', 'pan', 'new_password', 'current_password', 'customer_phone', 'address', 'address_line1', 'address_line2', 'pincode', 'address_type', 'note', 'format', 'decision', 'channel', 'payment_method', 'order_id', 'order_number'] as $field) {
+        if (array_key_exists($field, $validationData) && (!is_string($validationData[$field]) || strlen($validationData[$field]) > 1000)) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_field', 'field' => $field, 'message' => 'Reseller request field must be bounded plain text.']);
+            exit;
+        }
+    }
+    if (array_key_exists('amount', $validationData) && !dt_b2b_is_valid_wallet_amount_input($validationData['amount'])) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => 'invalid_amount', 'message' => 'Wallet amount must be a positive INR value with at most two decimal places.']);
+        exit;
+    }
     $currentUser = Auth::getCurrentUser();
+    $allowedPortalRoles = ['reseller'];
+
+    // ── Admin review for pending B2B wallet top-ups and payouts ──
+    if ($action === 'admin_wallet_requests') {
+        if (!dt_api_is_admin()) {
+            http_response_code(401);
+            echo json_encode(['success' => false, 'error' => 'Admin sign-in required.']);
+            exit;
+        }
+        dt_api_require_module_permission('payments', 'view', 'view B2B wallet requests');
+        if ($pdo === null || Database::isMockMode()) {
+            http_response_code(503);
+            echo json_encode(['success' => false, 'error' => 'Wallet storage is unavailable.']);
+            exit;
+        }
+        $stmt = $pdo->query("SELECT wt.id, wt.customer_id, wt.transaction_type, wt.amount, wt.reference_note, wt.status, wt.created_at, c.name AS customer_name, c.business_name, c.phone FROM wallet_transactions wt INNER JOIN customers c ON c.id = wt.customer_id WHERE wt.status = 'pending' AND wt.transaction_type IN ('credit', 'payout') ORDER BY wt.id ASC LIMIT 200");
+        echo json_encode(['success' => true, 'requests' => $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: []]);
+        exit;
+    }
+
+    if ($action === 'admin_settle_wallet_request') {
+        if (!dt_api_is_admin()) {
+            http_response_code(401);
+            echo json_encode(['success' => false, 'error' => 'Admin sign-in required.']);
+            exit;
+        }
+        dt_api_require_module_permission('payments', 'approve', 'approve B2B wallet requests');
+        dt_b2b_require_post_csrf($data);
+        if ($pdo === null || Database::isMockMode()) {
+            http_response_code(503);
+            echo json_encode(['success' => false, 'error' => 'Wallet storage is unavailable.']);
+            exit;
+        }
+        $settlement = dt_b2b_settle_wallet_request($pdo, (int)($data['transaction_id'] ?? 0), strtolower(trim((string)($data['decision'] ?? ''))));
+        if (empty($settlement['success'])) {
+            http_response_code(409);
+            echo json_encode($settlement);
+            exit;
+        }
+        try {
+            require_once __DIR__ . '/../src/AuditManager.php';
+            \DTBrand\AuditManager::logQuick('payment', 'b2b_wallet_request_' . $settlement['status'], [
+                'transaction_id' => (int)($data['transaction_id'] ?? 0),
+                'customer_id' => $settlement['customer_id'],
+                'transaction_type' => $settlement['transaction_type'],
+                'amount' => $settlement['amount'],
+                'decision' => strtolower(trim((string)($data['decision'] ?? '')))
+            ]);
+        } catch (\Throwable $auditError) {
+            error_log('B2B wallet settlement audit logging failed: ' . $auditError->getMessage());
+        }
+        echo json_encode(['success' => true, 'message' => 'Wallet request ' . $settlement['status'] . '.', 'wallet' => $settlement]);
+        exit;
+    }
 
     // ── 1. GET RESELLER DASHBOARD & REAL DATABASE ORDERS (GET/POST) ──
     if ($action === 'get_dashboard') {
         $isAdmin = dt_api_is_admin();
+        if ($isAdmin) {
+            dt_api_require_module_permission('customers', 'view', 'view reseller customer data');
+            dt_api_require_module_permission('orders', 'view', 'view reseller orders');
+        }
         $authUserId = (int)($currentUser['id'] ?? 0);
+        if (!$isAdmin && $authUserId > 0) {
+            $roleUser = dt_api_require_role($allowedPortalRoles, 'access the Reseller B2B dashboard');
+            $authUserId = (int)($roleUser['id'] ?? $authUserId);
+        }
         $userId = $isAdmin ? (int)($data['user_id'] ?? ($_GET['user_id'] ?? $authUserId)) : $authUserId;
         $cust = null;
         $orders = [];
         $crmContacts = [];
+        $wallet = dt_b2b_get_wallet(null, 0);
         $kpis = [
             'total_orders' => 0,
             'lifetime_spend' => 0.0,
             'total_earnings' => 0.0,
             'pending_orders' => 0,
             'tier' => 'Verified Reseller Partner',
-            'commission_rate' => 15.0
+            'commission_rate' => 0.0
         ];
 
         if ($isAdmin && $userId <= 0 && $pdo !== null && !Database::isMockMode()) {
             $phoneInput = trim((string)($data['phone'] ?? ($_GET['phone'] ?? '')));
             if (!empty($phoneInput)) {
-                $digits = preg_replace('/\D+/', '', $phoneInput);
-                if (strlen($digits) >= 10) {
-                    $pStmt = $pdo->prepare("SELECT id FROM customers WHERE phone LIKE ? AND type = 'reseller' LIMIT 1");
-                    $pStmt->execute(['%' . substr($digits, -10)]);
+                $normalizedPhone = \DTBrand\PhoneNumber::normalizeIndianMobile($phoneInput);
+                if ($normalizedPhone !== null) {
+                    $pStmt = $pdo->prepare("SELECT id FROM customers WHERE " . \DTBrand\PhoneNumber::sqlDigitsExpression('phone') . " LIKE ? AND type = 'reseller' LIMIT 1");
+                    $pStmt->execute(['%' . $normalizedPhone]);
                     $pRow = $pStmt->fetch(\PDO::FETCH_ASSOC);
                     if ($pRow && !empty($pRow['id'])) {
                         $userId = (int)$pRow['id'];
@@ -73,25 +166,33 @@ try {
 
         if ($userId > 0 && $pdo !== null && !Database::isMockMode()) {
             try {
-                $stmt = $pdo->prepare("SELECT id, name, phone, email, type, city, state, tier, gstin, pan, commission_rate, kyc_status, created_at FROM customers WHERE id = ? LIMIT 1");
+                $stmt = $pdo->prepare("SELECT id, name, business_name, phone, email, type, city, state, tier, gstin, gst_verified, pan, commission_rate, kyc_status, created_at FROM customers WHERE id = ? LIMIT 1");
                 $stmt->execute([$userId]);
                 $cust = $stmt->fetch(\PDO::FETCH_ASSOC);
 
                 if ($cust) {
                     $orders = OrderManager::getByCustomerOrPhone($userId, $cust['phone'] ?? '');
+                    $wallet = dt_b2b_get_wallet($pdo, $userId);
+
+                    $crmStmt = $pdo->prepare("SELECT id, name, phone AS mobile, phone AS whatsapp, email, city, state, pincode, address, notes, next_followup_at, status, created_at, updated_at FROM reseller_customers WHERE reseller_id = ? ORDER BY updated_at DESC, id DESC LIMIT 200");
+                    $crmStmt->execute([$userId]);
+                    $crmContacts = $crmStmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+                    foreach ($crmContacts as &$cc) {
+                        $cc = dt_b2b_hydrate_reseller_crm_row($cc);
+                    }
+                    unset($cc);
 
                     $spend = 0.0;
                     $pending = 0;
-                    $commRate = (float)($cust['commission_rate'] ?? 15.0);
-                    if ($commRate <= 0) $commRate = 15.0;
+                    $commRate = max(0.0, (float)($cust['commission_rate'] ?? 0));
 
                     foreach ($orders as &$ro) {
                         $amt = (float)($ro['total_amount'] ?? 0);
                         $spend += $amt;
                         $ro['channel'] = 'reseller';
-                        $ro['estimated_margin'] = round($amt * ($commRate / 100), 2);
-                        $st = strtolower((string)($ro['status'] ?? ''));
-                        if (in_array($st, ['pending', 'processing', 'unfulfilled', 'in_transit', 'dispatched', 'shipped'], true)) {
+                        $ro['estimated_margin'] = $commRate > 0 ? round($amt * ($commRate / 100), 2) : null;
+                        $st = strtolower((string)($ro['fulfillment_status'] ?? ($ro['status'] ?? '')));
+            if (in_array($st, ['pending', 'confirmed', 'processing', 'packed', 'unfulfilled', 'in_transit', 'dispatched', 'shipped', 'out_for_delivery'], true)) {
                             $pending++;
                         }
                     }
@@ -114,7 +215,9 @@ try {
             'is_logged_in' => ($cust !== null),
             'user' => $cust,
             'kpis' => $kpis,
-            'orders' => $orders
+            'orders' => $orders,
+            'wallet' => $wallet,
+            'crm_customers' => $crmContacts
         ]);
         exit;
     }
@@ -123,10 +226,7 @@ try {
     if ($action === 'get_orders') {
         $isAdmin = dt_api_is_admin();
         $authUserId = (int)($currentUser['id'] ?? 0);
-        $userId = $isAdmin ? (int)($data['user_id'] ?? ($_GET['user_id'] ?? $authUserId)) : $authUserId;
-        $userPhone = $isAdmin ? (string)($data['phone'] ?? ($_GET['phone'] ?? ($currentUser['phone'] ?? ''))) : (string)($currentUser['phone'] ?? '');
-
-        if (!$isAdmin && $userId <= 0 && empty($userPhone)) {
+        if (!$isAdmin && $authUserId <= 0) {
             echo json_encode([
                 'success' => true,
                 'count' => 0,
@@ -134,13 +234,22 @@ try {
             ]);
             exit;
         }
+        $roleUser = dt_api_require_role($allowedPortalRoles, 'view Reseller orders');
+        $authUserId = $isAdmin ? $authUserId : (int)($roleUser['id'] ?? $authUserId);
+        $userId = $isAdmin ? (int)($data['user_id'] ?? ($_GET['user_id'] ?? $authUserId)) : $authUserId;
+        $userPhone = $isAdmin ? (string)($data['phone'] ?? ($_GET['phone'] ?? ($currentUser['phone'] ?? ''))) : (string)($roleUser['phone'] ?? '');
 
         $orders = OrderManager::getByCustomerOrPhone($userId, $userPhone);
-        $commRate = 15.0;
+        $commRate = $isAdmin ? 0.0 : max(0.0, (float)($roleUser['commission_rate'] ?? 0));
+        if ($isAdmin && $pdo !== null && !Database::isMockMode()) {
+            $rateStmt = $pdo->prepare('SELECT commission_rate FROM customers WHERE id = ? LIMIT 1');
+            $rateStmt->execute([$userId]);
+            $commRate = max(0.0, (float)$rateStmt->fetchColumn());
+        }
         foreach ($orders as &$ro) {
             $amt = (float)($ro['total_amount'] ?? 0);
             $ro['channel'] = 'reseller';
-            $ro['estimated_margin'] = round($amt * ($commRate / 100), 2);
+            $ro['estimated_margin'] = $commRate > 0 ? round($amt * ($commRate / 100), 2) : null;
         }
         unset($ro);
         echo json_encode([
@@ -153,6 +262,9 @@ try {
 
     // ── 1C. GET SINGLE ORDER DETAILS WITH LINE ITEMS & TIMELINE (GET/POST) ──
     if ($action === 'get_order_details' || $action === 'track_order') {
+        if (dt_api_is_admin()) {
+            dt_api_require_module_permission('orders', 'view', 'view reseller order details');
+        }
         $orderId = trim($data['order_id'] ?? ($data['id'] ?? ($_GET['id'] ?? ($_GET['order_id'] ?? ($_GET['order_number'] ?? '')))));
         if (empty($orderId)) {
             http_response_code(400);
@@ -167,30 +279,12 @@ try {
             exit;
         }
 
-        // Security check: Must be admin OR order owner OR have provided matching phone
         $isAdmin = dt_api_is_admin();
-        if (!$isAdmin) {
-            $authUserId = (int)($currentUser['id'] ?? 0);
-            $authPhone = (string)($currentUser['phone'] ?? '');
-            $inputPhone = trim((string)($data['phone'] ?? ($_GET['phone'] ?? '')));
-            $phoneToVerify = !empty($authPhone) ? $authPhone : $inputPhone;
-
-            $digits = static function ($v) {
-                $d = preg_replace('/\D+/', '', (string)$v);
-                return strlen($d) > 10 ? substr($d, -10) : $d;
-            };
-
-            $orderCustId = (int)($order['customer_id'] ?? 0);
-            $orderPhone = (string)($order['customer_phone'] ?? '');
-
-            $isOwner = ($authUserId > 0 && $orderCustId === $authUserId)
-                || (!empty($phoneToVerify) && !empty($orderPhone) && $digits($orderPhone) === $digits($phoneToVerify));
-
-            if (!$isOwner) {
-                http_response_code(403);
-                echo json_encode(['success' => false, 'error' => 'Access denied. Order details are restricted to the verified order owner.']);
-                exit;
-            }
+        $inputPhone = trim((string)($data['phone'] ?? ($_GET['phone'] ?? '')));
+        if (!dt_b2b_authorize_order_view($action, $orderId, $order, $currentUser, $isAdmin, $inputPhone)) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'error' => 'Access denied. Order details are restricted to the verified order owner.']);
+            exit;
         }
 
         echo json_encode([
@@ -202,6 +296,11 @@ try {
 
     // ── 2. CALCULATE MARGIN & GENERATE SMART SHARE LINK (GET/POST) ──
     if ($action === 'calculate' || $action === 'calculate_margin') {
+        if (dt_api_is_admin()) {
+            dt_api_require_module_permission('products', 'view', 'calculate reseller product margins');
+        } else {
+            dt_api_require_role($allowedPortalRoles, 'calculate reseller product margins', false);
+        }
         $productId = (int)($data['product_id'] ?? ($_GET['product_id'] ?? 0));
         $marginPercent = max(5, min(50, (float)($data['margin_percent'] ?? ($_GET['margin_percent'] ?? 15.0))));
 
@@ -236,7 +335,11 @@ try {
         $finalSellingPrice = $resellerBase + $marginAmount;
         $userName = $currentUser['name'] ?? 'Reseller Partner';
 
-        $siteHost = !empty($_SERVER['HTTP_HOST']) ? (($_SERVER['HTTPS'] ?? 'off') !== 'off' ? 'https://' : 'http://') . $_SERVER['HTTP_HOST'] : (getenv('APP_URL') ?: 'https://jaihanumantex.in');
+        $siteHost = trim((string)(getenv('APP_URL') ?: 'https://jaihanumantex.in'));
+        if (!filter_var($siteHost, FILTER_VALIDATE_URL) || !in_array(strtolower((string)parse_url($siteHost, PHP_URL_SCHEME)), ['http', 'https'], true)) {
+            $siteHost = 'https://jaihanumantex.in';
+        }
+        $siteHost = rtrim($siteHost, '/');
         $shareUrl = rtrim($siteHost, '/') . "/product.php?id={$product['id']}&ref=reseller_" . ($currentUser['id'] ?? 'vip');
 
         echo json_encode([
@@ -257,9 +360,11 @@ try {
 
     // ── 3. UPDATE PROFILE & PASSWORD (POST) ──
     if ($action === 'update_profile') {
-        $isAdmin = dt_api_is_admin();
-        $authUserId = (int)($currentUser['id'] ?? 0);
-        $userId = $isAdmin ? (int)($data['user_id'] ?? ($authUserId ?: 0)) : $authUserId;
+        $roleUser = dt_api_require_role($allowedPortalRoles, 'update Reseller profile');
+        dt_b2b_require_post_csrf($data);
+        $isAdmin = !empty($roleUser['is_admin']);
+        $authUserId = (int)($roleUser['id'] ?? 0);
+        $userId = $isAdmin ? (int)($data['user_id'] ?? $authUserId) : $authUserId;
         if ($userId <= 0) {
             http_response_code(401);
             echo json_encode(['success' => false, 'error' => 'Please sign in to update profile']);
@@ -283,6 +388,26 @@ try {
             echo json_encode(['success' => false, 'error' => 'Full Name / Enterprise Name is required']);
             exit;
         }
+        $normalizedPhone = \DTBrand\PhoneNumber::normalizeIndianMobile($phone);
+        if (strlen($name) > 150 || $normalizedPhone === null) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'Enter a valid name and 10-digit Indian mobile number.']);
+            exit;
+        }
+        $phone = $normalizedPhone;
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 150) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'Enter a valid email address.']);
+            exit;
+        }
+
+        $newPass = trim((string)($data['new_password'] ?? ''));
+        $curPass = trim((string)($data['current_password'] ?? ''));
+        if ($newPass !== '' && ($curPass === '' || strlen($newPass) < 6)) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'Enter your current password and a new password of at least 6 characters.']);
+            exit;
+        }
 
         $res = Auth::updateProfile($userId, [
             'name' => $name,
@@ -300,8 +425,6 @@ try {
             exit;
         }
 
-        $newPass = trim((string)($data['new_password'] ?? ''));
-        $curPass = trim((string)($data['current_password'] ?? ''));
         if (!empty($newPass)) {
             $pRes = Auth::changePassword($userId, $curPass, $newPass);
             if (!$pRes['success']) {
@@ -323,7 +446,11 @@ try {
 
     // ── 3B. UPDATE GST & TAX PROFILE (POST) ──
     if ($action === 'update_gst' || $action === 'save_tax_profile') {
-        $userId = (int)($currentUser['id'] ?? ($data['user_id'] ?? 0));
+        $roleUser = dt_api_require_role($allowedPortalRoles, 'update Reseller tax profile');
+        dt_b2b_require_post_csrf($data);
+        $isAdmin = !empty($roleUser['is_admin']);
+        $authUserId = (int)($roleUser['id'] ?? 0);
+        $userId = $isAdmin ? (int)($data['user_id'] ?? ($data['customer_id'] ?? $authUserId)) : $authUserId;
         if ($userId <= 0) {
             http_response_code(401);
             echo json_encode(['success' => false, 'error' => 'Please sign in to update GST details']);
@@ -339,10 +466,21 @@ try {
             echo json_encode(['success' => false, 'error' => 'Invalid GSTIN format (e.g. 24AAAAA0000A1Z5)']);
             exit;
         }
+        if ($gstin !== '' && ($compName === '' || strlen($compName) > 150)) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'Enter the registered business name for this GSTIN.']);
+            exit;
+        }
 
-        $updateData = ['gstin' => $gstin, 'pan' => $pan];
+        // User-entered GSTIN is format-checked only. Keep verification only if
+        // this is the same non-empty number already verified by an admin.
+        $existingTaxProfile = CustomerManager::getById($userId);
+        $sameVerifiedGstin = $gstin !== ''
+            && strtoupper((string)($existingTaxProfile['gstin'] ?? '')) === $gstin
+            && !empty($existingTaxProfile['gst_verified']);
+        $updateData = ['gstin' => $gstin, 'gst_verified' => $sameVerifiedGstin, 'pan' => $pan];
         if (!empty($compName)) {
-            $updateData['name'] = $compName;
+            $updateData['business_name'] = $compName;
         }
 
         $res = Auth::updateProfile($userId, $updateData);
@@ -356,8 +494,11 @@ try {
 
         echo json_encode([
             'success' => true,
-            'message' => 'GST & Business Tax credentials verified and updated',
+            'message' => $sameVerifiedGstin
+                ? 'Tax profile updated. The existing GSTIN verification status was retained.'
+                : 'Tax profile updated. GSTIN format was checked; government registration was not verified.',
             'gstin' => $gstin,
+            'gst_verified' => $sameVerifiedGstin,
             'pan' => $pan,
             'company_name' => $compName,
             'user' => $freshUser
@@ -367,40 +508,11 @@ try {
 
     // ── 3C. SAVE ADDRESS BOOK (POST) ──
     if ($action === 'save_address') {
-        $isAdmin = dt_api_is_admin();
-        $authUserId = (int)($currentUser['id'] ?? 0);
+        $roleUser = dt_api_require_role($allowedPortalRoles, 'save Reseller address');
+        dt_b2b_require_post_csrf($data);
+        $isAdmin = !empty($roleUser['is_admin']);
+        $authUserId = (int)($roleUser['id'] ?? 0);
         $userId = $isAdmin ? (int)($data['user_id'] ?? ($data['customer_id'] ?? $authUserId)) : $authUserId;
-
-        // If not authenticated in session, check phone and guest flow
-        if ($userId <= 0 && !empty($data['phone'])) {
-            $phoneClean = trim((string)$data['phone']);
-            $foundCust = CustomerManager::getByPhone($phoneClean);
-            if ($foundCust && !empty($foundCust['id'])) {
-                // If customer account already exists, do not overwrite without authentication
-                http_response_code(401);
-                echo json_encode([
-                    'success' => false,
-                    'error' => 'An account with this phone already exists. Please sign in to update addresses.'
-                ]);
-                exit;
-            } else {
-                // Auto-create new customer record for guest reseller
-                $createRes = CustomerManager::create([
-                    'name' => !empty($data['company_name']) ? $data['company_name'] : (!empty($data['recipient_name']) ? $data['recipient_name'] : 'Reseller Partner'),
-                    'phone' => $phoneClean,
-                    'type' => 'reseller',
-                    'city' => !empty($data['city']) ? $data['city'] : 'Surat',
-                    'state' => !empty($data['state']) ? $data['state'] : 'Gujarat',
-                    'gstin' => !empty($data['gstin']) ? $data['gstin'] : ''
-                ]);
-                if (!empty($createRes['id'])) {
-                    $userId = (int)$createRes['id'];
-                    $freshCust = CustomerManager::getById($userId);
-                    $_SESSION['user'] = $freshCust;
-                    $_SESSION['user_type'] = 'reseller';
-                }
-            }
-        }
 
         if ($userId <= 0) {
             http_response_code(401);
@@ -416,13 +528,15 @@ try {
         }
 
         $freshUser = CustomerManager::getById($userId);
-        $addresses = Auth::getCustomerAddresses($userId);
+        $addressRead = dt_b2b_read_customer_addresses($userId);
+        $addresses = $addressRead['addresses'];
 
         echo json_encode([
             'success' => true,
-            'message' => 'Address book updated successfully in live database!',
+            'message' => $addressRead['status'] === 'database' ? 'Address book updated successfully in live database!' : 'Address was saved, but its updated list could not be confirmed.',
             'address' => $res['address'] ?? null,
             'addresses' => $addresses,
+            'addresses_status' => $addressRead['status'],
             'user' => $freshUser
         ]);
         exit;
@@ -430,8 +544,10 @@ try {
 
     // ── 3C-1. SET DEFAULT SHIPPING DESTINATION (POST) ──
     if ($action === 'set_default_shipping' || $action === 'set_default_address') {
-        $isAdmin = dt_api_is_admin();
-        $authUserId = (int)($currentUser['id'] ?? 0);
+        $roleUser = dt_api_require_role($allowedPortalRoles, 'update default shipping address');
+        dt_b2b_require_post_csrf($data);
+        $isAdmin = !empty($roleUser['is_admin']);
+        $authUserId = (int)($roleUser['id'] ?? 0);
         $userId = $isAdmin ? (int)($data['user_id'] ?? ($data['customer_id'] ?? $authUserId)) : $authUserId;
         $addressId = (int)($data['id'] ?? ($data['address_id'] ?? 0));
         if ($userId <= 0 || $addressId <= 0) {
@@ -439,19 +555,29 @@ try {
             echo json_encode(['success' => false, 'error' => 'Valid user and address ID required']);
             exit;
         }
-        if ($pdo !== null) {
-            $pdo->prepare("UPDATE addresses SET is_default = 0 WHERE customer_id = ? AND address_type != 'billing'")->execute([$userId]);
-            $pdo->prepare("UPDATE addresses SET is_default = 1 WHERE id = ? AND customer_id = ?")->execute([$addressId, $userId]);
+        if ($pdo === null || Database::isMockMode()) {
+            http_response_code(503);
+            echo json_encode(['success' => false, 'error' => 'Address storage is unavailable. Please try again later.']);
+            exit;
         }
-        $addresses = Auth::getCustomerAddresses($userId);
-        echo json_encode(['success' => true, 'message' => 'Default shipping address updated successfully!', 'addresses' => $addresses]);
+        $mutation = dt_b2b_set_default_shipping($pdo, $userId, $addressId);
+        if (!$mutation['success']) {
+            http_response_code((int)$mutation['status']);
+            echo json_encode(['success' => false, 'error' => 'default_address_update_failed', 'message' => $mutation['message']]);
+            exit;
+        }
+        $addressRead = dt_b2b_read_customer_addresses($userId);
+        $addresses = $addressRead['addresses'];
+        echo json_encode(['success' => true, 'message' => $addressRead['status'] === 'database' ? 'Default shipping address updated successfully!' : 'Default shipping address updated, but its list could not be confirmed.', 'addresses' => $addresses, 'addresses_status' => $addressRead['status']]);
         exit;
     }
 
     // ── 3C-2. DELETE ADDRESS (POST) ──
     if ($action === 'delete_address' || $action === 'delete') {
-        $isAdmin = dt_api_is_admin();
-        $authUserId = (int)($currentUser['id'] ?? 0);
+        $roleUser = dt_api_require_role($allowedPortalRoles, 'delete Reseller address');
+        dt_b2b_require_post_csrf($data);
+        $isAdmin = !empty($roleUser['is_admin']);
+        $authUserId = (int)($roleUser['id'] ?? 0);
         $userId = $isAdmin ? (int)($data['user_id'] ?? ($data['customer_id'] ?? $authUserId)) : $authUserId;
         $addressId = (int)($data['id'] ?? ($data['address_id'] ?? 0));
         if ($userId <= 0 || $addressId <= 0) {
@@ -459,42 +585,36 @@ try {
             echo json_encode(['success' => false, 'error' => 'Valid user and address ID required']);
             exit;
         }
-        if ($pdo !== null) {
-            $cntStmt = $pdo->prepare("SELECT COUNT(*) FROM addresses WHERE customer_id = ?");
-            $cntStmt->execute([$userId]);
-            $total = (int)$cntStmt->fetchColumn();
-            if ($total <= 1) {
-                http_response_code(400);
-                echo json_encode(['success' => false, 'error' => 'Cannot delete the only saved address. At least one registered address is required.']);
-                exit;
-            }
-
-            $pdo->prepare("DELETE FROM addresses WHERE id = ? AND customer_id = ? AND address_type != 'billing'")->execute([$addressId, $userId]);
-
-            $defCheck = $pdo->prepare("SELECT id FROM addresses WHERE customer_id = ? AND is_default = 1 AND address_type != 'billing' LIMIT 1");
-            $defCheck->execute([$userId]);
-            if (!$defCheck->fetchColumn()) {
-                $promoteStmt = $pdo->prepare("UPDATE addresses SET is_default = 1 WHERE customer_id = ? AND address_type != 'billing' ORDER BY id DESC LIMIT 1");
-                $promoteStmt->execute([$userId]);
-            }
+        if ($pdo === null || Database::isMockMode()) {
+            http_response_code(503);
+            echo json_encode(['success' => false, 'error' => 'Address storage is unavailable. Please try again later.']);
+            exit;
         }
-        $addresses = Auth::getCustomerAddresses($userId);
-        echo json_encode(['success' => true, 'message' => 'Address deleted successfully!', 'addresses' => $addresses]);
+        $mutation = dt_b2b_delete_shipping_address($pdo, $userId, $addressId);
+        if (!$mutation['success']) {
+            http_response_code((int)$mutation['status']);
+            echo json_encode(['success' => false, 'error' => 'address_delete_failed', 'message' => $mutation['message']]);
+            exit;
+        }
+        $addressRead = dt_b2b_read_customer_addresses($userId);
+        $addresses = $addressRead['addresses'];
+        echo json_encode(['success' => true, 'message' => $addressRead['status'] === 'database' ? 'Address deleted successfully!' : 'Address deleted, but its list could not be confirmed.', 'addresses' => $addresses, 'addresses_status' => $addressRead['status']]);
         exit;
     }
 
     // ── 3C-3. GET ADDRESSES (GET/POST) ──
     if ($action === 'get_addresses') {
-        $isAdmin = dt_api_is_admin();
-        $authUserId = (int)($currentUser['id'] ?? 0);
+        $roleUser = dt_api_require_role($allowedPortalRoles, 'view Reseller addresses');
+        $isAdmin = !empty($roleUser['is_admin']);
+        $authUserId = (int)($roleUser['id'] ?? 0);
         $userId = $isAdmin ? (int)($data['user_id'] ?? ($_GET['user_id'] ?? $authUserId)) : $authUserId;
         if ($isAdmin && $userId <= 0 && $pdo !== null && !Database::isMockMode()) {
             $phoneInput = trim((string)($data['phone'] ?? ($_GET['phone'] ?? '')));
             if (!empty($phoneInput)) {
-                $digits = preg_replace('/\D+/', '', $phoneInput);
-                if (strlen($digits) >= 10) {
-                    $pStmt = $pdo->prepare("SELECT id FROM customers WHERE phone LIKE ? AND type = 'reseller' LIMIT 1");
-                    $pStmt->execute(['%' . substr($digits, -10)]);
+                $normalizedPhone = \DTBrand\PhoneNumber::normalizeIndianMobile($phoneInput);
+                if ($normalizedPhone !== null) {
+                    $pStmt = $pdo->prepare("SELECT id FROM customers WHERE " . \DTBrand\PhoneNumber::sqlDigitsExpression('phone') . " LIKE ? AND type = 'reseller' LIMIT 1");
+                    $pStmt->execute(['%' . $normalizedPhone]);
                     $pRow = $pStmt->fetch(\PDO::FETCH_ASSOC);
                     if ($pRow && !empty($pRow['id'])) $userId = (int)$pRow['id'];
                 }
@@ -505,23 +625,29 @@ try {
             echo json_encode(['success' => false, 'error' => 'Please sign in to view addresses']);
             exit;
         }
-        $addresses = Auth::getCustomerAddresses($userId);
-        echo json_encode(['success' => true, 'addresses' => $addresses]);
+        $addressRead = dt_b2b_read_customer_addresses($userId);
+        if ($addressRead['status'] !== 'database') {
+            http_response_code(503);
+            echo json_encode(['success' => false, 'error' => 'address_data_unavailable', 'data_status' => $addressRead['status'], 'message' => 'Saved addresses could not be confirmed.']);
+            exit;
+        }
+        echo json_encode(['success' => true, 'addresses' => $addressRead['addresses']]);
         exit;
     }
 
     // ── 3D. GET FRESH PROFILE DATA (GET/POST) ──
     if ($action === 'get_profile') {
-        $isAdmin = dt_api_is_admin();
-        $authUserId = (int)($currentUser['id'] ?? 0);
+        $roleUser = dt_api_require_role($allowedPortalRoles, 'view Reseller profile');
+        $isAdmin = !empty($roleUser['is_admin']);
+        $authUserId = (int)($roleUser['id'] ?? 0);
         $userId = $isAdmin ? (int)($data['user_id'] ?? ($_GET['user_id'] ?? $authUserId)) : $authUserId;
         if ($isAdmin && $userId <= 0 && $pdo !== null && !Database::isMockMode()) {
             $phoneInput = trim((string)($data['phone'] ?? ($_GET['phone'] ?? '')));
             if (!empty($phoneInput)) {
-                $digits = preg_replace('/\D+/', '', $phoneInput);
-                if (strlen($digits) >= 10) {
-                    $pStmt = $pdo->prepare("SELECT id FROM customers WHERE phone LIKE ? AND type = 'reseller' LIMIT 1");
-                    $pStmt->execute(['%' . substr($digits, -10)]);
+                $normalizedPhone = \DTBrand\PhoneNumber::normalizeIndianMobile($phoneInput);
+                if ($normalizedPhone !== null) {
+                    $pStmt = $pdo->prepare("SELECT id FROM customers WHERE " . \DTBrand\PhoneNumber::sqlDigitsExpression('phone') . " LIKE ? AND type = 'reseller' LIMIT 1");
+                    $pStmt->execute(['%' . $normalizedPhone]);
                     $pRow = $pStmt->fetch(\PDO::FETCH_ASSOC);
                     if ($pRow && !empty($pRow['id'])) $userId = (int)$pRow['id'];
                 }
@@ -534,13 +660,221 @@ try {
         }
 
         $freshUser = CustomerManager::getById($userId);
-        $addresses = Auth::getCustomerAddresses($userId);
+        $addressRead = dt_b2b_read_customer_addresses($userId);
+        $addresses = $addressRead['addresses'];
 
         echo json_encode([
             'success' => true,
             'user' => $freshUser,
-            'addresses' => $addresses
+            'addresses' => $addresses,
+            'addresses_status' => $addressRead['status']
         ]);
+        exit;
+    }
+
+    // ── 4. RESELLER END-BUYER CRM CRUD (BACKED BY reseller_customers TABLE) ──
+    if ($action === 'get_crm_customers') {
+        $roleUser = dt_api_require_role($allowedPortalRoles, 'view Reseller CRM customers');
+        $isAdmin = !empty($roleUser['is_admin']);
+        $userId = $isAdmin ? (int)($data['user_id'] ?? ($_GET['user_id'] ?? 0)) : (int)($roleUser['id'] ?? 0);
+        $rows = [];
+        if ($userId > 0 && $pdo !== null && !Database::isMockMode()) {
+            $stmt = $pdo->prepare("SELECT id, name, phone AS mobile, email, city, state, pincode, address, notes, next_followup_at, status, created_at, updated_at FROM reseller_customers WHERE reseller_id = ? ORDER BY updated_at DESC, id DESC LIMIT 200");
+            $stmt->execute([$userId]);
+            $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+            foreach ($rows as &$r) {
+                $r = dt_b2b_hydrate_reseller_crm_row($r);
+            }
+            unset($r);
+        }
+        echo json_encode(['success' => true, 'customers' => $rows]);
+        exit;
+    }
+
+    if ($action === 'save_crm_customer') {
+        $roleUser = dt_api_require_role($allowedPortalRoles, 'save Reseller CRM customer', false);
+        dt_b2b_require_post_csrf($data);
+        $userId = (int)($roleUser['id'] ?? 0);
+        if ($userId <= 0 || $pdo === null || Database::isMockMode()) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'Authenticated reseller session required']);
+            exit;
+        }
+        $custId = (int)($data['id'] ?? 0);
+        $cName = trim((string)($data['name'] ?? ''));
+        $cPhone = preg_replace('/\D+/', '', (string)($data['mobile'] ?? ($data['phone'] ?? '')));
+        $cWhatsApp = preg_replace('/\D+/', '', (string)($data['whatsapp'] ?? $cPhone));
+        $cEmail = trim((string)($data['email'] ?? ''));
+        $cPincode = trim((string)($data['pincode'] ?? ''));
+        if ($cName === '' || dt_b2b_text_length($cName) > 150 || !preg_match('/^[6-9][0-9]{9}$/', $cPhone)) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'Enter a customer name and valid 10-digit Indian mobile number.']);
+            exit;
+        }
+        if ($cWhatsApp !== '' && !preg_match('/^[6-9][0-9]{9}$/', $cWhatsApp)) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'Enter a valid 10-digit Indian WhatsApp number.']);
+            exit;
+        }
+        if ($cEmail !== '' && (!filter_var($cEmail, FILTER_VALIDATE_EMAIL) || dt_b2b_text_length($cEmail) > 150)) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'Enter a valid email address.']);
+            exit;
+        }
+        if ($cPincode !== '' && !preg_match('/^[0-9]{6}$/', $cPincode)) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'PIN code must contain six digits.']);
+            exit;
+        }
+        $tags = is_array($data['tags'] ?? null) ? array_slice(array_values(array_unique(array_filter(array_map(static function ($tag) {
+            return is_scalar($tag) ? mb_substr(trim((string)$tag), 0, 50) : '';
+        }, $data['tags']), static function ($tag) { return $tag !== ''; }))), 0, 20) : ['Regular'];
+        $city = trim((string)($data['city'] ?? ''));
+        $state = trim((string)($data['state'] ?? ''));
+        $address = trim((string)($data['address'] ?? ''));
+        if (dt_b2b_text_length($city) > 100 || dt_b2b_text_length($state) > 100 || dt_b2b_text_length($address) > 10000) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'City, state, or address is longer than the supported limit.']);
+            exit;
+        }
+        $notes = is_array($data['notes'] ?? null) ? array_slice($data['notes'], 0, 100) : [];
+        $followups = is_array($data['followups'] ?? null) ? array_slice($data['followups'], 0, 100) : [];
+        foreach ($followups as $followup) {
+            if (!is_array($followup)) {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'error' => 'Follow-up data is invalid.']);
+                exit;
+            }
+            $followDate = trim((string)($followup['date'] ?? ''));
+            $followTime = trim((string)($followup['time'] ?? '11:00'));
+            $followStatus = strtolower(trim((string)($followup['status'] ?? 'pending')));
+            $validDate = \DateTime::createFromFormat('!Y-m-d', $followDate);
+            if (!$validDate || $validDate->format('Y-m-d') !== $followDate || !preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/', $followTime) || !in_array($followStatus, ['pending', 'completed', 'rescheduled', 'cancelled'], true)) {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'error' => 'Follow-up date, time, or status is invalid.']);
+                exit;
+            }
+        }
+        $metaPayload = json_encode([
+            'whatsapp'  => $cWhatsApp !== '' ? $cWhatsApp : $cPhone,
+            'tags'      => $tags ?: ['Regular'],
+            'notes'     => $notes,
+            'followups' => $followups
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        if ($metaPayload === false || strlen($metaPayload) > 200000) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'CRM notes, tags, and follow-ups exceed the allowed size.']);
+            exit;
+        }
+
+        $activeFollowupTimes = [];
+        foreach ($followups as $fu) {
+            if (!in_array(strtolower((string)($fu['status'] ?? '')), ['completed', 'cancelled'], true) && !empty($fu['date'])) {
+                $activeFollowupTimes[] = trim((string)$fu['date']) . ' ' . (trim((string)($fu['time'] ?? '11:00')) . ':00');
+            }
+        }
+        sort($activeFollowupTimes, SORT_STRING);
+        $nextFollow = $activeFollowupTimes[0] ?? null;
+
+        if ($custId > 0) {
+            $upd = $pdo->prepare("
+                UPDATE reseller_customers
+                SET name = ?, phone = ?, email = ?, city = ?, state = ?, pincode = ?, address = ?, notes = ?, next_followup_at = ?
+                WHERE id = ? AND reseller_id = ?
+            ");
+            $upd->execute([
+                $cName, $cPhone,
+                $cEmail !== '' ? $cEmail : null,
+                $city,
+                $state,
+                $cPincode,
+                $address,
+                $metaPayload, $nextFollow, $custId, $userId
+            ]);
+            $exists = $pdo->prepare("SELECT id FROM reseller_customers WHERE id = ? AND reseller_id = ? LIMIT 1");
+            $exists->execute([$custId, $userId]);
+            if (!$exists->fetchColumn()) {
+                http_response_code(404);
+                echo json_encode(['success' => false, 'error' => 'CRM customer not found']);
+                exit;
+            }
+        } else {
+            $ins = $pdo->prepare("
+                INSERT INTO reseller_customers (reseller_id, name, phone, email, city, state, pincode, address, notes, next_followup_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ");
+            $ins->execute([
+                $userId, $cName, $cPhone,
+                $cEmail !== '' ? $cEmail : null,
+                $city,
+                $state,
+                $cPincode,
+                $address,
+                $metaPayload, $nextFollow
+            ]);
+            $custId = (int)$pdo->lastInsertId();
+        }
+        echo json_encode(['success' => true, 'id' => $custId, 'message' => 'CRM customer synced to database.']);
+        exit;
+    }
+
+    if ($action === 'delete_crm_customer') {
+        $roleUser = dt_api_require_role($allowedPortalRoles, 'delete Reseller CRM customer', false);
+        dt_b2b_require_post_csrf($data);
+        $userId = (int)($roleUser['id'] ?? 0);
+        $custId = (int)($data['id'] ?? 0);
+        if ($userId <= 0 || $custId <= 0 || $pdo === null || Database::isMockMode()) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'Valid CRM customer ID required']);
+            exit;
+        }
+        $delete = $pdo->prepare("DELETE FROM reseller_customers WHERE id = ? AND reseller_id = ?");
+        $delete->execute([$custId, $userId]);
+        if ($delete->rowCount() < 1) {
+            http_response_code(404);
+            echo json_encode(['success' => false, 'error' => 'CRM customer not found']);
+            exit;
+        }
+        echo json_encode(['success' => true, 'message' => 'Customer removed from CRM']);
+        exit;
+    }
+
+    // ── 5. RESELLER WALLET LEDGER ──
+    if ($action === 'get_wallet') {
+        $roleUser = dt_api_require_role($allowedPortalRoles, 'view Reseller wallet', false);
+        $userId = (int)($roleUser['id'] ?? 0);
+        echo json_encode(['success' => true, 'wallet' => dt_b2b_get_wallet($pdo, $userId)]);
+        exit;
+    }
+
+    if ($action === 'wallet_topup_request' || $action === 'wallet_withdraw_request') {
+        $roleUser = dt_api_require_role($allowedPortalRoles, 'manage Reseller wallet', false);
+        dt_b2b_require_post_csrf($data);
+        $userId = (int)($roleUser['id'] ?? 0);
+        if ($userId <= 0 || $pdo === null || Database::isMockMode()) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'Wallet unavailable']);
+            exit;
+        }
+        $amount = (float)($data['amount'] ?? 0);
+        $kind = ($action === 'wallet_withdraw_request') ? 'withdraw' : 'topup';
+        $note = trim((string)($data['note'] ?? ($kind === 'topup' ? 'Reseller wallet top-up request' : 'Reseller wallet withdrawal request')));
+        if ($kind === 'topup') {
+            $channel = strtolower(trim((string)($data['channel'] ?? '')));
+            if (!in_array($channel, ['rtgs', 'upi'], true)) {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'error' => 'Choose RTGS/NEFT or UPI as the intended payment method.']);
+                exit;
+            }
+            $note = 'Top-up request; intended payment method: ' . strtoupper($channel);
+        }
+        $wRes = dt_b2b_submit_wallet_request($pdo, $userId, $kind, $amount, $note);
+        if (empty($wRes['success'])) {
+            http_response_code(400);
+            echo json_encode($wRes);
+            exit;
+        }
+        echo json_encode(['success' => true, 'message' => 'Wallet request recorded in live ledger.', 'wallet' => $wRes['wallet']]);
         exit;
     }
 
@@ -549,7 +883,8 @@ try {
     exit;
 
 } catch (\Throwable $e) {
+    error_log('Reseller API error: ' . $e->getMessage());
     http_response_code(500);
-    echo json_encode(['success' => false, 'error' => 'Reseller API error: ' . $e->getMessage()]);
+    echo json_encode(['success' => false, 'error' => 'The reseller service could not complete this request. Please try again shortly.']);
     exit;
 }

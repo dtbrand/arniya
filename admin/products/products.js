@@ -25,7 +25,7 @@
             const toast = document.createElement('div');
             const bg = type === 'error' ? '#DC2626' : (type === 'success' ? '#15803D' : '#8A681F');
             toast.style.cssText = `background:${bg}; color:#FFF; padding:10px 16px; border-radius:6px; font-size:13px; font-weight:700; box-shadow:0 4px 14px rgba(0,0,0,0.25); opacity:0; transform:translateY(10px); transition:all 0.25s ease; pointer-events:auto; font-family:'Inter', sans-serif; display:flex; align-items:center; gap:8px;`;
-            toast.innerHTML = `<span>${msg}</span>`;
+            toast.textContent = String(msg == null ? '' : msg);
             toastBox.appendChild(toast);
             requestAnimationFrame(() => {
                 toast.style.opacity = '1';

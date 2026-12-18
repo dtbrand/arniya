@@ -22,47 +22,138 @@ require_once __DIR__ . '/_guard.php';
 use DTBrand\Database;
 use DTBrand\DiscountEngine;
 
-$action = $_REQUEST['action'] ?? 'get_all';
+$rawAction = $_REQUEST['action'] ?? 'get_all';
+if (!is_string($rawAction)) {
+    http_response_code(400);
+    echo json_encode(['success' => false, 'error' => 'invalid_action', 'message' => 'Action must be plain text.']);
+    exit;
+}
+$action = trim($rawAction);
+$method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+$actionMethods = [
+    'validate' => ['GET'],
+    'get_all' => ['GET'],
+    'usages' => ['GET'],
+    'audit' => ['GET'],
+    'create' => ['POST'],
+    'update' => ['POST'],
+    'delete' => ['POST'],
+    'extend' => ['POST'],
+];
+if (!isset($actionMethods[$action])) {
+    http_response_code(400);
+    echo json_encode(['success' => false, 'error' => 'invalid_action', 'message' => 'Coupon action is not supported.']);
+    exit;
+}
+if (!in_array($method, $actionMethods[$action], true)) {
+    http_response_code(405);
+    header('Allow: ' . implode(', ', $actionMethods[$action]));
+    echo json_encode(['success' => false, 'error' => 'method_not_allowed', 'message' => 'Use the supported HTTP method for this coupon action.']);
+    exit;
+}
+$fieldRules = [
+    'get_all' => ['status' => ['text', 30], 'channel' => ['text', 32]],
+    'usages' => ['search' => ['text', 120], 'code' => ['text', 50], 'limit' => ['integer', 3]],
+    'audit' => ['limit' => ['integer', 3]],
+    'create' => [
+        'code' => ['text', 50], 'title' => ['text', 150], 'discount_type' => ['text', 20],
+        'channel' => ['text', 32], 'starts_at' => ['text', 40], 'expires_at' => ['text', 40], 'status' => ['text', 20],
+        'discount_value' => ['money', 99999999.99], 'min_order_value' => ['money', 99999999.99], 'min_order_amount' => ['money', 99999999.99],
+        'max_discount' => ['money', 99999999.99], 'max_discount_amount' => ['money', 99999999.99], 'usage_limit' => ['integer', 10], 'per_user_limit' => ['integer', 10],
+    ],
+    'update' => ['id' => ['integer', 10], 'status' => ['text', 20], 'title' => ['text', 150], 'usage_limit' => ['integer', 10], 'expires_at' => ['text', 40]],
+    'delete' => ['id' => ['integer', 10]],
+    'extend' => ['id' => ['integer', 10], 'days' => ['integer', 4], 'add_limit' => ['integer', 7]],
+];
+if (isset($fieldRules[$action])) {
+    $input = in_array($action, ['get_all', 'usages', 'audit'], true) ? $_GET : $_POST;
+    foreach ($fieldRules[$action] as $key => [$type, $maxLength]) {
+        if (!array_key_exists($key, $input)) continue;
+        $value = $input[$key];
+        $valid = match ($type) {
+            'text' => is_string($value) && strlen($value) <= $maxLength,
+            'integer' => (is_int($value) || (is_string($value) && preg_match('/^-?[0-9]{1,' . $maxLength . '}$/', $value))),
+            'money' => ((is_int($value) || is_float($value))
+                    && is_finite((float)$value) && (float)$value >= 0 && (float)$value <= $maxLength
+                    && round((float)$value, 2) === (float)$value)
+                || (is_string($value) && preg_match('/^[0-9]{1,8}(?:\.[0-9]{1,2})?$/D', $value) && (float)$value <= $maxLength),
+            default => false,
+        };
+        if (!$valid) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_field', 'field' => $key, 'message' => 'Coupon field has an invalid format.']);
+            exit;
+        }
+    }
+}
+$couponValidationInput = null;
+if ($action === 'validate') {
+    $rawCode = $_REQUEST['code'] ?? '';
+    $rawSubtotal = $_REQUEST['subtotal'] ?? 0;
+    $rawChannel = $_REQUEST['channel'] ?? ($_REQUEST['role'] ?? 'all');
+    $rawPhone = $_REQUEST['phone'] ?? ($_REQUEST['customer_phone'] ?? '');
+    $rawCustomerId = $_REQUEST['customer_id'] ?? null;
+    $validCustomerId = $rawCustomerId === null || $rawCustomerId === ''
+        || (is_int($rawCustomerId) && $rawCustomerId >= 0)
+        || (is_string($rawCustomerId) && preg_match('/^[0-9]{1,10}$/', $rawCustomerId));
+    if (!is_string($rawCode) || strlen($rawCode) > 50
+        || !(is_string($rawSubtotal) || is_int($rawSubtotal) || is_float($rawSubtotal))
+        || !is_numeric($rawSubtotal) || !is_finite((float)$rawSubtotal) || (float)$rawSubtotal < 0 || (float)$rawSubtotal > 9999999999.99
+        || !is_string($rawChannel) || strlen($rawChannel) > 32
+        || !is_string($rawPhone) || strlen($rawPhone) > 40
+        || !$validCustomerId) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => 'invalid_coupon_request', 'message' => 'Coupon code, subtotal, channel, phone, or customer ID has an invalid format.']);
+        exit;
+    }
+    $couponValidationInput = [
+        'code' => strtoupper(trim($rawCode)),
+        'subtotal' => (float)$rawSubtotal,
+        'channel' => trim($rawChannel),
+        'phone' => trim($rawPhone),
+        'customer_id' => ($rawCustomerId === null || $rawCustomerId === '') ? null : (int)$rawCustomerId,
+    ];
+}
 $pdo = Database::getConnection();
 
-// Storefront checkout validation is public. Everything else requires admin.
+$couponPermissionIntent = match ($action) {
+    'create' => 'create coupons',
+    'update', 'extend' => 'edit coupons',
+    'delete' => 'delete coupons',
+    'audit' => 'view coupon audit logs',
+    default => 'view coupons',
+};
+
+// Storefront checkout validation is public. Admin coupon operations use
+// separate matrix actions so edit access cannot create or delete coupons.
 if ($action !== 'validate') {
-    dt_api_require_admin('manage coupons');
+    dt_api_require_admin($couponPermissionIntent);
+}
+if ($action !== 'validate' && $method !== 'GET') {
+    dt_api_require_csrf();
 }
 
 // ── OFFLINE / MOCK MODE ──
 if ($pdo === null || Database::isMockMode()) {
+    // Coupon previews affect the amount a shopper expects to pay. Never let
+    // an offline/demo fixture authorize a discount for a real checkout.
+    if ($action === 'validate') {
+        http_response_code(503);
+        echo json_encode([
+            'success' => false,
+            'error' => 'coupon_storage_unavailable',
+            'discount' => 0,
+            'message' => 'Coupon validation is temporarily unavailable. Please try again.'
+        ]);
+        exit;
+    }
+
     $mock = [
         ['id' => 1, 'code' => 'FESTIVE25',   'title' => 'Festive Silk Promo', 'discount_type' => 'percentage', 'discount_value' => 25.00, 'min_order_value' => 1999.00,  'max_discount' => 1500.00, 'usage_limit' => 500, 'used_count' => 142, 'channel' => 'all', 'status' => 'active', 'starts_at' => '2026-01-01 00:00:00', 'expires_at' => '2026-12-31 23:59:59'],
         ['id' => 2, 'code' => 'VIPRESELLER', 'title' => 'VIP Dropship Boost', 'discount_type' => 'percentage', 'discount_value' => 15.00, 'min_order_value' => 3000.00,  'max_discount' => 2000.00, 'usage_limit' => 200, 'used_count' => 88, 'channel' => 'reseller', 'status' => 'active', 'starts_at' => '2026-01-01 00:00:00', 'expires_at' => '2026-12-31 23:59:59'],
         ['id' => 3, 'code' => 'BULK50',      'title' => 'Wholesale Depot Incentive', 'discount_type' => 'percentage', 'discount_value' => 50.00, 'min_order_value' => 20000.00, 'max_discount' => 10000.00, 'usage_limit' => 50, 'used_count' => 19, 'channel' => 'wholesaler', 'status' => 'active', 'starts_at' => '2026-01-01 00:00:00', 'expires_at' => '2026-12-31 23:59:59'],
         ['id' => 4, 'code' => 'SUMMEREXPIRED', 'title' => 'Old Summer Saree Sale', 'discount_type' => 'flat', 'discount_value' => 500.00, 'min_order_value' => 2500.00, 'max_discount' => 500.00, 'usage_limit' => 100, 'used_count' => 100, 'channel' => 'all', 'status' => 'expired', 'starts_at' => '2025-06-01 00:00:00', 'expires_at' => '2025-08-31 23:59:59'],
     ];
-
-    if ($action === 'validate') {
-        $code = strtoupper(trim($_REQUEST['code'] ?? ''));
-        $subtotal = (float)($_REQUEST['subtotal'] ?? 0);
-        $channel = trim($_REQUEST['channel'] ?? 'all');
-        foreach ($mock as $c) {
-            if ($c['code'] === $code) {
-                if ($c['status'] !== 'active') {
-                    echo json_encode(['success' => false, 'discount' => 0, 'message' => 'This coupon is expired or inactive.']);
-                    exit;
-                }
-                $r = DiscountEngine::applyCoupon($code, $subtotal, null, $channel);
-                echo json_encode([
-                    'success' => $r['valid'],
-                    'code' => $code,
-                    'discount' => $r['discount'],
-                    'discount_type' => $c['discount_type'],
-                    'message' => $r['message']
-                ]);
-                exit;
-            }
-        }
-        echo json_encode(['success' => false, 'discount' => 0, 'message' => 'Invalid coupon code.']);
-        exit;
-    }
 
     if ($action === 'usages') {
         echo json_encode([
@@ -86,18 +177,30 @@ if ($pdo === null || Database::isMockMode()) {
         exit;
     }
 
-    echo json_encode(['success' => true, 'coupons' => $mock]);
+    if (in_array($action, ['create', 'update', 'delete', 'extend'], true)) {
+        http_response_code(503);
+        echo json_encode(['success' => false, 'message' => 'Coupon changes are unavailable while the database is offline.']);
+        exit;
+    }
+
+    if ($action !== 'get_all') {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'message' => 'Invalid action parameter.']);
+        exit;
+    }
+
+    echo json_encode(['success' => true, 'count' => count($mock), 'coupons' => $mock]);
     exit;
 }
 
 try {
     // ── 1. VALIDATE COUPON (Storefront / Checkout API) ──
     if ($action === 'validate') {
-        $code = strtoupper(trim($_REQUEST['code'] ?? ''));
-        $subtotal = (float)($_REQUEST['subtotal'] ?? 0);
-        $channel = trim($_REQUEST['channel'] ?? ($_REQUEST['role'] ?? 'all'));
-        $phone = trim($_REQUEST['phone'] ?? ($_REQUEST['customer_phone'] ?? ''));
-        $customerId = isset($_REQUEST['customer_id']) ? (int)$_REQUEST['customer_id'] : null;
+        $code = $couponValidationInput['code'];
+        $subtotal = $couponValidationInput['subtotal'];
+        $channel = $couponValidationInput['channel'];
+        $phone = $couponValidationInput['phone'];
+        $customerId = $couponValidationInput['customer_id'];
 
         if ($code === '') {
             echo json_encode(['success' => false, 'discount' => 0, 'message' => 'Please enter a coupon code.']);
@@ -161,13 +264,21 @@ try {
         $expiresAt = !empty($_POST['expires_at']) ? trim($_POST['expires_at']) : null;
         $status = strtolower(trim($_POST['status'] ?? 'active'));
 
-        if (empty($code)) {
-            echo json_encode(['success' => false, 'message' => 'Coupon code is required.']);
-            exit;
-        }
-
-        if ($val <= 0) {
-            echo json_encode(['success' => false, 'message' => 'Discount value must be greater than zero.']);
+        $validChannels = ['all', 'customer', 'retail', 'wholesale', 'wholesaler', 'retailer', 'reseller'];
+        $titleLength = function_exists('mb_strlen') ? mb_strlen($title, 'UTF-8') : strlen($title);
+        $validExpiry = $expiresAt === null || strtotime($expiresAt) !== false;
+        if (!preg_match('/^[A-Z0-9_-]{2,50}$/', $code)
+            || $title === '' || $titleLength > 150
+            || !in_array($rawType, ['percentage', 'flat', 'fixed'], true)
+            || !is_finite($val) || $val <= 0 || (($rawType === 'percentage') && $val > 100)
+            || !is_finite($min) || $min < 0 || !is_finite($maxDiscount) || $maxDiscount < 0
+            || $usageLimit < 0 || $perUserLimit < 0
+            || !in_array($channel, $validChannels, true)
+            || !in_array($status, ['active', 'inactive', 'expired'], true)
+            || strtotime($startsAt) === false || !$validExpiry
+            || ($expiresAt !== null && strtotime($expiresAt) < strtotime($startsAt))) {
+            http_response_code(422);
+            echo json_encode(['success' => false, 'message' => 'Coupon details are invalid. Check the code, discount, limits, channel, status, and dates.']);
             exit;
         }
 
@@ -175,23 +286,20 @@ try {
             INSERT INTO `coupons` 
             (`code`, `title`, `discount_type`, `discount_value`, `min_order_value`, `min_order_amount`, `max_discount`, `usage_limit`, `per_user_limit`, `channel`, `starts_at`, `expires_at`, `status`)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON DUPLICATE KEY UPDATE 
-                title=VALUES(title),
-                discount_type=VALUES(discount_type),
-                discount_value=VALUES(discount_value),
-                min_order_value=VALUES(min_order_value),
-                min_order_amount=VALUES(min_order_amount),
-                max_discount=VALUES(max_discount),
-                usage_limit=VALUES(usage_limit),
-                per_user_limit=VALUES(per_user_limit),
-                channel=VALUES(channel),
-                starts_at=VALUES(starts_at),
-                expires_at=VALUES(expires_at),
-                status=VALUES(status)
         ");
-        $stmt->execute([
-            $code, $title, $type, $val, $min, $min, $maxDiscount, $usageLimit, $perUserLimit, $channel, $startsAt, $expiresAt, $status
-        ]);
+        try {
+            $stmt->execute([
+                $code, $title, $type, $val, $min, $min, $maxDiscount, $usageLimit, $perUserLimit, $channel, $startsAt, $expiresAt, $status
+            ]);
+        } catch (\PDOException $e) {
+            $driverError = (int)($e->errorInfo[1] ?? 0);
+            if ((string)$e->getCode() === '23000' || in_array($driverError, [19, 1062], true)) {
+                http_response_code(409);
+                echo json_encode(['success' => false, 'error' => 'duplicate_coupon_code', 'message' => 'This coupon code already exists. Choose another code or update the existing coupon.']);
+                exit;
+            }
+            throw $e;
+        }
 
         DiscountEngine::logAudit($code, 'created', 'Admin', "Created promo code {$code} with value {$val} ({$type})");
 
@@ -219,9 +327,22 @@ try {
         }
 
         $status = isset($_POST['status']) ? strtolower(trim((string)$_POST['status'])) : $existing['status'];
-        $title = isset($_POST['title']) ? trim($_POST['title']) : ($existing['title'] ?? '');
+        $title = isset($_POST['title']) ? trim($_POST['title']) : trim((string)($existing['title'] ?? ''));
+        if ($title === '') {
+            $title = 'Coupon ' . (string)$existing['code'];
+        }
         $usageLimit = isset($_POST['usage_limit']) ? (int)$_POST['usage_limit'] : (int)($existing['usage_limit'] ?? 1000);
         $expiresAt = isset($_POST['expires_at']) ? trim($_POST['expires_at']) : ($existing['expires_at'] ?? null);
+
+        $titleLength = function_exists('mb_strlen') ? mb_strlen($title, 'UTF-8') : strlen($title);
+        if (!in_array($status, ['active', 'inactive', 'expired'], true)
+            || $title === '' || $titleLength > 150 || $usageLimit < 0
+            || ($expiresAt !== null && $expiresAt !== '' && strtotime($expiresAt) === false)) {
+            http_response_code(422);
+            echo json_encode(['success' => false, 'message' => 'Coupon update details are invalid.']);
+            exit;
+        }
+        $expiresAt = $expiresAt === '' ? null : $expiresAt;
 
         $updateStmt = $pdo->prepare("UPDATE `coupons` SET `status` = ?, `title` = ?, `usage_limit` = ?, `expires_at` = ? WHERE `id` = ?");
         $updateStmt->execute([$status, $title, $usageLimit, $expiresAt, $id]);
@@ -290,7 +411,9 @@ try {
 
             echo json_encode(['success' => true, 'count' => count($usages), 'usages' => $usages]);
         } catch (\Throwable $e) {
-            echo json_encode(['success' => true, 'count' => 0, 'usages' => []]);
+            error_log('[Coupons API] usage ledger lookup failed: ' . $e->getMessage());
+            http_response_code(500);
+            echo json_encode(['success' => false, 'message' => 'Coupon usage data is temporarily unavailable.']);
         }
         exit;
     }
@@ -306,7 +429,9 @@ try {
 
             echo json_encode(['success' => true, 'count' => count($logs), 'audit' => $logs]);
         } catch (\Throwable $e) {
-            echo json_encode(['success' => true, 'count' => 0, 'audit' => []]);
+            error_log('[Coupons API] audit lookup failed: ' . $e->getMessage());
+            http_response_code(500);
+            echo json_encode(['success' => false, 'message' => 'Coupon audit data is temporarily unavailable.']);
         }
         exit;
     }
@@ -314,12 +439,21 @@ try {
     // ── 8. EXTEND EXPIRY / RESET LIMITS (Admin) ──
     if ($action === 'extend') {
         $id = (int)($_POST['id'] ?? 0);
-        $days = max(1, (int)($_POST['days'] ?? 30));
-        $addLimit = max(0, (int)($_POST['add_limit'] ?? 500));
+        $days = (int)($_POST['days'] ?? 30);
+        $addLimit = (int)($_POST['add_limit'] ?? 500);
 
-        if ($id <= 0) {
-            http_response_code(400);
-            echo json_encode(['success' => false, 'message' => 'Coupon ID required.']);
+        if ($id <= 0 || $days < 1 || $days > 3650 || $addLimit < 0 || $addLimit > 1000000) {
+            http_response_code(422);
+            echo json_encode(['success' => false, 'message' => 'Coupon ID, extension days, or usage increase is invalid.']);
+            exit;
+        }
+
+        $exists = $pdo->prepare('SELECT `code` FROM `coupons` WHERE `id` = ? LIMIT 1');
+        $exists->execute([$id]);
+        $couponCode = $exists->fetchColumn();
+        if ($couponCode === false) {
+            http_response_code(404);
+            echo json_encode(['success' => false, 'message' => 'Coupon not found.']);
             exit;
         }
 
@@ -332,12 +466,15 @@ try {
         ");
         $stmt->execute([$days, $addLimit, $id]);
 
+        DiscountEngine::logAudit((string)$couponCode, 'extended', 'Admin', "Extended by {$days} days and added {$addLimit} uses", $id);
+
         echo json_encode(['success' => true, 'message' => "Coupon extended by {$days} days and +{$addLimit} usage quota."]);
         exit;
     }
 
     echo json_encode(['success' => false, 'message' => 'Invalid action parameter.']);
 } catch (\Throwable $e) {
+    error_log('Coupons API failure: ' . $e->getMessage());
     http_response_code(500);
-    echo json_encode(['success' => false, 'error' => $e->getMessage()]);
+    echo json_encode(['success' => false, 'error' => 'Coupon request could not be processed. Please try again shortly.']);
 }

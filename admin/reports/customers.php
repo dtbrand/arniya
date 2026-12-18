@@ -1,25 +1,25 @@
 <?php
 /**
- * customers.php — DT Brand's & Jai Hanuman Tex Customers & Lifetime Value Analytics
+ * customers.php — DT Brand's & Jai Hanuman Tex Customer Order Summary
  * Section 33: Reports / Analytics & Export Suite
  */
 
 /* DT admin access guard */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) {
-    require_once $__dtg;
-}
+require_once $__dtg;
 
 require_once __DIR__ . '/../../src/ReportManager.php';
 use DTBrand\ReportManager;
 
 $roleFilter = isset($_GET['role']) ? trim($_GET['role']) : 'all';
 $custData = ReportManager::getCustomersReport($roleFilter);
+$reportUnavailable = in_array($custData['data_status'] ?? 'unavailable', ['unavailable', 'query_error'], true);
 
-$page_title = "Customers & Lifetime Value";
+$page_title = "Customer Order Summary";
 $active_nav = "reports";
 $current_subnav = "customers";
 
@@ -45,14 +45,20 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+
+            <?php if ($reportUnavailable): ?>
+            <div role="alert" style="margin:0 0 16px;padding:14px 16px;border:1px solid #DC2626;border-radius:10px;background:#FEF2F2;color:#991B1B;">Customer report data could not be loaded. An empty list cannot be treated as zero customers.</div>
+            <?php elseif (($custData['data_status'] ?? '') === 'demo'): ?>
+            <div role="status" style="margin:0 0 16px;padding:14px 16px;border:1px solid #D97706;border-radius:10px;background:#FFFBEB;color:#92400E;">Demo figures are enabled for this test environment and are not customer records.</div>
+            <?php endif; ?>
             
             <div class="adm-page-head">
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title">
-                        <span>Customers &amp; Lifetime Value (LTV)</span>
-                        <span class="dt-badge emerald">VIP Ledger</span>
+                        <span>Customer Order Summary</span>
+                        <span class="dt-badge emerald">Customer Analytics</span>
                     </h1>
-                    <p class="adm-page-subtitle">Track wholesale buyers, retail shoppers, and boutique reseller networks by order frequency, lifetime spend, and geographic region.</p>
+                    <p class="adm-page-subtitle">Review saved customer details, non-cancelled order counts and totals, and recorded customer locations.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:10px; align-items:center;">
                     <a href="/admin/reports/" class="dt-btn dt-btn-pale">
@@ -94,21 +100,21 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
                     <div>
                         <div style="font-weight:700; font-size:0.84rem; color:#111827;"><?= htmlspecialchars($st['st']) ?></div>
-                        <div style="font-size:0.72rem; color:#64748B;"><?= number_format($st['cnt']) ?> Registered Buyers</div>
+                        <div style="font-size:0.72rem; color:#64748B;"><?= number_format($st['cnt']) ?> Customer Records</div>
                     </div>
                 </div>
                 <?php endforeach; ?>
             </div>
             <?php endif; ?>
 
-            <!-- Customer Lifetime Value Table -->
+            <!-- Customer Order Summary Table -->
             <div class="dt-report-table-card">
                 <div class="dt-report-table-header">
                     <div class="dt-report-table-title">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
-                        <span>Top High-Value Buyers &amp; Lifetime Spend</span>
+                        <span>Customer Records &amp; Recorded Order Totals (Top 50)</span>
                     </div>
-                    <span class="dt-badge emerald"><?= count($custData['customers']) ?> Accounts Listed</span>
+                    <span class="dt-badge emerald"><?= $reportUnavailable ? 'N/A' : count($custData['customers']) ?> Accounts Listed</span>
                 </div>
                 <div class="adm-table-responsive" style="overflow-x:auto;">
                     <table class="dt-report-table">
@@ -118,12 +124,16 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                 <th>Role</th>
                                 <th>Contact &amp; Location</th>
                                 <th style="text-align:center;">Orders Placed</th>
-                                <th style="text-align:right;">Lifetime Spend</th>
+                                <th style="text-align:right;">Recorded Order Total</th>
                                 <th style="text-align:right;">Last Order Date</th>
                             </tr>
                         </thead>
                         <tbody>
-                            <?php foreach ($custData['customers'] as $c): 
+                            <?php if ($reportUnavailable): ?>
+                            <tr><td colspan="6" style="padding:18px;text-align:center;color:#991B1B;">Customer report data unavailable.</td></tr>
+                            <?php elseif (empty($custData['customers'])): ?>
+                            <tr><td colspan="6" style="padding:18px;text-align:center;color:#64748B;">No customer records were found for this filter.</td></tr>
+                            <?php else: foreach ($custData['customers'] as $c):
                                 $rBadge = 'blue';
                                 if ($c['role'] === 'wholesaler') $rBadge = 'gold';
                                 elseif ($c['role'] === 'retailer') $rBadge = 'amber';
@@ -138,14 +148,14 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                     <span class="dt-badge <?= $rBadge ?>"><?= ucfirst(htmlspecialchars($c['role'])) ?></span>
                                 </td>
                                 <td>
-                                    <div style="font-weight:600; color:#334155;"><?= htmlspecialchars($c['city']) ?>, <?= htmlspecialchars($c['state']) ?></div>
+                                    <div style="font-weight:600; color:#334155;"><?= htmlspecialchars($c['city'] ?: 'Not recorded') ?> / <?= htmlspecialchars($c['state'] ?: 'Not recorded') ?></div>
                                     <div style="font-size:0.75rem; color:#64748B;"><?= htmlspecialchars($c['phone']) ?></div>
                                 </td>
                                 <td style="text-align:center; font-weight:800;"><?= number_format($c['order_count']) ?></td>
                                 <td style="text-align:right; font-weight:800; color:#15803D;"><?= $rupeeSvg ?> <?= number_format($c['total_spent']) ?></td>
-                                <td style="text-align:right; color:#64748B; font-size:0.78rem;"><?= htmlspecialchars($c['last_order_date'] ?: '—') ?></td>
+                                <td style="text-align:right; color:#64748B; font-size:0.78rem;"><?= htmlspecialchars($c['last_order_date'] ?: 'Not recorded') ?></td>
                             </tr>
-                            <?php endforeach; ?>
+                            <?php endforeach; endif; ?>
                         </tbody>
                     </table>
                 </div>

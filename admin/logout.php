@@ -12,6 +12,13 @@ if (function_exists('dt_session_start')) {
     session_start();
 }
 
+require_once __DIR__ . '/../api/_guard.php';
+dt_api_require_csrf();
+
+// Revoke the persistent admin-session record before destroying the PHP session.
+require_once dirname(__DIR__) . '/src/Auth.php';
+\DTBrand\Auth::adminLogout();
+
 // 1. Unset all session variables
 $_SESSION = [];
 

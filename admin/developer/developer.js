@@ -22,6 +22,8 @@
             toast.style.borderLeftColor = '#DC2626';
         } else if (type === 'success') {
             toast.style.borderLeftColor = '#15803D';
+        } else if (type === 'warning') {
+            toast.style.borderLeftColor = '#D97706';
         }
 
         toast.innerHTML = `
@@ -30,8 +32,9 @@
                 <line x1="12" y1="8" x2="12" y2="12"></line>
                 <line x1="12" y1="16" x2="12.01" y2="16"></line>
             </svg>
-            <span>${message}</span>
+            <span></span>
         `;
+        toast.querySelector('span').textContent = String(message == null ? '' : message);
 
         container.appendChild(toast);
         requestAnimationFrame(() => toast.classList.add('show'));
@@ -78,7 +81,7 @@
         return await res.json();
     }
 
-    // Ping Endpoint live
+    // Report whether the live endpoint probe is available.
     async function pingEndpoint(endpoint, method = 'GET', targetId = null) {
         const badge = targetId ? document.getElementById(targetId) : null;
         if (badge) {
@@ -101,12 +104,13 @@
                 }
                 devToast(`${endpoint} responded in ${p.latency_ms}ms (${p.status_code})`, 'success');
             } else {
-                if (badge) badge.innerHTML = '<span class="dev-status dev-status-danger">Error</span>';
-                devToast('Ping failed: ' + (res.message || 'Unknown'), 'error');
+                const unavailable = res.ping && res.ping.status === 'unavailable';
+                if (badge) badge.innerHTML = `<span class="dev-status dev-status-warning">${unavailable ? 'Probe unavailable' : 'Request error'}</span>`;
+                devToast(unavailable ? 'Live endpoint probes are not implemented' : 'Probe failed: ' + (res.message || 'Unknown'), unavailable ? 'warning' : 'error');
             }
         } catch (err) {
-            if (badge) badge.innerHTML = '<span class="dev-status dev-status-danger">Offline</span>';
-            devToast('Ping request network error', 'error');
+            if (badge) badge.innerHTML = '<span class="dev-status dev-status-warning">Probe unavailable</span>';
+            devToast('Could not check probe availability', 'warning');
         }
     }
 
@@ -160,41 +164,6 @@
 
         document.getElementById('devModalPre').textContent = formatted;
         modal.classList.add('active');
-    }
-
-    // Retry Webhook
-    async function retryWebhook(eventId, btnElem) {
-        if (btnElem) {
-            btnElem.disabled = true;
-            btnElem.textContent = 'Retrying...';
-        }
-
-        try {
-            const res = await devPost('webhook_retry', { event_id: eventId });
-            if (res.status === 'success') {
-                devToast(`Webhook ${eventId} redelivered successfully!`, 'success');
-                const row = document.getElementById(`wh-row-${eventId}`);
-                if (row) {
-                    const statusCell = row.querySelector('.wh-status-cell');
-                    if (statusCell) {
-                        statusCell.innerHTML = '<span class="dev-status dev-status-success">delivered</span>';
-                    }
-                }
-                if (btnElem) btnElem.textContent = 'Retried';
-            } else {
-                devToast(res.message || 'Retry failed', 'error');
-                if (btnElem) {
-                    btnElem.disabled = false;
-                    btnElem.textContent = 'Retry';
-                }
-            }
-        } catch (e) {
-            devToast('Network error retrying webhook', 'error');
-            if (btnElem) {
-                btnElem.disabled = false;
-                btnElem.textContent = 'Retry';
-            }
-        }
     }
 
     // Run Queue Job
@@ -284,7 +253,6 @@
         pingEndpoint,
         copyCurl,
         showPayloadModal,
-        retryWebhook,
         runQueueJob,
         runAllPendingJobs,
         setupFilter

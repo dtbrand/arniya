@@ -1,15 +1,17 @@
 <?php
 /**
- * admin/notifications/sms.php — DLT High-Priority SMS Console
+ * admin/notifications/sms.php — SMS Notification Console
  * Section 31 (Notification Admin)
  * DT Brand's & Jai Hanuman Tex
  */
 
+/* Require the admin guard before handling notification settings or records. */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) require_once $__dtg;
+require_once $__dtg;
 
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/NotificationManager.php';
@@ -17,19 +19,22 @@ require_once __DIR__ . '/../../src/NotificationManager.php';
 use DTBrand\Database;
 use DTBrand\NotificationManager;
 
-$page_title = "DLT High-Priority SMS Console";
+$page_title = "SMS Notification Console";
 $active_nav = "notifications";
 $active_subnav = "sms";
+$notificationDemoMode = Database::isMockMode();
 
 $smsTemplates = NotificationManager::getTemplates(['channel' => 'sms']);
+$smsTemplatesStatus = NotificationManager::getLastTemplatesDataStatus();
 $smsLogs = NotificationManager::getLogs(['channel' => 'sms', 'limit' => 20]);
+$smsLogsStatus = NotificationManager::getLastLogsDataStatus();
 ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>DLT High-Priority SMS Console — DT Brand's Admin</title>
+    <title>SMS Notification Console — DT Brand's Admin</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800;900&display=swap" rel="stylesheet">
@@ -42,16 +47,27 @@ $smsLogs = NotificationManager::getLogs(['channel' => 'sms', 'limit' => 20]);
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php if (\DTBrand\Database::isMockMode()): ?>
+            <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">Demo mode: sample notification records are shown. Provider checks and delivery actions do not contact providers, and template changes are unavailable until the database is connected.</div>
+            <?php else: ?>
+            <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #FDE68A;border-radius:10px;background:#FFFBEB;color:#713F12;font-weight:600;">SMS delivery and provider health checks are not implemented. Live sends are disabled.</div>
+            <?php endif; ?>
+            <?php if (in_array($smsLogsStatus, ['unavailable', 'query_error'], true)): ?>
+            <div role="alert" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #FECACA;border-radius:10px;background:#FEF2F2;color:#991B1B;font-weight:600;">SMS log data could not be read. The empty list does not mean there are zero records.</div>
+            <?php endif; ?>
+            <?php if (in_array($smsTemplatesStatus, ['unavailable', 'query_error'], true)): ?>
+            <div role="alert" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #FECACA;border-radius:10px;background:#FEF2F2;color:#991B1B;font-weight:600;">SMS template data could not be read.</div>
+            <?php endif; ?>
 
             <!-- Page Header -->
             <div class="adm-page-head" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:18px;">
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title" style="display:flex; align-items:center; gap:10px; margin:0;">
-                        <span>DLT High-Priority SMS Console</span>
-                        <span class="adm-badge gold" style="font-size:0.7rem; font-weight:800;">HEADER: DTHNTX</span>
+                        <span>SMS Notification Console</span>
+                        <span class="adm-badge gold" style="font-size:0.7rem; font-weight:800;">Provider unverified</span>
                     </h1>
                     <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">
-                        TRAI-compliant transactional SMS gateway for instant order dispatch, OTP logins, and warehouse parcel tracking.
+                        Manage saved SMS templates and inspect notification log records. Provider delivery and DLT registration are not verified here.
                     </p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:8px;">
@@ -60,7 +76,7 @@ $smsLogs = NotificationManager::getLogs(['channel' => 'sms', 'limit' => 20]);
                 </div>
             </div>
 
-            <!-- TRAI DLT Compliance Status Card -->
+            <!-- SMS provider configuration status -->
             <div class="adm-card" style="margin-bottom:18px; padding:16px 20px; border-left:4px solid #8A681F;">
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
                     <div style="display:flex; align-items:center; gap:12px;">
@@ -68,14 +84,13 @@ $smsLogs = NotificationManager::getLogs(['channel' => 'sms', 'limit' => 20]);
                             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect><line x1="12" y1="18" x2="12.01" y2="18"></line></svg>
                         </div>
                         <div>
-                            <strong style="font-size:0.95rem; color:#111827; display:block;">TRAI DLT Registered Sender ID: DTHNTX</strong>
-                            <span style="font-size:0.78rem; color:#64748B;">Entity ID: <code>140116123456789</code> &bull; Gateway: MSG91 Transactional High-Priority Route</span>
+                            <strong style="font-size:0.95rem; color:#111827; display:block;">SMS provider configuration is unverified</strong>
+                            <span style="font-size:0.78rem; color:#64748B;">Sender registration and provider connectivity have not been verified.</span>
                         </div>
                     </div>
                     <div style="display:flex; align-items:center; gap:12px;">
-                        <span class="dt-status-badge delivered"><span class="dt-radar-dot-green"></span> DLT Approved</span>
-                        <span style="font-size:0.78rem; color:#64748B;">Latency: <strong id="latency-msg91_sms" style="color:#8A681F;">35ms</strong></span>
-                        <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" onclick="window.DTNotifications.testProvider('msg91_sms', this)">Ping MSG91</button>
+                        <span class="dt-status-badge <?= $notificationDemoMode ? 'demo' : 'pending' ?>"><?= $notificationDemoMode ? 'Demo only' : 'Unavailable' ?></span>
+                        <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" disabled title="Provider health checks are not implemented">Health check unavailable</button>
                     </div>
                 </div>
             </div>
@@ -87,7 +102,7 @@ $smsLogs = NotificationManager::getLogs(['channel' => 'sms', 'limit' => 20]);
                     <div class="adm-card-head">
                         <h3 class="adm-card-title" style="display:flex; align-items:center; gap:8px;">
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect><line x1="12" y1="18" x2="12.01" y2="18"></line></svg>
-                            <span>Compose DLT Transactional SMS</span>
+                            <span>SMS message preview</span>
                         </h3>
                     </div>
                     <form onsubmit="handleSendTestSms(event)" style="padding:16px;">
@@ -101,27 +116,28 @@ $smsLogs = NotificationManager::getLogs(['channel' => 'sms', 'limit' => 20]);
                                 <input type="text" id="smsName" value="Ananya Mehta" oninput="updateSmsMockup()" style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:6px; padding:0 10px; font-weight:600; box-sizing:border-box;">
                             </div>
                             <div>
-                                <label style="font-size:0.75rem; font-weight:700; color:#111827; display:block; margin-bottom:4px;">Select Pre-Registered DLT Template</label>
+                                <label style="font-size:0.75rem; font-weight:700; color:#111827; display:block; margin-bottom:4px;">Select saved SMS template</label>
                                 <select id="smsTplSelect" onchange="applySmsTemplate()" style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:6px; padding:0 8px; font-weight:700;">
+                                    <?php if (empty($smsTemplates)): ?><option value=""><?= in_array($smsTemplatesStatus, ['unavailable', 'query_error'], true) ? 'Template data unavailable' : 'No SMS templates available' ?></option><?php endif; ?>
                                     <?php foreach ($smsTemplates as $t): ?>
                                         <option value="<?= htmlspecialchars($t['template_key']) ?>" data-dlt="<?= htmlspecialchars($t['dlt_template_id'] ?: '') ?>" data-content="<?= htmlspecialchars($t['content']) ?>">
-                                            <?= htmlspecialchars($t['title']) ?> [<?= htmlspecialchars($t['dlt_template_id'] ?: 'DLT') ?>]
+                                            <?= htmlspecialchars($t['title']) ?> [Saved ID: <?= htmlspecialchars($t['dlt_template_id'] ?: 'none') ?>; unverified]
                                         </option>
                                     <?php endforeach; ?>
                                 </select>
                             </div>
                             <div>
                                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-                                    <label style="font-size:0.75rem; font-weight:700; color:#111827;">DLT SMS Text *</label>
+                                    <label style="font-size:0.75rem; font-weight:700; color:#111827;">Message text *</label>
                                     <span id="smsCharCount" style="font-size:0.72rem; color:#8A681F; font-weight:700;">118 / 160 chars (1 SMS credit)</span>
                                 </div>
-                                <textarea id="smsContent" rows="4" required oninput="updateSmsMockup()" style="width:100%; border:1.5px solid #EAE5D9; border-radius:6px; padding:8px 10px; font-size:0.82rem; font-weight:600; box-sizing:border-box; resize:none;">DT Brand order #DT-88902 dispatched via Delhivery AWB DL98234112. Track at https://jaihanumantex.in/track - DTHNTX</textarea>
+                                <textarea id="smsContent" rows="4" required oninput="updateSmsMockup()" style="width:100%; border:1.5px solid #EAE5D9; border-radius:6px; padding:8px 10px; font-size:0.82rem; font-weight:600; box-sizing:border-box; resize:none;">Sample only: order {{order_no}} update. Replace this text and verify sender registration before provider setup.</textarea>
                             </div>
                         </div>
                         <div style="margin-top:16px; display:flex; justify-content:flex-end;">
-                            <button type="submit" id="btnSendSms" class="dt-btn dt-btn-gold" style="height:36px; font-weight:800; display:inline-flex; align-items:center; gap:6px;">
+                            <button type="submit" id="btnSendSms" class="dt-btn dt-btn-gold" style="height:36px; font-weight:800; display:inline-flex; align-items:center; gap:6px;" <?= $notificationDemoMode ? '' : 'disabled title="Live SMS delivery is not implemented"' ?>>
                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#111827" stroke-width="2.8"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
-                                <span>Send DLT SMS</span>
+                                <span><?= $notificationDemoMode ? 'Preview Demo SMS' : 'Live Send Unavailable' ?></span>
                             </button>
                         </div>
                     </form>
@@ -133,19 +149,19 @@ $smsLogs = NotificationManager::getLogs(['channel' => 'sms', 'limit' => 20]);
                         <h3 class="adm-card-title" style="font-size:0.88rem; color:#475569;">
                             <span>Phone SMS Inbox Preview</span>
                         </h3>
-                        <span class="adm-badge gold" style="font-size:0.65rem;">DTHNTX</span>
+                        <span class="adm-badge gold" style="font-size:0.65rem;">Sample preview</span>
                     </div>
                     <div style="background:#FFFFFF; border:1px solid #E2E8F0; border-radius:16px; padding:18px; box-shadow:0 4px 12px rgba(0,0,0,0.05); max-width:320px; margin:0 auto;">
                         <div style="display:flex; align-items:center; justify-content:center; gap:6px; margin-bottom:12px; border-bottom:1px solid #F1F5F9; padding-bottom:8px;">
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#64748B" stroke-width="2.2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
-                            <span style="font-size:0.75rem; font-weight:800; color:#1E293B;">VK-DTHNTX</span>
+                            <span style="font-size:0.75rem; font-weight:800; color:#1E293B;">Unverified sender label</span>
                         </div>
                         <div style="background:#FAF5E8; border:1.5px solid #D4AF37; border-radius:12px; padding:12px; font-size:0.8rem; color:#181512; line-height:1.45; box-shadow:0 2px 6px rgba(184,134,11,0.15);">
                             <div id="mockSmsBody" style="white-space:pre-wrap; font-family:sans-serif;">
-DT Brand order #DT-88902 dispatched via Delhivery AWB DL98234112. Track at https://jaihanumantex.in/track - DTHNTX
+Sample notification preview. Delivery status is simulated in demo mode.
                             </div>
                             <div style="text-align:right; font-size:0.65rem; color:#8A681F; margin-top:6px; font-weight:700;">
-                                Delivered &bull; Just now
+                                Example preview &bull; Not sent
                             </div>
                         </div>
                     </div>
@@ -155,7 +171,7 @@ DT Brand order #DT-88902 dispatched via Delhivery AWB DL98234112. Track at https
             <!-- SMS Delivery Logs -->
             <div class="adm-card">
                 <div class="adm-card-head" style="display:flex; justify-content:space-between; align-items:center;">
-                    <h3 class="adm-card-title"><span>DLT SMS Delivery Ledger</span></h3>
+                    <h3 class="adm-card-title"><span>SMS notification log records</span></h3>
                     <span style="font-size:0.78rem; color:#64748B;">Latest 20 SMS transmissions</span>
                 </div>
                 <div class="adm-table-responsive">
@@ -164,7 +180,7 @@ DT Brand order #DT-88902 dispatched via Delhivery AWB DL98234112. Track at https
                             <tr>
                                 <th>Recipient Mobile</th>
                                 <th>Message Body</th>
-                                <th>Gateway Msg ID</th>
+                                <th>Provider reference</th>
                                 <th>Status</th>
                                 <th>Sent At</th>
                                 <th style="text-align:right;">Action</th>
@@ -172,7 +188,7 @@ DT Brand order #DT-88902 dispatched via Delhivery AWB DL98234112. Track at https
                         </thead>
                         <tbody>
                             <?php if (empty($smsLogs)): ?>
-                                <tr><td colspan="6" style="text-align:center; padding:20px; color:#64748B;">No SMS logs recorded yet.</td></tr>
+                                <tr><td colspan="6" style="text-align:center; padding:20px; color:#64748B;"><?= in_array($smsLogsStatus, ['unavailable', 'query_error'], true) ? 'SMS log data is unavailable.' : 'No SMS log records were found.' ?></td></tr>
                             <?php else: ?>
                                 <?php foreach ($smsLogs as $l): ?>
                                     <tr>
@@ -185,7 +201,7 @@ DT Brand order #DT-88902 dispatched via Delhivery AWB DL98234112. Track at https
                                         </td>
                                         <td>
                                             <code style="font-size:0.75rem; background:#F1F5F9; padding:2px 6px; border-radius:4px; color:#475569;">
-                                                <?= htmlspecialchars($l['provider_msg_id'] ?: 'msg91-ref') ?>
+                                                <?= htmlspecialchars($l['provider_msg_id'] ?: 'No provider reference recorded') ?>
                                             </code>
                                         </td>
                                         <td>
@@ -196,9 +212,9 @@ DT Brand order #DT-88902 dispatched via Delhivery AWB DL98234112. Track at https
                                         </td>
                                         <td style="text-align:right;">
                                             <?php if ($l['status'] === 'failed'): ?>
-                                                <button type="button" class="dt-btn dt-btn-gold dt-btn-sm" onclick="window.DTNotifications.retryMessage(<?= (int)$l['id'] ?>, this)">Retry</button>
+                                                <button type="button" class="dt-btn <?= $notificationDemoMode ? 'dt-btn-gold' : 'dt-btn-pale' ?> dt-btn-sm" <?= $notificationDemoMode ? 'onclick="window.DTNotifications.retryMessage(' . (int)$l['id'] . ', this)"' : 'disabled title="Live notification retry is not implemented"' ?>><?= $notificationDemoMode ? 'Demo retry' : 'Unavailable' ?></button>
                                             <?php else: ?>
-                                                <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" onclick="window.DTNotifications.showToast('SMS verified via MSG91 DLT gateway')">Audit</button>
+                                                <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" disabled title="Provider receipt verification is not implemented">Audit unavailable</button>
                                             <?php endif; ?>
                                         </td>
                                     </tr>

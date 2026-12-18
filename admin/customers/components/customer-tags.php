@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = __DIR__ . '/../../includes/adminguard.php'; if (!is_file($__dtg)) $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling customer data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * customer-tags.php - Stored tier labels + derived cohorts
@@ -22,6 +28,10 @@ if (!isset($cohorts) || !is_array($cohorts)) {
        . '<strong>Open this from Customers &rsaquo; Labels &amp; Cohorts.</strong>'
        . '<p style="margin:6px 0 0; font-size:0.8rem; color:#78716C;">This panel is a fragment of '
        . '<code>admin/customers/tags.php</code> and cannot count anything on its own.</p></div>';
+    return;
+}
+if (isset($customerDataAvailable) && !$customerDataAvailable) {
+    echo '<div class="dt-card" role="alert" style="padding:16px 20px; border-left:3px solid #B91C1C; color:#7F1D1D;">Customer records could not be confirmed. Stored labels and cohorts are unavailable.</div>';
     return;
 }
 if (!isset($tierGroups))    { $tierGroups = []; }
@@ -173,17 +183,19 @@ $listUrl = '/admin/customers/index.php';
                             </td>
                             <td style="padding:12px 16px;">
                                 <div style="display:flex; align-items:center; gap:8px;">
-                                    <strong style="font-size:0.95rem; font-weight:900; color:<?php echo $co['count'] > 0 ? '#181512' : '#A8A29E'; ?>;"><?php echo number_format($co['count']); ?></strong>
-                                    <span style="font-size:0.7rem; color:#78716C; font-weight:700;"><?php echo dt_pct($co['count'], $totalCustomers); ?></span>
+                                    <strong style="font-size:0.95rem; font-weight:900; color:<?php echo $co['count'] === null ? '#7F1D1D' : ($co['count'] > 0 ? '#181512' : '#A8A29E'); ?>;"><?php echo $co['count'] === null ? 'Unavailable' : number_format($co['count']); ?></strong>
+                                    <?php if ($co['count'] !== null): ?><span style="font-size:0.7rem; color:#78716C; font-weight:700;"><?php echo dt_pct($co['count'], $totalCustomers); ?></span><?php endif; ?>
                                     <div style="flex:1; max-width:80px; height:6px; background:#EAE5D9; border-radius:3px; overflow:hidden;">
-                                        <div style="width:<?php echo $maxCohortCount > 0 ? min(100, round(($co['count'] / $maxCohortCount) * 100)) : 0; ?>%; height:100%; background:linear-gradient(90deg, #B8860B, #D4AF37); border-radius:3px;"></div>
+                                        <div style="width:<?php echo $co['count'] !== null && $maxCohortCount > 0 ? min(100, round(($co['count'] / $maxCohortCount) * 100)) : 0; ?>%; height:100%; background:linear-gradient(90deg, #B8860B, #D4AF37); border-radius:3px;"></div>
                                     </div>
                                 </div>
                             </td>
                             <td style="padding:12px 16px; text-align:right;">
                                 <div style="display:inline-flex; align-items:center; gap:6px;">
-                                    <?php if ($co['list'] && $co['count'] > 0): ?>
+                                    <?php if ($co['count'] !== null && $co['list'] && $co['count'] > 0): ?>
                                         <a href="<?php echo $listUrl; ?>?cohort=<?php echo urlencode($co['key']); ?>" class="dt-btn dt-btn-pale dt-btn-sm" style="padding:3px 8px; font-size:0.72rem; text-decoration:none;">View Customers</a>
+                                    <?php elseif ($co['key'] === 'dormant' && $co['count'] === null): ?>
+                                        <span style="font-size:0.68rem; color:#7F1D1D; font-weight:700;">Unavailable</span>
                                     <?php elseif (!$co['list']): ?>
                                         <!-- The directory holds no per-customer last-order date, so dormancy
                                              cannot be filtered there. Offering the button anyway would send
@@ -191,7 +203,7 @@ $listUrl = '/admin/customers/index.php';
                                         <span style="font-size:0.68rem; color:#A8A29E; font-weight:700;" title="The customer directory carries no last-order date">Export only</span>
                                     <?php endif; ?>
 
-                                    <?php if ($co['export'] !== '' && $co['count'] > 0): ?>
+                                    <?php if ($co['count'] !== null && $co['export'] !== '' && $co['count'] > 0): ?>
                                         <a href="/admin/customers/export.php?scope=<?php echo urlencode($co['export']); ?>" class="dt-btn dt-btn-gold dt-btn-sm" style="padding:3px 8px; font-size:0.72rem; text-decoration:none;" title="Opens the Export Studio with this cohort selected">Export</a>
                                     <?php endif; ?>
                                 </div>

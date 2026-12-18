@@ -1,11 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */
-$__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
-if (is_file($__dtg)) {
-    require_once $__dtg;
-} else if (is_file(__DIR__ . '/../includes/adminguard.php')) {
-    require_once __DIR__ . '/../includes/adminguard.php';
+/* Require the admin guard before handling shipping requests. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
+require_once $__dtg;
 
 /**
  * audit.php — Shipping Security & Logistics API Health Audit
@@ -22,67 +22,18 @@ $active_subnav = "audit";
 
 $pdo = Database::getConnection();
 $auditLogs = [];
+$auditReadAvailable = false;
 
 if ($pdo !== null && !Database::isMockMode()) {
     try {
         $hasTable = (int)$pdo->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='shipping_audit_logs'")->fetchColumn();
         if ($hasTable > 0) {
             $auditLogs = $pdo->query("SELECT * FROM `shipping_audit_logs` ORDER BY id DESC LIMIT 50")->fetchAll(\PDO::FETCH_ASSOC);
+            $auditReadAvailable = true;
         }
-    } catch (\Throwable $e) {}
-}
-
-if (empty($auditLogs)) {
-    $auditLogs = [
-        [
-            'id' => 1,
-            'event_type' => 'CARRIER_TEST',
-            'carrier' => 'delhivery',
-            'awb_number' => null,
-            'order_number' => null,
-            'admin_user' => 'System Admin',
-            'ip_address' => '127.0.0.1',
-            'details' => 'Safe diagnostic ping successful. Latency: 46.8 ms. Zero plain secrets exposed.',
-            'status_code' => 200,
-            'created_at' => date('Y-m-d H:i:s', strtotime('-15 minutes'))
-        ],
-        [
-            'id' => 2,
-            'event_type' => 'RATE_UPDATE',
-            'carrier' => null,
-            'awb_number' => null,
-            'order_number' => null,
-            'admin_user' => 'System Admin',
-            'ip_address' => '127.0.0.1',
-            'details' => 'Synchronized freight slabs across Zone A, B, C, D and Wholesale B2B.',
-            'status_code' => 200,
-            'created_at' => date('Y-m-d H:i:s', strtotime('-2 hours'))
-        ],
-        [
-            'id' => 3,
-            'event_type' => 'LABEL_PRINT',
-            'carrier' => 'Delhivery Express Surface',
-            'awb_number' => 'DELH9824001928',
-            'order_number' => 'DT-2026-9042',
-            'admin_user' => 'Dispatch Executive',
-            'ip_address' => '127.0.0.1',
-            'details' => 'Generated 4x6 thermal dispatch label with barcode verification.',
-            'status_code' => 200,
-            'created_at' => date('Y-m-d H:i:s', strtotime('-5 hours'))
-        ],
-        [
-            'id' => 4,
-            'event_type' => 'ZONE_UPDATE',
-            'carrier' => null,
-            'awb_number' => null,
-            'order_number' => null,
-            'admin_user' => 'System Admin',
-            'ip_address' => '127.0.0.1',
-            'details' => 'Validated Surat Central Mill Depot origin hub (Pincode: 395002).',
-            'status_code' => 200,
-            'created_at' => date('Y-m-d H:i:s', strtotime('-1 day'))
-        ]
-    ];
+    } catch (\Throwable $e) {
+        error_log('Shipping audit page read failed: ' . $e->getMessage());
+    }
 }
 ?>
 <!DOCTYPE html>
@@ -136,9 +87,9 @@ if (empty($auditLogs)) {
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title" style="display:flex; align-items:center; gap:8px; margin:0;">
                         <span>Shipping Security &amp; Logistics Health Audit</span>
-                        <span class="adm-badge gold" style="font-size:0.68rem;">Section 27 Certified</span>
+                        <span class="adm-badge gold" style="font-size:0.68rem;">Status</span>
                     </h1>
-                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Real-time inspection of courier API connections, secret token masking, and dispatch audit ledger.</p>
+                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Saved shipping audit events and the current carrier integration state.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:8px; flex-wrap:wrap;">
                     <a href="/admin/shipping/" class="dt-btn dt-btn-pale" style="text-decoration:none; height:32px; font-size:12px; font-weight:700; display:inline-flex; align-items:center; gap:6px;">
@@ -152,67 +103,14 @@ if (empty($auditLogs)) {
                 </div>
             </div>
 
-            <!-- Section 27 Compliance Checklist Grid -->
+            <!-- Current integration status based on implemented workflows -->
             <div class="adm-card" style="margin-bottom:18px;">
-                <div class="adm-card-head" style="display:flex; justify-content:space-between; align-items:center;">
-                    <h3 class="adm-card-title"><span style="display:inline-flex; align-items:center; gap:6px;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>Section 27 Logistics Protocol Compliance Verification</span></h3>
-                    <span class="adm-badge" style="background:#DCFCE7; color:#15803D; font-weight:800; font-size:11px;">6 / 6 Standards Passed</span>
-                </div>
-                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:12px; padding:16px 18px;">
-                    <div class="dt-check-card">
-                        <div class="dt-check-icon">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                        </div>
-                        <div>
-                            <div style="font-size:12.5px; font-weight:800; color:#181512;">Zero Provider Secret Exposure</div>
-                            <div style="font-size:11px; color:#64748B; margin-top:2px;">All courier tokens masked in HTML/API responses with SHA-256 fingerprint validation.</div>
-                        </div>
-                    </div>
-                    <div class="dt-check-card">
-                        <div class="dt-check-icon">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                        </div>
-                        <div>
-                            <div style="font-size:12.5px; font-weight:800; color:#181512;">Idempotent Inbound Webhooks</div>
-                            <div style="font-size:11px; color:#64748B; margin-top:2px;">Duplicate AWB webhook deliveries safely de-duplicated; inventory decrements never duplicated.</div>
-                        </div>
-                    </div>
-                    <div class="dt-check-card">
-                        <div class="dt-check-icon">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                        </div>
-                        <div>
-                            <div style="font-size:12.5px; font-weight:800; color:#181512;">Server-Side Pincode Validation</div>
-                            <div style="font-size:11px; color:#64748B; margin-top:2px;">Strict regex <code>^[1-9][0-9]{5}$</code> enforced on every serviceability and rate calculation.</div>
-                        </div>
-                    </div>
-                    <div class="dt-check-card">
-                        <div class="dt-check-icon">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                        </div>
-                        <div>
-                            <div style="font-size:12.5px; font-weight:800; color:#181512;">Safe Diagnostic Test Action</div>
-                            <div style="font-size:11px; color:#64748B; margin-top:2px;">Non-destructive ping diagnostic measures latency without placing mock consignments or risking live packages.</div>
-                        </div>
-                    </div>
-                    <div class="dt-check-card">
-                        <div class="dt-check-icon">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                        </div>
-                        <div>
-                            <div style="font-size:12.5px; font-weight:800; color:#181512;">Multi-Zone Rate Matrix</div>
-                            <div style="font-size:11px; color:#64748B; margin-top:2px;">Zone A Local, Zone B Metro, Zone C Rest of India, Zone D Special, and Wholesale B2B Cargo sync.</div>
-                        </div>
-                    </div>
-                    <div class="dt-check-card">
-                        <div class="dt-check-icon">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                        </div>
-                        <div>
-                            <div style="font-size:12.5px; font-weight:800; color:#181512;">Thermal 4x6 Label &amp; Barcode</div>
-                            <div style="font-size:11px; color:#64748B; margin-top:2px;">Surat Depot GSTIN, verified recipient phone, Indian Rupee (₹) vector SVG, and Code-128 barcode format.</div>
-                        </div>
-                    </div>
+                <div class="adm-card-head"><h3 class="adm-card-title">Shipping Integration Status</h3></div>
+                <div style="padding:16px 18px; display:grid; gap:10px; color:#334155; font-size:12px;">
+                    <div><strong>Outbound carrier API:</strong> Not implemented. Carrier booking and carrier label creation are unavailable here.</div>
+                    <div><strong>Tracking:</strong> Shows saved order status history. It does not query carrier scan feeds; configured inbound webhooks may update saved status.</div>
+                    <div><strong>Shipping documents:</strong> The app prepares an internal address sheet. Carrier labels and barcodes must come from the carrier.</div>
+                    <div><strong>Audit storage:</strong> <?= $auditReadAvailable ? 'Database table is available.' : 'Database table is unavailable; audit events cannot be read.' ?></div>
                 </div>
             </div>
 
@@ -220,7 +118,7 @@ if (empty($auditLogs)) {
             <div class="adm-card">
                 <div class="adm-card-head" style="display:flex; justify-content:space-between; align-items:center;">
                     <h3 class="adm-card-title"><span>Logistics Audit Ledger Events</span></h3>
-                    <span class="adm-badge gold"><?= count($auditLogs) ?> Events Logged</span>
+                    <span class="adm-badge gold"><?= $auditReadAvailable ? count($auditLogs) . ' saved events' : 'Audit data unavailable' ?></span>
                 </div>
                 <div class="adm-table-responsive">
                     <table class="adm-table">
@@ -235,6 +133,11 @@ if (empty($auditLogs)) {
                             </tr>
                         </thead>
                         <tbody>
+                            <?php if (!$auditReadAvailable || $auditLogs === []): ?>
+                                <tr><td colspan="6" style="padding:18px; text-align:center; color:#64748B;">
+                                    <?= $auditReadAvailable ? 'No shipping audit events have been recorded.' : 'Shipping audit storage is unavailable; event data could not be loaded.' ?>
+                                </td></tr>
+                            <?php endif; ?>
                             <?php foreach ($auditLogs as $log): ?>
                                 <?php
                                 $evt = $log['event_type'] ?? 'GENERAL';
@@ -242,7 +145,7 @@ if (empty($auditLogs)) {
                                 ?>
                                 <tr>
                                     <td style="font-size:11.5px; color:#64748B; font-weight:600; white-space:nowrap;">
-                                        <?= htmlspecialchars($log['created_at']) ?>
+                                        <?= htmlspecialchars((string)($log['created_at'] ?? 'Not recorded'), ENT_QUOTES, 'UTF-8') ?>
                                     </td>
                                     <td>
                                         <span class="adm-badge <?= $badgeClass ?>" style="font-size:10.5px; font-weight:800;">
@@ -258,15 +161,15 @@ if (empty($auditLogs)) {
                                         <?php endif; ?>
                                     </td>
                                     <td>
-                                        <div style="font-weight:700; color:#111827; font-size:12px;"><?= htmlspecialchars($log['admin_user']) ?></div>
-                                        <div style="font-size:10.5px; color:#64748B;"><?= htmlspecialchars($log['ip_address'] ?? '127.0.0.1') ?></div>
+                                        <div style="font-weight:700; color:#111827; font-size:12px;"><?= htmlspecialchars((string)($log['admin_user'] ?? 'Not recorded'), ENT_QUOTES, 'UTF-8') ?></div>
+                                        <div style="font-size:10.5px; color:#64748B;"><?= htmlspecialchars((string)($log['ip_address'] ?? 'Not recorded'), ENT_QUOTES, 'UTF-8') ?></div>
                                     </td>
                                     <td style="font-size:12px; color:#374151; max-width:320px;">
                                         <?= htmlspecialchars($log['details'] ?? '') ?>
                                     </td>
                                     <td style="text-align:right;">
                                         <span class="adm-badge success" style="font-weight:800; font-size:11px;">
-                                            HTTP <?= (int)($log['status_code'] ?? 200) ?>
+                                            HTTP <?= isset($log['status_code']) && is_numeric($log['status_code']) ? (int)$log['status_code'] : 'Not recorded' ?>
                                         </span>
                                     </td>
                                 </tr>

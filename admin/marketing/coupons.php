@@ -1,11 +1,11 @@
 <?php
-/* DT admin access guard (hardened fallback) */
-$__dtg1 = __DIR__ . '/../includes/adminguard.php';
-$__dtg2 = __DIR__ . '/../../admin/includes/adminguard.php';
-$__dtg3 = (isset($_SERVER['DOCUMENT_ROOT']) && $_SERVER['DOCUMENT_ROOT']) ? $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php' : '';
-if (is_file($__dtg1)) { require_once $__dtg1; }
-elseif (is_file($__dtg2)) { require_once $__dtg2; }
-elseif ($__dtg3 && is_file($__dtg3)) { require_once $__dtg3; }
+/* Require the admin guard before handling any marketing request. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * coupons.php - DT Brand's Admin Coupon Codes Studio
@@ -25,6 +25,7 @@ $coupons = [];
 $totalRedemptions = 0;
 $activeCount = 0;
 $expiredCount = 0;
+$couponLoadError = false;
 
 if ($pdo !== null && !Database::isMockMode()) {
     try {
@@ -39,10 +40,12 @@ if ($pdo !== null && !Database::isMockMode()) {
                 $expiredCount++;
             }
         }
-    } catch (\Exception $e) {}
+    } catch (\Throwable $e) {
+        $couponLoadError = true;
+    }
 }
 
-if (empty($coupons)) {
+if (Database::isMockMode()) {
     $coupons = [
         ['id' => 1, 'code' => 'FESTIVE25', 'title' => 'Festive Silk Promo', 'discount_type' => 'percentage', 'discount_value' => 25.00, 'min_order_value' => 1999.00, 'max_discount' => 1500.00, 'usage_limit' => 500, 'used_count' => 148, 'channel' => 'all', 'status' => 'active', 'starts_at' => '2026-01-01', 'expires_at' => '2026-12-31'],
         ['id' => 2, 'code' => 'VIPRESELLER', 'title' => 'VIP Dropship Boost', 'discount_type' => 'percentage', 'discount_value' => 15.00, 'min_order_value' => 3000.00, 'max_discount' => 2000.00, 'usage_limit' => 200, 'used_count' => 88, 'channel' => 'reseller', 'status' => 'active', 'starts_at' => '2026-01-01', 'expires_at' => '2026-12-31'],
@@ -175,6 +178,11 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                     </button>
                 </div>
             </div>
+            <?php if (Database::isMockMode()): ?>
+                <div role="status" style="background:#FFFBEB;border:1px solid #FCD34D;color:#92400E;padding:11px 14px;border-radius:8px;margin-bottom:16px;font-weight:600;">Demo coupon data is shown. Changes are unavailable until the live database connects.</div>
+            <?php elseif ($couponLoadError): ?>
+                <div role="alert" style="background:#FEF2F2;border:1px solid #FCA5A5;color:#991B1B;padding:11px 14px;border-radius:8px;margin-bottom:16px;font-weight:600;">Coupon records could not be loaded from the database.</div>
+            <?php endif; ?>
 
             <!-- Section 26 Navigation Tabs -->
             <div class="dt-nav-tabs">
@@ -254,6 +262,9 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                             </tr>
                         </thead>
                         <tbody id="couponsTableBody">
+                            <?php if (empty($coupons)): ?>
+                                <tr><td colspan="9" style="text-align:center;padding:24px;color:#64748B;">No coupon records found.</td></tr>
+                            <?php endif; ?>
                             <?php foreach ($coupons as $c): 
                                 $type = strtolower((string)($c['discount_type'] ?? 'percentage'));
                                 $val = (float)($c['discount_value'] ?? 0);
@@ -271,7 +282,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                                                 <code style="font-size:13px; background:#FAF5E8; padding:3px 8px; border-radius:6px; color:#8A681F; font-weight:900; border:1.5px dashed #D4AF37; letter-spacing:0.04em;">
                                                     <?= htmlspecialchars($c['code']) ?>
                                                 </code>
-                                                <button type="button" class="dt-btn dt-btn-pale" style="height:22px; padding:0 6px; font-size:10px; font-weight:700;" onclick="navigator.clipboard.writeText('<?= addslashes($c['code']) ?>'); dtCouponToast('Copied <?= addslashes($c['code']) ?>');">Copy</button>
+                                                <button type="button" class="dt-btn dt-btn-pale" style="height:22px; padding:0 6px; font-size:10px; font-weight:700;" onclick="navigator.clipboard.writeText(<?php echo htmlspecialchars(json_encode((string)($c['code'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>); dtCouponToast('Copied <?= htmlspecialchars((string)($c['code'] ?? ''), ENT_QUOTES, 'UTF-8') ?>');">Copy</button>
                                             </div>
                                             <span style="font-size:11.5px; color:#64748B; font-weight:600;"><?= htmlspecialchars((string)($c['title'] ?? 'Promo Voucher')) ?></span>
                                         </div>
@@ -317,10 +328,10 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                                     </td>
                                     <td style="text-align:right;">
                                         <div style="display:inline-flex; gap:6px;">
-                                            <button type="button" class="dt-btn dt-btn-pale" style="height:26px; padding:0 8px; font-size:11px;" onclick="toggleCouponStatus(<?= $c['id'] ?>, '<?= $status === 'active' ? 'expired' : 'active' ?>')">
+                                            <button type="button" class="dt-btn dt-btn-pale" style="height:26px; padding:0 8px; font-size:11px;" onclick="toggleCouponStatus(<?= $c['id'] ?>, <?php echo htmlspecialchars(json_encode((string)($status === 'active' ? 'expired' : 'active'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">
                                                 <?= $status === 'active' ? 'Deactivate' : 'Activate' ?>
                                             </button>
-                                            <button type="button" class="dt-btn dt-btn-pale" style="height:26px; padding:0 8px; font-size:11px; color:#DC2626;" onclick="deleteCoupon(<?= $c['id'] ?>, '<?= addslashes($c['code']) ?>')">
+                                            <button type="button" class="dt-btn dt-btn-pale" style="height:26px; padding:0 8px; font-size:11px; color:#DC2626;" onclick="deleteCoupon(<?= $c['id'] ?>, <?php echo htmlspecialchars(json_encode((string)($c['code'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">
                                                 Delete
                                             </button>
                                         </div>
@@ -485,7 +496,7 @@ function submitNewCoupon(e) {
     params.append('starts_at', start ? start + ' 00:00:00' : '');
     params.append('expires_at', expiry ? expiry + ' 23:59:59' : '');
 
-    fetch('/api/coupons.php', { method: 'POST', body: params })
+    window.dtAdminFetch('/api/coupons.php', { method: 'POST', body: params })
         .then(res => res.json())
         .then(data => {
             if (data && data.success) {
@@ -507,7 +518,7 @@ function toggleCouponStatus(id, newStatus) {
     params.append('id', id);
     params.append('status', newStatus);
 
-    fetch('/api/coupons.php', { method: 'POST', body: params })
+    window.dtAdminFetch('/api/coupons.php', { method: 'POST', body: params })
         .then(res => res.json())
         .then(data => {
             if (data && data.success) {
@@ -528,7 +539,7 @@ function deleteCoupon(id, code) {
     params.append('action', 'delete');
     params.append('id', id);
 
-    fetch('/api/coupons.php', { method: 'POST', body: params })
+    window.dtAdminFetch('/api/coupons.php', { method: 'POST', body: params })
         .then(res => res.json())
         .then(data => {
             if (data && data.success) {

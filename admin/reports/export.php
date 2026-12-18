@@ -7,25 +7,38 @@
 /* DT admin access guard */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) {
-    require_once $__dtg;
-}
+require_once $__dtg;
 
+require_once __DIR__ . '/report-filters.php';
 require_once __DIR__ . '/../../src/ReportManager.php';
 use DTBrand\ReportManager;
 
 $hasExportPermission = ReportManager::checkExportPermission();
 
-$reportType = isset($_GET['type']) ? strtolower(trim($_GET['type'])) : 'sales';
-$range = isset($_GET['range']) ? trim($_GET['range']) : 'all';
-$format = isset($_GET['format']) ? strtolower(trim($_GET['format'])) : '';
+$supportedTypes = ['sales', 'orders', 'revenue', 'pnl', 'products', 'categories', 'inventory', 'customers', 'roles', 'payments', 'shipping', 'coupons', 'returns'];
+$typeFilter = dt_reports_normalize_filter($_GET['type'] ?? null, $supportedTypes, 'sales');
+$rangeFilter = dt_reports_normalize_filter($_GET['range'] ?? null, ['all', 'today', 'yesterday', '7d', '30d', 'mtd', 'last_month', 'ytd'], 'all');
+$formatFilter = dt_reports_normalize_filter($_GET['format'] ?? null, ['', 'csv', 'excel'], '');
+$reportType = $typeFilter['value'];
+$range = $rangeFilter['value'];
+$format = $formatFilter['value'];
+$invalidReportFilter = $typeFilter['invalid'] || $rangeFilter['invalid'] || $formatFilter['invalid'];
 
-// Direct trigger download if format is provided
-if (!empty($format) && in_array($format, ['csv', 'excel'], true)) {
+// Direct trigger download if a format field is supplied.
+if (array_key_exists('format', $_GET)) {
     if (!$hasExportPermission) {
-        die("Permission Denied: You do not have authorization to download exports.");
+        http_response_code(403);
+        exit("Permission Denied: You do not have authorization to download exports.");
+    }
+
+    if ($invalidReportFilter || !in_array($format, ['csv', 'excel'], true)) {
+        http_response_code(400);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['success' => false, 'error' => 'invalid_export_options', 'message' => 'Choose a supported report, date range, and CSV format.']);
+        exit;
     }
 
     if ($format === 'excel') {
@@ -36,23 +49,32 @@ if (!empty($format) && in_array($format, ['csv', 'excel'], true)) {
     exit;
 }
 
+$reportTypes = ['sales', 'orders', 'revenue', 'products', 'categories', 'inventory', 'customers', 'roles', 'payments', 'shipping', 'coupons', 'returns'];
+if (!in_array($reportType, $reportTypes, true)) {
+    $reportType = 'sales';
+}
+$validRanges = ['all', 'today', 'yesterday', '7d', '30d', 'mtd', 'last_month', 'ytd'];
+if (!in_array($range, $validRanges, true)) {
+    $range = 'all';
+}
+
 $page_title = "Unified Export Studio & Print Hub";
 $active_nav = "reports";
 $current_subnav = "export";
 
 $reportCatalog = [
-    'sales'      => ['name' => 'Sales & Channel Analytics',     'desc' => 'D2C, Wholesale, Retailer, and Reseller volume breakdown.'],
-    'orders'     => ['name' => 'Orders Funnel & Status SLAs',   'desc' => 'Processing, packed, in transit, delivered, and cancellations.'],
-    'revenue'    => ['name' => 'Revenue & P&L Statement',       'desc' => 'Manufacturing COGS, gross trading profit, and EBITDA net.'],
-    'products'   => ['name' => 'Product Sales Performance',     'desc' => 'SKU-level units sold, gross GMV, margins, and stock velocity.'],
-    'categories' => ['name' => 'Category Sales & Margins',     'desc' => 'Product mix share: Silk Sarees, Kurtis, and Festive Wear.'],
-    'inventory'  => ['name' => 'Inventory Valuation Ledger',    'desc' => 'Wholesale cost valuation vs expected retail MRP liquidation.'],
-    'customers'  => ['name' => 'Customer Lifetime Value (LTV)', 'desc' => 'VIP buyers, purchase frequency, and geographic distribution.'],
-    'roles'      => ['name' => 'Role Distribution Matrix',      'desc' => 'Guest, Customer, Retailer, Reseller, Wholesaler commercial split.'],
-    'payments'   => ['name' => 'Payment Gateway Reconciliation','desc' => 'Instant UPI, Razorpay, Cashfree, COD, and Wire settlement.'],
-    'shipping'   => ['name' => 'Shipping & Carrier Logistics',  'desc' => 'Delhivery, BlueDart, and TCI Freight delivery SLAs and RTOs.'],
-    'coupons'    => ['name' => 'Coupons & Discount Efficiency', 'desc' => 'Campaign redemptions, discount disbursement, and ROI multiple.'],
-    'returns'    => ['name' => 'Returns, Exchanges & Refunds',  'desc' => 'Reverse transit tracking, reported defect reasons, and refunds.'],
+    'sales'      => ['name' => 'Sales & Channel Analytics',     'desc' => 'Recorded order value, counts, and shares across known and other channels.'],
+    'orders'     => ['name' => 'Orders Funnel & Status Mix',    'desc' => 'Saved order and fulfillment status counts with optional status filtering.'],
+    'revenue'    => ['name' => 'Revenue & P&L Statement',       'desc' => 'Recorded order revenue; illustrative P&L appears only in opted-in demo mode.'],
+    'products'   => ['name' => 'Product Sales Performance',     'desc' => 'All-time units and order item subtotals; listed price and current stock. The date range does not apply.'],
+    'categories' => ['name' => 'Category Sales',                'desc' => 'All-time order item subtotals and current product counts by category. The date range does not apply.'],
+    'inventory'  => ['name' => 'Inventory & Stock Levels',      'desc' => 'Current stock snapshot and listed-price values; cost where stored. The date range does not apply.'],
+    'customers'  => ['name' => 'Customer Report',                'desc' => 'Customer records and all-time saved order counts and spend. The date range does not apply.'],
+    'roles'      => ['name' => 'Role Distribution Matrix',      'desc' => 'Saved customer accounts and all-time order totals by assigned role. The date range does not apply.'],
+    'payments'   => ['name' => 'Payment Method Summary',        'desc' => 'Order totals grouped by recorded payment method; gateway fees are not stored here.'],
+    'shipping'   => ['name' => 'Shipping & Carrier Summary',    'desc' => 'Saved carrier assignments and recorded delivery/return statuses.'],
+    'coupons'    => ['name' => 'Coupons & Recorded Redemptions','desc' => 'Coupon definitions and all-time redemption-ledger counts and amounts. The date range does not apply.'],
+    'returns'    => ['name' => 'Returns & Refund Cases',        'desc' => 'All saved return cases and recorded return amounts. The date range does not apply.'],
 ];
 ?>
 <!DOCTYPE html>
@@ -75,6 +97,7 @@ $reportCatalog = [
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php dt_reports_filter_warning($invalidReportFilter); ?>
             
             <div class="adm-page-head">
                 <div class="adm-page-title-group">
@@ -82,7 +105,7 @@ $reportCatalog = [
                         <span>Unified Export Studio &amp; Print Hub</span>
                         <span class="dt-badge gold">Data Exporter</span>
                     </h1>
-                    <p class="adm-page-subtitle">Permission-controlled bulk data export suite supporting RFC-4180 CSV, Excel MIME format, and clean executive printable PDF sheets.</p>
+                    <p class="adm-page-subtitle">Permission-controlled CSV exports and Excel-readable CSV downloads. Date ranges apply to sales, orders, revenue, payments, and shipping exports; the other reports show all-time records or a current snapshot. Printed reports use your browser print dialog.</p>
                 </div>
                 <div class="adm-page-actions">
                     <a href="/admin/reports/" class="dt-btn dt-btn-pale">
@@ -101,7 +124,7 @@ $reportCatalog = [
                         <div style="font-size:0.78rem; color:#705114;">Exports are restricted to authenticated admin and managerial sessions. Formula injection sanitization is active.</div>
                     </div>
                 </div>
-                <span class="dt-badge emerald" style="font-weight:800;">Authorized Session</span>
+                        <span class="dt-badge <?= $hasExportPermission ? 'emerald' : 'crimson' ?>" style="font-weight:800;"><?= $hasExportPermission ? 'Export permitted' : 'Export restricted' ?></span>
             </div>
 
             <!-- Export Form Card -->
@@ -119,14 +142,14 @@ $reportCatalog = [
                     </div>
 
                     <div>
-                        <label style="display:block; font-size:0.75rem; font-weight:700; color:#475569; text-transform:uppercase; margin-bottom:6px;">Time Window Filter</label>
+                        <label style="display:block; font-size:0.75rem; font-weight:700; color:#475569; text-transform:uppercase; margin-bottom:6px;">Date Range (Supported Reports)</label>
                         <select name="range" class="dt-report-select" style="width:100%; height:40px; padding:8px 12px; border:1px solid #CBD5E1; border-radius:8px; font-size:0.85rem; font-weight:600; color:#111827; background:#FFFFFF;">
                             <option value="all" <?= $range === 'all' ? 'selected' : '' ?>>All Time (Complete Ledger)</option>
                             <option value="today" <?= $range === 'today' ? 'selected' : '' ?>>Today</option>
                             <option value="7d" <?= $range === '7d' ? 'selected' : '' ?>>Last 7 Days</option>
                             <option value="30d" <?= $range === '30d' ? 'selected' : '' ?>>Last 30 Days</option>
                             <option value="mtd" <?= $range === 'mtd' ? 'selected' : '' ?>>This Month (MTD)</option>
-                            <option value="ytd" <?= $range === 'ytd' ? 'selected' : '' ?>>This Financial Year (YTD)</option>
+                            <option value="ytd" <?= $range === 'ytd' ? 'selected' : '' ?>>This Calendar Year (YTD)</option>
                         </select>
                     </div>
 
@@ -134,14 +157,18 @@ $reportCatalog = [
                         <label style="display:block; font-size:0.75rem; font-weight:700; color:#475569; text-transform:uppercase; margin-bottom:6px;">Target Format</label>
                         <select name="format" class="dt-report-select" style="width:100%; height:40px; padding:8px 12px; border:1px solid #CBD5E1; border-radius:8px; font-size:0.85rem; font-weight:600; color:#111827; background:#FFFFFF;">
                             <option value="csv">Standard CSV (RFC-4180 + UTF-8 BOM)</option>
-                            <option value="excel">Microsoft Excel Compatible (.xls / .csv)</option>
+                            <option value="excel">Excel-readable CSV (.csv)</option>
                         </select>
                     </div>
 
                     <div>
-                        <button type="submit" class="dt-btn dt-btn-gold" style="width:100%; height:40px; justify-content:center;">
+                        <button type="submit" class="dt-btn dt-btn-gold" style="width:100%; height:40px; justify-content:center;" <?= $hasExportPermission ? '' : 'disabled' ?>>
+                            <?php if (!$hasExportPermission): ?>
+                            <span>Export Permission Required</span>
+                            <?php else: ?>
                             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                             Generate &amp; Download
+                            <?php endif; ?>
                         </button>
                     </div>
                 </form>
@@ -162,7 +189,7 @@ $reportCatalog = [
                                 <th>Report Domain</th>
                                 <th>Report Scope &amp; Contents</th>
                                 <th style="text-align:center;">Download CSV</th>
-                                <th style="text-align:center;">Download Excel</th>
+                                <th style="text-align:center;">Download Excel-readable CSV</th>
                                 <th style="text-align:center;">Live View</th>
                             </tr>
                         </thead>
@@ -172,10 +199,14 @@ $reportCatalog = [
                                 <td style="font-weight:700; color:#111827;"><?= htmlspecialchars($r['name']) ?></td>
                                 <td style="color:#64748B; font-size:0.78rem;"><?= htmlspecialchars($r['desc']) ?></td>
                                 <td style="text-align:center;">
-                                    <a href="/api/reports.php?action=export&type=<?= $key ?>&format=csv" class="dt-btn dt-btn-pale" style="padding:4px 10px; font-size:0.72rem;">CSV</a>
+                                    <?php if ($hasExportPermission): ?>
+                                    <button type="button" data-export-type="<?= htmlspecialchars($key, ENT_QUOTES, 'UTF-8') ?>" data-export-format="csv" class="dt-btn dt-btn-pale" style="padding:4px 10px; font-size:0.72rem;">CSV</button>
+                                    <?php else: ?><span class="dt-badge crimson">Restricted</span><?php endif; ?>
                                 </td>
                                 <td style="text-align:center;">
-                                    <a href="/api/reports.php?action=export&type=<?= $key ?>&format=excel" class="dt-btn dt-btn-gold" style="padding:4px 10px; font-size:0.72rem;">Excel</a>
+                                    <?php if ($hasExportPermission): ?>
+                                    <button type="button" data-export-type="<?= htmlspecialchars($key, ENT_QUOTES, 'UTF-8') ?>" data-export-format="excel" class="dt-btn dt-btn-gold" style="padding:4px 10px; font-size:0.72rem;">Excel CSV</button>
+                                    <?php else: ?><span class="dt-badge crimson">Restricted</span><?php endif; ?>
                                 </td>
                                 <td style="text-align:center;">
                                     <a href="/admin/reports/<?= $key ?>.php" class="dt-btn dt-btn-pale" style="padding:4px 8px; font-size:0.72rem;">View &rarr;</a>

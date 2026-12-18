@@ -5,11 +5,13 @@
  * DT Brand's & Jai Hanuman Tex
  */
 
+/* Require the admin guard before handling notification settings or records. */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) require_once $__dtg;
+require_once $__dtg;
 
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/NotificationManager.php';
@@ -20,6 +22,7 @@ use DTBrand\NotificationManager;
 $page_title = "Delivery Logs Ledger";
 $active_nav = "notifications";
 $active_subnav = "logs";
+$notificationDemoMode = Database::isMockMode();
 
 $channel = $_GET['channel'] ?? 'all';
 $status = $_GET['status'] ?? 'all';
@@ -33,6 +36,8 @@ $logs = NotificationManager::getLogs([
 ]);
 
 $stats = NotificationManager::getNotificationStats();
+$notificationStatsAvailable = in_array($stats['data_status'] ?? 'unavailable', ['database', 'demo'], true);
+$notificationLogsStatus = NotificationManager::getLastLogsDataStatus();
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -52,6 +57,12 @@ $stats = NotificationManager::getNotificationStats();
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php if (\DTBrand\Database::isMockMode()): ?>
+            <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">Demo mode: sample notification records are shown. Provider checks and delivery actions do not contact providers, and template changes are unavailable until the database is connected.</div>
+            <?php endif; ?>
+            <?php if (!$notificationStatsAvailable || in_array($notificationLogsStatus, ['unavailable', 'query_error'], true)): ?>
+            <div role="alert" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #FECACA;border-radius:10px;background:#FEF2F2;color:#991B1B;font-weight:600;">Notification log data could not be read. An empty table or missing count does not mean there are zero records.</div>
+            <?php endif; ?>
 
             <!-- Page Header -->
             <div class="adm-page-head" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:18px;">
@@ -59,10 +70,10 @@ $stats = NotificationManager::getNotificationStats();
                     <h1 class="adm-page-title" style="display:flex; align-items:center; gap:10px; margin:0;">
                         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
                         <span>Delivery Logs Ledger</span>
-                        <span class="adm-badge gold" style="font-size:0.7rem; font-weight:800;"><?= count($logs) ?> ENTRIES</span>
+                        <span class="adm-badge gold" style="font-size:0.7rem; font-weight:800;"><?= in_array($notificationLogsStatus, ['unavailable', 'query_error'], true) ? 'N/A' : count($logs) ?> ENTRIES</span>
                     </h1>
                     <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">
-                        Real-time transmission ledger across WhatsApp, Email, SMS and Push with latency tracking and carrier delivery receipts.
+                        Saved notification log entries. Status values reflect the records; provider receipt and latency data may be unavailable.
                     </p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:8px;">
@@ -72,7 +83,7 @@ $stats = NotificationManager::getNotificationStats();
                     </a>
                     <a href="/admin/notifications/failed.php" class="dt-btn dt-btn-pale" style="text-decoration:none; height:34px; font-size:12px; font-weight:700; color:#DC2626; border-color:#FECACA; display:inline-flex; align-items:center; gap:6px;">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#DC2626" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
-                        <span>Failed Messages (<?= $stats['failed_count'] ?>)</span>
+                        <span>Failed Messages (<?= $notificationStatsAvailable ? (int)$stats['failed_count'] : 'N/A' ?>)</span>
                     </a>
                 </div>
             </div>
@@ -133,7 +144,7 @@ $stats = NotificationManager::getNotificationStats();
                         </thead>
                         <tbody>
                             <?php if (empty($logs)): ?>
-                                <tr><td colspan="9" style="text-align:center; padding:30px; color:#64748B;">No notification dispatch logs found matching criteria.</td></tr>
+                                <tr><td colspan="9" style="text-align:center; padding:30px; color:#64748B;"><?= in_array($notificationLogsStatus, ['unavailable', 'query_error'], true) ? 'Notification log data is unavailable.' : 'No notification log records matched these filters.' ?></td></tr>
                             <?php else: ?>
                                 <?php foreach ($logs as $l): ?>
                                     <tr>
@@ -181,9 +192,9 @@ $stats = NotificationManager::getNotificationStats();
                                         </td>
                                         <td style="text-align:right;">
                                             <?php if ($l['status'] === 'failed'): ?>
-                                                <button type="button" class="dt-btn dt-btn-gold dt-btn-sm" onclick="window.DTNotifications.retryMessage(<?= (int)$l['id'] ?>, this)">Retry</button>
+                                                <button type="button" class="dt-btn <?= $notificationDemoMode ? 'dt-btn-gold' : 'dt-btn-pale' ?> dt-btn-sm" <?= $notificationDemoMode ? 'onclick="window.DTNotifications.retryMessage(' . (int)$l['id'] . ', this)"' : 'disabled title="Live notification retry is not implemented"' ?>><?= $notificationDemoMode ? 'Demo retry' : 'Unavailable' ?></button>
                                             <?php else: ?>
-                                                <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" onclick='viewPayloadModal(<?= htmlspecialchars(json_encode($l), ENT_QUOTES, "UTF-8") ?>)'>View</button>
+                                                <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" onclick='viewPayloadModal(<?= htmlspecialchars(json_encode($l, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, "UTF-8") ?>)'>View</button>
                                             <?php endif; ?>
                                         </td>
                                     </tr>
@@ -218,21 +229,22 @@ $stats = NotificationManager::getNotificationStats();
 <script src="/admin/notifications/notifications.js?v=<?php echo time(); ?>"></script>
 <script>
 function viewPayloadModal(l) {
+    const esc = value => String(value == null ? '' : value).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[ch]));
     document.getElementById('logDetailBody').innerHTML = `
-        <p><strong>Log ID:</strong> #${l.id}</p>
-        <p><strong>Channel:</strong> <span class="adm-badge gold">${l.channel.toUpperCase()}</span></p>
-        <p><strong>Recipient:</strong> ${l.recipient_name} (${l.recipient})</p>
-        <p><strong>Template Key:</strong> <code>${l.template_key || 'raw_text'}</code></p>
-        <p><strong>Gateway Provider:</strong> ${l.provider}</p>
-        <p><strong>Provider Message ID:</strong> <code>${l.provider_msg_id || 'N/A'}</code></p>
-        <p><strong>Status:</strong> <span class="dt-status-badge ${l.status}">${l.status}</span></p>
-        <p><strong>Sent Timestamp:</strong> ${l.sent_at}</p>
-        ${l.delivered_at ? `<p><strong>Delivered Timestamp:</strong> ${l.delivered_at}</p>` : ''}
-        ${l.retry_count > 0 ? `<p><strong>Retry Attempts:</strong> ${l.retry_count} (Last: ${l.last_retry_at})</p>` : ''}
-        ${l.error_message ? `<p style="color:#DC2626;"><strong>Error Reason:</strong> ${l.error_message}</p>` : ''}
+        <p><strong>Log ID:</strong> #${esc(l.id)}</p>
+        <p><strong>Channel:</strong> <span class="adm-badge gold">${esc(String(l.channel || '').toUpperCase())}</span></p>
+        <p><strong>Recipient:</strong> ${esc(l.recipient_name)} (${esc(l.recipient)})</p>
+        <p><strong>Template Key:</strong> <code>${esc(l.template_key || 'raw_text')}</code></p>
+        <p><strong>Gateway Provider:</strong> ${esc(l.provider)}</p>
+        <p><strong>Provider Message ID:</strong> <code>${esc(l.provider_msg_id || 'N/A')}</code></p>
+        <p><strong>Status:</strong> <span class="dt-status-badge">${esc(l.status)}</span></p>
+        <p><strong>Sent Timestamp:</strong> ${esc(l.sent_at)}</p>
+        ${l.delivered_at ? `<p><strong>Delivered Timestamp:</strong> ${esc(l.delivered_at)}</p>` : ''}
+        ${l.retry_count > 0 ? `<p><strong>Retry Attempts:</strong> ${esc(l.retry_count)} (Last: ${esc(l.last_retry_at)})</p>` : ''}
+        ${l.error_message ? `<p style="color:#DC2626;"><strong>Error Reason:</strong> ${esc(l.error_message)}</p>` : ''}
         <div style="margin-top:10px;">
             <strong>Full Rendered Message Body:</strong>
-            <div style="background:#FFFFFF; padding:10px; border:1px solid #CBD5E1; border-radius:6px; margin-top:4px; white-space:pre-wrap; font-family:sans-serif;">${l.message}</div>
+            <div style="background:#FFFFFF; padding:10px; border:1px solid #CBD5E1; border-radius:6px; margin-top:4px; white-space:pre-wrap; font-family:sans-serif;">${esc(l.message)}</div>
         </div>
     `;
     const m = document.getElementById('logDetailModal');

@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling catalogue data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * subcategories/view.php — View Subcategory Details with Master Styles
@@ -56,14 +62,14 @@ $scSkuCount = 0;
 $scValuation = 0.0;
 if ($pdoSc !== null && !Database::isMockMode() && $subcat_id > 0) {
     try {
-        // Products link to categories, not subcategories, so the SKU count is
-        // scoped to the parent category of this sub-line.
+        $subcatId = (int)($subcat['id'] ?? 0);
         $catId = (int)($subcat['category_id'] ?? 0);
-        if ($catId > 0) {
+        if ($subcatId > 0 && $catId > 0) {
             $agg = Database::fetchOne(
                 'SELECT COUNT(*) AS c, COALESCE(SUM(stock_qty * wholesale_price),0) AS v
-                 FROM products WHERE category_id = ?',
-                [$catId]
+                 FROM products WHERE subcategory_id = ?
+                    OR (subcategory_id IS NULL AND category_id = ? AND LOWER(TRIM(subcategory)) = LOWER(TRIM(?)))',
+                [$subcatId, $catId, (string)$subcat['name']]
             );
             $scSkuCount = (int)($agg['c'] ?? 0);
             $scValuation = (float)($agg['v'] ?? 0);
@@ -106,7 +112,7 @@ $scValuationTxt = $scValuation >= 100000
                         <h1 class="wp-heading-inline" style="font-size:20px; font-weight:800; color:#181512; margin:0;"><?php echo htmlspecialchars((string)$subcat['name']); ?></h1>
                         <div style="font-size:11.5px; color:#64748b; margin-top:2px;">
                             Parent Category: <a href="/admin/catalogue/categories/view.php?id=<?php echo (int)($subcat['category_id'] ?? 0); ?>" style="color:#8A681F; font-weight:700; text-decoration:none;"><?php echo htmlspecialchars((string)($subcat['parent_name'] ?? '—')); ?></a> •
-                            Slug: <code>/shop/<?php echo htmlspecialchars((string)$subcat['slug']); ?></code> • <?php echo (int)$scSkuCount ?> SKUs in parent line
+                            Slug: <code>/shop/<?php echo htmlspecialchars((string)$subcat['slug']); ?></code> • <?php echo (int)$scSkuCount ?> SKUs in this subcategory
                         </div>
                     </div>
                 </div>
@@ -120,9 +126,9 @@ $scValuationTxt = $scValuation >= 100000
             <div class="dt-cat-kpi-grid">
                 <div class="dt-cat-kpi-card">
                     <div class="dt-cat-kpi-meta">
-                        <div class="dt-cat-kpi-label">PARENT LINE SKUS</div>
+                        <div class="dt-cat-kpi-label">SUBCATEGORY SKUS</div>
                         <div class="dt-cat-kpi-val"><?php echo (int)$scSkuCount ?></div>
-                        <div class="dt-cat-kpi-sub" style="color:#15803D;">products in the parent category</div>
+                        <div class="dt-cat-kpi-sub" style="color:#15803D;">products assigned to this subcategory</div>
                     </div>
                 </div>
                 <div class="dt-cat-kpi-card">
@@ -134,7 +140,7 @@ $scValuationTxt = $scValuation >= 100000
                 </div>
                 <div class="dt-cat-kpi-card">
                     <div class="dt-cat-kpi-meta">
-                        <div class="dt-cat-kpi-label">PARENT LINE VALUATION</div>
+                            <div class="dt-cat-kpi-label">SUBCATEGORY VALUATION</div>
                         <div class="dt-cat-kpi-val"><?php echo htmlspecialchars($scValuationTxt); ?></div>
                         <div class="dt-cat-kpi-sub" style="color:#8A681F;">stock × wholesale price</div>
                     </div>
@@ -150,18 +156,22 @@ $scValuationTxt = $scValuation >= 100000
 
             <!-- Linked Merchandising Section -->
             <?php
-            $cat_name = (string)$subcat['name'];
+            // Merchandising preferences are stored per parent category, not per
+            // subcategory. Pass the joined parent ID so the shared panel cannot
+            // silently fall back to the first category in the catalogue.
+            $cat = [
+                'id' => (int)($subcat['category_id'] ?? 0),
+                'name' => (string)($subcat['parent_name'] ?? ''),
+            ];
             include_once __DIR__ . '/../components/merchandising-panel.php';
             ?>
 
-            <!-- SEO Preview Section -->
-            <?php
-            $cat = [
-                'name' => (string)$subcat['name'],
-                'slug' => (string)$subcat['slug'],
-            ];
-            include_once __DIR__ . '/../components/seo-panel.php';
-            ?>
+            <!-- Subcategory SEO is unavailable until the storefront exposes a dedicated subcategory route. -->
+            <section class="dt-cat-card" style="padding:16px;">
+                <h2 style="margin:0 0 6px; font-size:14px; color:#181512;">Search metadata</h2>
+                <p style="margin:0; color:#64748b; font-size:12px;">This subcategory does not have a dedicated public URL yet. Category metadata can be managed from its parent category page.</p>
+                <a href="/admin/catalogue/categories/view.php?id=<?php echo (int)($subcat['category_id'] ?? 0); ?>" class="dt-btn-action-sm pale-gold" style="margin-top:10px; text-decoration:none;">Open Parent Category</a>
+            </section>
 
         </main>
         <?php include_once __DIR__ . '/../../includes/adminfooter.php'; ?>

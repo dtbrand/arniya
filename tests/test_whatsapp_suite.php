@@ -100,15 +100,15 @@ $bcastRes = callWaApi([
     'audience' => 'wholesale',
     'message' => 'Festive silk drop'
 ], 'POST');
-assertWaTest("API broadcast returns success", ($bcastRes['success'] ?? false) === true);
-assertWaTest("API broadcast returns queued status", ($bcastRes['status'] ?? '') === 'queued');
-assertWaTest("API broadcast returns recipients count", ($bcastRes['recipients_count'] ?? 0) > 0);
+assertWaTest("API broadcast fails closed without a configured provider", ($bcastRes['success'] ?? true) === false);
+assertWaTest("API broadcast reports provider unavailable", ($bcastRes['error'] ?? '') === 'whatsapp_provider_unavailable');
+assertWaTest("API broadcast confirms that no messages were sent", strpos($bcastRes['message'] ?? '', 'No messages were sent') !== false);
 
 // Test Action: test_ping
 $pingRes = callWaApi(['action' => 'test_ping']);
-assertWaTest("API test_ping returns success", ($pingRes['success'] ?? false) === true);
-assertWaTest("API test_ping returns operational status", ($pingRes['status'] ?? '') === 'operational');
-assertWaTest("API test_ping returns latency_ms", ($pingRes['latency_ms'] ?? 0) > 0);
+assertWaTest("API test_ping reports unavailable without a live provider", ($pingRes['success'] ?? true) === false && ($pingRes['error'] ?? '') === 'whatsapp_provider_unavailable');
+assertWaTest("API test_ping does not invent operational status or latency", !isset($pingRes['latency_ms']) && ($pingRes['status'] ?? '') !== 'operational');
+assertWaTest("API test_ping explains that no provider request was performed", strpos($pingRes['message'] ?? '', 'No messages were sent') !== false);
 
 // Test Action: get_templates
 $tplRes = callWaApi(['action' => 'get_templates']);
@@ -127,8 +127,8 @@ $sendRes = callWaApi([
     'name' => 'Priya Sharma',
     'message' => 'Test message'
 ], 'POST');
-assertWaTest("API send_message returns success", ($sendRes['success'] ?? false) === true);
-assertWaTest("API send_message returns clean phone with 91 prefix", ($sendRes['recipient'] ?? '') === '919820112345');
+assertWaTest("API send_message fails closed without a configured provider", ($sendRes['success'] ?? true) === false && ($sendRes['error'] ?? '') === 'whatsapp_provider_unavailable');
+assertWaTest("API send_message does not claim delivery or expose a recipient result", !isset($sendRes['recipient']) && strpos($sendRes['message'] ?? '', 'No messages were sent') !== false);
 
 // 3. Zero Raw Browser Dialog Guarantee
 $rawConfirmFound = false;

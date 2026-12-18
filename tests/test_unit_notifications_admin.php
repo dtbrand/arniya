@@ -81,6 +81,18 @@ $newTemplateSaved = NotificationManager::saveTemplate([
     'variables_json' => ['customer_name', 'discount']
 ]);
 assertCondition($newTemplateSaved === true, "saveTemplate() returns true on valid template registration");
+assertCondition(NotificationManager::saveTemplate([
+    'template_key' => 'invalid channel template',
+    'channel' => 'carrier',
+    'title' => 'Invalid template',
+    'content' => 'Invalid'
+]) === false, "saveTemplate() rejects unsupported channels and invalid template keys");
+assertCondition(NotificationManager::saveTemplate([
+    'template_key' => 'dt_test_too_long_title',
+    'channel' => 'email',
+    'title' => str_repeat('T', 151),
+    'content' => 'Invalid'
+]) === false, "saveTemplate() enforces the database title limit before attempting persistence");
 
 $retrievedSaved = NotificationManager::getTemplateByKey('dt_test_festive_offer');
 assertCondition($retrievedSaved !== null && $retrievedSaved['title'] === 'Festive Silk Discount Offer', "New template is retrievable by key");
@@ -97,8 +109,8 @@ $dispatchResult = NotificationManager::sendNotification(
     ['customer_name' => 'Meera Patel', 'order_no' => 'DT-77123', 'item_count' => '3', 'amount' => '8,900'],
     ['recipient_name' => 'Meera Patel']
 );
-assertCondition($dispatchResult['success'] === true, "sendNotification() succeeds on WhatsApp channel");
-assertCondition($dispatchResult['status'] === 'delivered', "sendNotification() marks successful dispatch as delivered");
+assertCondition($dispatchResult['success'] === true && !empty($dispatchResult['demo']), "sendNotification() clearly marks mock dispatch as demo-only");
+assertCondition($dispatchResult['status'] === 'delivered', "mock dispatch records simulated delivery status");
 assertCondition(!empty($dispatchResult['log_id']), "sendNotification() returns valid delivery log ID");
 assertCondition(str_contains($dispatchResult['rendered_message'], 'Meera Patel'), "sendNotification() substitutes parameters into rendered message");
 
@@ -121,12 +133,12 @@ assertCondition(count($failedLogs) >= 1, "getFailedMessages() isolates messages 
 $firstFailedId = (int)$failedLogs[0]['id'];
 
 $retryRes = NotificationManager::retryMessage($firstFailedId);
-assertCondition($retryRes['success'] === true, "retryMessage() successfully redelivers failed message");
-assertCondition($retryRes['status'] === 'delivered', "retryMessage() transitions status to 'delivered'");
+assertCondition($retryRes['success'] === true && !empty($retryRes['demo']), "retryMessage() clearly marks the in-memory retry as demo-only");
+assertCondition($retryRes['status'] === 'delivered', "mock retry updates only the simulated status");
 
 // 9. Batch Retry All Failed Messages
 $batchRes = NotificationManager::batchRetry([5, 6]);
-assertCondition($batchRes['success'] === true, "batchRetry() succeeds across multiple message IDs");
+assertCondition($batchRes['success'] === true && !empty($batchRes['demo']), "batchRetry() clearly marks in-memory updates as demo-only");
 assertCondition($batchRes['recovered_count'] >= 1, "batchRetry() recovers failed messages from dead-letter queue");
 
 // 10. Gateway Providers & MANDATORY SECRET MASKING
@@ -150,13 +162,30 @@ foreach ($providers as $p) {
     }
 }
 assertCondition($allSecretsMasked && $foundMaskedString, "MANDATORY SECRET MASKING: All sensitive keys strictly masked with '••••••••••••••••'");
+$nestedSecrets = json_decode(NotificationManager::maskSecretsInJson(json_encode([
+    'API_KEY' => 'plaintext-api-key',
+    'nested' => [
+        'client_secret' => 'plaintext-client-secret',
+        'refreshToken' => 'plaintext-refresh-token',
+        'public_endpoint' => 'https://provider.example.test/api',
+    ],
+    'server-key' => 'plaintext-server-key',
+])), true);
+assertCondition(
+    ($nestedSecrets['API_KEY'] ?? '') === '••••••••••••••••'
+        && ($nestedSecrets['nested']['client_secret'] ?? '') === '••••••••••••••••'
+        && ($nestedSecrets['nested']['refreshToken'] ?? '') === '••••••••••••••••'
+        && ($nestedSecrets['server-key'] ?? '') === '••••••••••••••••'
+        && ($nestedSecrets['nested']['public_endpoint'] ?? '') === 'https://provider.example.test/api',
+    'Provider config masking recursively redacts varied credential keys and preserves public settings'
+);
 
 // 11. Provider Latency Handshake Test
 $pingRes = NotificationManager::testProvider('whatsapp_cloud');
-assertCondition($pingRes['success'] === true, "testProvider('whatsapp_cloud') returns successful handshake");
-assertCondition($pingRes['latency_ms'] > 0 && $pingRes['latency_ms'] < 1000, "testProvider returns measured latency in milliseconds ({$pingRes['latency_ms']}ms)");
+assertCondition($pingRes['success'] === true && !empty($pingRes['demo']) && $pingRes['status'] === 'demo', "testProvider('whatsapp_cloud') labels its response as demo-only");
+assertCondition($pingRes['latency_ms'] > 0 && $pingRes['latency_ms'] < 1000, "demo provider response returns a placeholder latency ({$pingRes['latency_ms']}ms)");
 
-// 12. Dual Relative Adminguard on All Notification Admin Pages
+// 12. Fail-Closed Adminguard on All Notification Admin Pages
 $pagesToCheck = [
     __DIR__ . '/../admin/notifications/index.php',
     __DIR__ . '/../admin/notifications/templates.php',
@@ -169,20 +198,20 @@ $pagesToCheck = [
     __DIR__ . '/../admin/notifications/providers.php',
 ];
 
-$allAdminguardDual = true;
+$allAdminguardSecure = true;
 foreach ($pagesToCheck as $f) {
     if (!file_exists($f)) {
-        $allAdminguardDual = false;
+        $allAdminguardSecure = false;
         echo "Missing file: $f\n";
         continue;
     }
     $content = file_get_contents($f);
-    if (!str_contains($content, 'adminguard.php') || !str_contains($content, "DOCUMENT_ROOT")) {
-        $allAdminguardDual = false;
+    if (!str_contains($content, "__DIR__ . '/../includes/adminguard.php'") || !str_contains($content, 'if (!is_file($__dtg))') || !str_contains($content, 'require_once $__dtg;')) {
+        $allAdminguardSecure = false;
         echo "Adminguard check failed in: " . basename($f) . "\n";
     }
 }
-assertCondition($allAdminguardDual, "Dual relative adminguard fallback present on all 9 Section 31 admin pages");
+assertCondition($allAdminguardSecure, "Fail-closed adminguard present on all 9 Section 31 admin pages");
 
 // 13. 100% Real Vector SVG Icon Check (Zero emojis in UI buttons/nav)
 $allVectorSvg = true;
@@ -209,18 +238,63 @@ assertCondition(str_contains($sidebarContent, '/admin/notifications/logs.php'), 
 assertCondition(str_contains($sidebarContent, '/admin/notifications/failed.php'), "adminsidebar.php links to failed.php");
 assertCondition(str_contains($sidebarContent, '/admin/notifications/providers.php'), "adminsidebar.php links to providers.php");
 
-// 15. REST API actions test in clean subprocesses
-$outStats = shell_exec('php tests/scratch_api_test.php POST stats');
-$jsonStats = json_decode($outStats, true);
-assertCondition(!empty($jsonStats['success']) && isset($jsonStats['stats']), "api/notifications.php?action=stats returns valid stats payload");
+$providerPageSource = file_get_contents(__DIR__ . '/../admin/notifications/providers.php');
+$pushPageSource = file_get_contents(__DIR__ . '/../admin/notifications/push.php');
+$hubPageSource = file_get_contents(__DIR__ . '/../admin/notifications/index.php');
+$logsPageSource = file_get_contents(__DIR__ . '/../admin/notifications/logs.php');
+$failedPageSource = file_get_contents(__DIR__ . '/../admin/notifications/failed.php');
+$emailPageSource = file_get_contents(__DIR__ . '/../admin/notifications/email.php');
+$smsPageSource = file_get_contents(__DIR__ . '/../admin/notifications/sms.php');
+$whatsappPageSource = file_get_contents(__DIR__ . '/../admin/notifications/whatsapp.php');
+$templatePageSource = file_get_contents(__DIR__ . '/../admin/notifications/templates.php');
+assertCondition(str_contains($providerPageSource, 'unverified') && str_contains($providerPageSource, 'Health check unavailable') && !str_contains($providerPageSource, "?? 35") && !str_contains($providerPageSource, "?? 'now'"), "Provider page avoids claiming live health or fabricating missing latency and check time");
+assertCondition(str_contains($providerPageSource, '$providerConfigValue') && str_contains($providerPageSource, 'is_scalar($v)'), "Provider configuration view safely renders recursively masked nested settings");
+assertCondition(str_contains($pushPageSource, 'Live broadcasts are disabled') && str_contains($pushPageSource, 'Health check unavailable') && !str_contains($pushPageSource, '28ms') && !str_contains($pushPageSource, 'fcm-ref') && !str_contains($pushPageSource, 'Broadcast confirmed on FCM topic'), "Push page labels unavailable delivery and removes fabricated provider and inspection results");
+assertCondition(str_contains($hubPageSource, 'Provider delivery and live health checks are not implemented') && str_contains($hubPageSource, "'Unavailable'") && str_contains($hubPageSource, "'disabled title=\"Provider dispatch is not implemented\"'"), "Notification hub does not claim live delivery or enable unsupported production dispatch");
+assertCondition(str_contains($logsPageSource, 'Saved notification log entries') && str_contains($logsPageSource, 'provider receipt and latency data may be unavailable'), "Notification logs page distinguishes saved status from live provider receipt");
+assertCondition(str_contains($failedPageSource, 'Batch retry demo rows') && str_contains($failedPageSource, 'Live notification retry is not implemented') && !str_contains($failedPageSource, 'primary fallback cluster'), "Failed queue page limits retry UI to demo data and removes unsupported fallback claims");
+assertCondition(str_contains($logsPageSource, 'Live notification retry is not implemented'), "Notification logs page disables retry when provider dispatch is unavailable");
+assertCondition(str_contains($emailPageSource, 'SMTP delivery and provider health checks are not implemented') && str_contains($emailPageSource, 'Live SMTP delivery is not implemented') && !str_contains($emailPageSource, '58ms'), "Email console disables unsupported live delivery and removes fake relay health");
+assertCondition(str_contains($emailPageSource, 'No provider reference recorded') && str_contains($emailPageSource, 'Audit unavailable') && !str_contains($emailPageSource, 'smtp-ref') && !str_contains($emailPageSource, 'Message verified via Hostinger SMTP relay'), "Email logs show missing provider receipts honestly and do not claim verification");
+assertCondition(str_contains($smsPageSource, 'SMS delivery and provider health checks are not implemented') && str_contains($smsPageSource, 'Live SMS delivery is not implemented') && !str_contains($smsPageSource, '35ms'), "SMS console disables unsupported live delivery and removes fake gateway latency");
+assertCondition(str_contains($smsPageSource, 'No provider reference recorded') && str_contains($smsPageSource, 'Audit unavailable') && !str_contains($smsPageSource, 'msg91-ref') && !str_contains($smsPageSource, 'SMS verified via MSG91 DLT gateway') && !str_contains($smsPageSource, '140116123456789'), "SMS logs avoid fabricated receipts, verification, and provider identifiers");
+assertCondition(str_contains($whatsappPageSource, 'WhatsApp delivery and provider health checks are not implemented') && str_contains($whatsappPageSource, 'Live WhatsApp delivery is not implemented') && !str_contains($whatsappPageSource, '1029384756') && !str_contains($whatsappPageSource, '9876543210'), "WhatsApp console disables unsupported live delivery and removes unverified provider IDs");
+assertCondition(!str_contains($whatsappPageSource, 'Message verified via Meta Cloud API') && !str_contains($whatsappPageSource, "?: 'wamid-ref'") && str_contains($whatsappPageSource, 'Saved log record') && str_contains($whatsappPageSource, 'Demo: '), "WhatsApp log avoids fake provider verification and marks demo statuses and missing references");
+assertCondition(str_contains($templatePageSource, 'Provider approval and message delivery are not verified here') && str_contains($templatePageSource, 'Send unavailable') && str_contains($templatePageSource, 'disabled title="Provider dispatch is not implemented"'), "Template screen labels approval IDs as unverified and disables unsupported production test sends");
+assertCondition(str_contains($templatePageSource, 'value="in_app"') && str_contains($templatePageSource, 'maxlength="80"') && str_contains($templatePageSource, 'maxlength="150"'), "Template editor exposes every stored channel and matches key/title database limits");
 
-$outSend = shell_exec('php tests/scratch_api_test.php POST send_test');
-$jsonSend = json_decode($outSend, true);
-assertCondition(!empty($jsonSend['success']) && $jsonSend['status'] === 'delivered', "api/notifications.php?action=send_test executes multi-channel dispatch");
+$notificationDeleteDb = new PDO('sqlite::memory:');
+$notificationDeleteDb->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$notificationDeleteDb->exec('CREATE TABLE notification_templates (id INTEGER PRIMARY KEY)');
+$notificationDeleteDb->exec('INSERT INTO notification_templates (id) VALUES (1)');
+Database::setPdo($notificationDeleteDb, false);
+assertCondition(NotificationManager::deleteTemplate(1) === true, "deleteTemplate() reports success after deleting an existing database record");
+assertCondition(NotificationManager::deleteTemplate(999) === false, "deleteTemplate() reports failure when a database record does not exist");
+Database::reset();
 
-$outProv = shell_exec('php tests/scratch_api_test.php POST providers');
-$jsonProv = json_decode($outProv, true);
-assertCondition(!empty($jsonProv['success']) && count($jsonProv['providers']) === 4, "api/notifications.php?action=providers returns providers list with masked secrets");
+$unavailableNotificationDb = new PDO('sqlite::memory:');
+$unavailableNotificationDb->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+Database::setPdo($unavailableNotificationDb, false);
+$unavailableNotificationStats = NotificationManager::getNotificationStats();
+$unavailableNotificationLogs = NotificationManager::getLogs();
+$unavailableNotificationTemplates = NotificationManager::getTemplates();
+$unavailableNotificationProviders = NotificationManager::getProviders();
+assertCondition(($unavailableNotificationStats['data_status'] ?? '') === 'query_error', "Notification statistics mark failed database reads as query errors");
+assertCondition($unavailableNotificationLogs === [] && NotificationManager::getLastLogsDataStatus() === 'query_error', "Notification log reader distinguishes a failed query from a real empty result");
+assertCondition($unavailableNotificationTemplates === [] && NotificationManager::getLastTemplatesDataStatus() === 'query_error', "Notification template reader distinguishes a failed query from a real empty result");
+assertCondition($unavailableNotificationProviders === [] && NotificationManager::getLastProvidersDataStatus() === 'query_error', "Notification provider reader distinguishes a failed query from a real empty result");
+Database::reset();
+NotificationManager::resetMockData();
+
+// 15. REST API contract checks. Authentication/permission behavior is exercised
+// in test_unit_api_security_headers_uploads.php with a persistent SQLite session.
+$notificationApiSource = (string)file_get_contents(__DIR__ . '/../api/notifications.php');
+assertCondition(str_contains($notificationApiSource, "dt_api_require_admin('view notifications')"), "Notification API gates read actions with the view permission");
+assertCondition(str_contains($notificationApiSource, "dt_api_require_admin('delete notification records')"), "Notification template and record deletes require delete permission");
+assertCondition(str_contains($notificationApiSource, "'method_not_allowed'"), "Notification mutations reject GET requests");
+assertCondition(str_contains($notificationApiSource, 'dt_api_require_csrf();'), "Notification API validates CSRF before writes");
+assertCondition(str_contains($notificationApiSource, 'Template changes are unavailable while the database is in demo mode.'), "Notification template writes fail clearly when persistence is unavailable");
+assertCondition(str_contains($notificationApiSource, "'Notification record not found'") && str_contains($notificationApiSource, "'A positive notification ID is required.'"), "Notification delete API rejects invalid IDs and reports missing records instead of false success");
 
 echo "\n============================================================\n";
 echo "  SECTION 31 TEST RESULTS: {$testsPassed} PASSED, {$testsFailed} FAILED\n";

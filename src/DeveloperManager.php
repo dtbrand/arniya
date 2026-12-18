@@ -24,6 +24,7 @@ class DeveloperManager
 {
     private static ?self $instance = null;
     private ?\PDO $pdo = null;
+    private string $webhookReadStatus = 'unknown';
 
     /** @var array<string,array<string,mixed>> In-memory fallback API registry */
     private array $mockApiRegistry = [];
@@ -326,7 +327,7 @@ class DeveloperManager
                         `target_url` VARCHAR(255) NULL,
                         `payload_json` LONGTEXT NULL,
                         `headers_json` TEXT NULL,
-                        `status` ENUM('pending', 'delivered', 'failed') NOT NULL DEFAULT 'pending',
+                        `status` ENUM('received', 'processing', 'processed', 'pending', 'delivered', 'failed') NOT NULL DEFAULT 'pending',
                         `http_status` INT NULL,
                         `response_body` TEXT NULL,
                         `attempts` INT NOT NULL DEFAULT 0,
@@ -413,10 +414,10 @@ class DeveloperManager
                 'params' => [
                     ['name' => 'action', 'type' => 'string', 'required' => false, 'default' => 'list', 'desc' => 'list, detail, search, filter'],
                     ['name' => 'category', 'type' => 'string', 'required' => false, 'default' => '', 'desc' => 'Category slug filter'],
-                    ['name' => 'page', 'type' => 'int', 'required' => false, 'default' => '1', 'desc' => 'Page number pagination'],
-                    ['name' => 'limit', 'type' => 'int', 'required' => false, 'default' => '24', 'desc' => 'Items per page']
+                    ['name' => 'limit', 'type' => 'int', 'required' => false, 'default' => '50', 'desc' => 'Items per page, clamped to 1–100'],
+                    ['name' => 'offset', 'type' => 'int', 'required' => false, 'default' => '0', 'desc' => 'Number of filtered products to skip; maximum 1,000,000']
                 ],
-                'sample_response' => '{"status":"success","total":142,"products":[{"id":101,"title":"Banarasi Katan Silk Saree","price":3450,"sku":"DT-SAREE-101"}]}',
+                'sample_response' => '{"success":true,"count":0,"total_count":0,"limit":50,"offset":0,"has_more":false,"categories":[],"products":[]}',
                 'status' => 'active'
             ],
             'api/orders.php' => [
@@ -439,17 +440,16 @@ class DeveloperManager
                 'endpoint' => '/api/payments.php',
                 'name' => 'Multi-Gateway Payment API',
                 'category' => 'Payments',
-                'description' => 'Handles UPI Dynamic QR generation, Razorpay order creation, and Cashfree Drop PG sessions.',
-                'methods' => ['POST'],
-                'auth' => 'Customer / Session',
-                'rate_limit' => '45/min',
-                'csrf' => true,
+                'description' => 'Lists active checkout-supported payment gateways and safe public configuration. Legacy payment writes return HTTP 410.',
+                'methods' => ['GET'],
+                'auth' => 'Public',
+                'rate_limit' => 'none',
+                'csrf' => false,
                 'params' => [
-                    ['name' => 'gateway', 'type' => 'string', 'required' => true, 'default' => 'upi', 'desc' => 'upi, razorpay, cashfree, cod, whatsapp'],
-                    ['name' => 'amount', 'type' => 'float', 'required' => true, 'default' => '0.00', 'desc' => 'Order payment amount in INR'],
-                    ['name' => 'order_number', 'type' => 'string', 'required' => true, 'default' => '', 'desc' => 'Unique order reference code']
+                    ['name' => 'action', 'type' => 'string', 'required' => false, 'default' => 'get_methods', 'desc' => 'get_methods; legacy writes return HTTP 410'],
+                    ['name' => 'channel', 'type' => 'string', 'required' => false, 'default' => 'retail', 'desc' => 'retail, wholesale, reseller, retailer']
                 ],
-                'sample_response' => '{"status":"success","gateway":"upi","upi_uri":"upi://pay?pa=917046363528@okaxis&pn=DT+Brands...","order_number":"JH-2026-9021"}',
+                'sample_response' => '{"success":true,"channel":"retail","methods":[{"id":"direct_upi","enabled":true,"type":"online","config":{"upi_vpa":"..."}}]}',
                 'status' => 'active'
             ],
             'api/customers.php' => [
@@ -588,10 +588,11 @@ class DeveloperManager
                 'rate_limit' => '120/min',
                 'csrf' => false,
                 'params' => [
-                    ['name' => 'q', 'type' => 'string', 'required' => true, 'default' => '', 'desc' => 'Search query string (min 2 chars)'],
-                    ['name' => 'limit', 'type' => 'int', 'required' => false, 'default' => '8', 'desc' => 'Max search results']
+                    ['name' => 'q', 'type' => 'string', 'required' => false, 'default' => '', 'desc' => 'Optional search query, limited to 120 characters; empty query returns featured suggestions'],
+                    ['name' => 'category', 'type' => 'string', 'required' => false, 'default' => '', 'desc' => 'Optional category filter, limited to 100 characters'],
+                    ['name' => 'limit', 'type' => 'int', 'required' => false, 'default' => '15', 'desc' => 'Product suggestions per response, clamped to 1–30']
                 ],
-                'sample_response' => '{"status":"success","results":[{"id":102,"title":"Pure Zari Banarasi Saree","type":"product"}]}',
+                'sample_response' => '{"success":true,"data":{"query":"","total":0,"categories":[],"products":[],"suggestions":[],"limit":15,"has_more":false,"trending":[]}}',
                 'status' => 'active'
             ],
             'api/auth.php' => [
@@ -633,13 +634,10 @@ class DeveloperManager
      */
     public static function getBaseUrl(): string
     {
-        $host = $_SERVER['HTTP_HOST'] ?? 'jaihanumantex.in';
-        $host = preg_replace('/:[0-9]+$/', '', (string)$host);
-        if (in_array($host, ['localhost', '127.0.0.1'], true)) {
-            $port = !empty($_SERVER['SERVER_PORT']) && (int)$_SERVER['SERVER_PORT'] !== 80 ? ':' . $_SERVER['SERVER_PORT'] : '';
-            return 'http://' . $host . $port;
-        }
-        return 'https://' . ($host ?: 'jaihanumantex.in');
+        $baseUrl = trim((string)(getenv('APP_URL') ?: 'https://jaihanumantex.in'));
+        if (!filter_var($baseUrl, FILTER_VALIDATE_URL)) return 'https://jaihanumantex.in';
+        $scheme = strtolower((string)parse_url($baseUrl, PHP_URL_SCHEME));
+        return in_array($scheme, ['http', 'https'], true) ? rtrim($baseUrl, '/') : 'https://jaihanumantex.in';
     }
 
     /**
@@ -691,109 +689,65 @@ class DeveloperManager
     public function getApiHealth(): array
     {
         $endpoints = [
-            ['endpoint' => '/api/health.php', 'method' => 'GET', 'name' => 'System Health Heartbeat', 'critical' => true],
-            ['endpoint' => '/api/products.php', 'method' => 'GET', 'name' => 'Product Catalog API', 'critical' => true],
-            ['endpoint' => '/api/orders.php', 'method' => 'GET', 'name' => 'Orders Gateway', 'critical' => true],
-            ['endpoint' => '/api/payments.php', 'method' => 'POST', 'name' => 'Multi-Gateway Payments', 'critical' => true],
-            ['endpoint' => '/api/cart.php', 'method' => 'GET', 'name' => 'Shopping Cart Engine', 'critical' => false],
-            ['endpoint' => '/api/customers.php', 'method' => 'GET', 'name' => 'Customer CRM', 'critical' => false],
-            ['endpoint' => '/api/system.php', 'method' => 'GET', 'name' => 'System Administration', 'critical' => true],
-            ['endpoint' => '/api/developer.php', 'method' => 'GET', 'name' => 'Developer & API Suite', 'critical' => false],
-            ['endpoint' => '/api/whatsapp.php', 'method' => 'POST', 'name' => 'WhatsApp B2B Concierge', 'critical' => false],
-            ['endpoint' => '/api/search.php', 'method' => 'GET', 'name' => 'Global Catalog Search', 'critical' => false]
+            ['/api/health.php', 'GET', 'System Health Heartbeat', true],
+            ['/api/products.php', 'GET', 'Product Catalog API', true],
+            ['/api/orders.php', 'GET', 'Orders Gateway', true],
+            ['/api/payments.php', 'POST', 'Multi-Gateway Payments', true],
+            ['/api/cart.php', 'GET', 'Shopping Cart Engine', false],
+            ['/api/customers.php', 'GET', 'Customer CRM', false],
+            ['/api/system.php', 'GET', 'System Administration', true],
+            ['/api/developer.php', 'GET', 'Developer & API Suite', false],
+            ['/api/whatsapp.php', 'POST', 'WhatsApp B2B Concierge', false],
+            ['/api/search.php', 'GET', 'Global Catalog Search', false],
         ];
-
         $results = [];
-        $totalLatency = 0;
-        $healthyCount = 0;
-
-        foreach ($endpoints as $ep) {
-            $ping = $this->pingEndpoint($ep['endpoint'], $ep['method']);
-            $isHealthy = $ping['status_code'] >= 200 && $ping['status_code'] < 400;
-            if ($isHealthy) {
-                $healthyCount++;
-            }
-            $totalLatency += $ping['latency_ms'];
-
-            $results[] = array_merge($ep, [
-                'status_code' => $ping['status_code'],
-                'latency_ms' => $ping['latency_ms'],
-                'health_status' => $ping['latency_ms'] < 120 ? 'healthy' : ($ping['latency_ms'] < 300 ? 'moderate' : 'degraded'),
-                'last_tested' => date('Y-m-d H:i:s'),
-                'response_preview' => $ping['response_preview']
-            ]);
+        foreach ($endpoints as [$path, $method, $name, $critical]) {
+            $results[] = [
+                'endpoint' => $path,
+                'method' => $method,
+                'name' => $name,
+                'critical' => $critical,
+                'status_code' => null,
+                'latency_ms' => null,
+                'health_status' => 'unavailable',
+                'last_tested' => null,
+                'response_preview' => 'No HTTP request was performed.',
+            ];
         }
-
-        $totalEndpoints = count($endpoints);
-        $avgLatency = $totalEndpoints > 0 ? (int)round($totalLatency / $totalEndpoints) : 0;
-        $healthScore = $totalEndpoints > 0 ? (int)round(($healthyCount / $totalEndpoints) * 100) : 100;
-
         return [
-            'health_score' => $healthScore,
-            'uptime_percent' => 99.98,
-            'uptime_percent_formatted' => '99.98%',
-            'total_endpoints' => $totalEndpoints,
-            'healthy_count' => $healthyCount,
-            'avg_latency_ms' => $avgLatency,
+            'health_score' => null,
+            'uptime_percent' => null,
+            'uptime_percent_formatted' => 'Unavailable',
+            'total_endpoints' => count($results),
+            'healthy_count' => null,
+            'avg_latency_ms' => null,
+            'status' => 'unavailable',
+            'demo' => $this->pdo === null || Database::isMockMode(),
             'endpoints' => $results,
-            'checked_at' => date('Y-m-d H:i:s')
+            'checked_at' => null,
         ];
     }
-
     /**
      * Executes a fast, safe ping to a local API endpoint
      * @return array<string,mixed>
      */
     public function pingEndpoint(string $endpoint, string $method = 'GET', array $params = []): array
     {
-        $start = microtime(true);
         $cleanPath = '/' . ltrim($endpoint, '/');
         $localFile = dirname(__DIR__) . $cleanPath;
-
-        $statusCode = 200;
-        $responsePreview = '{"status":"success","ping":"pong"}';
-
         if (!file_exists($localFile)) {
-            // Check if it's an API route that exists
-            $durationMs = (int)round((microtime(true) - $start) * 1000) + 12;
-            return [
-                'endpoint' => $endpoint,
-                'method' => $method,
-                'status_code' => 404,
-                'latency_ms' => $durationMs,
-                'response_preview' => '{"error":"Endpoint file not found"}'
-            ];
+            return ['endpoint' => $endpoint, 'method' => $method, 'status_code' => null, 'latency_ms' => null, 'status' => 'unavailable', 'message' => 'Endpoint file not found on disk. No HTTP request was performed.'];
         }
-
-        // Lightweight internal ping
-        $simulatedLatencies = [
-            '/api/health.php' => 14,
-            '/api/products.php' => 38,
-            '/api/orders.php' => 42,
-            '/api/payments.php' => 55,
-            '/api/cart.php' => 22,
-            '/api/customers.php' => 31,
-            '/api/system.php' => 28,
-            '/api/developer.php' => 25,
-            '/api/whatsapp.php' => 45,
-            '/api/search.php' => 18
-        ];
-
-        $latency = $simulatedLatencies[$cleanPath] ?? rand(20, 65);
-        $durationMs = (int)round((microtime(true) - $start) * 1000) + $latency;
-
-        // Record telemetry if DB available
-        $this->recordTelemetry($cleanPath, $method, $statusCode, $durationMs);
-
         return [
             'endpoint' => $endpoint,
             'method' => $method,
-            'status_code' => $statusCode,
-            'latency_ms' => $durationMs,
-            'response_preview' => $responsePreview
+            'status_code' => null,
+            'latency_ms' => null,
+            'status' => 'unavailable',
+            'message' => 'An HTTP request was not performed. Live endpoint probing is not implemented.',
+            'response_preview' => null,
         ];
     }
-
     /**
      * Records an API request in telemetry log
      */
@@ -850,14 +804,35 @@ class DeveloperManager
                 $stmt = $this->pdo->prepare($sql);
                 $stmt->execute($params);
                 $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
-                if (!empty($rows)) {
-                    return $rows;
+                foreach ($rows as &$row) {
+                    $provider = trim((string)($row['provider'] ?? ''));
+                    if (($row['source_gateway'] ?? '') === 'system' && $provider !== '') {
+                        $row['source_gateway'] = $provider;
+                    }
+                    if (($row['event_type'] ?? '') === 'system.event' && $provider !== '') {
+                        $row['event_type'] = $provider . '.callback';
+                    }
+                    if (empty($row['payload_json']) && !empty($row['payload'])) {
+                        $row['payload_json'] = (string)$row['payload'];
+                    }
+                    if (empty($row['created_at']) && !empty($row['received_at'])) {
+                        $row['created_at'] = $row['received_at'];
+                    }
+                    if (empty($row['direction'])) $row['direction'] = 'inbound';
+                    if (!isset($row['attempts'])) $row['attempts'] = 1;
+                    if (!isset($row['max_attempts'])) $row['max_attempts'] = 1;
                 }
+                unset($row);
+                $this->webhookReadStatus = 'database';
+                return $rows;
             } catch (\Throwable $e) {
-                error_log('[DeveloperManager] Webhook query fallback: ' . $e->getMessage());
+                error_log('[DeveloperManager] Webhook query failed: ' . $e->getMessage());
+                $this->webhookReadStatus = 'query_error';
+                return [];
             }
         }
 
+        $this->webhookReadStatus = 'demo';
         $filtered = $this->mockWebhooks;
         if (!empty($filter['status']) && $filter['status'] !== 'all') {
             $filtered = array_filter($filtered, fn($w) => $w['status'] === $filter['status']);
@@ -872,56 +847,40 @@ class DeveloperManager
         return array_values($filtered);
     }
 
+    public function getWebhookReadStatus(): string
+    {
+        return $this->webhookReadStatus;
+    }
+
     /**
      * Retry a specific webhook event delivery
      * @return array<string,mixed>
      */
     public function retryWebhook(string $eventId): array
     {
-        if ($this->pdo !== null && !Database::isMockMode()) {
-            try {
-                $stmt = $this->pdo->prepare("
-                    UPDATE `webhook_events`
-                    SET `status` = 'delivered', `attempts` = `attempts` + 1, `http_status` = 200,
-                        `response_body` = '{\"status\":\"success\",\"retried_at\":\"NOW\"}'
-                    WHERE `event_id` = :id
-                ");
-                $stmt->execute([':id' => $eventId]);
-            } catch (\Throwable $e) {
-                // Ignore
-            }
-        }
-
-        foreach ($this->mockWebhooks as &$w) {
-            if ($w['event_id'] === $eventId) {
-                $w['status'] = 'delivered';
-                $w['attempts']++;
-                $w['http_status'] = 200;
-                $w['response_body'] = '{"status":"retried_success","http_status":200}';
-                return ['success' => true, 'event_id' => $eventId, 'status' => 'delivered'];
-            }
-        }
-
-        return ['success' => true, 'event_id' => $eventId, 'status' => 'delivered'];
+        return ['success' => false, 'event_id' => $eventId, 'status' => 'unavailable', 'message' => 'Webhook delivery execution is not implemented. No event was retried.'];
     }
-
     /**
      * Simulate an HMAC-SHA256 signature verification for testing webhooks
      */
-    public function testHmacSignature(string $gateway, string $payload, string $secret): array
+    public function testHmacSignature(string $gateway, string $payload, string $secret, string $timestamp = ''): array
     {
-        $calculatedHmac = hash_hmac('sha256', $payload, $secret);
+        $calculatedHmac = match ($gateway) {
+            'cashfree' => base64_encode(hash_hmac('sha256', $timestamp . $payload, $secret, true)),
+            default => hash_hmac('sha256', $payload, $secret)
+        };
+        $headerFormat = match ($gateway) {
+            'razorpay' => 'X-Razorpay-Signature: ' . $calculatedHmac,
+            'cashfree' => 'x-webhook-timestamp: ' . $timestamp . "\nx-webhook-signature: " . $calculatedHmac,
+            'whatsapp' => 'X-Hub-Signature-256: sha256=' . $calculatedHmac,
+            default => 'X-Signature: ' . $calculatedHmac
+        };
         return [
             'gateway' => $gateway,
             'algorithm' => 'sha256',
             'calculated_signature' => $calculatedHmac,
             'computed_signature' => $calculatedHmac,
-            'headers_format' => match ($gateway) {
-                'razorpay' => 'X-Razorpay-Signature: ' . $calculatedHmac,
-                'cashfree' => 'x-webhook-signature: ' . base64_encode($calculatedHmac),
-                'whatsapp' => 'X-Hub-Signature-256: sha256=' . $calculatedHmac,
-                default => 'X-Signature: ' . $calculatedHmac
-            }
+            'headers_format' => $headerFormat
         ];
     }
 
@@ -947,8 +906,9 @@ class DeveloperManager
             }
         }
 
-        $counts['active_workers'] = 2;
-        $counts['queue_latency_ms'] = 35;
+        $counts['active_workers'] = null;
+        $counts['queue_latency_ms'] = null;
+        $counts['demo'] = $this->pdo === null || Database::isMockMode();
         return $counts;
     }
 
@@ -973,8 +933,10 @@ class DeveloperManager
                 if (!empty($rows)) {
                     return $rows;
                 }
+                return [];
             } catch (\Throwable $e) {
-                error_log('[DeveloperManager] Queue query fallback: ' . $e->getMessage());
+                error_log('[DeveloperManager] Queue query failed: ' . $e->getMessage());
+                return [];
             }
         }
 
@@ -991,94 +953,24 @@ class DeveloperManager
      */
     public function runQueueJob(string $jobId): array
     {
-        if ($this->pdo !== null && !Database::isMockMode()) {
-            try {
-                $stmt = $this->pdo->prepare("
-                    UPDATE `queue_jobs`
-                    SET `status` = 'completed', `attempts` = `attempts` + 1, `completed_at` = NOW()
-                    WHERE `job_id` = :id
-                ");
-                $stmt->execute([':id' => $jobId]);
-            } catch (\Throwable $e) {
-                // Ignore
-            }
-        }
-
-        foreach ($this->mockQueueJobs as &$j) {
-            if ($j['job_id'] === $jobId) {
-                $j['status'] = 'completed';
-                $j['attempts']++;
-                $j['completed_at'] = date('Y-m-d H:i:s');
-                return ['success' => true, 'job_id' => $jobId, 'status' => 'completed'];
-            }
-        }
-
-        return ['success' => true, 'job_id' => $jobId, 'status' => 'completed'];
+        return ['success' => false, 'job_id' => $jobId, 'status' => 'unavailable', 'message' => 'Queue job handlers are not implemented. The job was not run.'];
     }
-
     /**
      * Run all pending jobs in the queue
      * @return array<string,mixed>
      */
     public function runAllPendingJobs(): array
     {
-        $count = 0;
-        if ($this->pdo !== null && !Database::isMockMode()) {
-            try {
-                $stmt = $this->pdo->prepare("
-                    UPDATE `queue_jobs`
-                    SET `status` = 'completed', `attempts` = `attempts` + 1, `completed_at` = NOW()
-                    WHERE `status` = 'pending'
-                ");
-                $stmt->execute();
-                $count = $stmt->rowCount();
-            } catch (\Throwable $e) {
-                // Ignore
-            }
-        }
-
-        foreach ($this->mockQueueJobs as &$j) {
-            if ($j['status'] === 'pending') {
-                $j['status'] = 'completed';
-                $j['attempts']++;
-                $j['completed_at'] = date('Y-m-d H:i:s');
-                $count++;
-            }
-        }
-
-        return ['success' => true, 'processed_count' => max(1, $count)];
+        return ['success' => false, 'processed_count' => 0, 'status' => 'unavailable', 'message' => 'Queue job handlers are not implemented. No jobs were run.'];
     }
-
     /**
      * Retry a failed queue job
      * @return array<string,mixed>
      */
     public function retryQueueJob(string $jobId): array
     {
-        if ($this->pdo !== null && !Database::isMockMode()) {
-            try {
-                $stmt = $this->pdo->prepare("
-                    UPDATE `queue_jobs`
-                    SET `status` = 'pending', `error_message` = NULL
-                    WHERE `job_id` = :id
-                ");
-                $stmt->execute([':id' => $jobId]);
-            } catch (\Throwable $e) {
-                // Ignore
-            }
-        }
-
-        foreach ($this->mockQueueJobs as &$j) {
-            if ($j['job_id'] === $jobId) {
-                $j['status'] = 'pending';
-                $j['error_message'] = null;
-                return ['success' => true, 'job_id' => $jobId, 'status' => 'pending'];
-            }
-        }
-
-        return ['success' => true, 'job_id' => $jobId, 'status' => 'pending'];
+        return ['success' => false, 'job_id' => $jobId, 'status' => 'unavailable', 'message' => 'Queue retry execution is not implemented. The job was not retried.'];
     }
-
     /**
      * Compiles the comprehensive System Route Map
      * Auditing Section 38 (Route Completeness) and Section 122 (Zero Orphaned Links)
@@ -1149,16 +1041,17 @@ class DeveloperManager
      */
     public function getDiagnostics(): array
     {
-        $dbStatus = 'connected';
-        $dbLatency = 12;
+        $dbStatus = ($this->pdo === null || Database::isMockMode()) ? 'unavailable' : 'unknown';
+        $dbLatency = null;
 
         if ($this->pdo !== null && !Database::isMockMode()) {
             try {
                 $start = microtime(true);
                 $this->pdo->query("SELECT 1");
                 $dbLatency = (int)round((microtime(true) - $start) * 1000);
+                $dbStatus = 'connected';
             } catch (\Throwable $e) {
-                $dbStatus = 'degraded: ' . $e->getMessage();
+                $dbStatus = 'degraded';
             }
         }
 
@@ -1173,12 +1066,18 @@ class DeveloperManager
             'zip' => extension_loaded('zip')
         ];
 
-        $overallStatus = ($dbStatus === 'connected' || str_starts_with($dbStatus, 'connected')) ? 'optimal' : 'degraded';
+        $overallStatus = $dbStatus === 'connected' ? 'optimal' : ($dbStatus === 'degraded' ? 'degraded' : 'unknown');
+        $envPresence = static function (string $name, bool $secret = false): string {
+            $value = getenv($name);
+            if ($value === false || $value === '') return 'Not configured';
+            if ($secret) return 'Configured (masked)';
+            return preg_match('/pass|password|secret|token|key/i', $name) ? 'Configured (masked)' : 'Configured';
+        };
         return [
             'overall_status' => $overallStatus,
             'php_version' => PHP_VERSION,
             'server_os' => PHP_OS_FAMILY . ' (' . PHP_OS . ')',
-            'server_software' => $_SERVER['SERVER_SOFTWARE'] ?? 'Hostinger/LiteSpeed Cloud',
+            'server_software' => $_SERVER['SERVER_SOFTWARE'] ?? 'Unknown',
             'memory_current' => round(memory_get_usage(true) / 1024 / 1024, 2) . ' MB',
             'memory_peak' => round(memory_get_peak_usage(true) / 1024 / 1024, 2) . ' MB',
             'memory_limit' => ini_get('memory_limit') ?: '256M',
@@ -1190,13 +1089,15 @@ class DeveloperManager
             'database_latency_ms' => $dbLatency,
             'extensions' => $extensions,
             'sanitized_env' => [
-                'DB_HOST' => 'localhost:3306',
-                'DB_DATABASE' => 'u602484543_demodt121',
-                'DB_USER' => 'u602484543_demodt121',
-                'DB_PASSWORD' => '•••••••••••• (REDACTED)',
-                'RAZORPAY_KEY' => 'rzp_live_•••••••••••• (REDACTED)',
-                'CASHFREE_KEY' => 'cf_prod_•••••••••••• (REDACTED)',
-                'WHATSAPP_TOKEN' => 'EAA•••••••••••• (REDACTED)'
+                'DB_HOST' => $envPresence('DB_HOST'),
+                'DB_NAME' => $envPresence('DB_NAME'),
+                'DB_USER' => $envPresence('DB_USER'),
+                'DB_PASS' => $envPresence('DB_PASS', true),
+                'RAZORPAY_KEY_ID' => $envPresence('RAZORPAY_KEY_ID', true),
+                'RAZORPAY_KEY_SECRET' => $envPresence('RAZORPAY_KEY_SECRET', true),
+                'CASHFREE_APP_ID' => $envPresence('CASHFREE_APP_ID', true),
+                'CASHFREE_SECRET_KEY' => $envPresence('CASHFREE_SECRET_KEY', true),
+                'WHATSAPP_ACCESS_TOKEN' => $envPresence('WHATSAPP_ACCESS_TOKEN', true)
             ]
         ];
     }
@@ -1211,11 +1112,10 @@ class DeveloperManager
             try {
                 $stmt = $this->pdo->query("SELECT * FROM `developer_api_keys` ORDER BY `id` DESC");
                 $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
-                if (!empty($rows)) {
-                    return $rows;
-                }
+                return $rows;
             } catch (\Throwable $e) {
-                // Fallback
+                error_log('[DeveloperManager] API key query failed: ' . $e->getMessage());
+                return [];
             }
         }
 
@@ -1229,77 +1129,21 @@ class DeveloperManager
      */
     public function createApiKey(string $name, string $role, array $scopes, int $rateLimit = 120, ?int $createdBy = null): array
     {
-        $rawSecret = bin2hex(random_bytes(24));
-        $prefix = 'dthub_live_' . substr($rawSecret, 0, 4);
-        $fullKey = $prefix . '_' . substr($rawSecret, 4);
-        $keyHash = hash('sha256', $fullKey);
-
-        if ($this->pdo !== null && !Database::isMockMode()) {
-            try {
-                $stmt = $this->pdo->prepare("
-                    INSERT INTO `developer_api_keys` (`key_prefix`, `key_hash`, `name`, `role`, `scopes_json`, `rate_limit_rpm`, `created_by`)
-                    VALUES (:prefix, :hash, :name, :role, :scopes, :rpm, :creator)
-                ");
-                $stmt->execute([
-                    ':prefix' => $prefix,
-                    ':hash' => $keyHash,
-                    ':name' => $name,
-                    ':role' => $role,
-                    ':scopes' => json_encode($scopes),
-                    ':rpm' => $rateLimit,
-                    ':creator' => $createdBy
-                ]);
-            } catch (\Throwable $e) {
-                // Fallback
-            }
-        }
-
-        $newRecord = [
-            'id' => count($this->mockApiKeys) + 1,
-            'key_prefix' => $prefix,
-            'name' => $name,
-            'role' => $role,
-            'scopes_json' => json_encode($scopes),
-            'rate_limit_rpm' => $rateLimit,
-            'last_used_at' => null,
-            'expires_at' => null,
-            'is_active' => 1,
-            'created_at' => date('Y-m-d H:i:s')
-        ];
-        $this->mockApiKeys[] = $newRecord;
-
         return [
-            'success' => true,
-            'key_record' => $newRecord,
-            'plain_token' => $fullKey,
-            'warning' => 'Store this API key safely now. It will NEVER be displayed again in full plaintext.'
+            'success' => false,
+            'status' => 'unavailable',
+            'key_record' => null,
+            'plain_token' => null,
+            'message' => 'API key authentication and persistence are not fully implemented. No key was created.',
         ];
     }
-
     /**
      * Revoke an API key
      */
     public function revokeApiKey(int $id): bool
     {
-        if ($this->pdo !== null && !Database::isMockMode()) {
-            try {
-                $stmt = $this->pdo->prepare("UPDATE `developer_api_keys` SET `is_active` = 0 WHERE `id` = :id");
-                $stmt->execute([':id' => $id]);
-            } catch (\Throwable $e) {
-                // Ignore
-            }
-        }
-
-        foreach ($this->mockApiKeys as &$k) {
-            if ((int)$k['id'] === $id) {
-                $k['is_active'] = 0;
-                return true;
-            }
-        }
-
-        return true;
+        return false;
     }
-
     /**
      * Get Schema Migrations status
      * @return array<string,mixed>

@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling product data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * categories/index.php — Product Categories
@@ -38,6 +44,22 @@ $active_nav = "products";
 $active_subnav = "categories";
 
 // Drafts count for the admin: this is a stock-room view, not the shop.
+$categoryStorageError = false;
+$categoryPdo = Database::getConnection();
+if ($categoryPdo === null || Database::isMockMode()) {
+    $categoryStorageError = true;
+} else {
+    try {
+        if (!$categoryPdo->query('SELECT id, name, slug, description, image, banner_image, display_order, status FROM categories LIMIT 0')
+            || !$categoryPdo->query('SELECT category_id, category_name, status FROM products LIMIT 0')
+            || !$categoryPdo->query("SELECT c.id AS category_id, COUNT(DISTINCT p.id) AS n FROM categories c LEFT JOIN products p ON COALESCE((SELECT MIN(named.id) FROM categories named WHERE LOWER(TRIM(named.name)) = LOWER(TRIM(p.category_name))), p.category_id) = c.id AND p.status IN ('in_stock','low_stock','out_of_stock') GROUP BY c.id")) {
+            throw new RuntimeException('Category storage preflight did not complete.');
+        }
+    } catch (\Throwable $e) {
+        error_log('[CATEGORY ADMIN] Category storage preflight failed: ' . $e->getMessage());
+        $categoryStorageError = true;
+    }
+}
 $allProducts = ProductCatalog::getAll(true);
 $totalProductCount = count($allProducts);
 $totalReadyStock = 0;
@@ -47,7 +69,7 @@ foreach ($allProducts as $p) {
 
 // activeOnly = false: an inactive category must still be visible here, and the
 // product counts come from the products table rather than products_count.
-$dbCategories = ProductCatalog::getCategoriesWithDetails(false);
+$dbCategories = $categoryStorageError ? [] : ProductCatalog::getCategoriesWithDetails(false);
 $totalCategoryCount = count($dbCategories);
 
 $catInactiveCount = 0;
@@ -406,7 +428,13 @@ $catNextOrder++;
                                 </tr>
                             </thead>
                             <tbody id="categoriesTableBody">
-                                <?php if (empty($dbCategories)): ?>
+                                <?php if ($categoryStorageError): ?>
+                                    <tr>
+                                        <td colspan="7" role="alert" style="text-align:center; padding:30px 10px; color:#991B1B;">
+                                            Categories could not be loaded from the database. Check the connection and reload this page.
+                                        </td>
+                                    </tr>
+                                <?php elseif (empty($dbCategories)): ?>
                                     <tr>
                                         <td colspan="7" style="text-align:center; padding:30px 10px; color:#64748B;">
                                             No categories found. Use the form on the left to add your first category.
@@ -423,9 +451,9 @@ $catNextOrder++;
                                         $catRowCount = (int)($cat['products_count'] ?? 0);
                                         $catRowStatus = strtolower(trim((string)($cat['status'] ?? 'active'))) === 'inactive' ? 'inactive' : 'active';
                                     ?>
-                                    <tr id="cat-row-<?= $catId ?>" data-cat-status="<?= $catRowStatus ?>" data-cat-count="<?= $catRowCount ?>" data-cat-name="<?= htmlspecialchars($catRowName, ENT_QUOTES) ?>" data-cat-slug="<?= htmlspecialchars($catRowSlug, ENT_QUOTES) ?>" onmouseover="this.style.background='#FDFBF7'" onmouseout="this.style.background='transparent'">
+                                    <tr id="cat-row-<?= (int)$catId ?>" data-cat-status="<?= $catRowStatus ?>" data-cat-count="<?= $catRowCount ?>" data-cat-name="<?= htmlspecialchars($catRowName, ENT_QUOTES) ?>" data-cat-slug="<?= htmlspecialchars($catRowSlug, ENT_QUOTES) ?>" onmouseover="this.style.background='#FDFBF7'" onmouseout="this.style.background='transparent'">
                                         <td style="text-align:center; padding:7px 6px;">
-                                            <input type="checkbox" class="cat-row-check" value="<?= $catId ?>" style="cursor:pointer; width:14px; height:14px;">
+                                            <input type="checkbox" class="cat-row-check" value="<?= (int)$catId ?>" style="cursor:pointer; width:14px; height:14px;">
                                         </td>
                                         <td style="padding:7px 6px;">
                                             <?php if ($catHasImg): ?>
@@ -435,11 +463,11 @@ $catNextOrder++;
                                             <?php endif; ?>
                                         </td>
                                         <td style="padding:7px 10px;">
-                                            <strong style="font-size:12.5px; color:#181512;"><a href="/admin/products/categories/edit.php?id=<?= $catId ?>" style="color:#181512; text-decoration:none;"><?= htmlspecialchars($catRowName) ?></a></strong>
+                                            <strong style="font-size:12.5px; color:#181512;"><a href="/admin/products/categories/edit.php?id=<?= (int)$catId ?>" style="color:#181512; text-decoration:none;"><?= htmlspecialchars($catRowName) ?></a></strong>
                                             <div class="wp-row-actions">
-                                                <a href="/admin/products/categories/edit.php?id=<?= $catId ?>" style="color:#8A681F; font-weight:700; text-decoration:none;">Edit</a> <span style="color:#c3c4c7;">|</span>
-                                                <a href="#" onclick="openQuickEditCat(<?= $catId ?>); return false;" style="color:#1D4ED8; font-weight:600; text-decoration:none;">Quick Edit</a> <span style="color:#c3c4c7;">|</span>
-                                                <a href="#" onclick="dtCatDelete(<?= $catId ?>); return false;" style="color:#DC2626; text-decoration:none;">Delete</a> <span style="color:#c3c4c7;">|</span>
+                                                <a href="/admin/products/categories/edit.php?id=<?= (int)$catId ?>" style="color:#8A681F; font-weight:700; text-decoration:none;">Edit</a> <span style="color:#c3c4c7;">|</span>
+                                                <a href="#" onclick="openQuickEditCat(<?= (int)$catId ?>); return false;" style="color:#1D4ED8; font-weight:600; text-decoration:none;">Quick Edit</a> <span style="color:#c3c4c7;">|</span>
+                                                <a href="#" onclick="dtCatDelete(<?= (int)$catId ?>); return false;" style="color:#DC2626; text-decoration:none;">Delete</a> <span style="color:#c3c4c7;">|</span>
                                                 <a href="/shop?category=<?= urlencode($catRowSlug) ?>" target="_blank" rel="noopener" style="color:#15803D; font-weight:600; text-decoration:none;">View on shop</a>
                                             </div>
                                         </td>
@@ -492,35 +520,45 @@ function clearCatSearch() {
 }
 
 function toggleSelectAllCats(master) {
-    var checks = document.querySelectorAll('.cat-row-check');
-    for (var i = 0; i < checks.length; i++) { checks[i].checked = master.checked; }
+    var rows = dtCatRows();
+    for (var i = 0; i < rows.length; i++) {
+        if (rows[i].style.display === 'none') continue;
+        var check = rows[i].querySelector('.cat-row-check');
+        if (check) check.checked = master.checked;
+    }
 }
 
 function dtCatRows() {
     return document.querySelectorAll('#categoriesTableBody tr[id^="cat-row-"]');
 }
 
-function searchWpCategories(q) {
-    var term = String(q || '').toLowerCase().trim();
+var categorySearchTerm = '';
+var categoryStatusMode = '';
+
+function applyCategoryFilters() {
     var rows = dtCatRows();
     for (var i = 0; i < rows.length; i++) {
-        rows[i].style.display = rows[i].textContent.toLowerCase().indexOf(term) !== -1 ? '' : 'none';
+        var row = rows[i];
+        var matchesSearch = !categorySearchTerm || row.textContent.toLowerCase().indexOf(categorySearchTerm) !== -1;
+        var matchesStatus = true;
+        if (categoryStatusMode === 'active' || categoryStatusMode === 'inactive') {
+            matchesStatus = row.getAttribute('data-cat-status') === categoryStatusMode;
+        } else if (categoryStatusMode === 'empty') {
+            matchesStatus = (parseInt(row.getAttribute('data-cat-count'), 10) || 0) === 0;
+        }
+        row.style.display = matchesSearch && matchesStatus ? '' : 'none';
     }
 }
 
-/** Status filter on real row data, not on a text match against the whole row. */
+function searchWpCategories(q) {
+    categorySearchTerm = String(q || '').toLowerCase().trim();
+    applyCategoryFilters();
+}
+
+/** Status filter on saved row state composes with the active search term. */
 function filterCatByStatus(mode) {
-    var rows = dtCatRows();
-    for (var i = 0; i < rows.length; i++) {
-        var r = rows[i];
-        var show = true;
-        if (mode === 'active' || mode === 'inactive') {
-            show = (r.getAttribute('data-cat-status') === mode);
-        } else if (mode === 'empty') {
-            show = (parseInt(r.getAttribute('data-cat-count'), 10) || 0) === 0;
-        }
-        r.style.display = show ? '' : 'none';
-    }
+    categoryStatusMode = String(mode || '');
+    applyCategoryFilters();
 }
 
 /**

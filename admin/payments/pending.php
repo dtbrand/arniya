@@ -1,13 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted with dual relative fallback) */
-$__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+/* Require the admin guard before handling payment records. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = __DIR__ . '/../includes/adminguard.php';
-    if (!is_file($__dtg)) {
-        $__dtg = dirname(__DIR__, 2) . '/admin/includes/adminguard.php';
-    }
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) require_once $__dtg;
+require_once $__dtg;
 
 /**
  * pending.php - DT Brand's Admin Pending Payments & UTR Verification
@@ -15,9 +13,11 @@ if (is_file($__dtg)) require_once $__dtg;
  */
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/PaymentManager.php';
+require_once __DIR__ . '/../../src/AdminSecurityManager.php';
 
 use DTBrand\Database;
 use DTBrand\PaymentManager;
+use DTBrand\AdminSecurityManager;
 
 $page_title = "Pending Payments & UTR Verification";
 $active_nav = "payments";
@@ -25,26 +25,72 @@ $active_subnav = "pending";
 
 $pdo = Database::getConnection();
 $pendingTransactions = [];
+$canApprovePayments = AdminSecurityManager::checkCurrentPermission('payments', 'approve');
+$pageCsrfToken = function_exists('dt_csrf_token') ? dt_csrf_token() : (string)($_SESSION['csrf_token'] ?? '');
+
+if (!$canApprovePayments) {
+    http_response_code(403);
+    exit('You do not have permission to approve payments.');
+}
 
 // Handle 1-Click Approval
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'approve_utr') {
+    $submittedCsrf = (string)($_POST['_csrf'] ?? '');
+    if (!function_exists('dt_csrf_validate') || !dt_csrf_validate($submittedCsrf)) {
+        http_response_code(403);
+        exit('Invalid security token. Refresh the page and retry.');
+    }
     $txId = (int)($_POST['tx_id'] ?? 0);
     $orderNum = trim((string)($_POST['order_number'] ?? ''));
     $utrRef = trim((string)($_POST['utr_ref'] ?? ''));
 
-    if ($pdo && $txId > 0 && !empty($orderNum)) {
+    if ($pdo && !Database::isMockMode() && $txId > 0 && $orderNum !== '' && preg_match('/^\d{12}$/', $utrRef)) {
         try {
-            // 1. Update Transaction
-            $stmt1 = $pdo->prepare("UPDATE `payment_transactions` SET `status` = 'captured', `notes` = 'Manually approved by admin', `updated_at` = NOW() WHERE `id` = :id");
-            $stmt1->execute([':id' => $txId]);
+            $txStmt = $pdo->prepare("SELECT id, order_number, gateway, amount, utr_reference, status FROM payment_transactions WHERE id = ? AND order_number = ? LIMIT 1");
+            $txStmt->execute([$txId, $orderNum]);
+            $transaction = $txStmt->fetch(PDO::FETCH_ASSOC);
+            $orderStmt = $pdo->prepare("SELECT total_amount, payment_status, payment_method FROM orders WHERE order_number = ? LIMIT 1");
+            $orderStmt->execute([$orderNum]);
+            $order = $orderStmt->fetch(PDO::FETCH_ASSOC);
 
-            // 2. Mark order paid & adjust inventory stock
-            PaymentManager::markOrderPaidAndAdjustStock($orderNum, 'direct_upi', $utrRef ?: 'APPROVED_BY_ADMIN');
+            if (!$transaction || !$order
+                || strtolower((string)$transaction['gateway']) !== 'direct_upi'
+                || !in_array(strtolower((string)$transaction['status']), ['pending', 'authorized'], true)
+                || (string)$transaction['utr_reference'] !== $utrRef
+                || !in_array(strtolower((string)$order['payment_method']), ['direct_upi', 'upi'], true)
+                || strtolower((string)$order['payment_status']) !== 'pending'
+                || (int)round((float)$transaction['amount'] * 100) !== (int)round((float)$order['total_amount'] * 100)) {
+                http_response_code(409);
+                $errorMsg = 'This UPI record no longer matches an unpaid order and its submitted UTR.';
+            } else {
+                $duplicateStmt = $pdo->prepare("SELECT id FROM payment_transactions WHERE utr_reference = ? AND id <> ? AND status IN ('captured', 'paid') LIMIT 1");
+                $duplicateStmt->execute([$utrRef, $txId]);
+                if ($duplicateStmt->fetchColumn()) {
+                    http_response_code(409);
+                    $errorMsg = 'This UTR has already been used for another payment.';
+                } else {
+                    $stmt1 = $pdo->prepare("UPDATE payment_transactions SET status = 'captured', notes = 'Manually approved by admin', updated_at = NOW() WHERE id = ? AND order_number = ? AND gateway = 'direct_upi' AND status IN ('pending', 'authorized')");
+                    $stmt1->execute([$txId, $orderNum]);
+                    if ($stmt1->rowCount() !== 1) {
+                        http_response_code(409);
+                        $errorMsg = 'This UPI transaction changed before approval. Refresh and verify its current status.';
+                    } elseif (!PaymentManager::markOrderPaidAndAdjustStock($orderNum, 'direct_upi', $utrRef)) {
+                        http_response_code(503);
+                        $errorMsg = 'The UTR is verified and saved as captured, but order or inventory reconciliation failed. Review this transaction before retrying.';
+                    } else {
+                        $successMsg = "Order #{$orderNum} payment was verified and recorded. Review fulfillment and any reconciliation flags before dispatch.";
+                    }
+                }
+            }
 
-            $successMsg = "Order #{$orderNum} has been verified, marked as Paid, and inventory stock decremented!";
         } catch (\Throwable $e) {
-            $errorMsg = "Error approving payment: " . $e->getMessage();
+            error_log('Manual payment approval failed: ' . $e->getMessage());
+            http_response_code(500);
+            $errorMsg = 'Payment approval failed. Check the transaction ledger before retrying.';
         }
+    } else {
+        http_response_code(400);
+        $errorMsg = 'A valid transaction, order number, and 12-digit UTR are required.';
     }
 }
 
@@ -105,6 +151,11 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                     <span><?= htmlspecialchars($successMsg) ?></span>
                 </div>
             <?php endif; ?>
+            <?php if (!empty($errorMsg)): ?>
+                <div role="alert" style="background:#FEF2F2; border:1px solid #DC2626; color:#991B1B; padding:12px 16px; border-radius:8px; margin-bottom:16px; font-weight:700;">
+                    <?= htmlspecialchars($errorMsg, ENT_QUOTES, 'UTF-8') ?>
+                </div>
+            <?php endif; ?>
 
             <div class="adm-table-card">
                 <div class="adm-table-toolbar">
@@ -149,8 +200,10 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                                         </td>
                                         <td style="font-size:0.75rem; color:#64748B;"><?= date('d M Y, h:i A', strtotime($tx['created_at'])) ?></td>
                                         <td>
-                                            <form method="POST" style="margin:0;" onsubmit="return confirm('Confirm approval for Order #<?= htmlspecialchars($tx['order_number']) ?>?');">
+                                            <?php if (($tx['gateway'] ?? '') === 'direct_upi' && preg_match('/^\d{12}$/', (string)($tx['utr_reference'] ?? ''))): ?>
+                                            <form method="POST" style="margin:0;">
                                                 <input type="hidden" name="action" value="approve_utr">
+                                                <input type="hidden" name="_csrf" value="<?= htmlspecialchars($pageCsrfToken, ENT_QUOTES, 'UTF-8') ?>">
                                                 <input type="hidden" name="tx_id" value="<?= $tx['id'] ?>">
                                                 <input type="hidden" name="order_number" value="<?= htmlspecialchars($tx['order_number']) ?>">
                                                 <input type="hidden" name="utr_ref" value="<?= htmlspecialchars($tx['utr_reference'] ?? '') ?>">
@@ -159,6 +212,9 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                                                     <span>Approve &amp; Mark Paid</span>
                                                 </button>
                                             </form>
+                                            <?php else: ?>
+                                                <span style="color:#64748B; font-size:0.75rem;">Awaiting verified gateway or UTR</span>
+                                            <?php endif; ?>
                                         </td>
                                     </tr>
                                 <?php endforeach; ?>

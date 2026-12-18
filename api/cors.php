@@ -15,7 +15,9 @@ $allowedOrigins = [
     'http://localhost',
     'http://localhost:3000',
     'http://localhost:8000',
-    'http://127.0.0.1'
+    'http://localhost:8080',
+    'http://127.0.0.1',
+    'http://127.0.0.1:8080'
 ];
 
 function dt_send_header(string $header): void
@@ -42,7 +44,9 @@ function cors_headers(): void
         'http://localhost',
         'http://localhost:3000',
         'http://localhost:8000',
-        'http://127.0.0.1'
+        'http://localhost:8080',
+        'http://127.0.0.1',
+        'http://127.0.0.1:8080'
     ];
     $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
     
@@ -78,7 +82,10 @@ function cors_headers(): void
         dt_send_header('Strict-Transport-Security: max-age=31536000; includeSubDomains; preload');
     }
     
-    dt_send_header('Content-Security-Policy: default-src \'self\'; script-src \'self\' \'unsafe-inline\' https://fonts.googleapis.com https://fonts.gstatic.com; style-src \'self\' \'unsafe-inline\' https://fonts.googleapis.com; font-src \'self\' https://fonts.gstatic.com; img-src \'self\' data: https:; connect-src \'self\' https://api.razorpay.com https://sandbox.cashfree.com https://api.cashfree.com; frame-src \'self\' https://api.razorpay.com;');
+    // API responses are JSON or downloads, never executable web documents.
+    // Deny resource loading here rather than carrying the storefront's old
+    // inline-script/style allowances into every API response.
+    dt_send_header('Content-Security-Policy: default-src \'none\'; base-uri \'none\'; form-action \'none\'; frame-ancestors \'none\';');
 }
 
 function cors_preflight(): void

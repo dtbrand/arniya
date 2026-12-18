@@ -63,7 +63,7 @@
         const submitBtn = form ? form.querySelector('button[type="submit"]') : null;
         if (submitBtn) { submitBtn.disabled = true; }
 
-        (window.dtAdminFetch || fetch)('/api/customer_notes.php', {
+        window.dtAdminFetch('/api/customer_notes.php', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
             credentials: 'same-origin',
@@ -152,9 +152,9 @@
         if (el('dtAdminAddrGst')) el('dtAdminAddrGst').value = '';
         if (el('dtAdminAddrLine1')) el('dtAdminAddrLine1').value = '';
         if (el('dtAdminAddrLine2')) el('dtAdminAddrLine2').value = '';
-        if (el('dtAdminAddrCity')) el('dtAdminAddrCity').value = 'Surat';
-        if (el('dtAdminAddrState')) el('dtAdminAddrState').value = 'Gujarat';
-        if (el('dtAdminAddrPin')) el('dtAdminAddrPin').value = '395002';
+        if (el('dtAdminAddrCity')) el('dtAdminAddrCity').value = '';
+        if (el('dtAdminAddrState')) el('dtAdminAddrState').value = '';
+        if (el('dtAdminAddrPin')) el('dtAdminAddrPin').value = '';
         if (el('dtAdminAddrDefault')) el('dtAdminAddrDefault').checked = false;
 
         modal.style.display = 'flex';
@@ -183,9 +183,9 @@
         if (el('dtAdminAddrGst')) el('dtAdminAddrGst').value = addr.gstin || '';
         if (el('dtAdminAddrLine1')) el('dtAdminAddrLine1').value = addr.address_line1 || '';
         if (el('dtAdminAddrLine2')) el('dtAdminAddrLine2').value = addr.address_line2 || '';
-        if (el('dtAdminAddrCity')) el('dtAdminAddrCity').value = addr.city || 'Surat';
-        if (el('dtAdminAddrState')) el('dtAdminAddrState').value = addr.state || 'Gujarat';
-        if (el('dtAdminAddrPin')) el('dtAdminAddrPin').value = addr.pincode || '395002';
+        if (el('dtAdminAddrCity')) el('dtAdminAddrCity').value = addr.city || '';
+        if (el('dtAdminAddrState')) el('dtAdminAddrState').value = addr.state || '';
+        if (el('dtAdminAddrPin')) el('dtAdminAddrPin').value = addr.pincode || '';
         if (el('dtAdminAddrDefault')) el('dtAdminAddrDefault').checked = !!addr.is_default;
 
         modal.style.display = 'flex';
@@ -224,8 +224,8 @@
             toast('Invalid customer ID.', 'danger');
             return false;
         }
-        if (!addr1 || !city || !pin) {
-            toast('Please enter address line 1, city, and 6-digit PIN code.', 'danger');
+        if (!addr1 || !city || !state || !/^\d{6}$/.test(pin)) {
+            toast('Enter address line 1, city, state, and a valid 6-digit PIN code.', 'danger');
             return false;
         }
 
@@ -236,7 +236,7 @@
             saveBtn.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#111827" stroke-width="2.5" style="animation: dtSpin 1s linear infinite;"><circle cx="12" cy="12" r="10" stroke-opacity="0.25" stroke="currentColor"></circle><path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor"></path></svg> <span>Saving...</span>';
         }
 
-        (window.dtAdminFetch || fetch)('/api/customer_addresses.php', {
+        window.dtAdminFetch('/api/customer_addresses.php', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
             credentials: 'same-origin',
@@ -284,7 +284,7 @@
 
     window.setCustomerDefaultShipping = function (addrId, customerId) {
         if (!addrId || !customerId) return;
-        (window.dtAdminFetch || fetch)('/api/customer_addresses.php', {
+        window.dtAdminFetch('/api/customer_addresses.php', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
             credentials: 'same-origin',
@@ -310,7 +310,7 @@
 
     window.setCustomerDefaultBilling = function (addrId, customerId) {
         if (!addrId || !customerId) return;
-        (window.dtAdminFetch || fetch)('/api/customer_addresses.php', {
+        window.dtAdminFetch('/api/customer_addresses.php', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
             credentials: 'same-origin',
@@ -338,7 +338,7 @@
         if (!addrId || !customerId) return;
         if (!confirm('Are you sure you want to remove this saved address?')) return;
 
-        (window.dtAdminFetch || fetch)('/api/customer_addresses.php', {
+        window.dtAdminFetch('/api/customer_addresses.php', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
             credentials: 'same-origin',

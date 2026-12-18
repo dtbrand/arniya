@@ -1,13 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted with dual relative fallback) */
-$__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+/* Require the admin guard before handling payment records. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = __DIR__ . '/../includes/adminguard.php';
-    if (!is_file($__dtg)) {
-        $__dtg = dirname(__DIR__, 2) . '/admin/includes/adminguard.php';
-    }
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) require_once $__dtg;
+require_once $__dtg;
 
 /**
  * index.php - DT Brand's Master Payments & Audit Ledger
@@ -38,6 +36,7 @@ $filterStatus = trim((string)($_GET['status'] ?? ''));
 $searchQuery = trim((string)($_GET['q'] ?? ''));
 
 $transactions = [];
+$ledgerAvailable = $pdo !== null && !Database::isMockMode();
 
 if ($pdo !== null && !Database::isMockMode()) {
     try {
@@ -80,10 +79,63 @@ if ($pdo !== null && !Database::isMockMode()) {
         $stmt = $pdo->prepare($sql);
         $stmt->execute($params);
         $transactions = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $ledgerAvailable = true;
 
     } catch (\Throwable $e) {
         error_log("Admin Payments index query error: " . $e->getMessage());
+        $ledgerAvailable = false;
     }
+}
+
+if (($_GET['export'] ?? '') === 'csv') {
+    if (!$ledgerAvailable) {
+        http_response_code(503);
+        exit('Payment ledger export is unavailable until live transaction data can be read.');
+    }
+    try {
+        $countStmt = $pdo->prepare("SELECT COUNT(*) FROM `payment_transactions` {$whereClause}");
+        $countStmt->execute($params);
+        $expectedCount = (int)$countStmt->fetchColumn();
+    } catch (\Throwable $e) {
+        http_response_code(503);
+        exit('Payment ledger export is unavailable because the filtered transaction count could not be read.');
+    }
+    $safeCell = static function ($value): string {
+        $text = (string)$value;
+        return $text !== '' && preg_match('/^(?:[\t\r]|[\s\x00-\x1F]*[=+@-])/', $text) ? "'" . $text : $text;
+    };
+    header('Content-Type: text/csv; charset=utf-8');
+    header('Content-Disposition: attachment; filename="payment_transactions_' . date('Ymd_His') . '.csv"');
+    header('Cache-Control: private, no-cache, no-store, must-revalidate');
+    $output = fopen('php://output', 'w');
+    fputs($output, "\xEF\xBB\xBF");
+    fputcsv($output, ['Transaction ID', 'Order Number', 'Customer', 'Phone', 'Amount (INR)', 'Gateway', 'Status', 'UTR / Gateway Reference', 'Created At']);
+    $exportedCount = 0;
+    try {
+        for ($offset = 0; $offset < $expectedCount; $offset += 500) {
+            $exportStmt = $pdo->prepare("SELECT * FROM `payment_transactions` {$whereClause} ORDER BY `id` DESC LIMIT 500 OFFSET {$offset}");
+            $exportStmt->execute($params);
+            $batch = $exportStmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+            foreach ($batch as $transaction) {
+                fputcsv($output, [
+                    (int)($transaction['id'] ?? 0), $safeCell($transaction['order_number'] ?? ''),
+                    $safeCell($transaction['customer_name'] ?? ''), $safeCell($transaction['customer_phone'] ?? ''),
+                    number_format((float)($transaction['amount'] ?? 0), 2, '.', ''), $safeCell($transaction['gateway'] ?? ''),
+                    $safeCell($transaction['status'] ?? ''), $safeCell($transaction['utr_reference'] ?? ($transaction['gateway_payment_id'] ?? '')),
+                    $safeCell($transaction['created_at'] ?? ''),
+                ]);
+            }
+            $exportedCount += count($batch);
+            if (count($batch) < min(500, $expectedCount - $offset)) break;
+        }
+    } catch (\Throwable $e) {
+        error_log('Payment transaction CSV export failed mid-stream: ' . $e->getMessage());
+    }
+    if ($exportedCount !== $expectedCount) {
+        fputcsv($output, ['EXPORT INCOMPLETE', '', '', '', '', '', '', '', 'Expected ' . $expectedCount . ' transactions; exported ' . $exportedCount . '. Retry after checking payment storage.']);
+    }
+    fclose($output);
+    exit;
 }
 
 $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1.5px; display:inline-block;"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>';
@@ -168,7 +220,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title">
                         <span>Payment Gateways &amp; Ledger Settlement</span>
-                        <span class="adm-badge gold">100% Real Audit</span>
+                        <span class="adm-badge <?= $ledgerAvailable ? 'gold' : 'amber' ?>"><?= $ledgerAvailable ? 'LIVE LEDGER' : 'DATA UNAVAILABLE' ?></span>
                     </h1>
                     <p class="adm-page-subtitle">Unified ledger tracking Instant UPI, Razorpay, Cashfree, COD, and UTR settlement verification.</p>
                 </div>
@@ -200,6 +252,12 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                 </div>
             </div>
 
+            <?php if (!$ledgerAvailable): ?>
+                <div role="status" style="margin:0 0 16px; padding:14px 16px; border:1px solid #F59E0B; border-radius:10px; background:#FFFBEB; color:#78350F;">
+                    <strong>Payment ledger unavailable.</strong> The live payment database could not be read. Totals and transaction results are not verified.
+                </div>
+            <?php endif; ?>
+
             <!-- KPI Metric Cards with Real Indian Rupee (₹) SVGs -->
             <div class="adm-kpi-grid">
                 <div class="adm-kpi-card">
@@ -209,7 +267,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val"><?= $rupeeSvg ?> <?= number_format($totalCollections, 2) ?></div>
+                    <div class="adm-kpi-val"><?= $ledgerAvailable ? $rupeeSvg . ' ' . number_format($totalCollections, 2) : '—' ?></div>
                     <div class="adm-kpi-bottom">
                         <span class="adm-kpi-delta up">Live Database Collections</span>
                     </div>
@@ -222,7 +280,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"></path></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val"><?= $rupeeSvg ?> <?= number_format($upiCollections, 2) ?></div>
+                    <div class="adm-kpi-val"><?= $ledgerAvailable ? $rupeeSvg . ' ' . number_format($upiCollections, 2) : '—' ?></div>
                     <div class="adm-kpi-bottom">
                         <span class="adm-kpi-delta up">Direct 0% Fee UPI Transfers</span>
                     </div>
@@ -235,7 +293,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val"><?= $rupeeSvg ?> <?= number_format($cardCollections, 2) ?></div>
+                    <div class="adm-kpi-val"><?= $ledgerAvailable ? $rupeeSvg . ' ' . number_format($cardCollections, 2) : '—' ?></div>
                     <div class="adm-kpi-bottom">
                         <span class="adm-kpi-delta up">Razorpay &amp; Cashfree</span>
                     </div>
@@ -248,7 +306,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#B45309" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val" style="color:<?= $pendingVerificationsCount > 0 ? '#B45309' : '#15803D' ?>;"><?= $pendingVerificationsCount ?></div>
+                    <div class="adm-kpi-val" style="color:<?= !$ledgerAvailable || $pendingVerificationsCount > 0 ? '#B45309' : '#15803D' ?>;"><?= $ledgerAvailable ? $pendingVerificationsCount : '—' ?></div>
                     <div class="adm-kpi-bottom">
                         <a href="/admin/payments/pending.php" style="font-size:0.75rem; color:#8A681F; font-weight:700; text-decoration:none;">Review Pending UTRs <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-left:4px;"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg></a>
                     </div>
@@ -290,7 +348,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
             <div class="adm-table-card">
                 <div class="adm-table-toolbar">
                     <div><h3 style="font-family:var(--adm-font-serif); font-size:1.05rem; font-weight:800; margin:0;">Transaction Audit Trail (<?= count($transactions) ?> Records)</h3></div>
-                    <button class="dt-btn dt-btn-pale dt-btn-sm" style="display:inline-flex; align-items:center; gap:6px;" onclick="exportTableToCSV('payments_ledger.csv')">
+                    <button class="dt-btn dt-btn-pale dt-btn-sm" style="display:inline-flex; align-items:center; gap:6px;" onclick="exportPaymentLedgerCsv()">
                         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                         <span>Export CSV</span>
                     </button>
@@ -351,7 +409,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                                                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
                                                     <span>View</span>
                                                 </a>
-                                                <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="display:inline-flex; align-items:center; gap:4px; padding:3px 8px; font-size:0.72rem;" onclick="viewPayload(<?= htmlspecialchars(json_encode($tx), ENT_QUOTES, 'UTF-8') ?>)">
+                                                <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="display:inline-flex; align-items:center; gap:4px; padding:3px 8px; font-size:0.72rem;" onclick="viewPayload(<?= htmlspecialchars(json_encode($tx, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>)">
                                                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
                                                     <span>Payload</span>
                                                 </button>
@@ -362,7 +420,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                             <?php else: ?>
                                 <tr>
                                     <td colspan="9" style="text-align:center; padding:35px; color:#64748B;">
-                                        No transactions found matching current filter criteria.
+                                        <?= $ledgerAvailable ? 'No transactions found matching current filter criteria.' : 'Transaction results are unavailable until the live payment database can be read.' ?>
                                     </td>
                                 </tr>
                             <?php endif; ?>
@@ -396,25 +454,10 @@ function viewPayload(tx) {
     document.getElementById('payloadModalBg').classList.add('active');
 }
 
-function exportTableToCSV(filename) {
-    var csv = [];
-    var rows = document.querySelectorAll("#paymentsLedgerTable tr");
-    for (var i = 0; i < rows.length; i++) {
-        var row = [], cols = rows[i].querySelectorAll("td, th");
-        for (var j = 0; j < cols.length - 1; j++) {
-            var text = cols[j].innerText.replace(/(\r\n|\n|\r)/gm, " ").replace(/"/g, '""');
-            row.push('"' + text.trim() + '"');
-        }
-        csv.push(row.join(","));
-    }
-    var csvFile = new Blob([csv.join("\n")], { type: "text/csv" });
-    var downloadLink = document.createElement("a");
-    downloadLink.download = filename;
-    downloadLink.href = window.URL.createObjectURL(csvFile);
-    downloadLink.style.display = "none";
-    document.body.appendChild(downloadLink);
-    downloadLink.click();
-    document.body.removeChild(downloadLink);
+function exportPaymentLedgerCsv() {
+    const params = new URLSearchParams(window.location.search);
+    params.set('export', 'csv');
+    window.dtDownloadCsv(window.location.pathname + '?' + params.toString(), 'dtbrand-payments.csv');
 }
 </script>
 <script src="/admin/assets/js/admin.js?v=<?php echo time(); ?>"></script>

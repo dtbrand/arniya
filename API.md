@@ -1,8 +1,10 @@
 # API Reference — DT Brand's & Jai Hanuman Tex
 
-All endpoints live under `/api/` and speak JSON. There are **43 top-level PHP
-endpoints plus 18 sub-routers** (measured 2026-09-13). Every write endpoint is
-guarded; reads that expose business data require admin too.
+All endpoints live under `/api/` and primarily speak JSON. The current tree has
+81 PHP files under `/api/`; nested routers and helper files are included in
+that count, so this is not a count of independently callable routes. Every write endpoint is
+guarded. Public catalogue reads are limited to published products with role-masked pricing;
+private customer and operational reads require the appropriate session, owner, role, or admin guard.
 
 ## Conventions
 
@@ -21,46 +23,52 @@ guarded; reads that expose business data require admin too.
 
 | Endpoint | Methods | Guard | Purpose |
 | --- | --- | --- | --- |
-| `api/products.php` | GET, POST, PUT, DELETE | Admin for writes | Product CRUD, listing, filtering |
+| `api/products.php` | GET, POST, PUT, DELETE | Admin for writes | Product CRUD and role-priced listing/filtering. List GET defaults to `limit=50`, clamps to 1–100, accepts `offset` (0–1,000,000), and returns `count`, `total_count`, `limit`, `offset`, and `has_more`. |
 | `api/search.php` | GET | Public | Catalogue search |
 | `api/cart.php` | GET, POST | Customer/session | Cart validation, live stock check, coupon application |
 | `api/wishlist.php` | GET, POST | Customer/session | Wishlist toggle & listing |
 | `api/coupons.php` | GET, POST | Admin writes | Coupon CRUD + usage ledger |
-| `api/orders.php` | GET, POST | Session; **401 before DB** for details | Order creation (transactional), listing |
+| `api/orders.php` | GET, POST | Session/owner/admin; guest tracking is rate-limited and returns shipment fields only | Order creation (transactional), listing, secure order tracking |
 | `api/auth.php` + `api/auth/` | POST | Rate-limited | register / login / logout / forgot / reset / OTP |
-| `api/payments.php` + `api/payments/` | POST | Session | Checkout orchestration, gateway session creation (UPI deep links, Razorpay, Cashfree, COD, WhatsApp Pay) |
+| `api/payment/create_order.php`, `api/payment/verify.php` | POST | CSRF + order owner/guest session/admin | Current payment initialization and verification; reads amount from the saved order and commits verified captures with inventory updates |
+| `api/payments.php` | GET; legacy writes return 410 | Public, configured checkout methods by `channel` | Lists active gateways supported by checkout with safe public config; unsupported wallet/bank-transfer entries and hardcoded account details are omitted. Invalid channels return 400. Legacy `create_order`, `verify_signature`, and `cod_init` return 410. |
 | `api/shipping.php` | GET, POST | Mixed | Zones, rates, pincode serviceability |
 | `api/reviews.php` | GET, POST | Moderated | Verified-buyer reviews |
 | `api/content.php` | GET | Public | CMS hydration (banners, sliders, collections) |
 | `api/settings.php` | GET, POST | Admin | Runtime settings |
-| `api/whatsapp.php` | POST | Public forms | Enquiry / order hand-off logging |
+| `api/whatsapp.php` | GET reads; link generation accepts GET or POST; POST writes | Public info/link generation; admin RBAC for CRM data and template/status writes, with CSRF on POST | WhatsApp contact links, customer audiences/templates/leads, and CRM management. Provider dispatch and gateway health are explicitly unavailable until configured (503); no message is reported as sent. |
 | `api/pricing.php` | GET | Tiered | Tier-aware price matrix |
 | `api/wholesale.php`, `api/reseller.php`, `api/retailer.php` | GET, POST | Role-gated | Channel portals' data |
 | `api/customers.php` | GET, POST, PUT, DELETE | Admin | Customer CRM CRUD |
 | `api/customer_addresses.php`, `api/customer_notes.php` | GET, POST | Admin/owner | Address book, CRM notes |
 | `api/upload.php` | POST | Admin | Media uploads (extension + MIME validated) |
-| `api/download_product_media.php` | GET | Signed | Product media download |
+| `api/download_product_media.php` | GET | Public products; trade-only products require an eligible role | Product media download; ZIP packaging is limited to public image paths or pinned public HTTPS media |
 
 ### Admin operations (all `dt_api_require_admin()`)
 
 | Endpoint | Purpose |
 | --- | --- |
 | `api/admin_security.php` | Roles, permissions, active sessions |
-| `api/audit.php` / `api/db_audit.php` | Audit trail query/export; DB audit ledger |
+| `api/audit.php` | GET: audit query/export; POST: custom event append or retention purge (CSRF protected; custom append and purge are Super Admin only) |
+| `api/db_audit.php` | Retired legacy schema seeder; returns HTTP 410 |
 | `api/reports.php` | Analytics + CSV export studio |
 | `api/notifications.php` | Multi-channel notification queue, DLQ retry |
-| `api/integrations.php` | Gateway credentials (masked), diagnostics |
-| `api/system.php` / `api/db_optimize.php` / `api/db_sync.php` | System ops, DB optimise/sync |
+| `api/integrations.php` | GET: integration reads and safe diagnostics; POST: connection-test request, toggle, or masked config save (CSRF protected) |
+| `api/payment/admin_save.php` | POST only; gateway configuration requires Integrations permission and CSRF |
+| `api/payment/test_webhook.php` | POST only; retired simulation route returns 501 and never creates payment records |
+| `api/system/backup.php` | GET: list/download verified snapshots; POST: create/verify snapshots (CSRF protected, Super Admin only); download/verify require a canonical snapshot basename |
+| `api/backup_download.php` | GET only; verified SQL snapshot download for Super Admin |
+| `api/system.php` / `api/db_optimize.php` / `api/db_sync.php` | System changes and database operations are Super Admin/CSRF gated; feature, cron, and maintenance toggles require explicit boolean/0/1 state; System Governance text inputs and GET filters reject malformed shapes before dispatch; dangerous system actions require password re-authentication, limited to five checks per admin/IP in 15 minutes; database sync remains retired |
 | `api/developer.php` | Webhook queue, HMAC test tool, event replay |
-| `api/users.php` | Admin user management |
+| `api/users.php` | Compatibility route for admin account management; mutations use the shared security manager for validation, audit events, last-Super-Admin protection, and session revocation |
 | `api/attributes.php`, `api/brands.php`, `api/categories.php`, `api/variants.php` | Catalogue metadata CRUD |
-| `api/seed_demo_catalog.php` | Catalogue seeder (admin-only, installer path) |
+| `api/seed_demo_catalog.php` | Retired; returns HTTP 410 and does not seed production data |
 
 ### Health & webhooks
 
 | Endpoint | Guard | Purpose |
 | --- | --- | --- |
-| `api/health.php`, `api/db_health.php` | Admin (`db_health` runs migrations too) | Liveness + schema diagnostics |
+| `api/health.php`, `api/db_health.php` | Admin; DB health is read-only | Liveness + schema diagnostics |
 | `api/webhooks/razorpay.php` | HMAC-SHA256 vs `RAZORPAY_WEBHOOK_SECRET`, idempotent on event id | Payment capture → stock decrement |
 | `api/webhooks/cashfree.php`, `api/payments/cashfree_webhook.php` | Signature verify | Cashfree capture (see known issues) |
 | `api/webhooks/delhivery.php`, `bluedart.php`, `tci.php` | Signature/secret verify | Courier status ingest |
@@ -76,15 +84,8 @@ guarded; reads that expose business data require admin too.
 | `forgot_password` | 2 | 60 minutes |
 | `reset_password` | 3 | 60 minutes |
 
-> **Known bug (2026-09-13 audit):** `api/auth/index.php:46` calls
-> `DTBrand\RateLimiter::enforce(...)`, but `src/RateLimiter.php` declares the
-> class in the **global namespace**. The call throws
-> `Class "DTBrand\RateLimiter" not found` — every login/register attempt on
-> this router currently fatals before auth runs. `src/Auth.php` uses the
-> correct global `\RateLimiter`. Fix: either add `namespace DTBrand;` to
-> `src/RateLimiter.php` (and update `src/Auth.php` + tests) or import the
-> global class in the router. Details in
-> `docs/audits/2026-09-13-master-audit.md`.
+The router calls the global `\RateLimiter` class explicitly. Keep this aligned
+with `src/RateLimiter.php`, which intentionally has no namespace.
 
 ## Response Envelope
 

@@ -447,6 +447,9 @@
 .sys-maintenance-banner.inactive {
     background: linear-gradient(135deg, #15803D 0%, #16A34A 100%);
 }
+.sys-maintenance-banner.unknown {
+    background: linear-gradient(135deg, #92400E 0%, #B45309 100%);
+}
 
 /* ══════════════════════════════════════════
    SEARCH / FILTER ROW

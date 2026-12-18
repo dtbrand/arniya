@@ -1,10 +1,12 @@
 <?php
 /* DT admin access guard (auto-inserted) */
+/* Require the admin guard before reading or moderating reviews. */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) require_once $__dtg;
+require_once $__dtg;
 
 /**
  * pending.php - DT Brand's Admin Pending Review Moderation Queue
@@ -129,9 +131,9 @@ $pendingCount = count($pendingReviews);
                                 $rId = (int)$r['id'];
                                 $isVerified = !empty($r['verified_buyer']);
                                 ?>
-                                <tr id="reviewRow_<?= $rId ?>">
+                                <tr id="reviewRow_<?= (int)$rId ?>">
                                     <td>
-                                        <input type="checkbox" class="review-checkbox" value="<?= $rId ?>" onchange="updateSelectedCount()" style="width:16px; height:16px; cursor:pointer;">
+                                        <input type="checkbox" class="review-checkbox" value="<?= (int)$rId ?>" onchange="updateSelectedCount()" style="width:16px; height:16px; cursor:pointer;">
                                     </td>
                                     <td>
                                         <div style="font-weight:700; color:#181512; display:flex; align-items:center; gap:4px;">
@@ -174,11 +176,11 @@ $pendingCount = count($pendingReviews);
                                     </td>
                                     <td style="text-align:right;">
                                         <div style="display:inline-flex; gap:6px;">
-                                            <button type="button" class="dt-btn dt-btn-emerald dt-btn-sm" style="display:inline-flex; align-items:center; gap:4px;" onclick="moderateReview(<?= $rId ?>, 'approve')">
+                                            <button type="button" class="dt-btn dt-btn-emerald dt-btn-sm" style="display:inline-flex; align-items:center; gap:4px;" onclick="moderateReview(<?= (int)$rId ?>, 'approve')">
                                                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>
                                                 <span>Approve &amp; Publish</span>
                                             </button>
-                                            <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="color:#DC2626; border-color:#FECACA; background:#FEF2F2; display:inline-flex; align-items:center; gap:4px;" onclick="moderateReview(<?= $rId ?>, 'reject')">
+                                            <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="color:#DC2626; border-color:#FECACA; background:#FEF2F2; display:inline-flex; align-items:center; gap:4px;" onclick="moderateReview(<?= (int)$rId ?>, 'reject')">
                                                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
                                                 <span>Reject</span>
                                             </button>
@@ -217,7 +219,7 @@ function moderateReview(id, action, reason = '') {
     params.append('id', id);
     if (reason) params.append('reason', reason);
 
-    fetch('/api/reviews.php', { method: 'POST', body: params })
+    window.dtAdminFetch('/api/reviews.php', { method: 'POST', body: params })
         .then(res => res.json())
         .then(data => {
             if (!data || !data.success) {
@@ -243,30 +245,28 @@ function executeBatchAction(action) {
 
     const ids = Array.from(checkedBoxes).map(cb => parseInt(cb.value, 10));
     const verb = action === 'batch_approve' ? 'approve and publish' : 'reject';
-    if (!confirm(`Are you sure you want to ${verb} ${ids.length} selected review(s)?`)) {
-        return;
-    }
-
-    fetch('/api/reviews.php', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: action, ids: ids })
-    })
-    .then(res => res.json())
-    .then(data => {
-        if (!data || !data.success) {
-            toast('Batch action failed: ' + ((data && data.message) ? data.message : 'Please try again.'));
-            return;
-        }
-        ids.forEach(id => {
-            const r = document.getElementById('reviewRow_' + id);
-            if (r) r.remove();
+    window.dtShowConfirmModal(`Are you sure you want to ${verb} ${ids.length} selected review(s)?`, function() {
+        window.dtAdminFetch('/api/reviews.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: action, ids: ids })
+        })
+        .then(res => res.json())
+        .then(data => {
+            if (!data || !data.success) {
+                toast('Batch action failed: ' + ((data && data.message) ? data.message : 'Please try again.'));
+                return;
+            }
+            ids.forEach(id => {
+                const r = document.getElementById('reviewRow_' + id);
+                if (r) r.remove();
+            });
+            toast(data.message || 'Batch action completed successfully.');
+            updateSelectedCount();
+        })
+        .catch(() => {
+            toast('Network error during batch action.');
         });
-        toast(data.message || 'Batch action completed successfully.');
-        updateSelectedCount();
-    })
-    .catch(() => {
-        toast('Network error during batch action.');
     });
 }
 </script>

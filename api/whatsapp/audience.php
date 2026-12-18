@@ -17,8 +17,21 @@ use DTBrand\Database;
 
 dt_api_require_admin('build a WhatsApp broadcast audience');
 
-$allowed = ['wholesale', 'reseller', 'retailer', 'retail'];
-$type = strtolower(trim((string)($_GET['type'] ?? '')));
+if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'GET') {
+    http_response_code(405);
+    header('Allow: GET');
+    echo json_encode(['success' => false, 'error' => 'method_not_allowed', 'message' => 'Use GET to read the broadcast audience.']);
+    exit;
+}
+
+$allowed = ['all', 'wholesale', 'reseller', 'retailer', 'retail'];
+$rawType = $_GET['type'] ?? '';
+if (!is_string($rawType) || strlen($rawType) > 20) {
+    http_response_code(400);
+    echo json_encode(['success' => false, 'error' => 'invalid_audience_type', 'message' => 'Audience type must be bounded plain text.']);
+    exit;
+}
+$type = strtolower(trim($rawType));
 if (!in_array($type, $allowed, true)) {
     http_response_code(400);
     echo json_encode(['success' => false, 'message' => 'Unknown audience type. Use: ' . implode(', ', $allowed) . '.']);
@@ -29,19 +42,32 @@ $customers = [];
 $pdo = Database::getConnection();
 if ($pdo !== null && !Database::isMockMode()) {
     try {
-        $customers = Database::query(
-            "SELECT name, phone FROM customers
-             WHERE type = ? AND status = 'active' AND phone != ''
-             ORDER BY lifetime_spend DESC, id ASC
-             LIMIT 500",
-            [$type]
-        );
+        $customers = $type === 'all'
+            ? Database::query(
+                "SELECT name, phone FROM customers
+                 WHERE status = 'active' AND phone != ''
+                 ORDER BY lifetime_spend DESC, id ASC
+                 LIMIT 500"
+            )
+            : Database::query(
+                "SELECT name, phone FROM customers
+                 WHERE type = ? AND status = 'active' AND phone != ''
+                 ORDER BY lifetime_spend DESC, id ASC
+                 LIMIT 500",
+                [$type]
+            );
     } catch (\Throwable $e) {
-        $customers = [];
+        http_response_code(503);
+        echo json_encode(['success' => false, 'message' => 'Customer audience could not be loaded.']);
+        exit;
     }
+} elseif (!Database::isMockMode()) {
+    http_response_code(503);
+    echo json_encode(['success' => false, 'message' => 'Customer database is unavailable.']);
+    exit;
 }
 
-if (empty($customers)) {
+if (Database::isMockMode()) {
     // Seeded realistic sample audience for offline / test resilience
     $mockAudience = [
         'wholesale' => [
@@ -65,7 +91,13 @@ if (empty($customers)) {
             ['name' => 'Pooja Agarwal', 'phone' => '919871122334']
         ]
     ];
-    $customers = $mockAudience[$type] ?? $mockAudience['wholesale'];
+    $customers = $type === 'all' ? array_merge(...array_values($mockAudience)) : $mockAudience[$type];
 }
 
-echo json_encode(['success' => true, 'type' => $type, 'count' => count($customers), 'customers' => $customers]);
+echo json_encode([
+    'success' => true,
+    'type' => $type,
+    'count' => count($customers),
+    'demo' => Database::isMockMode(),
+    'customers' => $customers
+]);

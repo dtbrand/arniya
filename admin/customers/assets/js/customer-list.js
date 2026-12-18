@@ -46,6 +46,8 @@
             id: parseInt(c.id, 10) || 0,
             ref: 'CUST-' + (parseInt(c.id, 10) || 0),
             name: name || 'Unnamed customer',
+            businessName: (c.business_name || '').toString().trim(),
+            kycStatus: (c.kyc_status || 'unverified').toString().trim().toLowerCase(),
             initial: initial || '?',
             avatarColor: 'gold',
             email: (c.email || '').trim(),
@@ -144,19 +146,20 @@
                             </span>`;
 
             html += `
-                <tr class="${isChecked ? 'selected' : ''}" data-cust-id="${c.id}">
+                <tr class="${isChecked ? 'selected' : ''}" data-cust-id="${Number(c.id) || 0}">
                     <td style="width:36px; text-align:center;">
-                        <input type="checkbox" class="dt-cust-row-chk" onchange="window.toggleCustomerRowSelection(${c.id}, this.checked)" ${isChecked ? 'checked' : ''}>
+                        <input type="checkbox" class="dt-cust-row-chk" onchange="window.toggleCustomerRowSelection(${Number(c.id) || 0}, this.checked)" ${isChecked ? 'checked' : ''}>
                     </td>
                     <td>
                         <div class="dt-cust-avatar-cell">
                             <div class="dt-cust-avatar ${c.avatarColor}">${esc(c.initial)}</div>
                             <div class="dt-cust-name-wrap">
                                 <div class="dt-cust-name-row">
-                                    <a href="/admin/customers/view.php?id=${c.id}" class="dt-cust-name">${esc(c.name)}</a>
+                            <a href="/admin/customers/view.php?id=${Number(c.id) || 0}" class="dt-cust-name">${esc(c.name)}</a>
                                     ${/vip/i.test(c.tier) ? '<span class="dt-status-pill vip" style="font-size:0.6rem; padding:1px 5px;">VIP</span>' : ''}
                                 </div>
                                 <span class="dt-cust-id-badge">${esc(c.ref)}${c.city ? ' • ' + esc(c.city) : ''}</span>
+                                ${c.businessName && c.businessName.toLowerCase() !== c.name.toLowerCase() ? `<small style="display:block;color:#334155;font-size:0.66rem;font-weight:700;">Business: ${esc(c.businessName)}</small>` : ''}
                             </div>
                         </div>
                     </td>
@@ -166,8 +169,11 @@
                             <span class="dt-cust-email">${c.email ? esc(c.email) : '—'}</span>
                         </div>
                     </td>
-                    <td><span class="dt-status-pill" style="background:#FAF8F4; border:1px solid #EAE5D9; color:#4B5563;">${esc(c.type)}</span></td>
-                    <td style="text-align:center; font-weight:800; color:#181512;">${c.orders} Orders</td>
+                    <td>
+                        <span class="dt-status-pill" style="background:#FAF8F4; border:1px solid #EAE5D9; color:#4B5563;">${esc(c.type)}</span>
+                        ${['Wholesale', 'Retailer', 'Reseller'].includes(c.type) ? `<small style="display:block;margin-top:4px;font-size:0.62rem;font-weight:800;color:${c.kycStatus === 'verified' ? '#15803D' : (c.kycStatus === 'rejected' ? '#B91C1C' : '#B45309')};">KYC ${esc(c.kycStatus.toUpperCase())}</small>` : ''}
+                    </td>
+                    <td style="text-align:center; font-weight:800; color:#181512;">${Number(c.orders) || 0} Orders</td>
                     <td>
                         <div class="dt-cust-money">${formatRupee(c.spent)}</div>
                         <small style="color:#78716C; font-size:0.65rem;">AOV: ${formatRupee(c.aov)}</small>
@@ -183,13 +189,13 @@
                     <td style="text-align:right;">
                         <div class="dt-cust-actions-cell">
                             ${waBtn}
-                            <a href="/admin/customers/view.php?id=${c.id}" class="dt-cust-act-btn view" title="View 360° Profile">
+                            <a href="/admin/customers/view.php?id=${Number(c.id) || 0}" class="dt-cust-act-btn view" title="View 360° Profile">
                                 <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
                             </a>
-                            <a href="/admin/customers/edit.php?id=${c.id}" class="dt-cust-act-btn edit" title="Edit Customer">
+                            <a href="/admin/customers/edit.php?id=${Number(c.id) || 0}" class="dt-cust-act-btn edit" title="Edit Customer">
                                 <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
                             </a>
-                            <button type="button" class="dt-cust-act-btn danger" onclick="window.deleteCustomerSingle(${c.id}, '${esc(c.name).replace(/'/g, "\\'")}')" title="Permanently Delete Customer" style="background:#FEF2F2; color:#DC2626; border-color:#FCA5A5; cursor:pointer;">
+                            <button type="button" class="dt-cust-act-btn danger" onclick="window.deleteCustomerSingle(${Number(c.id) || 0}, ${esc(JSON.stringify(String(c.name)))})" title="Permanently Delete Customer" style="background:#FEF2F2; color:#DC2626; border-color:#FCA5A5; cursor:pointer;">
                                 <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.3"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
                             </button>
                         </div>
@@ -596,7 +602,7 @@
         params.append('action', 'delete');
         params.append('id', String(id));
 
-        (window.dtAdminFetch || fetch)('/api/customers.php', {
+        window.dtAdminFetch('/api/customers.php', {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Requested-With': 'XMLHttpRequest' },
             body: params.toString()

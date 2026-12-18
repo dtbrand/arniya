@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling catalogue data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * subcategories/add.php — Add Subcategory
@@ -37,7 +43,7 @@ $active_subnav = "subcategories";
                 </div>
             </div>
 
-            <?php include_once __DIR__ . '/../components/category-form.php'; ?>
+            <?php include_once __DIR__ . '/../components/subcategory-form.php'; ?>
 
         </main>
         <?php include_once __DIR__ . '/../../includes/adminfooter.php'; ?>
@@ -45,6 +51,6 @@ $active_subnav = "subcategories";
 </div>
 
 <script src="/admin/catalogue/assets/js/catalogue.js?v=<?php echo time(); ?>"></script>
-<script src="/admin/catalogue/assets/js/categories.js?v=<?php echo time(); ?>"></script>
+<script src="/admin/catalogue/assets/js/subcategories.js?v=<?php echo time(); ?>"></script>
 </body>
 </html>

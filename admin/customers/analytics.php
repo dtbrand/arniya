@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = __DIR__ . '/../includes/adminguard.php'; if (!is_file($__dtg)) $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling customer data. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * analytics.php - Customer analytics computed from `customers` and `orders`
@@ -35,11 +41,17 @@ use DTBrand\CustomerManager;
 $DT_ORDER_CAP = 200000;
 
 $customers      = CustomerManager::getAll();
+$customerReadStatus = CustomerManager::getReadStatus();
 $totalCustomers = count($customers);
 
 $pdo       = Database::getConnection();
 $dbLive    = ($pdo !== null && !Database::isMockMode());
-$loadError = '';
+$loadErrors = [];
+if ($customerReadStatus !== 'database') {
+    $loadErrors[] = $customerReadStatus === 'unavailable'
+        ? 'Customer records are unavailable because the database connection could not be confirmed.'
+        : 'Customer records could not be read; customer totals and cohorts are unavailable.';
+}
 $orderRows = [];
 $capped    = false;
 
@@ -49,17 +61,21 @@ if ($dbLive) {
         // lifetime value and count a cancellation as a retained customer.
         $st = $pdo->query("SELECT `customer_id`, `created_at`, `total_amount`, `channel`
                              FROM `orders`
-                            WHERE `fulfillment_status` <> 'cancelled'
+                            WHERE (`fulfillment_status` IS NULL OR LOWER(`fulfillment_status`) <> 'cancelled')
                             ORDER BY `created_at` ASC
                             LIMIT " . (int)$DT_ORDER_CAP);
-        $orderRows = $st ? $st->fetchAll(\PDO::FETCH_ASSOC) : [];
+        if (!$st) throw new \RuntimeException('Orders query did not execute.');
+        $orderRows = $st->fetchAll(\PDO::FETCH_ASSOC) ?: [];
         $capped    = count($orderRows) >= $DT_ORDER_CAP;
-    } catch (\Exception $e) {
-        $loadError = 'The orders table could not be read, so nothing below that depends on order history can be shown.';
+    } catch (\Throwable $e) {
+        error_log('Admin customer analytics order read failed: ' . $e->getMessage());
+        $loadErrors[] = 'The orders table could not be read, so order-dependent analytics are unavailable.';
     }
 } else {
-    $loadError = 'No database connection, so there is no customer or order history to analyse.';
+    $loadErrors[] = 'No database connection is available, so customer and order history cannot be analysed.';
 }
+$loadError = implode(' ', $loadErrors);
+$dataUnavailable = $loadError !== '';
 
 // ── Per-customer order aggregate ────────────────────────────────────────────
 // Built from the order rows rather than customers.total_orders / lifetime_spend
@@ -343,7 +359,7 @@ $active_subnav = "analytics";
                     <div class="dt-cust-title-group">
                         <h1 class="dt-cust-title">
                             <span>Customer Analytics</span>
-                            <span class="dt-cust-badge gold"><?php echo number_format($totalCustomers); ?> Customer<?php echo $totalCustomers === 1 ? '' : 's'; ?> &middot; <?php echo number_format($totalOrders); ?> Order<?php echo $totalOrders === 1 ? '' : 's'; ?></span>
+                            <span class="dt-cust-badge gold"><?php echo $dataUnavailable ? 'Analytics unavailable' : number_format($totalCustomers) . ' Customer' . ($totalCustomers === 1 ? '' : 's') . ' · ' . number_format($totalOrders) . ' Order' . ($totalOrders === 1 ? '' : 's'); ?></span>
                         </h1>
                         <p class="dt-cust-subtitle">Computed at page load from the customers table and every non-cancelled order. Nothing here is a stored or estimated figure.</p>
                     </div>
@@ -365,12 +381,12 @@ $active_subnav = "analytics";
                     </div>
                 </div>
 
-                <?php if ($loadError !== ''): ?>
+                <?php if ($dataUnavailable): ?>
                     <div class="dt-card" style="padding:14px 18px; border-left:3px solid #DC2626;">
-                        <div style="font-size:0.86rem; font-weight:800; color:#181512;">Order history unavailable</div>
+                        <div style="font-size:0.86rem; font-weight:800; color:#181512;">Customer analytics unavailable</div>
                         <p style="font-size:0.79rem; color:#57534E; margin:5px 0 0; line-height:1.55;"><?php echo htmlspecialchars($loadError); ?></p>
                     </div>
-                <?php endif; ?>
+                <?php else: ?>
 
                 <?php if ($capped): ?>
                     <div class="dt-card" style="padding:14px 18px; border-left:3px solid #B45309;">
@@ -631,7 +647,7 @@ $active_subnav = "analytics";
 
                 </div>
 
-
+                <?php endif; ?>
             </div>
 
         </main>
@@ -642,7 +658,7 @@ $active_subnav = "analytics";
 <script>
     // The old chart hardcoded [420,580,610,540,690,720] against a fixed y-axis
     // of 800 and called it "Live Trajectory". These are the real monthly counts.
-    window.dtAnalytics = <?php echo json_encode($chartPayload, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE); ?>;
+    window.dtAnalytics = <?php echo json_encode($chartPayload, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_UNICODE); ?>;
 </script>
 <script>
 (function () {

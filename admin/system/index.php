@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling system requests. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * admin/system/index.php — System Admin Suite Hub
@@ -21,19 +27,23 @@ $pillars = $health['pillars'] ?? [];
 $overall = $health['overall'] ?? 'unknown';
 
 /* ── Quick stats ── */
-$tablesCount = 0;
+$tablesCount = null;
 $phpVer      = phpversion();
 $memUsage    = number_format(memory_get_usage(true) / 1048576, 2);
 $peakMem     = number_format(memory_get_peak_usage(true) / 1048576, 2);
 
-if ($pdo !== null && !Database::isMockMode()) {
+if ($sm->isDatabaseAvailable() && !Database::isMockMode()) {
     try {
-        $tablesCount = (int)$pdo->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()")->fetchColumn();
-    } catch (\Exception $e) { $tablesCount = 0; }
+        $tablesCount = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
+            ? (int)$pdo->query("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")->fetchColumn()
+            : (int)$pdo->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()")->fetchColumn();
+    } catch (\Throwable $e) { $tablesCount = null; }
 }
 
 $migrations = $sm->getMigrationHistory();
 $runCount   = count(array_filter($migrations, fn($m) => $m['status'] === 'applied'));
+$opcacheStatus = function_exists('opcache_get_status') ? @opcache_get_status(false) : false;
+$opcacheEnabled = is_array($opcacheStatus) && !empty($opcacheStatus['opcache_enabled']);
 
 $active_nav    = 'system';
 $active_subnav = 'index';
@@ -71,6 +81,7 @@ $overallLabel = match($overall) {
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php include __DIR__ . '/_availability_notice.php'; ?>
 
             <!-- Page Header -->
             <div class="adm-page-head" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:18px;">
@@ -171,17 +182,18 @@ $overallLabel = match($overall) {
                         $diag = [
                             ['label'=>'PHP Version',       'value'=>'PHP '.$phpVer,                            'ok'=>true],
                             ['label'=>'Memory Usage',      'value'=>$memUsage.' / '.$peakMem.' MB (peak)',     'ok'=>(float)$memUsage < 128],
-                            ['label'=>'DB Tables',         'value'=>$tablesCount.' tables',                    'ok'=>$tablesCount > 0],
-                            ['label'=>'Migrations',        'value'=>$runCount.' applied',                      'ok'=>true],
-                            ['label'=>'OPcache',           'value'=>function_exists('opcache_get_status') ? 'Enabled' : 'Disabled', 'ok'=>function_exists('opcache_get_status')],
-                            ['label'=>'Server Software',   'value'=>substr($_SERVER['SERVER_SOFTWARE'] ?? 'Apache', 0, 28), 'ok'=>true],
-                            ['label'=>'Timezone',          'value'=>date_default_timezone_get(),               'ok'=>true],
-                            ['label'=>'Max Upload',        'value'=>ini_get('upload_max_filesize'),            'ok'=>true],
+                            ['label'=>'DB Tables',         'value'=>$tablesCount === null ? 'Not available' : $tablesCount.' tables', 'status'=>$tablesCount === null ? 'unknown' : ($tablesCount > 0 ? 'pass' : 'warn')],
+                            ['label'=>'Migrations',        'value'=>!$sm->isDatabaseAvailable() ? 'Not available' : $runCount.' applied', 'status'=>$sm->isDatabaseAvailable() ? 'pass' : 'unknown'],
+                            ['label'=>'OPcache',           'value'=>$opcacheEnabled ? 'Active' : (function_exists('opcache_get_status') && is_array($opcacheStatus) ? 'Inactive' : 'Not available'), 'status'=>$opcacheEnabled ? 'pass' : 'unknown'],
+                            ['label'=>'Server Software',   'value'=>substr($_SERVER['SERVER_SOFTWARE'] ?? 'Unknown', 0, 28), 'status'=>isset($_SERVER['SERVER_SOFTWARE']) ? 'pass' : 'unknown'],
+                            ['label'=>'Timezone',          'value'=>date_default_timezone_get(),               'status'=>'pass'],
+                            ['label'=>'Max Upload',        'value'=>ini_get('upload_max_filesize') ?: 'Unknown', 'status'=>ini_get('upload_max_filesize') ? 'pass' : 'unknown'],
                         ];
                         foreach ($diag as $d):
-                        $bg = $d['ok'] ? '#DCFCE7' : '#FEF2F2';
-                        $cl = $d['ok'] ? '#15803D' : '#DC2626';
-                        $bd = $d['ok'] ? '#BBF7D0' : '#FECACA';
+                        $diagStatus = $d['status'] ?? ((float)$memUsage < 128 ? 'pass' : 'warn');
+                        $bg = $diagStatus === 'pass' ? '#DCFCE7' : ($diagStatus === 'warn' ? '#FEF3C7' : '#F1F5F9');
+                        $cl = $diagStatus === 'pass' ? '#15803D' : ($diagStatus === 'warn' ? '#B45309' : '#64748B');
+                        $bd = $diagStatus === 'pass' ? '#BBF7D0' : ($diagStatus === 'warn' ? '#FDE68A' : '#CBD5E1');
                         ?>
                         <div style="padding:12px;background:<?= $bg ?>;border:1px solid <?= $bd ?>;border-radius:8px;">
                             <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:<?= $cl ?>;margin-bottom:4px;"><?= htmlspecialchars($d['label']) ?></div>

@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
-/* DT admin access guard */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling system requests. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * admin/system/backups.php — Database Backup Management
@@ -14,6 +20,8 @@ $csrf    = $_SESSION['csrf_token'] ?? bin2hex(random_bytes(16));
 $_SESSION['csrf_token'] = $csrf;
 
 $backups = $sm->getBackupHistory();
+$backupDir = dirname(__DIR__, 2) . '/backups';
+$backupStoreAvailable = is_dir($backupDir) && is_readable($backupDir);
 
 $totalSize = array_sum(array_column($backups, 'size_bytes'));
 if (!function_exists('fmtBytes')) {
@@ -32,7 +40,7 @@ $page_title    = 'Database Backups — DT Brand\'s';
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta charset="UTF-8"><meta name="csrf-token" content="<?= htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8') ?>"><meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><?= htmlspecialchars($page_title) ?></title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -45,6 +53,7 @@ $page_title    = 'Database Backups — DT Brand\'s';
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php include __DIR__ . '/_availability_notice.php'; ?>
 
             <div class="adm-page-head" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:18px;">
                 <div>
@@ -52,10 +61,10 @@ $page_title    = 'Database Backups — DT Brand\'s';
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>
                         Database Backups
                     </h1>
-                    <p class="adm-page-subtitle" style="margin:4px 0 0;color:#64748B;font-size:.82rem;">Automated and manual MySQL dumps with compression and password-protected deletion.</p>
+                    <p class="adm-page-subtitle" style="margin:4px 0 0;color:#64748B;font-size:.82rem;">Manual MySQL snapshots with structural checks and password-protected deletion. Restore integrity has not been verified.</p>
                 </div>
                 <div style="display:flex;gap:8px;">
-                    <button class="sys-btn-gold" onclick="sysRunBackup()">
+                    <button class="sys-btn-gold" onclick="sysRunBackup()" <?= !$sm->isDatabaseAvailable() ? 'disabled aria-disabled="true"' : '' ?>>
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>
                         Run Backup Now
                     </button>
@@ -71,39 +80,39 @@ $page_title    = 'Database Backups — DT Brand\'s';
                 <div class="sys-health-card pass">
                     <div class="sys-health-icon pass"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg></div>
                     <div class="sys-health-label">Total Backups</div>
-                    <div class="sys-health-value"><?= count($backups) ?></div>
-                    <div class="sys-health-meta">All time</div>
+                    <div class="sys-health-value"><?= $backupStoreAvailable ? count($backups) : 'N/A' ?></div>
+                    <div class="sys-health-meta"><?= $backupStoreAvailable ? 'Files currently indexed' : 'Backup directory unavailable' ?></div>
                 </div>
                 <div class="sys-health-card <?= !empty($backups) ? 'pass' : 'warn' ?>">
                     <div class="sys-health-icon <?= !empty($backups) ? 'pass' : 'warn' ?>">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
                     </div>
                     <div class="sys-health-label">Latest Backup</div>
-                    <div class="sys-health-value" style="font-size:12px;"><?= !empty($backups) ? htmlspecialchars($backups[0]['created_at'] ?? '—') : 'Never' ?></div>
-                    <div class="sys-health-meta"><?= !empty($backups) ? htmlspecialchars($backups[0]['filename'] ?? '') : 'Run your first backup' ?></div>
+                    <div class="sys-health-value" style="font-size:12px;"><?= !empty($backups) ? htmlspecialchars($backups[0]['created_at'] ?? '—') : ($backupStoreAvailable ? 'None found' : 'Unavailable') ?></div>
+                    <div class="sys-health-meta"><?= !empty($backups) ? htmlspecialchars($backups[0]['filename'] ?? '') : ($backupStoreAvailable ? 'No snapshot file was found' : 'Storage path could not be read') ?></div>
                 </div>
                 <div class="sys-health-card pass">
                     <div class="sys-health-icon pass">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
                     </div>
                     <div class="sys-health-label">Total Storage</div>
-                    <div class="sys-health-value"><?= fmtBytes((int)$totalSize) ?></div>
-                    <div class="sys-health-meta">Compressed SQL dumps</div>
+                    <div class="sys-health-value"><?= $backupStoreAvailable ? fmtBytes((int)$totalSize) : 'N/A' ?></div>
+                    <div class="sys-health-meta">SQL snapshots; restore has not been tested</div>
                 </div>
                 <div class="sys-health-card pass">
                     <div class="sys-health-icon pass">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
                     </div>
                     <div class="sys-health-label">Auto-Backup</div>
-                    <div class="sys-health-value">Daily</div>
-                    <div class="sys-health-meta">Cron: 0 2 * * *</div>
+                    <div class="sys-health-value">Unverified</div>
+                    <div class="sys-health-meta">No scheduler execution proof is available</div>
                 </div>
             </div>
 
             <!-- Backup Table -->
             <div class="sys-card">
                 <div class="sys-card-head">
-                    <h3 class="sys-card-title">Backup Archive (<?= count($backups) ?> files)</h3>
+                    <h3 class="sys-card-title">Backup Archive (<?= $backupStoreAvailable ? count($backups) . ' files' : 'unavailable' ?>)</h3>
                 </div>
                 <div class="sys-table-wrap">
                     <table class="sys-table">
@@ -120,7 +129,7 @@ $page_title    = 'Database Backups — DT Brand\'s';
                         </thead>
                         <tbody>
                         <?php if (empty($backups)): ?>
-                            <tr><td colspan="7" style="padding:24px;text-align:center;color:#94A3B8;font-size:13px;">No backups found. Run your first backup now.</td></tr>
+                            <tr><td colspan="7" style="padding:24px;text-align:center;color:#64748B;font-size:13px;"><?= $backupStoreAvailable ? 'No backups found. Run a backup when the database is available.' : 'Backup archive path is unavailable or unreadable.' ?></td></tr>
                         <?php else: ?>
                         <?php foreach ($backups as $bk): ?>
                             <tr>
@@ -132,21 +141,21 @@ $page_title    = 'Database Backups — DT Brand\'s';
                                 </td>
                                 <td class="mono"><?= htmlspecialchars(fmtBytes((int)($bk['size_bytes'] ?? 0))) ?></td>
                                 <td class="mono" style="white-space:nowrap;"><?= htmlspecialchars($bk['created_at'] ?? '—') ?></td>
-                                <td><?= htmlspecialchars($bk['created_by_name'] ?? 'System') ?></td>
+                                <td><?= htmlspecialchars($bk['created_by_name'] ?? 'Unknown') ?></td>
                                 <td>
-                                    <span class="sys-health-badge <?= ($bk['status'] ?? '') === 'success' ? 'pass' : 'fail' ?>" style="font-size:.65rem;">
+                                    <span class="sys-health-badge <?= ($bk['status'] ?? '') === 'invalid' ? 'fail' : 'warn' ?>" style="font-size:.65rem;">
                                         <?= strtoupper($bk['status'] ?? 'ok') ?>
                                     </span>
                                 </td>
                                 <td>
                                     <div style="display:flex;gap:6px;">
                                         <?php if (!empty($bk['filename'])): ?>
-                                        <a href="/backups/<?= htmlspecialchars(rawurlencode($bk['filename'])) ?>" class="sys-btn-pale" style="font-size:11px;padding:4px 9px;" download>
+                                        <button type="button" onclick="sysDownloadBackup(<?= htmlspecialchars(json_encode((string)$bk['filename'], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>)" class="sys-btn-pale" style="font-size:11px;padding:4px 9px;">
                                             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                                        </a>
+                                        </button>
                                         <?php endif; ?>
                                         <button class="sys-btn-danger" style="font-size:11px;padding:4px 9px;"
-                                            onclick="sysDeleteBackup('<?= htmlspecialchars($bk['filename'] ?? '') ?>')">
+                                            onclick="sysDeleteBackup(<?php echo htmlspecialchars(json_encode((string)($bk['filename'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">
                                             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
                                         </button>
                                     </div>
@@ -229,6 +238,38 @@ async function sysExecuteDeleteBackup() {
         sysToast(data.message || 'Done.', data.success ? 'success' : 'error');
         if (data.success) setTimeout(() => location.reload(), 1400);
     } catch(e) { sysToast('Delete failed.', 'error'); }
+}
+</script>
+<script>
+async function sysDownloadBackup(file) {
+    try {
+        const response = await fetch('/api/backup_download.php?file=' + encodeURIComponent(file), {
+            credentials: 'same-origin',
+            headers: { 'Accept': 'application/sql, application/json' }
+        });
+        const contentType = (response.headers.get('Content-Type') || '').toLowerCase();
+        if (!response.ok || contentType.indexOf('application/sql') === -1) {
+            const body = await response.text();
+            let message = body;
+            try {
+                const payload = JSON.parse(body);
+                message = payload.message || payload.error || body;
+            } catch (ignore) {}
+            throw new Error((message || 'Backup download failed.').trim().slice(0, 240));
+        }
+        const objectUrl = URL.createObjectURL(await response.blob());
+        const link = document.createElement('a');
+        link.href = objectUrl;
+        link.download = file;
+        link.style.display = 'none';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+        sysToast('Backup downloaded.', 'success');
+    } catch (error) {
+        sysToast(error.message || 'Backup download failed.', 'error');
+    }
 }
 </script>
 </body>

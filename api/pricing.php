@@ -17,33 +17,82 @@ cors_json();
 require_once __DIR__ . '/../src/Database.php';
 require_once __DIR__ . '/../src/PriceHistoryManager.php';
 require_once __DIR__ . '/../src/Money.php';
-require_once __DIR__ . '/../src/Auth.php';
 require_once __DIR__ . '/_guard.php';
 
 use DTBrand\PriceHistoryManager;
 use DTBrand\Money;
-use DTBrand\Auth;
 
 header('Content-Type: application/json; charset=utf-8');
 
 try {
-    Auth::initSession();
+    $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+    $input = $_POST;
+    $contentType = strtolower(trim(explode(';', (string)($_SERVER['CONTENT_TYPE'] ?? ''))[0]));
+    if ($method === 'POST' && $contentType === 'application/json') {
+        $decodedBody = json_decode((string)file_get_contents('php://input'));
+        if (!is_object($decodedBody)) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_json', 'message' => 'Request body must be a JSON object.']);
+            exit;
+        }
+        $input = array_merge($input, (array)$decodedBody);
+    }
 
-    $isAdmin = !empty($_SESSION['admin_logged_in']) || !empty($_SESSION['admin_user']);
-    $user = Auth::getCurrentUser() ?? ($_SESSION['user'] ?? null);
-    $role = strtolower(trim((string)($user['role'] ?? ($user['type'] ?? ''))));
+    $rawAction = $_GET['action'] ?? $input['action'] ?? 'history';
+    if (!is_string($rawAction)) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => 'invalid_action', 'message' => 'Action must be plain text.']);
+        exit;
+    }
+    $action = trim($rawAction);
 
-    if (!$isAdmin && $role !== 'admin' && $role !== 'superadmin') {
-        http_response_code(403);
-        echo json_encode([
-            'success' => false,
-            'error' => 'Forbidden: Price history and internal audit records are restricted to administrators only.'
-        ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+    if ($method === 'GET') {
+        $invalidField = null;
+        $numericFields = ['page' => 10, 'limit' => 10, 'product_id' => 10];
+        foreach ($numericFields as $field => $maxDigits) {
+            if (!array_key_exists($field, $_GET)) continue;
+            $value = $_GET[$field];
+            if (!(is_int($value) && $value >= 0) && !(is_string($value) && preg_match('/^[0-9]{1,' . $maxDigits . '}$/D', $value))) {
+                $invalidField = $field;
+                break;
+            }
+        }
+        foreach (['role_tier' => 40, 'product_type' => 40, 'search' => 200] as $field => $maxLength) {
+            if ($invalidField !== null || !array_key_exists($field, $_GET)) continue;
+            if (!is_string($_GET[$field]) || strlen($_GET[$field]) > $maxLength) $invalidField = $field;
+        }
+        if ($invalidField !== null) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_query', 'field' => $invalidField, 'message' => 'Pricing history filter has an invalid format.']);
+            exit;
+        }
+    }
+
+    if (!in_array($method, ['GET', 'POST'], true) || ($method === 'GET' && $action === 'record') || ($method === 'POST' && $action !== 'record')) {
+        http_response_code(405);
+        header('Allow: GET, POST, OPTIONS');
+        echo json_encode(['success' => false, 'error' => 'Method not allowed for this pricing action.'], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
         exit;
     }
 
+    dt_api_require_admin($method === 'POST' ? 'edit product price history' : 'view product price history');
+    if ($method === 'POST') {
+        $csrfToken = '';
+        foreach ([
+            $input['csrf_token'] ?? null,
+            $input['_csrf'] ?? null,
+            $_SERVER['HTTP_X_CSRF_TOKEN'] ?? null,
+            $_SERVER['HTTP_X_XSRF_TOKEN'] ?? null
+        ] as $csrfCandidate) {
+            if (is_string($csrfCandidate) && $csrfCandidate !== '') {
+                $csrfToken = $csrfCandidate;
+                break;
+            }
+        }
+        dt_api_require_csrf($csrfToken, []);
+    }
+
     $manager = PriceHistoryManager::getInstance();
-    $action = trim((string)($_REQUEST['action'] ?? 'history'));
 
     if ($action === 'history') {
         $page = (int)($_GET['page'] ?? 1);
@@ -90,32 +139,90 @@ try {
         exit;
     }
 
-    if ($action === 'record' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-        // Enforce CSRF token
-        $token = $_POST['csrf_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
-        $sessionToken = $_SESSION['csrf_token'] ?? '';
-        if (empty($token) || !hash_equals($sessionToken, $token)) {
-            http_response_code(403);
-            echo json_encode(['success' => false, 'error' => 'Forbidden: Invalid or expired CSRF token.'], JSON_PRETTY_PRINT);
+    if ($action === 'record' && $method === 'POST') {
+        $trackedFields = [
+            'mrp' => 'all',
+            'price' => 'customer',
+            'sale_price' => 'customer',
+            'customer_price' => 'customer',
+            'customer_sale_price' => 'customer',
+            'retail_price' => 'retailer',
+            'retailer_price' => 'retailer',
+            'retailer_sale_price' => 'retailer',
+            'reseller_price' => 'reseller',
+            'reseller_sale_price' => 'reseller',
+            'wholesale_price' => 'wholesale',
+            'wholesale_sale_price' => 'wholesale',
+            'wholesale_moq4_price' => 'wholesale',
+            'wholesale_moq8_price' => 'wholesale',
+            'full_set_retailer_price' => 'retailer',
+            'full_set_retailer_sale_price' => 'retailer',
+            'full_set_wholesale_price' => 'wholesale',
+            'full_set_wholesale_sale_price' => 'wholesale'
+        ];
+
+        $productIdRaw = $input['product_id'] ?? null;
+        $productId = null;
+        if (is_int($productIdRaw) && $productIdRaw > 0 && $productIdRaw <= 4294967295) {
+            $productId = $productIdRaw;
+        } elseif (is_string($productIdRaw) && preg_match('/^[1-9][0-9]{0,9}$/D', $productIdRaw)) {
+            $candidateId = (int)$productIdRaw;
+            if ($candidateId <= 4294967295) $productId = $candidateId;
+        }
+
+        $fieldName = $input['field_name'] ?? null;
+        $fieldRole = is_string($fieldName) ? ($trackedFields[$fieldName] ?? null) : null;
+        $productType = $input['product_type'] ?? 'single_piece';
+        $roleTier = $input['role_tier'] ?? $fieldRole;
+        $validPayload = $productId !== null
+            && $fieldRole !== null
+            && is_string($productType)
+            && in_array($productType, ['single_piece', 'full_set'], true)
+            && (!str_starts_with((string)$fieldName, 'full_set_') || $productType === 'full_set')
+            && is_string($roleTier)
+            && $roleTier === $fieldRole;
+
+        $parsePrice = static function ($value, bool &$valid): ?float {
+            if (is_int($value) || is_float($value)) {
+                $number = (float)$value;
+                if (is_finite($number) && $number >= 0 && $number <= 9999999999.99 && round($number, 2) === $number) {
+                    return $number;
+                }
+                $valid = false;
+                return null;
+            }
+            if (is_string($value) && preg_match('/^[0-9]{1,10}(?:\.[0-9]{1,2})?$/D', $value)) {
+                $number = (float)$value;
+                if ($number <= 9999999999.99) return $number;
+            }
+            $valid = false;
+            return null;
+        };
+
+        $validPrices = array_key_exists('new_price', $input);
+        $newPrice = $validPrices ? $parsePrice($input['new_price'], $validPrices) : null;
+        $oldPrice = null;
+        if (array_key_exists('old_price', $input) && $input['old_price'] !== null && $input['old_price'] !== '') {
+            $oldPrice = $parsePrice($input['old_price'], $validPrices);
+        }
+
+        $reasonRaw = $input['change_reason'] ?? $input['reason'] ?? '';
+        $validReason = is_string($reasonRaw) && strlen($reasonRaw) <= 255;
+        if (!$validPayload || !$validPrices || !$validReason) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_payload', 'message' => 'Price history fields must match the supported product, tier, and price formats.'], JSON_PRETTY_PRINT);
             exit;
         }
 
-        $input = json_decode(file_get_contents('php://input'), true) ?? $_POST;
-
-        $productId = (int)($input['product_id'] ?? 0);
-        $productType = (string)($input['product_type'] ?? 'single_piece');
-        $roleTier = (string)($input['role_tier'] ?? 'all');
-        $fieldName = (string)($input['field_name'] ?? '');
-        $oldPrice = isset($input['old_price']) && $input['old_price'] !== '' ? (float)$input['old_price'] : null;
-        $newPrice = (float)($input['new_price'] ?? 0.0);
-        $reason = (string)($input['change_reason'] ?? $input['reason'] ?? '');
-        $adminUser = (string)($_SESSION['admin_user']['name'] ?? ($_SESSION['admin_user']['username'] ?? 'admin'));
-        $adminId = !empty($_SESSION['admin_user']['id']) ? (int)$_SESSION['admin_user']['id'] : null;
-
-        if ($productId <= 0 || $fieldName === '') {
-            http_response_code(400);
-            echo json_encode(['success' => false, 'error' => 'Missing product_id or field_name'], JSON_PRETTY_PRINT);
-            exit;
+        $adminData = is_array($_SESSION['admin_user'] ?? null) ? $_SESSION['admin_user'] : [];
+        $adminName = $adminData['name'] ?? $adminData['username'] ?? 'admin';
+        $adminUser = is_string($adminName) && trim($adminName) !== '' ? substr(trim($adminName), 0, 100) : 'admin';
+        $adminIdRaw = $adminData['id'] ?? null;
+        $adminId = null;
+        if (is_int($adminIdRaw) && $adminIdRaw > 0 && $adminIdRaw <= 4294967295) {
+            $adminId = $adminIdRaw;
+        } elseif (is_string($adminIdRaw) && preg_match('/^[1-9][0-9]{0,9}$/D', $adminIdRaw) && (int)$adminIdRaw <= 4294967295) {
+            $adminId = (int)$adminIdRaw;
         }
 
         $ok = $manager->recordChange(

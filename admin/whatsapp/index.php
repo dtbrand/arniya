@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling WhatsApp requests. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * index.php — DT Brand's & Jai Hanuman Tex WhatsApp CRM & Broadcast Studio
@@ -20,6 +26,7 @@ $totalLeads = count($allCustomers);
 $totalWholesale = count($wholesalers);
 $totalReseller = count($resellers);
 $totalRetail = count($retailers);
+$isDemoData = Database::isMockMode();
 
 $page_title = "WhatsApp CRM & Broadcast Studio";
 $active_nav = "whatsapp";
@@ -52,7 +59,7 @@ $current_subnav = "chat";
                     <h1 class="adm-page-title" style="display:flex; align-items:center; gap:8px; margin:0;">
                         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="2.3"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
                         <span>WhatsApp CRM &amp; Broadcast Studio</span>
-                        <span class="adm-badge" style="background:#DCFCE7; color:#15803D; font-weight:800; font-size:0.7rem;"><span class="wa-radar-dot"></span> LIVE SUITE</span>
+                        <span class="adm-badge" style="background:#FAF5E8; color:#705114; font-weight:800; font-size:0.7rem;">ADMIN CONSOLE</span>
                     </h1>
                     <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Unified WhatsApp Business Concierge, B2B Broadcast Launcher &amp; Meta Cloud API Studio.</p>
                 </div>
@@ -60,7 +67,7 @@ $current_subnav = "chat";
                     <button type="button" class="wa-btn-pale" onclick="DTWhatsApp.pingGateway('hdrLatencyBadge', this)">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
                         <span>Ping Meta Cloud</span>
-                        <small id="hdrLatencyBadge" style="color:#15803D; font-weight:700;">42ms</small>
+                        <small id="hdrLatencyBadge" style="color:#64748B; font-weight:700;">Not checked</small>
                     </button>
                     <a href="/admin/admin.php" class="wa-btn-pale" style="text-decoration:none;">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
@@ -68,6 +75,10 @@ $current_subnav = "chat";
                     </a>
                 </div>
             </div>
+
+            <?php if ($isDemoData): ?>
+                <div role="status" style="background:#FFFBEB;border:1px solid #FDE68A;color:#78350F;border-radius:8px;padding:10px 12px;margin-bottom:14px;">Demo CRM contacts are shown because the live database is unavailable. No WhatsApp messages can be sent from this console.</div>
+            <?php endif; ?>
 
             <!-- Unified WhatsApp CRM Top Tab Navigation -->
             <div style="display:flex; gap:6px; overflow-x:auto; margin-bottom:16px; padding-bottom:4px; border-bottom:1px solid #E2E8F0;">
@@ -104,7 +115,7 @@ $current_subnav = "chat";
                     </div>
                     <div class="adm-kpi-val" style="font-size:1.5rem; font-weight:800; color:#111827; margin:6px 0;"><?= number_format($totalLeads) ?></div>
                     <div class="adm-kpi-bottom">
-                        <span class="adm-kpi-delta up" style="color:#15803D; font-size:11px; font-weight:700;">1-Click Connect Ready</span>
+                        <span class="adm-kpi-delta" style="color:#64748B; font-size:11px; font-weight:700;"><?= $isDemoData ? 'Demo contacts only' : 'WhatsApp message sending unavailable' ?></span>
                     </div>
                 </div>
                 
@@ -141,9 +152,9 @@ $current_subnav = "chat";
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val" style="font-size:1.5rem; font-weight:800; color:#15803D; margin:6px 0;">99.98%</div>
+                    <div class="adm-kpi-val" style="font-size:1.1rem; font-weight:800; color:#B45309; margin:6px 0;">Unavailable</div>
                     <div class="adm-kpi-bottom">
-                        <span class="adm-kpi-delta up" style="color:#15803D; font-size:11px; font-weight:700;">Meta Cloud Connected</span>
+                        <span class="adm-kpi-delta" style="color:#64748B; font-size:11px; font-weight:700;">Provider dispatch is not configured</span>
                     </div>
                 </div>
             </div>
@@ -156,14 +167,14 @@ $current_subnav = "chat";
                     <div class="adm-card-head" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; padding-bottom:8px; border-bottom:1px solid #F1F5F9;">
                         <h3 class="adm-card-title" style="font-size:14px; font-weight:800; color:#111827; margin:0; display:flex; align-items:center; gap:8px;">
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="2.2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
-                            <span>Live WhatsApp CRM Contact Stream</span>
+                            <span>CRM Contacts</span>
                         </h3>
                         <a href="/admin/whatsapp/leads.php" class="adm-badge green" style="background:#DCFCE7; color:#15803D; padding:3px 8px; border-radius:12px; font-size:11px; font-weight:700; text-decoration:none;">View All Leads &rarr;</a>
                     </div>
                     <div class="adm-wa-lead-list" style="display:flex; flex-direction:column; gap:8px; max-height:480px; overflow-y:auto; padding-right:4px;">
                         <?php foreach (array_slice($allCustomers, 0, 10) as $c): 
                             $cName = $c['name'] ?? 'Trade Partner';
-                            $cPhone = preg_replace('/[^0-9]/', '', (string)($c['phone'] ?? '917046363528'));
+                            $cPhone = preg_replace('/[^0-9]/', '', (string)($c['phone'] ?? ''));
                             if (strlen($cPhone) === 10) $cPhone = '91' . $cPhone;
                             $cType = ucfirst($c['type'] ?? 'Wholesale');
                             $initial = strtoupper(substr($cName, 0, 1));
@@ -173,16 +184,20 @@ $current_subnav = "chat";
                             <div class="adm-wa-lead-left" style="display:flex; align-items:center; gap:10px;">
                                 <div class="adm-wa-avatar" style="width:34px; height:34px; border-radius:50%; background:#FAF5E8; border:1px solid #D4AF37; color:#8A681F; display:flex; align-items:center; justify-content:center; font-weight:800; font-size:13px;"><?= $initial ?></div>
                                 <div class="adm-wa-lead-meta">
-                                    <span class="adm-wa-lead-name" style="font-weight:700; font-size:13px; color:#111827; display:block;"><?= htmlspecialchars($cName) ?> <small style="color:#8A681F; font-weight:600;">+<?= htmlspecialchars($cPhone) ?></small></span>
-                                    <span class="adm-wa-lead-inquiry" style="font-size:11.5px; color:#64748B;">Ready for 1-Click WhatsApp Lot Enquiry</span>
+                                    <span class="adm-wa-lead-name" style="font-weight:700; font-size:13px; color:#111827; display:block;"><?= htmlspecialchars($cName) ?> <?= $cPhone !== '' ? '<small style="color:#8A681F;font-weight:600;">+' . htmlspecialchars($cPhone) . '</small>' : '' ?></span>
+                                    <span class="adm-wa-lead-inquiry" style="font-size:11.5px; color:#64748B;">Customer CRM record</span>
                                 </div>
                             </div>
                             <div style="display:flex; align-items:center; gap:6px;">
                                 <span class="adm-badge gold" style="background:#FAF5E8; color:#8A681F; border:1px solid #D4AF37; padding:2px 6px; border-radius:4px; font-size:10.5px; font-weight:700;"><?= $cType ?></span>
-                                <a href="https://wa.me/<?= $cPhone ?>?text=<?= $waText ?>" target="_blank" rel="noopener" class="wa-btn-emerald" style="padding:4px 9px; font-size:11px;" title="1-Click WhatsApp Direct Connect">
-                                    <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
-                                    <span>Chat</span>
-                                </a>
+                                <?php if ($isDemoData || $cPhone === ''): ?>
+                                    <button type="button" class="wa-btn-pale" style="padding:4px 9px; font-size:11px;" disabled title="Demo contacts or records without phone numbers cannot be messaged">Chat unavailable</button>
+                                <?php else: ?>
+                                    <a href="https://wa.me/<?= htmlspecialchars($cPhone) ?>?text=<?= $waText ?>" target="_blank" rel="noopener" class="wa-btn-emerald" style="padding:4px 9px; font-size:11px;" title="Open WhatsApp chat">
+                                        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
+                                        <span>Chat</span>
+                                    </a>
+                                <?php endif; ?>
                             </div>
                         </div>
                         <?php endforeach; ?>
@@ -196,7 +211,7 @@ $current_subnav = "chat";
                             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>
                             <span>WhatsApp Broadcast Launcher</span>
                         </h3>
-                        <span id="broadcastStatusBadge" class="adm-badge gold" style="font-size:11px;">Ready to Dispatch</span>
+                        <span id="broadcastStatusBadge" class="adm-badge gold" style="font-size:11px;">Dispatch unavailable</span>
                     </div>
 
                     <div class="adm-form-group" style="margin-bottom:12px;">
@@ -210,7 +225,7 @@ $current_subnav = "chat";
                     </div>
 
                     <div class="adm-form-group" style="margin-bottom:12px;">
-                        <label class="adm-form-label" style="display:block; font-size:12px; font-weight:700; color:#334155; margin-bottom:4px;">Message Content (Live Synchronized)</label>
+                        <label class="adm-form-label" style="display:block; font-size:12px; font-weight:700; color:#334155; margin-bottom:4px;">Message content preview</label>
                         <textarea id="waBroadcastMsg" class="wa-textarea" rows="3" style="width:100%; border:1px solid #CBD5E1; border-radius:6px; padding:8px 10px; font-size:12.5px; box-sizing:border-box; resize:none;" oninput="DTWhatsApp.syncMockup('waBroadcastMsg', 'mockupChatBubble')">Namaste! DT Brand's &amp; Jai Hanuman Tex Festive Pure Silk Weaves Catalogue is now live. Explore factory-direct wholesale rates: https://jaihanumantex.in/shop</textarea>
                     </div>
 
@@ -230,9 +245,9 @@ $current_subnav = "chat";
                         <div class="wa-progress-fill" id="waProgressBar"></div>
                     </div>
 
-                    <button type="button" class="wa-btn-gold" style="width:100%; height:40px; justify-content:center;" onclick="DTWhatsApp.launchBroadcast('waTargetAudience', 'waBroadcastMsg', 'waProgressBar')">
+                    <button type="button" class="wa-btn-gold" style="width:100%; height:40px; justify-content:center;" disabled title="WhatsApp dispatch is not configured">
                         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="#111827" stroke-width="2.5"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>
-                        <span>Launch Instant Broadcast (<?= $totalLeads ?> Contacts)</span>
+                        <span>Cloud broadcast unavailable</span>
                     </button>
                 </div>
             </div>

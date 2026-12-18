@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = __DIR__ . '/../includes/adminguard.php'; if (!is_file($__dtg)) $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling customer data. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * edit.php — Luxury Edit Customer Profile & CRM Preferences
@@ -45,13 +51,12 @@ $lName  = $parts[1] ?? '';
 // lives in the `addresses` table, keyed by customer_id. Read the default one so
 // the address block can show the real thing instead of a placeholder.
 $defaultAddress = null;
+$addressReadStatus = 'unknown';
 if ($customer_id > 0) {
-    try {
-        $allAddrs = Auth::getCustomerAddresses($customer_id);
-        if (!empty($allAddrs)) {
-            $defaultAddress = $allAddrs[0];
-        }
-    } catch (\Throwable $e) {}
+    $allAddrs = Auth::getCustomerAddresses($customer_id, $addressReadStatus);
+    if ($addressReadStatus === 'database' && !empty($allAddrs)) {
+        $defaultAddress = $allAddrs[0];
+    }
 }
 
 $cust = [
@@ -61,6 +66,7 @@ $cust = [
     'avatarColor' => 'gold',
     'email'       => (string)($dbCust['email'] ?? ''),
     'phone'       => (string)($dbCust['phone'] ?? ''),
+    'business_name' => (string)($dbCust['business_name'] ?? ''),
     'type'        => (string)($dbCust['type'] ?? 'retail'),
     'status'      => strtolower((string)($dbCust['status'] ?? 'active')),
     'tier'        => (string)($dbCust['tier'] ?? ''),
@@ -409,7 +415,7 @@ $cust = [
                             <span class="dt-hero-metric-label">Total Orders</span>
                             <strong class="dt-hero-metric-white"><?php echo $cust['orders']; ?> Placed</strong>
                         </div>
-                        <a href="https://wa.me/<?php echo preg_replace('/[^0-9]/', '', $cust['phone']); ?>?text=<?php echo rawurlencode('Namaste ' . $cust['first_name']); ?>" target="_blank" class="dt-btn dt-btn-emerald dt-btn-sm" style="padding:6px 12px; font-size:0.75rem;">
+                        <a href="https://wa.me/<?php echo preg_replace('/[^0-9]/', '', $cust['phone']); ?>?text=<?php echo rawurlencode('Namaste ' . $cust['first_name']); ?>" target="_blank" rel="noopener noreferrer" class="dt-btn dt-btn-emerald dt-btn-sm" style="padding:6px 12px; font-size:0.75rem;">
                             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="#FFFFFF" stroke-width="2.3"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
                             <span>WhatsApp</span>
                         </a>
@@ -456,7 +462,7 @@ $cust = [
                             <div class="dt-form-grid-2" style="margin-top:14px;">
                                 <!-- Phone -->
                                 <div class="dt-form-group">
-                                    <label class="dt-form-label">Mobile Phone (WhatsApp Verified) <span style="color:#DC2626;">*</span></label>
+                                    <label class="dt-form-label">Mobile phone / WhatsApp contact <span style="color:#DC2626;">*</span></label>
                                     <div class="dt-input-icon-wrap">
                                         <svg class="dt-input-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path></svg>
                                         <input type="tel" id="custEditPhone" name="phone" class="dt-input-field" value="<?php echo htmlspecialchars($cust['phone']); ?>" required>
@@ -473,7 +479,18 @@ $cust = [
                                 <div class="dt-form-group">
                                     <label class="dt-form-label">GSTIN (Trade Accounts)</label>
                                     <input type="text" id="custEditGstin" name="gstin" class="dt-input-field no-icon" value="<?php echo htmlspecialchars($cust['gstin']); ?>" placeholder="15-character GSTIN" maxlength="15" style="text-transform:uppercase;">
-                                    <p style="font-size:0.68rem; color:#78716C; margin:5px 0 0 0;">Required for wholesale and reseller invoicing.</p>
+                                    <p style="font-size:0.68rem; color:#78716C; margin:5px 0 0 0;">Trade accounts require admin KYC approval before activation.</p>
+                                </div>
+                            </div>
+
+                            <div class="dt-form-grid-2" style="margin-top:14px;">
+                                <div class="dt-form-group">
+                                    <label class="dt-form-label">Registered Business Name</label>
+                                    <input type="text" name="business_name" class="dt-input-field no-icon" value="<?php echo htmlspecialchars($cust['business_name']); ?>" maxlength="150" placeholder="Name shown on GSTIN or PAN">
+                                </div>
+                                <div class="dt-form-group">
+                                    <label class="dt-form-label">PAN</label>
+                                    <input type="text" name="pan" class="dt-input-field no-icon" value="<?php echo htmlspecialchars($cust['pan']); ?>" maxlength="10" placeholder="10-character PAN" style="text-transform:uppercase;">
                                 </div>
                             </div>
 
@@ -584,7 +601,9 @@ $cust = [
                                 <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:12px; flex-wrap:wrap;">
                                     <div>
                                         <strong style="font-size:0.78rem; color:#181512; display:block; margin-bottom:4px;">Default Shipping Address</strong>
-                                        <?php if ($hasAddr): ?>
+                                        <?php if ($addressReadStatus !== 'database'): ?>
+                                            <span role="status" style="font-size:0.76rem; color:#92400E; line-height:1.6; display:block;">Saved address could not be verified because address storage is unavailable. Check the Addresses tab before making address decisions.</span>
+                                        <?php elseif ($hasAddr): ?>
                                             <span style="font-size:0.76rem; color:#44403C; line-height:1.6; display:block;"><?php echo htmlspecialchars($addrLine); ?><?php if ($addrMark !== ''): ?><br><?php echo htmlspecialchars($addrMark); ?><?php endif; ?><?php if ($addrPin !== ''): ?><br>PIN <?php echo htmlspecialchars($addrPin); ?><?php endif; ?></span>
                                         <?php else: ?>
                                             <span style="font-size:0.76rem; color:#8C8478;">No saved address. The customer adds one at checkout.</span>
@@ -609,7 +628,7 @@ $cust = [
                                 <div class="dt-form-group">
                                     <label class="dt-form-label">Account Standing / Status</label>
                                     <select id="custEditStatus" name="status" class="dt-cust-select" style="width:100%; height:38px;">
-                                        <option value="active" <?php echo $cust['status'] === 'active' ? 'selected' : ''; ?>>Active Verified (Full Ordering Access)</option>
+                                        <option value="active" <?php echo $cust['status'] === 'active' ? 'selected' : ''; ?>>Active account (sign-in permitted by account status)</option>
                                         <option value="pending" <?php echo $cust['status'] === 'pending' ? 'selected' : ''; ?>>Pending Approval (Cannot Sign In Yet)</option>
                                         <option value="suspended" <?php echo $cust['status'] === 'suspended' ? 'selected' : ''; ?>>Suspended (COD Protection &amp; Blocked)</option>
                                     </select>
@@ -687,7 +706,7 @@ $cust = [
                                     <strong style="font-size:0.8rem; color:#181512; display:block;">Secure Password Reset</strong>
                                     <span style="font-size:0.72rem; color:#78716C;">No automated SMS/email sender is configured. This opens WhatsApp so you can help the customer reset their password.</span>
                                 </div>
-                                <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="display:inline-flex; align-items:center; gap:6px;" onclick="dtSendResetLink('<?php echo htmlspecialchars($cust['phone'], ENT_QUOTES); ?>', '<?php echo htmlspecialchars(addslashes($cust['first_name'] ?? ''), ENT_QUOTES); ?>')">
+                                <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="display:inline-flex; align-items:center; gap:6px;" onclick="dtSendResetLink(<?php echo htmlspecialchars(json_encode((string)($cust['phone'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($cust['first_name'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">
                                     <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
                                     <span>Reset via WhatsApp</span>
                                 </button>
@@ -750,7 +769,7 @@ function dtDeactivateCustomer(id) {
     params.append('id', id);
     params.append('status', 'suspended');
 
-    fetch('/api/customers.php', { method: 'POST', body: params })
+    window.dtAdminFetch('/api/customers.php', { method: 'POST', body: params })
         .then(function (res) { return res.json(); })
         .then(function (data) {
             if (data && data.success) {
@@ -824,6 +843,8 @@ document.addEventListener('DOMContentLoaded', function() {
             params.append('city',  val('input[name="city"]'));
             params.append('state', val('select[name="state"]'));
             params.append('gstin', val('input[name="gstin"]').toUpperCase());
+            params.append('business_name', val('input[name="business_name"]'));
+            params.append('pan', val('input[name="pan"]').toUpperCase());
 
             const memo = val('textarea[name="staff_memo"]');
             const saveBtn = editForm.querySelector('button[type="submit"]');
@@ -832,7 +853,7 @@ document.addEventListener('DOMContentLoaded', function() {
             /* Only navigate away on a confirmed save. Previously both .then and
                .catch reported success and redirected, so a rejected write looked
                identical to a stored one and the edits were silently lost. */
-            fetch('/api/customers.php', { method: 'POST', body: params, credentials: 'same-origin' })
+            window.dtAdminFetch('/api/customers.php', { method: 'POST', body: params, credentials: 'same-origin' })
                 .then(res => res.json())
                 .then(data => {
                     if (!data || !data.success) {
@@ -850,7 +871,7 @@ document.addEventListener('DOMContentLoaded', function() {
                         return;
                     }
 
-                    fetch('/api/customer_notes.php', {
+                    window.dtAdminFetch('/api/customer_notes.php', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
                         credentials: 'same-origin',

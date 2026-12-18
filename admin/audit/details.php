@@ -5,13 +5,13 @@
  * Section 35: Central Enterprise Audit Log Admin
  */
 
+/* Require the admin guard before displaying audit records. */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) {
-    require_once $__dtg;
-}
+require_once $__dtg;
 
 require_once __DIR__ . '/../../src/AuditManager.php';
 
@@ -71,6 +71,9 @@ $current_subnav = "details";
                         </p>
                     </div>
                     <div class="adm-page-actions" style="display:flex; gap:10px;">
+                        <?php if (($log['entity_type'] ?? '') === 'customer' && ctype_digit((string)($log['entity_id'] ?? '')) && (int)$log['entity_id'] > 0): ?>
+                            <a href="/admin/customers/view.php?id=<?php echo (int)$log['entity_id']; ?>" class="dt-btn-pale">Open Customer Dossier</a>
+                        <?php endif; ?>
                         <?php if (!empty($log['correlation_id'])): ?>
                             <button type="button" class="dt-btn-pale" onclick="window.inspectCorrelation('<?php echo htmlspecialchars((string)$log['correlation_id'], ENT_QUOTES, 'UTF-8'); ?>');">
                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>

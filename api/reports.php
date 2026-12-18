@@ -7,26 +7,128 @@
 require_once __DIR__ . '/cors.php';
 cors_json();
 
+$method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+if ($method !== 'GET') {
+    http_response_code(405);
+    header('Allow: GET, OPTIONS');
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode(['success' => false, 'error' => 'method_not_allowed', 'message' => 'Reports are read-only; use GET for reports and exports.']);
+    exit;
+}
+
 require_once __DIR__ . '/_guard.php';
 dt_api_require_admin('access financial and sales reports');
 
+require_once __DIR__ . '/../src/Database.php';
+require_once __DIR__ . '/../src/AuditManager.php';
 require_once __DIR__ . '/../src/ReportManager.php';
+use DTBrand\AuditManager;
+use DTBrand\Database;
 use DTBrand\ReportManager;
 
-$action = isset($_GET['action']) ? strtolower(trim($_GET['action'])) : (isset($_POST['action']) ? strtolower(trim($_POST['action'])) : 'stats');
-$range = isset($_GET['range']) ? trim($_GET['range']) : (isset($_POST['range']) ? trim($_POST['range']) : 'all');
-$format = isset($_GET['format']) ? strtolower(trim($_GET['format'])) : 'json';
+$rawAction = $_GET['action'] ?? $_POST['action'] ?? 'stats';
+if (!is_string($rawAction)) {
+    http_response_code(400);
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode(['success' => false, 'error' => 'invalid_action', 'message' => 'Action must be plain text.']);
+    exit;
+}
+$action = strtolower(trim($rawAction));
+$rawRange = $_GET['range'] ?? ($_POST['range'] ?? 'all');
+$rawFormat = $_GET['format'] ?? 'json';
+$rawQueryFields = [
+    'type' => $_GET['type'] ?? 'sales', 'channel' => $_GET['channel'] ?? 'all',
+    'status' => $_GET['status'] ?? 'all', 'role' => $_GET['role'] ?? 'all',
+];
+$invalidReportField = null;
+if (!is_string($rawRange) || strlen($rawRange) > 20) $invalidReportField = 'range';
+elseif (!is_string($rawFormat) || strlen($rawFormat) > 10) $invalidReportField = 'format';
+else {
+    foreach ($rawQueryFields as $field => $value) {
+        if (!is_string($value) || strlen($value) > 40) {
+            $invalidReportField = $field;
+            break;
+        }
+    }
+}
+if ($invalidReportField === null && isset($_GET['limit'])) {
+    $rawLimit = $_GET['limit'];
+    if (!(is_int($rawLimit) && $rawLimit >= 0) && !(is_string($rawLimit) && preg_match('/^[0-9]{1,10}$/D', $rawLimit))) {
+        $invalidReportField = 'limit';
+    }
+}
+if ($invalidReportField !== null) {
+    http_response_code(400);
+    echo json_encode(['success' => false, 'error' => 'invalid_query', 'field' => $invalidReportField, 'message' => 'Report filter has an invalid format.']);
+    exit;
+}
+$range = trim($rawRange);
+$format = strtolower(trim($rawFormat));
+$supportedRanges = ['all', 'today', 'yesterday', '7d', '30d', 'mtd', 'last_month', 'ytd'];
+
+if (!in_array($range, $supportedRanges, true)) {
+    http_response_code(400);
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode(['success' => false, 'error' => 'invalid_date_range', 'message' => 'Choose a supported report date range.']);
+    exit;
+}
 
 // Handle Export Action
 if ($action === 'export') {
     $type = isset($_GET['type']) ? strtolower(trim($_GET['type'])) : 'sales';
+    $exportFormat = isset($_GET['format']) ? strtolower(trim($_GET['format'])) : 'csv';
+    $supportedTypes = ['sales', 'orders', 'revenue', 'pnl', 'products', 'categories', 'inventory', 'customers', 'roles', 'payments', 'shipping', 'coupons', 'returns'];
+    if (!in_array($exportFormat, ['csv', 'excel'], true)
+        || !in_array($type, $supportedTypes, true)) {
+        http_response_code(400);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['success' => false, 'error' => 'invalid_export_options', 'message' => 'Choose a supported report, date range, and CSV format.']);
+        exit;
+    }
     $channel = isset($_GET['channel']) ? trim($_GET['channel']) : 'all';
     $status = isset($_GET['status']) ? trim($_GET['status']) : 'all';
     $role = isset($_GET['role']) ? trim($_GET['role']) : 'all';
 
     $filters = ['channel' => $channel, 'status' => $status, 'role' => $role];
 
-    if ($format === 'excel') {
+    // Report files may contain customer, payment, order, or revenue data.
+    // Record only safe export metadata, never filter values or report rows.
+    $audit = AuditManager::getInstance();
+    $pdo = Database::getConnection();
+    if (!$audit->isAvailable() || $pdo === null) {
+        http_response_code(503);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['success' => false, 'error' => 'audit_unavailable', 'message' => 'Report export was stopped because audit storage is unavailable.']);
+        exit;
+    }
+    $auditAction = 'report_export_requested';
+    $auditId = $audit->log([
+        'action' => $auditAction,
+        'entity_type' => 'export',
+        'entity_id' => $type,
+        'new_values' => [
+            'format' => $exportFormat,
+            'date_range' => $range,
+            'filter_count' => count(array_filter($filters, static fn($value): bool => $value !== '' && $value !== 'all')),
+        ],
+        'details' => 'Authorized report export requested; payload contents are not copied into the audit ledger.',
+    ]);
+    $auditCheck = $auditId > 0 ? $pdo->prepare("SELECT id FROM audit_logs WHERE id = ? AND action = ? AND entity_type = 'export' AND entity_id = ? LIMIT 1") : false;
+    if ($auditCheck === false) {
+        http_response_code(503);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['success' => false, 'error' => 'audit_write_failed', 'message' => 'Report export was stopped because its audit event could not be saved.']);
+        exit;
+    }
+    $auditCheck->execute([$auditId, $auditAction, $type]);
+    if ($auditCheck->fetchColumn() === false) {
+        http_response_code(503);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['success' => false, 'error' => 'audit_confirmation_failed', 'message' => 'Report export was stopped because its audit event could not be confirmed.']);
+        exit;
+    }
+
+    if ($exportFormat === 'excel') {
         ReportManager::exportToExcel($type, $range, $filters);
     } else {
         ReportManager::exportToCsv($type, $range, $filters);
@@ -37,83 +139,101 @@ if ($action === 'export') {
 // JSON API Response
 header('Content-Type: application/json; charset=utf-8');
 
+function dt_reports_respond(string $action, array $data): void
+{
+    $status = $data['data_status'] ?? null;
+    if (in_array($status, ['unavailable', 'query_error'], true)) {
+        http_response_code(503);
+        echo json_encode([
+            'success' => false,
+            'action' => $action,
+            'error' => 'report_data_unavailable',
+            'data_status' => $status,
+            'message' => 'Report data could not be loaded; zero values must not be treated as an empty result.',
+        ]);
+        return;
+    }
+
+    echo json_encode(['success' => true, 'action' => $action, 'data' => $data]);
+}
+
 try {
     switch ($action) {
         case 'stats':
         case 'summary':
             $data = ReportManager::getSummaryKpis($range);
-            echo json_encode(['success' => true, 'action' => $action, 'data' => $data]);
+            dt_reports_respond($action, $data);
             break;
 
         case 'sales':
             $channel = isset($_GET['channel']) ? trim($_GET['channel']) : 'all';
             $data = ReportManager::getSalesReport($range, $channel);
-            echo json_encode(['success' => true, 'action' => $action, 'data' => $data]);
+            dt_reports_respond($action, $data);
             break;
 
         case 'orders':
             $status = isset($_GET['status']) ? trim($_GET['status']) : 'all';
             $data = ReportManager::getOrdersReport($range, $status);
-            echo json_encode(['success' => true, 'action' => $action, 'data' => $data]);
+            dt_reports_respond($action, $data);
             break;
 
         case 'revenue':
         case 'pnl':
             $data = ReportManager::getRevenueReport($range);
-            echo json_encode(['success' => true, 'action' => $action, 'data' => $data]);
+            dt_reports_respond($action, $data);
             break;
 
         case 'products':
-            $limit = isset($_GET['limit']) ? max(1, (int)$_GET['limit']) : 50;
+            $limit = isset($_GET['limit']) ? max(1, min(500, (int)$_GET['limit'])) : 50;
             $data = ReportManager::getProductsPerformanceReport($limit);
-            echo json_encode(['success' => true, 'action' => $action, 'data' => $data]);
+            dt_reports_respond($action, $data);
             break;
 
         case 'categories':
             $data = ReportManager::getCategoriesReport();
-            echo json_encode(['success' => true, 'action' => $action, 'data' => $data]);
+            dt_reports_respond($action, $data);
             break;
 
         case 'inventory':
             $data = ReportManager::getInventoryReport();
-            echo json_encode(['success' => true, 'action' => $action, 'data' => $data]);
+            dt_reports_respond($action, $data);
             break;
 
         case 'customers':
             $role = isset($_GET['role']) ? trim($_GET['role']) : 'all';
             $data = ReportManager::getCustomersReport($role);
-            echo json_encode(['success' => true, 'action' => $action, 'data' => $data]);
+            dt_reports_respond($action, $data);
             break;
 
         case 'roles':
             $data = ReportManager::getRoleDistributionReport();
-            echo json_encode(['success' => true, 'action' => $action, 'data' => $data]);
+            dt_reports_respond($action, $data);
             break;
 
         case 'role_detail':
             $role = isset($_GET['role']) ? trim($_GET['role']) : 'retailer';
             $data = ReportManager::getRoleSpecificReport($role);
-            echo json_encode(['success' => true, 'action' => $action, 'data' => $data]);
+            dt_reports_respond($action, $data);
             break;
 
         case 'payments':
             $data = ReportManager::getPaymentsReport($range);
-            echo json_encode(['success' => true, 'action' => $action, 'data' => $data]);
+            dt_reports_respond($action, $data);
             break;
 
         case 'shipping':
             $data = ReportManager::getShippingReport($range);
-            echo json_encode(['success' => true, 'action' => $action, 'data' => $data]);
+            dt_reports_respond($action, $data);
             break;
 
         case 'coupons':
             $data = ReportManager::getCouponsReport();
-            echo json_encode(['success' => true, 'action' => $action, 'data' => $data]);
+            dt_reports_respond($action, $data);
             break;
 
         case 'returns':
             $data = ReportManager::getReturnsReport();
-            echo json_encode(['success' => true, 'action' => $action, 'data' => $data]);
+            dt_reports_respond($action, $data);
             break;
 
         default:
@@ -130,9 +250,11 @@ try {
             break;
     }
 } catch (\Throwable $e) {
+    error_log('Reports API failure: ' . $e->getMessage());
     http_response_code(500);
     echo json_encode([
         'success' => false,
-        'error' => $e->getMessage()
+        'error' => 'internal_error',
+        'message' => 'The report request could not be completed.'
     ]);
 }

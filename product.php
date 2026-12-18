@@ -7,9 +7,13 @@
 
 require_once __DIR__ . '/src/ProductCatalog.php';
 require_once __DIR__ . '/src/Database.php';
+require_once __DIR__ . '/src/Auth.php';
 
 use DTBrand\ProductCatalog;
 use DTBrand\Database;
+use DTBrand\Auth;
+
+Auth::initSession();
 
 // ── Dynamic Database-First PDP Catalog Loader ──
 $catalogProducts = ProductCatalog::getAll();
@@ -34,6 +38,10 @@ if (!$product && $slugParam !== '') {
 if (!$product && ctype_digit($pidParam)) {
     $product = ProductCatalog::getById((int)$pidParam);
 }
+$pdpIsAdmin = Auth::isAdminLoggedIn();
+if ($product && !$pdpIsAdmin && !ProductCatalog::isPublicProduct($product)) {
+    $product = null;
+}
 
 // An unknown id used to fall through to `reset($products)`, so /product.php?id=9999
 // rendered the first product's photos, price and SKU under the requested URL,
@@ -51,13 +59,13 @@ if (!$product) {
 }
 // ── Normalised scalars. mapRow() returns '' / [] for anything the mill has not
 // filled in, never a missing key, so `?? 'Pure Silk'`-style defaults could not
-require_once __DIR__ . '/src/Auth.php';
-$pdpUser = \DTBrand\Auth::getCurrentUser();
-$pdpUserRole = strtolower(trim((string)($pdpUser['type'] ?? 'guest')));
+$pdpUser = Auth::getVerifiedCurrentUser();
+$pdpCsrf = Auth::generateCsrfToken();
+$pdpUserRole = Auth::isAdminLoggedIn() ? 'admin' : strtolower(trim((string)($pdpUser['type'] ?? 'guest')));
 if ($pdpUserRole === 'wholesaler') { $pdpUserRole = 'wholesale'; }
 if ($pdpUserRole === '' || $pdpUserRole === 'retail') { $pdpUserRole = 'customer'; }
 
-$isAdmin = \DTBrand\Auth::isAdminLoggedIn();
+$isAdmin = $pdpIsAdmin;
 $isWholesale = ($pdpUserRole === 'wholesale');
 $isRetailer = ($pdpUserRole === 'retailer');
 $isReseller = ($pdpUserRole === 'reseller');
@@ -95,8 +103,8 @@ $pFabric      = (string)$product['fabric'];
 $pDescription = (string)$product['description'];
 $pMrp         = ($pSaleDisc > 0) ? $pBasePrice : (float)$product['old_price'];
 $pDiscount    = ($pMrp > $pPrice && $pPrice > 0) ? (int)round((($pMrp - $pPrice) / $pMrp) * 100) : 0;
-$pRating      = (float)$product['rating'];
-$pReviewCount = (int)$product['reviews_count'];
+$pRating      = 0.0;
+$pReviewCount = 0;
 $pStockQty    = (int)$product['stock_qty'];
 $pInStock     = !empty($product['in_stock']);
 $pColors      = array_values(array_filter(array_map('strval', (array)$product['colors']), static fn($c) => trim($c) !== ''));
@@ -118,6 +126,19 @@ if ($pdpImages === [] && !empty($product['image']) && $product['image'] !== $pdp
     $pdpImages[] = $product['image'];
 }
 $pdpPoster = $pdpImages !== [] ? $pdpImages[0] : $pdpNoImage;
+$pdpSlug = trim((string)($product['slug'] ?? ''));
+if (!preg_match('/^[A-Za-z0-9_-]{1,150}$/', $pdpSlug)) {
+    $pdpSlug = (string)(int)$product['id'];
+}
+$pdpCanonical = 'https://jaihanumantex.in/product/' . rawurlencode($pdpSlug);
+$pdpImageAbsolute = preg_match('#^https?://#i', $pdpPoster) && filter_var($pdpPoster, FILTER_VALIDATE_URL)
+    ? $pdpPoster
+    : 'https://jaihanumantex.in/' . ltrim($pdpPoster, '/');
+$pdpTextSlice = static function (string $value, int $length): string {
+    if (function_exists('mb_substr')) return mb_substr($value, 0, $length, 'UTF-8');
+    if (preg_match_all('/./us', $value, $characters)) return implode('', array_slice($characters[0], 0, $length));
+    return substr($value, 0, $length);
+};
 
 // ── Product Videos & Embeds for 3D HD Video Reel Trigger ──
 $pdpVideos = [];
@@ -206,6 +227,13 @@ $currentDetails = array_filter($currentDetails, static fn($lines) => $lines !== 
 $customerReviews  = ProductCatalog::getReviews((int)$product['id'], 24);
 $reviewBreakdown  = ProductCatalog::reviewBreakdown((int)$product['id']);
 $reviewTotal      = array_sum($reviewBreakdown);
+if ($reviewTotal > 0) {
+    $pReviewCount = $reviewTotal;
+    foreach ($reviewBreakdown as $star => $count) {
+        $pRating += (int)$star * (int)$count;
+    }
+    $pRating /= $reviewTotal;
+}
 
 // ── Colour swatches come from the palette the admin picked hexes in ──
 $pdpSwatch = static function (string $name): string {
@@ -248,18 +276,19 @@ function pdp_relative_date(string $ts): string
 <head>
     
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<meta name="csrf-token" content="<?= htmlspecialchars($pdpCsrf, ENT_QUOTES, 'UTF-8') ?>" />
 <title><?= htmlspecialchars($pName) ?> — DT Brand's | Ethnic Luxury</title>
-<meta name="description" content="<?= htmlspecialchars($pDescription !== '' ? mb_substr($pDescription, 0, 160) : trim($pName . ' — ' . $pCategory, ' —')) ?>" />
-<link rel="canonical" href="<?= htmlspecialchars('https://' . ($_SERVER['HTTP_HOST'] ?? 'jaihanumantex.in') . '/product/' . ($product['slug'] ?? $product['id'])) ?>" />
+<meta name="description" content="<?= htmlspecialchars($pDescription !== '' ? $pdpTextSlice($pDescription, 160) : trim($pName . ' — ' . $pCategory, ' —'), ENT_QUOTES, 'UTF-8') ?>" />
+<link rel="canonical" href="<?= htmlspecialchars($pdpCanonical, ENT_QUOTES, 'UTF-8') ?>" />
 
 <!-- ════════════ OPEN GRAPH & SOCIAL META TAGS (WHATSAPP PREVIEWS) ════════════ -->
 <meta property="og:type" content="product" />
 <meta property="og:site_name" content="DT Brand's &amp; Jai Hanuman Tex" />
 <meta property="og:title" content="<?= htmlspecialchars($pName) ?>" />
-<meta property="og:description" content="<?= htmlspecialchars($pDescription !== '' ? mb_substr($pDescription, 0, 200) : 'Luxury handcrafted ethnic saree from Surat direct mill.') ?>" />
-<meta property="og:image" content="<?= htmlspecialchars(strpos($pdpPoster, 'http') === 0 ? $pdpPoster : ('https://' . ($_SERVER['HTTP_HOST'] ?? 'jaihanumantex.in') . $pdpPoster)) ?>" />
-<meta property="og:url" content="<?= htmlspecialchars('https://' . ($_SERVER['HTTP_HOST'] ?? 'jaihanumantex.in') . '/product/' . ($product['slug'] ?? $product['id'])) ?>" />
+<meta property="og:description" content="<?= htmlspecialchars($pDescription !== '' ? $pdpTextSlice($pDescription, 200) : 'Luxury handcrafted ethnic saree from Surat direct mill.', ENT_QUOTES, 'UTF-8') ?>" />
+<meta property="og:image" content="<?= htmlspecialchars($pdpImageAbsolute, ENT_QUOTES, 'UTF-8') ?>" />
+<meta property="og:url" content="<?= htmlspecialchars($pdpCanonical, ENT_QUOTES, 'UTF-8') ?>" />
 <meta property="product:price:amount" content="<?= number_format($pPrice, 2, '.', '') ?>" />
 <meta property="product:price:currency" content="INR" />
 <meta property="product:availability" content="<?= $pInStock ? 'in stock' : 'out of stock' ?>" />
@@ -269,10 +298,10 @@ function pdp_relative_date(string $ts): string
 {
   "@context": "https://schema.org/",
   "@type": "Product",
-  "name": <?= json_encode($pName, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?>,
-  "image": <?= json_encode(strpos($pdpPoster, 'http') === 0 ? $pdpPoster : ('https://' . ($_SERVER['HTTP_HOST'] ?? 'jaihanumantex.in') . $pdpPoster), JSON_UNESCAPED_SLASHES) ?>,
-  "description": <?= json_encode($pDescription !== '' ? mb_substr($pDescription, 0, 300) : $pName, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?>,
-  "sku": <?= json_encode($pSku) ?>,
+  "name": <?= json_encode($pName, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_UNICODE) ?>,
+  "image": <?= json_encode($pdpImageAbsolute, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) ?>,
+  "description": <?= json_encode($pDescription !== '' ? $pdpTextSlice($pDescription, 300) : $pName, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_UNICODE) ?>,
+  "sku": <?= json_encode($pSku, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) ?>,
   "brand": {
     "@type": "Brand",
     "name": "DT Brand's & Jai Hanuman Tex"
@@ -282,7 +311,7 @@ function pdp_relative_date(string $ts): string
     "priceCurrency": "INR",
     "price": "<?= number_format($pPrice, 2, '.', '') ?>",
     "availability": "<?= $pInStock ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock' ?>",
-    "url": <?= json_encode('https://' . ($_SERVER['HTTP_HOST'] ?? 'jaihanumantex.in') . '/product/' . ($product['slug'] ?? $product['id'])) ?>
+    "url": <?= json_encode($pdpCanonical, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) ?>
   }
 }
 </script>
@@ -292,18 +321,84 @@ function pdp_relative_date(string $ts): string
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;500;600;700;800;900&family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;500;600;700;800;900&family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
 
 <link rel="stylesheet" href="/assets/css/singleproduct.css?v=<?= @filemtime(__DIR__ . '/assets/css/singleproduct.css') ?: '3.2.1' ?>">
 
     <!-- ════════════ GLOBAL PRODUCTS & MODAL ENGINE BOOTSTRAP ════════════ -->
+    <?php
+        $clientCatalogProducts = array_filter($catalogProducts, static function ($item) use ($pdpUserRole) {
+            return ProductCatalog::getPriceDisplay($item, $pdpUserRole)['is_purchasable'];
+        });
+        $lightCatalogProducts = array_map(static function ($item) use ($pdpUserRole) {
+            $rolePrice = ProductCatalog::getPriceDisplay($item, $pdpUserRole);
+            $basePrice = (float)$rolePrice['base_price'];
+            $effectivePrice = (float)$rolePrice['effective_price'];
+            return [
+                'id'                        => (int)($item['id'] ?? 0),
+                'product_id'                => (int)($item['id'] ?? 0),
+                'sku'                       => (string)($item['sku'] ?? ''),
+                'name'                      => (string)($item['name'] ?? ''),
+                'title'                     => (string)($item['title'] ?? ($item['name'] ?? '')),
+                'category'                  => (string)($item['category'] ?? ''),
+                'fabric'                    => (string)($item['fabric'] ?? ''),
+                'price'                     => $effectivePrice,
+                'effective_price'           => $effectivePrice,
+                'old_price'                 => $basePrice,
+                'discount'                  => ($basePrice > 0 && $effectivePrice < $basePrice) ? (int)round((($basePrice - $effectivePrice) / $basePrice) * 100) : 0,
+                'image'                     => (string)($item['image'] ?? ''),
+                'images'                    => array_slice((array)($item['images'] ?? []), 0, 3),
+                'colors'                    => (array)($item['colors'] ?? []),
+                'size'                      => (array)($item['size'] ?? []),
+                'in_stock'                  => !empty($item['in_stock']),
+                'selling_type'              => (string)($item['selling_type'] ?? 'single_piece'),
+                'full_set_pieces'           => (int)($item['full_set_pieces'] ?? 1),
+                'wholesaler_mcq'            => (int)($item['wholesaler_mcq'] ?? 1),
+            ];
+        }, array_values($clientCatalogProducts));
+        $clientProductData = $product;
+        $clientProductData['price'] = $pPrice;
+        $clientProductData['effective_price'] = $pPrice;
+        $clientProductData['old_price'] = $pBasePrice;
+        $clientProductData['mrp'] = $pBasePrice;
+        $clientProductData['discount'] = $pDiscount;
+        foreach ([
+            'customer_price', 'customer_sale_price', 'retail_price', 'retail_sale_price', 'retailer_price', 'retailer_sale_price',
+            'wholesale_price', 'wholesale_sale_price', 'reseller_price', 'reseller_sale_price', 'sale_price', 'sale_discount',
+            'effective_customer_price', 'effective_retail_price', 'effective_wholesale_price', 'effective_reseller_price', 'trade_price',
+            'boutique_margin', 'full_set_retailer_price', 'full_set_wholesale_price', 'full_set_retailer_sale_price',
+            'full_set_wholesale_sale_price', 'effective_full_set_retailer_price', 'effective_full_set_wholesale_price',
+            // This derived array contains raw variant rows, including tier prices.
+            // The PDP does not use it, so never serialize it to customer browsers.
+            'wholesaler_mcq_variants'
+        ] as $restrictedPriceField) {
+            unset($clientProductData[$restrictedPriceField]);
+        }
+        $safeVariants = static function ($variants) use ($pPrice) {
+            return array_values(array_map(static function ($variant) use ($pPrice) {
+                return [
+                    'id' => (int)($variant['id'] ?? $variant['variant_id'] ?? 0),
+                    'variant_id' => (int)($variant['variant_id'] ?? $variant['id'] ?? 0),
+                    'sku' => (string)($variant['sku'] ?? ''),
+                    'color' => (string)($variant['color'] ?? ''),
+                    'size' => (string)($variant['size'] ?? ''),
+                    'stock_qty' => (int)($variant['stock_qty'] ?? 0),
+                    'price' => $pPrice,
+                ];
+            }, is_array($variants) ? $variants : []));
+        };
+        $clientProductData['variants'] = $safeVariants($product['variants'] ?? []);
+        $clientProductData['full_set_variants'] = $safeVariants($product['full_set_variants'] ?? []);
+    ?>
     <script>
-        window.currentProductData = <?php echo json_encode($product, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE); ?>;
+        <?php $safeJsonFlags = JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE; ?>
+        window.currentProductData = <?php echo json_encode($clientProductData, $safeJsonFlags | JSON_UNESCAPED_UNICODE); ?>;
         window.currentPdpProduct = window.currentProductData;
-        window.allProducts = <?php echo json_encode(array_values($catalogProducts), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE); ?>;
+        window.allProducts = <?php echo json_encode($lightCatalogProducts, $safeJsonFlags | JSON_UNESCAPED_UNICODE); ?>;
+        <?php $GLOBALS['dt_all_products_bootstrapped'] = true; ?>
         window.catalogProducts = window.allProducts;
         window.products = window.allProducts;
-        window.currentUserRole = <?php echo json_encode($pdpUserRole); ?>;
+        window.currentUserRole = <?php echo json_encode($pdpUserRole, $safeJsonFlags); ?>;
         window.isWholesaleUser = <?php echo $isWholesale ? 'true' : 'false'; ?>;
         window.wholesalerMcq = <?php echo (int)($product['wholesaler_mcq'] ?? 1); ?>;
         window.openQuickView = function(id) { if(typeof window.openQV === 'function') window.openQV(id); };
@@ -351,6 +446,8 @@ function pdp_relative_date(string $ts): string
                         <img
                             src="<?= htmlspecialchars($imgSrc) ?>"
                             alt="<?= htmlspecialchars($pName) ?> - View <?= $index + 1 ?>"
+                            decoding="async"
+                            <?= $index === 0 ? 'fetchpriority="high"' : 'loading="lazy"' ?>
                         />
                     </div>
                     <?php endforeach; ?>
@@ -411,15 +508,15 @@ function pdp_relative_date(string $ts): string
                 <h1 class="pdp-title"><?= htmlspecialchars($pName) ?></h1>
             </div>
 
-            <!-- Rating Row — the pill and the count only appear when approved reviews exist.
-                 This row used to print a star score and "N Verified Reviews" for every
+            <!-- Rating Row — the pill and count only appear when valid approved reviews exist.
+                 This row used to print a star score and a verified claim for every
                  product, including ones nobody has reviewed. -->
             <div class="pdp-rating-row">
                 <?php if ($pReviewCount > 0 && $pRating > 0): ?>
                 <div class="pdp-rating-pill">
                     <span><svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" stroke="none" style="display:inline-block; vertical-align:-1px; margin-right:3px;"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><?= number_format($pRating, 1) ?></span>
                 </div>
-                <span class="pdp-review-count"><?= (int)$pReviewCount ?> Verified Review<?= $pReviewCount === 1 ? '' : 's' ?></span>
+                <span class="pdp-review-count"><?= (int)$pReviewCount ?> Customer Review<?= $pReviewCount === 1 ? '' : 's' ?></span>
                 <?php else: ?>
                 <span class="pdp-review-count">No reviews yet</span>
                 <?php endif; ?>
@@ -456,7 +553,7 @@ function pdp_relative_date(string $ts): string
                     <?php endif; ?>
                 </div>
                 <div class="pdp-tax-line">
-                    <span>Inclusive of all taxes</span> • <span class="green"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:-1px; margin-right:3px;"><polyline points="20 6 9 17 4 12"></polyline></svg>In Stock &amp; Ready to Ship</span>
+                    <span>Inclusive of all taxes</span> • <span class="<?= $pInStock ? 'green' : 'pdp-stock-unavailable' ?>"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:-1px; margin-right:3px;"><?php if ($pInStock): ?><polyline points="20 6 9 17 4 12"></polyline><?php else: ?><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line><?php endif; ?></svg><?= $pInStock ? 'In Stock &amp; Ready to Ship' : 'Currently out of stock' ?></span>
                 </div>
                 <!-- ════════════ 2-BADGE ULTRA-PREMIUM TRUST STRIP ════════════ -->
                 <div class="pdp-trust-dual-strip">
@@ -467,7 +564,7 @@ function pdp_relative_date(string $ts): string
                             </svg>
                         </div>
                         <div class="pdp-trust-content">
-                            <span class="pdp-trust-title">100% Quality</span>
+                            <span class="pdp-trust-title">Product Details</span>
                             <span class="pdp-trust-sub"><?= $pFabric !== '' ? htmlspecialchars($pFabric) : 'Authentic Fabric' ?></span>
                         </div>
                     </div>
@@ -476,14 +573,14 @@ function pdp_relative_date(string $ts): string
                         <div class="pdp-trust-icon-box emerald">
                             <svg class="pdp-trust-svg truck-bounce" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                                 <rect x="1" y="3" width="15" height="13"></rect>
-                                <polygon points="16 8 20 8 23 11 23 16 16 16 8"></polygon>
+                                <polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon>
                                 <circle cx="5.5" cy="18.5" r="2.5"></circle>
                                 <circle cx="18.5" cy="18.5" r="2.5"></circle>
                             </svg>
                         </div>
                         <div class="pdp-trust-content">
-                            <span class="pdp-trust-title">Fast Delivery</span>
-                            <span class="pdp-trust-sub">Dispatch in 24–48h</span>
+                            <span class="pdp-trust-title">Delivery Details</span>
+                            <span class="pdp-trust-sub">Confirm by pincode</span>
                         </div>
                     </div>
                 </div>
@@ -500,7 +597,7 @@ function pdp_relative_date(string $ts): string
                         <span class="adm-badge gold" style="font-size:11px; padding:3px 10px;"><?= count($pColors) ?> Colors &bull; <?= $fullSetPieces ?> Pieces Total</span>
                     </div>
                     <div style="font-size:11px; color:#D6D3D1; margin-bottom:10px;">
-                        The Complete Catalog Set contains all <?= $fullSetPieces ?> configured Color &times; Size combinations. Set rate: <strong>₹<?= number_format($fullSetTotalRate) ?></strong> (₹<?= number_format($pPrice) ?> / piece):
+                        The configured trade set contains <?= $fullSetPieces ?> pieces. Set rate: <strong>₹<?= number_format($fullSetTotalRate) ?></strong> (₹<?= number_format($pPrice) ?> / piece):
                     </div>
                     <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:6px; max-height:160px; overflow-y:auto; padding-right:4px; margin-bottom:10px;">
                         <?php foreach ($product['full_set_variants'] ?? $product['variants'] as $fsv): ?>
@@ -533,7 +630,7 @@ function pdp_relative_date(string $ts): string
                         <span class="adm-badge gold" style="font-size:11px; padding:3px 10px;"><?= count($pColors) ?> Colors &bull; <?= max(1, count($pSizes)) ?> Sizes &bull; <?= $wholesalerMcq ?> Pcs/Lot</span>
                     </div>
                     <div style="font-size:11px; color:#D6D3D1; margin-bottom:10px;">
-                        Each wholesale lot contains all <?= $wholesalerMcq ?> configured Color &times; Size combinations. Rate: <strong>₹<?= number_format($pPrice) ?></strong> / piece (<strong>₹<?= number_format($mcqTotalLotRate) ?></strong> per lot):
+                        Select a colour and size below. Wholesale quantity must be ordered in <?= $wholesalerMcq ?>-piece MCQ multiples. Rate: <strong>₹<?= number_format($pPrice) ?></strong> / piece (<strong>₹<?= number_format($mcqTotalLotRate) ?></strong> per MCQ):
                     </div>
                     <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:6px; max-height:160px; overflow-y:auto; padding-right:4px; margin-bottom:10px;">
                         <?php 
@@ -568,8 +665,9 @@ function pdp_relative_date(string $ts): string
                     </div>
                     <input type="hidden" name="pdp_selected_type" id="pdpSelectedType" value="single_piece_mcq" />
                 </div>
-            <?php else: ?>
-                <!-- Single Piece Mode: Colour Swatches & Size Grid (Guest, Customer, Reseller, Retailer) -->
+            <?php endif; ?>
+            <?php if (!$isFullSetProduct): ?>
+                <!-- Single-piece variant selection applies to retail and wholesale orders. -->
                 <?php if ($pColors !== []): ?>
                 <div class="pdp-color-section">
                     <div class="pdp-section-header">
@@ -665,9 +763,9 @@ function pdp_relative_date(string $ts): string
                         <span><?= $isFullSetProduct ? 'Buy Full Set Now' : ($isWholesale ? 'Buy MCQ Lot Now' : 'Buy Now') ?></span>
                     </button>
 
-                    <button type="button" class="pdp-wish-btn dt-btn dt-btn-pale" id="pdpMainWishBtn" onclick="if(typeof window.dtToggleWishlist==='function'){window.dtToggleWishlist(<?= (int)$product['id'] ?>);}else if(typeof window.toggleWishlistProduct==='function'){window.toggleWishlistProduct(<?= (int)$product['id'] ?>);}" title="Save to Wishlist" style="padding:0 14px; min-width:48px; height:46px; border-radius:10px; display:inline-flex; align-items:center; justify-content:center; gap:6px;">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" class="pdp-wish-svg"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
-                        <span class="pdp-wish-text" style="font-weight:700; font-size:0.75rem;">Wishlist</span>
+                    <button type="button" class="pdp-wish-btn dt-btn dt-btn-pale" id="pdpMainWishBtn" onclick="if(typeof window.dtToggleWishlist==='function'){window.dtToggleWishlist(<?= (int)$product['id'] ?>);}else if(typeof window.toggleWishlistProduct==='function'){window.toggleWishlistProduct(<?= (int)$product['id'] ?>);}" title="Save to Wishlist">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" class="pdp-wish-svg"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
+                        <span class="pdp-wish-text">Save to Wishlist</span>
                     </button>
                 </div>
 
@@ -687,8 +785,8 @@ function pdp_relative_date(string $ts): string
             <!-- Pincode Delivery Estimator -->
             <div class="pdp-delivery-box">
                 <div class="pdp-del-title">
-                    <svg viewBox="0 0 24 24"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>
-                    <span>Check Estimated Delivery & COD</span>
+                    <svg viewBox="0 0 24 24"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>
+                    <span>Check Delivery &amp; COD Availability</span>
                 </div>
                 <div class="pdp-pincode-input-row">
                     <input type="text" id="pdpPincodeInput" class="pdp-pincode-input" placeholder="Enter 6-digit Pincode (e.g. 395002)" maxlength="6" />
@@ -775,14 +873,14 @@ function pdp_relative_date(string $ts): string
                     </div>
                 </div>
 
-                <!-- 3. Fast Delivery, 100% Original & Fast Exchange -->
+                <!-- 3. Product information and order support -->
                 <div class="pdp-acc-item">
                     <button type="button" class="pdp-acc-header" onclick="togglePdpAcc(this)" aria-expanded="false">
                         <div class="pdp-acc-title-group">
                             <div class="pdp-acc-icon-box">
                                 <svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
                             </div>
-                            <span class="pdp-acc-title-text">Fast Delivery, 100% Original & Fast Exchange</span>
+                            <span class="pdp-acc-title-text">Product Information &amp; Order Support</span>
                         </div>
                         <div class="pdp-acc-chevron-wrap">
                             <svg viewBox="0 0 24 24" class="pdp-acc-chevron"><polyline points="6 9 12 15 18 9"/></svg>
@@ -795,8 +893,8 @@ function pdp_relative_date(string $ts): string
                                     <svg viewBox="0 0 24 24" fill="currentColor"><path d="M5 16L3 5l5.5 5L12 4l3.5 6L21 5l-2 11H5zm14 3c0 .6-.4 1-1 1H6c-.6 0-1-.4-1-1v-1h14v1z"/></svg>
                                 </div>
                                 <div class="pdp-trust-mini-text">
-                                    <h5>100% Original Certified Handloom</h5>
-                                    <p>Authentic ethnic couture directly sourced from DT Brand's master weavers with silk authenticity guarantee.</p>
+                                    <h5>Product Information</h5>
+                                    <p>Review the material and design details shown on this listing. Contact us if you need clarification before ordering.</p>
                                 </div>
                             </div>
                             <div class="pdp-trust-mini-card green">
@@ -804,8 +902,8 @@ function pdp_relative_date(string $ts): string
                                     <svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
                                 </div>
                                 <div class="pdp-trust-mini-text">
-                                    <h5><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>Fast Express Priority Dispatch</h5>
-                                    <p>Dispatched within 24–48 hours with live SMS/WhatsApp shipment tracking across 19,000+ Indian pincodes.</p>
+                                    <h5><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>Delivery Information</h5>
+                                    <p>Delivery serviceability, timing, and charges depend on the destination. Contact us to confirm these details before placing your order.</p>
                                 </div>
                             </div>
                             <div class="pdp-trust-mini-card blue">
@@ -813,8 +911,8 @@ function pdp_relative_date(string $ts): string
                                     <svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
                                 </div>
                                 <div class="pdp-trust-mini-text">
-                                    <h5><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><path d="M6 3h12l4 6-10 12L2 9z"></path><path d="M2 9h20"></path></svg>7-Day Fast Doorstep Exchange</h5>
-                                    <p>Zero-hassle size or fit exchanges arranged instantly with doorstep pickup via our dedicated WhatsApp concierge.</p>
+                                    <h5><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><path d="M6 3h12l4 6-10 12L2 9z"></path><path d="M2 9h20"></path></svg>Order Assistance</h5>
+                                    <p>Contact our team with product and order details to ask about available support for your purchase.</p>
                                 </div>
                             </div>
                         </div>
@@ -828,8 +926,8 @@ function pdp_relative_date(string $ts): string
     <!-- ════ CUSTOMER REVIEWS & RATINGS BREAKDOWN ════ -->
     <section class="pdp-reviews-section" id="pdpReviewsSection">
         <div class="pdp-section-header-centered">
-            <span class="pdp-section-badge-pill"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>BOUTIQUE CLIENT SOCIAL PROOF</span>
-            <h2 class="pdp-section-title-large">Verified Customer Reviews</h2>
+            <span class="pdp-section-badge-pill"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>CUSTOMER FEEDBACK</span>
+            <h2 class="pdp-section-title-large">Customer Reviews</h2>
             <p class="pdp-section-subtitle">Real feedback &amp; styling impressions from our boutique clientele</p>
         </div>
         
@@ -843,11 +941,7 @@ function pdp_relative_date(string $ts): string
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="<?= $si < $bigStarScore ? '#D4AF37' : '#E2E8F0' ?>" stroke="none" style="display:inline-block; vertical-align:middle; margin-right:2px;"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
                     <?php endfor; ?>
                 </div>
-                <span class="pdp-rec-pill">
-                    <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                    100% Recommended
-                </span>
-                <div class="pdp-score-sub">Based on <?= (int)$reviewTotal ?> verified review<?= $reviewTotal === 1 ? '' : 's' ?></div>
+                <div class="pdp-score-sub">Based on <?= (int)$reviewTotal ?> approved review<?= $reviewTotal === 1 ? '' : 's' ?></div>
             </div>
 
             <!-- Star histogram -->
@@ -888,10 +982,11 @@ function pdp_relative_date(string $ts): string
 
             <div class="pdp-reviews-track" id="pdpReviewsTrack">
                 <?php foreach ($customerReviews as $rev):
-                    $revName    = trim((string)$rev['name']) !== '' ? trim((string)$rev['name']) : 'Verified shopper';
-                    $initial    = strtoupper(mb_substr($revName, 0, 1));
+                    $revName    = trim((string)$rev['name']) !== '' ? trim((string)$rev['name']) : 'Customer';
+                    $initial    = strtoupper($pdpTextSlice($revName, 1));
                     $revRating  = max(1, min(5, (int)$rev['rating']));
                     $revWhen    = pdp_relative_date((string)$rev['created_at']);
+                    $revVerified = !empty($rev['verified']);
                 ?>
                 <article class="pdp-review-card" data-rating="<?= $revRating ?>">
                     <div class="pdp-rc-top">
@@ -899,10 +994,10 @@ function pdp_relative_date(string $ts): string
                         <div class="pdp-rc-meta">
                             <div class="pdp-rc-name-row">
                                 <span class="pdp-rc-name"><?= htmlspecialchars($revName) ?></span>
-                                <span class="pdp-verified-badge">
+                                <?php if ($revVerified): ?><span class="pdp-verified-badge">
                                     <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>
                                     Verified Buyer
-                                </span>
+                                </span><?php endif; ?>
                             </div>
                             <?php if ($revWhen !== ''): ?>
                             <span class="pdp-rc-loc-date"><?= htmlspecialchars($revWhen) ?></span>
@@ -921,7 +1016,7 @@ function pdp_relative_date(string $ts): string
 
                     <?php if (trim((string)$rev['text']) !== ''):
                         $revText = trim((string)$rev['text']);
-                        $isLong = mb_strlen($revText) > 85;
+                        $isLong = $pdpTextSlice($revText, 86) !== $revText;
                     ?>
                     <div class="pdp-rc-text-wrap <?= $isLong ? 'has-read-more' : '' ?>">
                         <svg class="pdp-rc-quote-icon" viewBox="0 0 24 24" width="18" height="18" fill="rgba(212,175,55,0.18)"><path d="M14.017 21v-7.391c0-5.704 3.731-9.57 8.983-10.609l.995 2.151c-2.432.917-3.995 3.638-3.995 5.849h4v10h-9.983zm-14.017 0v-7.391c0-5.704 3.748-9.57 9-10.609l.996 2.151c-2.433.917-3.996 3.638-3.996 5.849h3.983v10h-9.983z"/></svg>
@@ -938,14 +1033,10 @@ function pdp_relative_date(string $ts): string
                     <?php endif; ?>
 
                     <div class="pdp-rc-bottom">
-                        <span class="pdp-rc-verified-item">
+                        <?php if ($revVerified): ?><span class="pdp-rc-verified-item">
                             <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="#15803D" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>
                             Verified Boutique Purchase
-                        </span>
-                        <button type="button" class="pdp-rc-helpful-btn" onclick="this.classList.toggle('voted'); this.innerHTML = this.classList.contains('voted') ? '<svg width=\'12\' height=\'12\' viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'currentColor\' stroke-width=\'2.2\' stroke-linecap=\'round\' stroke-linejoin=\'round\' style=\'display:inline-block;vertical-align:-1px;margin-right:4px;\'><path d=\'M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3\'></path></svg> Helpful (1)' : '<svg width=\'12\' height=\'12\' viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'currentColor\' stroke-width=\'2.2\' stroke-linecap=\'round\' stroke-linejoin=\'round\' style=\'display:inline-block;vertical-align:-1px;margin-right:4px;\'><path d=\'M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3\'></path></svg> Helpful';">
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"></path></svg>
-                            Helpful
-                        </button>
+                        </span><?php endif; ?>
                     </div>
                 </article>
                 <?php endforeach; ?>
@@ -955,18 +1046,18 @@ function pdp_relative_date(string $ts): string
             <div class="pdp-rev-dots" id="pdpRevDots"></div>
         </div>
         <?php else: ?>
-        <!-- Luxury Reviews Invitation Card with 5 Animated Gold Stars -->
+        <!-- Invitation card decoration; these stars are not a product rating. -->
         <div class="pdp-reviews-empty-hero">
-            <div class="pdp-rev-5stars-wrap" aria-label="5 Star Royal Rating">
+            <div class="pdp-rev-5stars-wrap" aria-hidden="true">
                 <svg class="pdp-anim-star star-1" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
                 <svg class="pdp-anim-star star-2" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
                 <svg class="pdp-anim-star star-3" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
                 <svg class="pdp-anim-star star-4" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
                 <svg class="pdp-anim-star star-5" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
             </div>
-            <h3 class="pdp-rev-empty-heading">Be the First to Review This Royal Piece</h3>
+            <h3 class="pdp-rev-empty-heading">No approved reviews yet</h3>
             <p class="pdp-rev-empty-text">
-                Have you purchased or worn this design? Share your thoughts on fabric softness, stitching perfection, and silhouette comfort with fellow shoppers.
+                Share your experience with this product. New reviews are checked before they appear here.
             </p>
             <button type="button" class="pdp-write-rev-gold-btn dt-btn dt-btn-gold" onclick="openWriteReviewModal()">
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -1013,7 +1104,7 @@ function pdp_relative_date(string $ts): string
                             <span class="pdp-rel-avail-dot"></span>
                             <span>Available</span>
                         </div>
-                        <img src="<?= htmlspecialchars($relImg !== '' ? $relImg : $pdpNoImage) ?>" alt="<?= htmlspecialchars($relName) ?>" loading="lazy" />
+                        <img src="<?= htmlspecialchars($relImg !== '' ? $relImg : $pdpNoImage) ?>" alt="<?= htmlspecialchars($relName) ?>" loading="lazy" decoding="async" />
                     </div>
                     <div class="pdp-rel-body">
                         <div class="pdp-rel-cat-row">
@@ -1169,7 +1260,7 @@ function pdp_relative_date(string $ts): string
                         <line x1="22" y1="2" x2="11" y2="13"></line>
                         <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
                     </svg>
-                    <span>Submit Verified Review</span>
+                    <span>Submit Review</span>
                 </button>
             </form>
         </div>
@@ -1214,7 +1305,7 @@ function pdp_relative_date(string $ts): string
                         </div>
                         <div style="display:flex; align-items:center; justify-content:space-between; margin-top:2px;">
                             <span class="pdp-wa-modal-price" id="pdpWaModalPrice"><?= $pPrice > 0 ? '₹' . number_format($pPrice) : 'Price on request' ?></span>
-                            <span style="font-size:0.65rem; color:#2E7D32; font-weight:800; background:#E8F5E9; padding:2px 7px; border-radius:4px; display:inline-flex; align-items:center; gap:3px;"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"></path></svg> Free Delivery (3–5 Days)</span>
+                            <span style="font-size:0.65rem; color:#705114; font-weight:800; background:#FAF5E8; padding:2px 7px; border-radius:4px; display:inline-flex; align-items:center; gap:3px;">Delivery charges confirmed on enquiry</span>
                         </div>
                     </div>
                 </div>
@@ -1241,7 +1332,7 @@ function pdp_relative_date(string $ts): string
                         <label class="pdp-wa-label" for="pdpWaPhone">WhatsApp Mobile Number <span class="required">*</span></label>
                         <div class="pdp-wa-phone-wrap">
                             <div class="pdp-wa-phone-prefix">+91</div>
-                            <input type="text" id="pdpWaPhone" required placeholder="70463 63528" class="pdp-wa-input pdp-wa-phone-input" autocomplete="tel" />
+                            <input type="tel" id="pdpWaPhone" required inputmode="numeric" maxlength="16" placeholder="70463 63528" class="pdp-wa-input pdp-wa-phone-input" autocomplete="tel-national" />
                         </div>
                     </div>
                 </div>
@@ -1293,14 +1384,14 @@ function pdp_relative_date(string $ts): string
 
                     <div class="pdp-wa-payment-grid">
                         <label class="pdp-wa-pay-card selected" id="pdpWaPayCodCard" onclick="selectPdpWaPayment('cod')">
-                            <input type="radio" name="pdpWaPayment" id="pdpWaRadioCod" value="Cash on Delivery (COD)" checked style="display:none;" />
+                            <input type="radio" name="pdpWaPayment" id="pdpWaRadioCod" value="Request Cash on Delivery (subject to destination confirmation)" checked style="display:none;" />
                             <div class="pdp-wa-pay-radio"></div>
                             <div class="pdp-wa-pay-icon cod">
                                 <svg viewBox="0 0 24 24"><path d="M21 18v1a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v1"/><polyline points="10 12 14 12 14 16"/><line x1="10" y1="14" x2="14" y2="14"/><rect x="14" y="6" width="7" height="12" rx="2"/></svg>
                             </div>
                             <div style="flex:1;">
-                                <div style="font-size:0.75rem; font-weight:800; color:#24211C; line-height:1.2;">Cash on Delivery</div>
-                                <div style="font-size:0.62rem; color:#5A5348;">Pay upon arrival</div>
+                                <div style="font-size:0.75rem; font-weight:800; color:#24211C; line-height:1.2;">Request Cash on Delivery</div>
+                                <div style="font-size:0.62rem; color:#5A5348;">Subject to destination confirmation</div>
                             </div>
                         </label>
 
@@ -1321,7 +1412,7 @@ function pdp_relative_date(string $ts): string
                 <!-- Submit Button -->
                 <button type="submit" class="pdp-wa-submit-btn dt-btn dt-btn-emerald">
                     <svg viewBox="0 0 24 24"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
-                    <span>Confirm Order & Send to WhatsApp</span>
+                    <span>Send Order Request on WhatsApp</span>
                 </button>
 
                 <!-- Trust Badges Row (All in 1 Single Line on Mobile) -->
@@ -1333,7 +1424,7 @@ function pdp_relative_date(string $ts): string
                     <span class="pdp-wa-trust-dot">•</span>
                     <span class="pdp-wa-trust-item">
                         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2" style="vertical-align:middle; margin-right:3px;"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
-                        3–5 Day Delivery
+                        Delivery details confirmed on enquiry
                     </span>
                     <span class="pdp-wa-trust-dot">•</span>
                     <span class="pdp-wa-trust-item">
@@ -1411,16 +1502,14 @@ function pdp_relative_date(string $ts): string
 
 <!-- ════════════ SCRIPT ENGINE ════════════ -->
 <script>
-        window.currentProductData = <?= json_encode($product, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?>;
-        window.allProducts = <?= json_encode(array_values($catalogProducts), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?>;
+        <?php $safeJsonFlags = JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE; ?>
+        window.DT_CSRF_TOKEN = <?= json_encode($pdpCsrf, $safeJsonFlags) ?>;
+        window.DT_CURRENT_USER = <?= json_encode($pdpUser ? ['id' => (int)$pdpUser['id'], 'name' => (string)($pdpUser['name'] ?? ''), 'type' => $pdpUserRole] : null, $safeJsonFlags | JSON_UNESCAPED_UNICODE) ?>;
         window.totalSlidesCount = <?= max(1, count($pdpImages)) ?>;
-        window.pdpVideosData = <?= json_encode($pdpVideos, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?>;
-        window.pdpWhatsAppNumber = <?= json_encode($pdpWaNumber) ?>;
+        window.pdpVideosData = <?= json_encode($pdpVideos, $safeJsonFlags | JSON_UNESCAPED_UNICODE) ?>;
+        window.pdpWhatsAppNumber = <?= json_encode($pdpWaNumber, $safeJsonFlags) ?>;
     </script>
-    <script src="/assets/js/singleproduct.js?v=<?= time() ?>"></script>
-
-<!-- ════════════ MOBILE STICKY BOTTOM ACTION BAR ════════════ -->
-<?php include_once __DIR__ . '/includes/singleproductbottomfooter.php'; ?>
+    <script src="/assets/js/singleproduct.js?v=<?= @filemtime(__DIR__ . '/assets/js/singleproduct.js') ?: '3.3.0' ?>"></script>
 
 <!-- ════════════ SMART WHATSAPP SHARE MODAL (Meesho-Grade Flow) ════════════ -->
 <?php include_once __DIR__ . '/Shared/smartshare.php'; ?>
@@ -1428,17 +1517,8 @@ function pdp_relative_date(string $ts): string
 <!-- ════════════ INSTAGRAM REELS VIDEO FEED PARTIAL ════════════ -->
 <?php include_once __DIR__ . '/Shared/reels.php'; ?>
 
-<!-- ════════════ CART PARTIAL ════════════ -->
-<?php include_once __DIR__ . '/Shared/cart.php'; ?>
-
-<!-- ════════════ WISHLIST PARTIAL ════════════ -->
-<?php include_once __DIR__ . '/Shared/wishlist.php'; ?>
-
-<!-- ════════════ CHECKOUT MODAL & ORDER SYSTEM ════════════ -->
-<?php include_once __DIR__ . '/Shared/checkout.php'; ?>
-
 <!-- ════ GLOBAL REAL-TIME CART & WISHLIST SYNC ENGINE ════ -->
-<script src="/assets/js/dt-cart-sync.js?v=<?= time() ?>"></script>
+<script src="/assets/js/dt-cart-sync.js?v=<?= @filemtime(__DIR__ . '/assets/js/dt-cart-sync.js') ?: '3.3.0' ?>"></script>
 
 <!-- ════════════ MASTER LUXURY FOOTER ════════════ -->
 <?php include_once __DIR__ . '/includes/footer.php'; ?>

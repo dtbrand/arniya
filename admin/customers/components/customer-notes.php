@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = __DIR__ . '/../../includes/adminguard.php'; if (!is_file($__dtg)) $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling customer data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * customer-notes.php — Internal Staff Notes & Action Items
@@ -76,19 +82,19 @@ if ($pdo === null || Database::isMockMode()) {
     <!-- Add Note Box -->
     <form onsubmit="addCustomerQuickNote(event)" data-customer-id="<?php echo (int)$noteCustId; ?>"
           style="display:flex; flex-direction:column; gap:8px; margin-bottom:12px;">
-        <textarea id="dtCustNewNoteText" class="dt-cust-search-input" style="height:64px; resize:none; padding-left:12px;" placeholder="Write an internal customer memo (e.g. prefers delivery 4-6 PM)..."></textarea>
+        <textarea id="dtCustNewNoteText" class="dt-cust-search-input" style="height:64px; resize:none; padding-left:12px;" placeholder="Write an internal customer memo (e.g. prefers delivery 4-6 PM)..." <?php echo ($notesUnavailable || $notesNeedMigration) ? 'disabled' : ''; ?>></textarea>
         <div style="display:flex; align-items:center; justify-content:space-between;">
             <label style="display:inline-flex; align-items:center; gap:6px; font-size:0.72rem; font-weight:700; color:#181512; cursor:pointer;">
-                <input type="checkbox" id="dtCustNoteImportantChk">
+                <input type="checkbox" id="dtCustNoteImportantChk" <?php echo ($notesUnavailable || $notesNeedMigration) ? 'disabled' : ''; ?>>
                 <span>Mark as Important Note</span>
             </label>
-            <button type="submit" class="dt-btn dt-btn-gold dt-btn-sm">+ Save Staff Note</button>
+            <button type="submit" class="dt-btn dt-btn-gold dt-btn-sm" <?php echo ($notesUnavailable || $notesNeedMigration) ? 'disabled aria-disabled="true"' : ''; ?>>+ Save Staff Note</button>
         </div>
     </form>
 
     <!-- Notes Stream -->
     <div id="dtCustNotesStream" style="display:flex; flex-direction:column; gap:8px;">
-        <?php if (count($noteRows) === 0): ?>
+        <?php if (count($noteRows) === 0 && !$notesUnavailable && !$notesNeedMigration): ?>
             <p id="dtCustNotesEmpty" style="font-size:0.74rem; color:#8C8478; margin:4px 0 0 0;">
                 No internal notes on this customer yet.
             </p>

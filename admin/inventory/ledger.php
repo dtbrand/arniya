@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) { require_once $__dtg; } elseif (is_file(__DIR__ . '/../includes/adminguard.php')) { require_once __DIR__ . '/../includes/adminguard.php'; }
+/* Require the admin guard before handling inventory requests. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * ledger.php — Central Warehouse Inventory Movement Ledger & Audit Trail
@@ -18,22 +24,52 @@ $page_title = "Inventory Movement Ledger & Audit Trail";
 $active_nav = "inventory";
 $active_subnav = "ledger";
 
+$readQueryText = static function (string $key): string {
+    $value = $_GET[$key] ?? '';
+    return is_scalar($value) ? trim((string)$value) : '';
+};
+$validDate = static function (string $value): string {
+    if ($value === '') return '';
+    $date = \DateTimeImmutable::createFromFormat('!Y-m-d', $value);
+    $errors = \DateTimeImmutable::getLastErrors();
+    return $date && $date->format('Y-m-d') === $value && ($errors === false || ($errors['warning_count'] === 0 && $errors['error_count'] === 0)) ? $value : '';
+};
+
 // Filters
+$requestedMovementType = $readQueryText('movement_type');
+$allowedMovementTypes = ['all', 'inward', 'outward', 'order_deduction', 'adjustment', 'order_cancellation'];
 $filters = [
-    'search' => trim($_GET['search'] ?? ''),
-    'movement_type' => trim($_GET['movement_type'] ?? 'all'),
-    'from_date' => trim($_GET['from_date'] ?? ''),
-    'to_date' => trim($_GET['to_date'] ?? '')
+    'search' => function_exists('mb_substr') ? mb_substr($readQueryText('search'), 0, 120) : substr($readQueryText('search'), 0, 120),
+    'movement_type' => in_array($requestedMovementType, $allowedMovementTypes, true) ? $requestedMovementType : 'all',
+    'from_date' => $validDate($readQueryText('from_date')),
+    'to_date' => $validDate($readQueryText('to_date'))
 ];
 
-$page = max(1, (int)($_GET['page'] ?? 1));
+$rawPage = $readQueryText('page');
+$page = preg_match('/^[1-9][0-9]{0,5}$/D', $rawPage) ? (int)$rawPage : 1;
 $perPage = 30;
-$offset = ($page - 1) * $perPage;
 
-$totalRecords = InventoryManager::getLedgerCount($filters);
+$inventoryAvailable = Database::getConnection() !== null && !Database::isMockMode();
+$ledgerAvailable = $inventoryAvailable && InventoryManager::isLedgerAvailable();
+$allProducts = $inventoryAvailable ? ProductCatalog::getAll(true) : [];
+if ($inventoryAvailable) {
+    try {
+        $expectedProductCount = (int)Database::getConnection()->query('SELECT COUNT(*) FROM products')->fetchColumn();
+        $inventoryAvailable = count($allProducts) === $expectedProductCount;
+    } catch (\Throwable $e) {
+        $inventoryAvailable = false;
+    }
+}
+$totalRecords = $ledgerAvailable ? InventoryManager::getLedgerCount($filters) : 0;
+$ledgerCountStatus = $ledgerAvailable ? InventoryManager::getLastLedgerCountStatus() : 'unavailable';
 $totalPages = max(1, (int)ceil($totalRecords / $perPage));
-$ledgerRecords = InventoryManager::getLedger($filters, $perPage, $offset);
-$metrics = InventoryManager::getSummaryMetrics();
+$page = min($page, $totalPages);
+$offset = ($page - 1) * $perPage;
+$ledgerRecords = $ledgerAvailable ? InventoryManager::getLedger($filters, $perPage, $offset) : [];
+$ledgerDataStatus = $ledgerAvailable ? InventoryManager::getLastLedgerDataStatus() : 'unavailable';
+$ledgerReadFailed = !$ledgerAvailable || in_array('query_error', [$ledgerCountStatus, $ledgerDataStatus], true);
+$ledgerReadMismatch = !$ledgerReadFailed && $totalRecords > 0 && $ledgerRecords === [];
+$metrics = $inventoryAvailable ? InventoryManager::getSummaryMetrics() : null;
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -62,17 +98,25 @@ $metrics = InventoryManager::getSummaryMetrics();
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title" style="display:flex; align-items:center; gap:8px; margin:0;">
                         <span>Inventory Movement Ledger</span>
-                        <span class="adm-badge gold" style="font-size:0.68rem;"><?= number_format($totalRecords) ?> Audit Entries</span>
+                        <span class="adm-badge gold" style="font-size:0.68rem;"><?= $ledgerReadFailed ? 'Ledger data unavailable' : ($ledgerReadMismatch ? 'Refresh required' : number_format($totalRecords) . ' Audit Entries') ?></span>
                     </h1>
-                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Real-time append-only transaction ledger for factory inward consignments, B2B parcel outbounds, and cycle reconciliations.</p>
+                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Inventory movements recorded by stock adjustments and order processing. This page reads the current database ledger when available.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:8px;">
-                    <a href="/admin/inventory/export.php?type=ledger" class="dt-btn dt-btn-gold" style="text-decoration:none; height:32px; font-size:12px; font-weight:750; display:inline-flex; align-items:center; gap:6px;">
+                    <button type="button" onclick="window.dtDownloadCsv('/admin/inventory/export.php?type=ledger', 'DT_Brands_Inventory_Ledger.csv')" class="dt-btn dt-btn-gold" style="height:32px; font-size:12px; font-weight:750; display:inline-flex; align-items:center; gap:6px;">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                         <span>Download Ledger CSV</span>
-                    </a>
+                    </button>
                 </div>
             </div>
+
+            <?php if ($ledgerReadFailed): ?>
+            <div role="alert" class="adm-alert" style="margin:0 0 16px;padding:12px 16px;border:1px solid #FECACA;border-radius:10px;background:#FEF2F2;color:#991B1B;font-weight:600;">Inventory ledger data could not be read. An empty result cannot be confirmed.</div>
+            <?php elseif ($ledgerReadMismatch): ?>
+            <div role="status" class="adm-alert" style="margin:0 0 16px;padding:12px 16px;border:1px solid #FDE68A;border-radius:10px;background:#FFFBEB;color:#713F12;font-weight:600;">Ledger records changed while this page was loading. Refresh to show the current results.</div>
+            <?php elseif ($totalRecords === 0): ?>
+            <div role="status" class="adm-alert" style="margin:0 0 16px;padding:12px 16px;border:1px solid #CBD5E1;border-radius:10px;background:#F8FAFC;color:#334155;font-weight:600;">No inventory movements match the selected filters.</div>
+            <?php endif; ?>
 
             <!-- Submodule Navigation -->
             <?php include_once __DIR__ . '/components/nav.php'; ?>
@@ -81,14 +125,14 @@ $metrics = InventoryManager::getSummaryMetrics();
             <div class="adm-kpi-grid" style="margin-bottom:16px;">
                 <div class="adm-kpi-card">
                     <div class="adm-kpi-top">
-                        <span class="adm-kpi-label">Active Depot SKUs</span>
+                        <span class="adm-kpi-label">Product SKUs</span>
                         <div class="adm-kpi-icon-box">
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val"><?= number_format($metrics['total_skus']) ?></div>
+                    <div class="adm-kpi-val"><?= $metrics ? number_format($metrics['total_skus']) : 'N/A' ?></div>
                     <div class="adm-kpi-bottom">
-                        <span class="adm-kpi-delta up"><?= number_format($metrics['total_stock_units']) ?> Available Units</span>
+                        <span class="adm-kpi-delta up"><?= $metrics ? number_format($metrics['total_stock_units']) . ' Available Units' : 'Database unavailable' ?></span>
                     </div>
                 </div>
 
@@ -99,7 +143,7 @@ $metrics = InventoryManager::getSummaryMetrics();
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val"><?= $metrics['valuation_formatted'] ?></div>
+                    <div class="adm-kpi-val"><?= $metrics ? htmlspecialchars($metrics['valuation_formatted'], ENT_QUOTES, 'UTF-8') : 'N/A' ?></div>
                     <div class="adm-kpi-bottom">
                         <span class="adm-kpi-delta up">At Wholesale Base Price</span>
                     </div>
@@ -112,7 +156,7 @@ $metrics = InventoryManager::getSummaryMetrics();
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val"><?= number_format($totalRecords) ?></div>
+                    <div class="adm-kpi-val"><?= $ledgerAvailable ? number_format($totalRecords) : 'N/A' ?></div>
                     <div class="adm-kpi-bottom">
                         <span class="adm-kpi-delta up">Append-Only Audit</span>
                     </div>
@@ -125,9 +169,9 @@ $metrics = InventoryManager::getSummaryMetrics();
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val"><?= $metrics['low_stock_count'] + $metrics['out_of_stock_count'] ?></div>
+                    <div class="adm-kpi-val"><?= $metrics ? $metrics['low_stock_count'] + $metrics['out_of_stock_count'] : 'N/A' ?></div>
                     <div class="adm-kpi-bottom">
-                        <span class="adm-kpi-delta down"><?= $metrics['out_of_stock_count'] ?> Out of Stock</span>
+                        <span class="adm-kpi-delta down"><?= $metrics ? $metrics['out_of_stock_count'] . ' Out of Stock' : 'Database unavailable' ?></span>
                     </div>
                 </div>
             </div>
@@ -176,7 +220,7 @@ $metrics = InventoryManager::getSummaryMetrics();
                         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#8A681F" stroke-width="2.3"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
                         <span>Stock Movement Journal (Page <?= $page ?> of <?= $totalPages ?>)</span>
                     </h3>
-                    <span class="adm-badge gold" style="font-size:11px;">Surat Central Depot</span>
+                    <span class="adm-badge gold" style="font-size:11px;">Product Stock Ledger</span>
                 </div>
                 <div class="adm-table-responsive">
                     <table class="adm-table">
@@ -193,7 +237,9 @@ $metrics = InventoryManager::getSummaryMetrics();
                             </tr>
                         </thead>
                         <tbody>
-                            <?php if (!empty($ledgerRecords)): ?>
+                            <?php if ($ledgerReadFailed): ?>
+                                <tr><td colspan="8" style="text-align:center; padding:36px; color:#B91C1C;">Inventory ledger data is unavailable. Check database connectivity and ledger schema.</td></tr>
+                            <?php elseif (!empty($ledgerRecords)): ?>
                                 <?php foreach ($ledgerRecords as $rec): ?>
                                     <?php
                                     $mtype = $rec['movement_type'];
@@ -220,7 +266,7 @@ $metrics = InventoryManager::getSummaryMetrics();
                                             <small style="color:#64748B; font-size:10.5px;"><?= date('h:i:s A', strtotime($rec['created_at'])) ?></small>
                                         </td>
                                         <td>
-                                            <code style="background:#FAF5E8; padding:2px 6px; border-radius:4px; color:#8A681F; font-weight:750; border:1px solid #D4AF37; font-size:11px;"><?= htmlspecialchars($rec['sku'] ?: 'DT-SKU') ?></code>
+                                            <code style="background:#FAF5E8; padding:2px 6px; border-radius:4px; color:#8A681F; font-weight:750; border:1px solid #D4AF37; font-size:11px;"><?= htmlspecialchars((string)($rec['sku'] ?? ''), ENT_QUOTES, 'UTF-8') ?></code>
                                             <div style="font-weight:700; font-size:12px; margin-top:2px; color:#181512;"><?= htmlspecialchars($rec['product_title']) ?></div>
                                         </td>
                                         <td>
@@ -240,14 +286,16 @@ $metrics = InventoryManager::getSummaryMetrics();
                                             <?php endif; ?>
                                         </td>
                                         <td style="text-align:right;">
-                                            <span style="color:#475569; font-weight:700; font-size:11.5px;"><?= htmlspecialchars($rec['operator'] ?: 'Surat Dock') ?></span>
+                                            <span style="color:#475569; font-weight:700; font-size:11.5px;"><?= htmlspecialchars((string)($rec['operator'] ?? ''), ENT_QUOTES, 'UTF-8') ?></span>
                                         </td>
                                     </tr>
                                 <?php endforeach; ?>
+                            <?php elseif ($ledgerReadMismatch): ?>
+                                <tr><td colspan="8" style="text-align:center; padding:36px; color:#713F12;">Ledger records changed while this page was loading. Refresh to show the current results.</td></tr>
                             <?php else: ?>
                                 <tr>
                                     <td colspan="8" style="text-align:center; padding:36px; color:#64748B;">
-                                        No inventory movements recorded yet matching these filters.
+                                        No inventory movements are recorded for the selected filters.
                                     </td>
                                 </tr>
                             <?php endif; ?>

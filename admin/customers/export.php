@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = __DIR__ . '/../includes/adminguard.php'; if (!is_file($__dtg)) $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling customer data. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * export.php - Customer Export Studio (CSV / Excel / Print)
@@ -16,26 +22,36 @@
  */
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/CustomerManager.php';
+require_once __DIR__ . '/../../src/AuditManager.php';
 
 use DTBrand\Database;
 use DTBrand\CustomerManager;
+use DTBrand\AuditManager;
 
 $customers = CustomerManager::getAll();
+$customerReadStatus = CustomerManager::getReadStatus();
+$customersAvailable = $customerReadStatus === 'database';
 
 // Last purchase date and postal code are not columns on `customers`: one is the
 // newest order for that customer, the other belongs to their default address.
 // Two grouped queries, so this stays flat rather than one lookup per row.
 $lastOrders = [];
 $pincodes   = [];
+$orderReadStatus = 'unavailable';
 $pdo = Database::getConnection();
 if ($pdo !== null && !Database::isMockMode()) {
     try {
         $q = $pdo->query("SELECT `customer_id`, MAX(`created_at`) AS `last_order` FROM `orders` GROUP BY `customer_id`");
+        if ($q === false) {
+            throw new \RuntimeException('Order history query did not return a result.');
+        }
         foreach (($q ? $q->fetchAll(\PDO::FETCH_ASSOC) : []) as $r) {
             $lastOrders[(int)$r['customer_id']] = (string)$r['last_order'];
         }
-    } catch (\Exception $e) {
-        // No order history readable. The column exports blank rather than a guess.
+        $orderReadStatus = 'database';
+    } catch (\Throwable $e) {
+        $orderReadStatus = 'query_error';
+        error_log('Customer export order history read failed: ' . $e->getMessage());
     }
     try {
         // is_default ASC means the default address is written last and wins.
@@ -43,7 +59,7 @@ if ($pdo !== null && !Database::isMockMode()) {
         foreach (($q ? $q->fetchAll(\PDO::FETCH_ASSOC) : []) as $r) {
             $pincodes[(int)$r['customer_id']] = (string)$r['pincode'];
         }
-    } catch (\Exception $e) {
+    } catch (\Throwable $e) {
         // Same: blank, not invented.
     }
 }
@@ -55,9 +71,11 @@ foreach ($customers as $c) {
     $exportRows[] = [
         'id'         => (int)$c['id'],
         'name'       => (string)$c['name'],
+        'business_name' => (string)($c['business_name'] ?? ''),
         'phone'      => (string)$c['phone'],
         'email'      => (string)$c['email'],
         'type'       => (string)$c['type'],
+        'kyc_status' => (string)($c['kyc_status'] ?? 'unverified'),
         'tier'       => (string)$c['tier'],
         'gstin'      => (string)$c['gstin'],
         'spend'      => $spend,
@@ -66,6 +84,7 @@ foreach ($customers as $c) {
         // exporting 0 would read as "spends nothing per order".
         'aov'        => $orders > 0 ? round($spend / $orders, 2) : '',
         'last_order' => $lastOrders[(int)$c['id']] ?? '',
+        'last_order_epoch' => isset($lastOrders[(int)$c['id']]) && $lastOrders[(int)$c['id']] !== '' ? strtotime($lastOrders[(int)$c['id']]) : null,
         'joined'     => (string)$c['created_at'],
         'city'       => (string)$c['city'],
         'state'      => (string)$c['state'],
@@ -76,32 +95,85 @@ foreach ($customers as $c) {
     ];
 }
 
-// Direct CSV stream for ?download=1. This path did read the real table, but it
+// Direct CSV stream for ?download=1 or the CSRF-protected selected-customer POST. This path did read the real table, but it
 // fabricated whatever it could not find: `total_spent` is not a key getAll()
 // returns, so `?? 4899` stamped every single row with a lifetime spend of
 // Rs 4,899, and `?? 1` gave every customer one order.
-if (isset($_GET['download']) && $_GET['download'] == '1') {
+ $selectedDownload = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && ($_POST['action'] ?? '') === 'download_selected';
+if ($selectedDownload || (isset($_GET['download']) && $_GET['download'] == '1')) {
+    if (!$customersAvailable) {
+        http_response_code(503);
+        header('Content-Type: text/plain; charset=utf-8');
+        exit('Customer export is unavailable because live customer records could not be confirmed.');
+    }
+    if ($selectedDownload) {
+        $rawIds = $_POST['ids'] ?? [];
+        if (!is_array($rawIds) || count($rawIds) < 1 || count($rawIds) > 5000) {
+            http_response_code(400);
+            exit('Select between 1 and 5,000 customers to export.');
+        }
+        $normalizedIds = array_map(static function ($id): int {
+            return is_scalar($id) && preg_match('/^\d+$/', (string)$id) ? (int)$id : 0;
+        }, $rawIds);
+        if (in_array(0, $normalizedIds, true)) {
+            http_response_code(400);
+            exit('The selected customer IDs are invalid.');
+        }
+        $requestedIds = array_values(array_unique($normalizedIds));
+        $selectedLookup = array_fill_keys($requestedIds, true);
+        $selectedRows = array_values(array_filter($exportRows, static fn(array $row): bool => isset($selectedLookup[(int)$row['id']])));
+        if (count($selectedRows) !== count($requestedIds)) {
+            http_response_code(404);
+            exit('One or more selected customers could not be found. Refresh the customer list and try again.');
+        }
+        $exportRows = $selectedRows;
+    }
     $filterType = isset($_GET['type']) ? trim((string)$_GET['type']) : '';
+    $rowsToWrite = array_values(array_filter($exportRows, static fn(array $r): bool => $filterType === '' || strtolower($r['type']) === strtolower($filterType)));
+    $audit = AuditManager::getInstance();
+    $auditPdo = Database::getConnection();
+    if (!$audit->isAvailable() || $auditPdo === null) {
+        http_response_code(503);
+        header('Content-Type: text/plain; charset=utf-8');
+        exit('Customer export was stopped because audit storage is unavailable.');
+    }
+    $auditAction = 'customer_export_downloaded';
+    $auditLogId = $audit->log([
+        'action' => $auditAction,
+        'entity_type' => 'export',
+        'entity_id' => 'customers',
+        'new_values' => ['format' => 'csv', 'scope' => $filterType !== '' ? 'filtered_type' : 'all', 'row_count' => count($rowsToWrite), 'field_count' => 20, 'selection' => $selectedDownload ? 'selected' : 'all'],
+        'details' => 'Customer data CSV generated by an authorized administrator.',
+    ]);
+    $auditCheck = $auditLogId > 0 ? $auditPdo->prepare("SELECT id FROM audit_logs WHERE id = ? AND action = ? AND entity_type = 'export' AND entity_id = 'customers' LIMIT 1") : false;
+    if ($auditCheck === false) {
+        http_response_code(503);
+        header('Content-Type: text/plain; charset=utf-8');
+        exit('Customer export audit could not be saved.');
+    }
+    $auditCheck->execute([$auditLogId, $auditAction]);
+    if ($auditCheck->fetchColumn() === false) {
+        http_response_code(503);
+        header('Content-Type: text/plain; charset=utf-8');
+        exit('Customer export audit could not be confirmed.');
+    }
     header('Content-Type: text/csv; charset=utf-8');
     header('Content-Disposition: attachment; filename=dt_customers_export_' . date('Y_m_d_His') . '.csv');
     $output = fopen('php://output', 'w');
     echo "\xEF\xBB\xBF";
-    fputcsv($output, ['Customer ID', 'Full Name', 'Phone', 'Email', 'Account Type', 'Tier',
-                      'GSTIN', 'Total Orders', 'Lifetime Spend (INR)', 'Avg Order Value (INR)',
+    fputcsv($output, ['Customer ID', 'Full Name', 'Business Name', 'Phone', 'Email', 'Account Type', 'Tier',
+                      'KYC Status', 'GSTIN', 'Total Orders', 'Lifetime Spend (INR)', 'Avg Order Value (INR)',
                       'Last Order', 'City', 'State', 'Pincode', 'Credit Limit (INR)',
                       'Outstanding (INR)', 'Status', 'Registered']);
-    foreach ($exportRows as $r) {
-        if ($filterType !== '' && strtolower($r['type']) !== strtolower($filterType)) {
-            continue;
-        }
+    foreach ($rowsToWrite as $r) {
         $row = [
-            $r['id'], $r['name'], $r['phone'], $r['email'], $r['type'], $r['tier'],
-            $r['gstin'], $r['orders'], $r['spend'], $r['aov'], $r['last_order'],
+            $r['id'], $r['name'], $r['business_name'], $r['phone'], $r['email'], $r['type'], $r['tier'],
+            $r['kyc_status'], $r['gstin'], $r['orders'], $r['spend'], $r['aov'], $r['last_order'],
             $r['city'], $r['state'], $r['pincode'], $r['credit'], $r['balance'],
             $r['status'], $r['joined'],
         ];
         $sanitized = array_map(function($val) {
-            if (is_string($val) && preg_match('/^[=\+\-@\t\r]/', $val)) {
+            if (is_string($val) && preg_match('/^(?:[\t\r]|[\s\x00-\x1F]*[=+@-])/', $val)) {
                 return "'" . $val;
             }
             return $val;
@@ -115,9 +187,10 @@ if (isset($_GET['download']) && $_GET['download'] == '1') {
 // Real cohort sizes for the scope dropdown. Every option used to carry a
 // hardcoded figure -- "4,820 Shoppers", "312 Shoppers", "1,240 Shoppers" -- so
 // an admin chose a cohort believing it held over a thousand buyers.
-$cutoff60 = strtotime('-60 days');
+$cohortAsOf = time();
+$cutoff60 = $cohortAsOf - (60 * 86400);
 $scopeCounts = ['all' => count($exportRows), 'vip' => 0, 'frequent' => 0, 'gujarat' => 0,
-                'wholesale' => 0, 'reseller' => 0, 'retailer' => 0, 'retail' => 0, 'pending' => 0, 'dormant' => 0];
+                'wholesale' => 0, 'reseller' => 0, 'retailer' => 0, 'retail' => 0, 'active' => 0, 'pending' => 0, 'suspended' => 0, 'dormant' => 0];
 foreach ($exportRows as $r) {
     if (stripos($r['tier'], 'vip') !== false || $r['spend'] >= 25000) $scopeCounts['vip']++;
     if ($r['orders'] >= 3) $scopeCounts['frequent']++;
@@ -127,10 +200,13 @@ foreach ($exportRows as $r) {
     if ($r['type'] === 'reseller')  $scopeCounts['reseller']++;
     if ($r['type'] === 'retailer')  $scopeCounts['retailer']++;
     if ($r['type'] === 'retail')    $scopeCounts['retail']++;
+    if (strtolower($r['status']) === 'active') $scopeCounts['active']++;
     if ($r['status'] === 'pending') $scopeCounts['pending']++;
+    if ($r['status'] === 'suspended') $scopeCounts['suspended']++;
     $lo = $r['last_order'] !== '' ? strtotime($r['last_order']) : false;
-    if ($lo === false || $lo < $cutoff60) $scopeCounts['dormant']++;
+    if ($orderReadStatus === 'database' && ($lo === false || $lo < $cutoff60)) $scopeCounts['dormant']++;
 }
+if ($orderReadStatus !== 'database') $scopeCounts['dormant'] = null;
 
 $page_title = "Customer Export Studio";
 $active_nav = "customers";
@@ -140,7 +216,7 @@ $active_subnav = "export";
 // against the computed keys, so an unknown or hand-edited scope falls back to
 // "all" rather than preselecting an option the generators cannot honour.
 $preScope = isset($_GET['scope']) ? strtolower(trim((string)$_GET['scope'])) : 'all';
-if (!array_key_exists($preScope, $scopeCounts)) { $preScope = 'all'; }
+if (!array_key_exists($preScope, $scopeCounts) || ($preScope === 'dormant' && $scopeCounts['dormant'] === null)) { $preScope = 'all'; }
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -218,6 +294,12 @@ if (!array_key_exists($preScope, $scopeCounts)) { $preScope = 'all'; }
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content" style="padding: 14px 18px; width: 100%; max-width: 100%; box-sizing: border-box;">
+
+            <?php if (!$customersAvailable): ?>
+            <div role="alert" style="margin-bottom:14px;padding:12px 15px;border:1px solid #FDE68A;border-radius:8px;background:#FFFBEB;color:#78350F;font-weight:700;">
+                Customer records are unavailable or could not be read. Export controls are disabled; this is not an empty customer list.
+            </div>
+            <?php endif; ?>
             
             <div class="dt-customers-container" style="display:flex; flex-direction:column; gap:16px;">
                 <!-- Page Header -->
@@ -234,12 +316,16 @@ if (!array_key_exists($preScope, $scopeCounts)) { $preScope = 'all'; }
                             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
                             <span>All Customers</span>
                         </a>
-                        <button type="button" class="dt-btn dt-btn-gold" onclick="triggerQuickCsvDownload()">
+                        <button type="button" class="dt-btn dt-btn-gold" onclick="triggerQuickCsvDownload()" <?= $customersAvailable ? '' : 'disabled title="Live customer records are unavailable"' ?>>
                             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="#111827" stroke-width="2.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                             <span>Quick CSV Export</span>
                         </button>
                     </div>
                 </div>
+
+                <?php if ($orderReadStatus !== 'database'): ?>
+                    <div class="dt-card" role="status" style="padding:12px 18px; border-left:3px solid #B8860B;">Order history could not be confirmed. Last-order fields may be blank and the dormant cohort is unavailable.</div>
+                <?php endif; ?>
 
                 <!-- 4-Card Master KPI Ribbon -->
                 <div class="dt-cust-kpi-grid" style="grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));">
@@ -253,7 +339,7 @@ if (!array_key_exists($preScope, $scopeCounts)) { $preScope = 'all'; }
                         </div>
                         <div class="dt-cust-kpi-val" style="color:#8A681F;"><?php echo number_format(count($exportRows)); ?></div>
                         <div class="dt-cust-kpi-bot">
-                            <span class="dt-cust-kpi-delta"><?php echo number_format($scopeCounts['wholesale'] + $scopeCounts['reseller']); ?> trade &middot; <?php echo number_format($scopeCounts['retail']); ?> retail</span>
+                            <span class="dt-cust-kpi-delta"><?php echo number_format($scopeCounts['wholesale'] + $scopeCounts['reseller'] + $scopeCounts['retailer']); ?> trade &middot; <?php echo number_format($scopeCounts['retail']); ?> retail</span>
                             <span style="color:#78716C;">customers table</span>
                         </div>
                     </div>
@@ -299,7 +385,7 @@ if (!array_key_exists($preScope, $scopeCounts)) { $preScope = 'all'; }
                         <div class="dt-cust-kpi-val" style="color:#181512; font-size:1.2rem;">Handle With Care</div>
                         <div class="dt-cust-kpi-bot">
                             <span class="dt-cust-kpi-delta">Names, phones &amp; spend</span>
-                            <span style="color:#78716C;">Nothing is logged</span>
+                            <span style="color:#15803D; font-weight:700;">Export event logged</span>
                         </div>
                     </div>
                 </div>
@@ -373,11 +459,13 @@ if (!array_key_exists($preScope, $scopeCounts)) { $preScope = 'all'; }
                                     'reseller'  => 'Reseller Accounts',
                                     'retailer'  => 'Retailers & Boutiques',
                                     'retail'    => 'Retail Shoppers',
+                                    'active'    => 'Active Accounts',
                                     'pending'   => 'Awaiting Approval',
+                                    'suspended' => 'Suspended Accounts',
                                     'dormant'   => 'No Order in 60+ Days (includes never ordered)',
                                 ];
                                 foreach ($scopeLabels as $k => $label): ?>
-                                    <option value="<?php echo $k; ?>"<?php echo $preScope === $k ? ' selected' : ''; ?>><?php echo $label; ?> (<?php echo number_format($scopeCounts[$k]); ?>)</option>
+                                    <option value="<?php echo $k; ?>"<?php echo $preScope === $k ? ' selected' : ''; ?><?php echo $scopeCounts[$k] === null ? ' disabled' : ''; ?>><?php echo $label; ?> (<?php echo $scopeCounts[$k] === null ? 'Unavailable' : number_format($scopeCounts[$k]); ?>)</option>
                                 <?php endforeach; ?>
                             </select>
                         </div>
@@ -400,6 +488,7 @@ if (!array_key_exists($preScope, $scopeCounts)) { $preScope = 'all'; }
                                     <label class="dt-field-check-label"><input type="checkbox" name="fields[]" value="name" checked> Full Name</label>
                                     <label class="dt-field-check-label"><input type="checkbox" name="fields[]" value="phone" checked> WhatsApp / Phone Number</label>
                                     <label class="dt-field-check-label"><input type="checkbox" name="fields[]" value="email" checked> Email Address</label>
+                                    <label class="dt-field-check-label"><input type="checkbox" name="fields[]" value="business_name"> Registered Business Name</label>
                                 </div>
 
                                 <!-- Account & classification -->
@@ -408,6 +497,7 @@ if (!array_key_exists($preScope, $scopeCounts)) { $preScope = 'all'; }
                                     <label class="dt-field-check-label"><input type="checkbox" name="fields[]" value="type" checked> Account Type (Retail / Wholesale / Reseller)</label>
                                     <label class="dt-field-check-label"><input type="checkbox" name="fields[]" value="tier" checked> Tier</label>
                                     <label class="dt-field-check-label"><input type="checkbox" name="fields[]" value="gstin" checked> GSTIN</label>
+                                    <label class="dt-field-check-label"><input type="checkbox" name="fields[]" value="kyc_status" checked> KYC Status</label>
                                     <label class="dt-field-check-label"><input type="checkbox" name="fields[]" value="status" checked> Status (Active / Pending / Suspended)</label>
                                 </div>
 
@@ -447,7 +537,7 @@ if (!array_key_exists($preScope, $scopeCounts)) { $preScope = 'all'; }
                         <!-- 5. Form Actions -->
                         <div style="display:flex; align-items:center; justify-content:flex-end; gap:10px; border-top:1.5px solid #F1ECE1; padding-top:16px;">
                             <a href="/admin/customers/index.php" class="dt-btn dt-btn-pale">Cancel</a>
-                            <button type="submit" class="dt-btn dt-btn-gold" style="display:inline-flex; align-items:center; gap:8px; padding:0 22px; height:40px;">
+                            <button type="submit" class="dt-btn dt-btn-gold" <?= $customersAvailable ? '' : 'disabled title="Live customer records are unavailable"' ?> style="display:inline-flex; align-items:center; gap:8px; padding:0 22px; height:40px;">
                                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#111827" stroke-width="2.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                                 <span>Generate &amp; Download File</span>
                             </button>
@@ -464,6 +554,7 @@ if (!array_key_exists($preScope, $scopeCounts)) { $preScope = 'all'; }
 <script src="/admin/customers/assets/js/customers.js?v=<?php echo time(); ?>"></script>
 <script>
 let currentFormat = 'csv';
+let customerExportInProgress = false;
 
 /*
  * Every row below is a real customer. This used to be a `mockCustomers` array
@@ -474,12 +565,15 @@ let currentFormat = 'csv';
  * name containing a closing script tag would break out of this block.
  */
 const exportRows = <?php echo json_encode($exportRows, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE); ?>;
+const customerDataAvailable = <?= $customersAvailable ? 'true' : 'false' ?>;
+const orderHistoryAvailable = <?= $orderReadStatus === 'database' ? 'true' : 'false' ?>;
+const cohortAsOfMs = <?= (int)$cohortAsOf * 1000 ?>;
 
 // Labels shared by all three generators, so a column cannot be titled one thing
 // in the CSV and another in the workbook.
 const EXPORT_FIELD_LABELS = {
     id: "Customer ID", name: "Full Name", phone: "Phone Number", email: "Email Address",
-    type: "Account Type", tier: "Tier", gstin: "GSTIN", status: "Status",
+    type: "Account Type", tier: "Tier", gstin: "GSTIN", kyc_status: "KYC Status", business_name: "Business Name", status: "Status",
     spend: "Lifetime Spend (INR)", orders: "Total Orders", aov: "Avg Order Value (INR)",
     last_order: "Last Order Date", credit: "Credit Limit (INR)", balance: "Outstanding (INR)",
     city: "City", state: "State", pincode: "Pincode", joined: "Registered On"
@@ -491,6 +585,12 @@ function escHtml(v) {
     return String(v)
         .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+// Excel may evaluate formula-like text in HTML-based .xls worksheets too.
+function sanitizeSpreadsheetText(v) {
+    const text = String(v == null ? '' : v);
+    return /^(?:[\t\r]|[\s\x00-\x1F]*[=+@-])/.test(text) ? "'" + text : text;
 }
 
 // A blank cell must stay blank. Number('') is 0, so formatting unconditionally
@@ -535,7 +635,8 @@ function parseTs(v) {
  * cannot hold, so it matched nothing however long a buyer had been away.
  */
 function filterCustomersByScope(scope) {
-    const cutoff60 = Date.now() - 60 * 86400000;
+    const cutoff60 = cohortAsOfMs - 60 * 86400000;
+    if (scope === 'dormant' && !orderHistoryAvailable) return [];
     if (scope === 'vip')       return exportRows.filter(c => /vip/i.test(String(c.tier)) || Number(c.spend) >= 25000);
     if (scope === 'frequent')  return exportRows.filter(c => Number(c.orders) >= 3);
     if (scope === 'gujarat')   return exportRows.filter(c => ['GJ', 'GUJARAT'].indexOf(String(c.state).trim().toUpperCase()) !== -1);
@@ -543,9 +644,11 @@ function filterCustomersByScope(scope) {
     if (scope === 'reseller')  return exportRows.filter(c => c.type === 'reseller');
     if (scope === 'retailer')  return exportRows.filter(c => c.type === 'retailer');
     if (scope === 'retail')    return exportRows.filter(c => c.type === 'retail');
+    if (scope === 'active')    return exportRows.filter(c => String(c.status).toLowerCase() === 'active');
     if (scope === 'pending')   return exportRows.filter(c => c.status === 'pending');
+    if (scope === 'suspended') return exportRows.filter(c => c.status === 'suspended');
     if (scope === 'dormant')   return exportRows.filter(c => {
-        const t = parseTs(c.last_order);
+        const t = c.last_order_epoch === null || c.last_order_epoch === undefined ? NaN : Number(c.last_order_epoch) * 1000;
         return isNaN(t) || t < cutoff60;
     });
     return exportRows.slice();
@@ -566,8 +669,13 @@ function updateExportEstimate() {
                   + ' \u00d7 ' + cols + ' field' + (cols === 1 ? '' : 's');
 }
 
-function handleCustomerExport(e) {
+async function handleCustomerExport(e) {
     if (e) e.preventDefault();
+    if (customerExportInProgress) return;
+    if (!customerDataAvailable) {
+        window.showToast('Customer export is unavailable because live records could not be read.');
+        return;
+    }
     const scopeEl = document.getElementById('dtExportAudienceScope');
     const scope = scopeEl ? scopeEl.value : 'all';
     const selectedFields = getSelectedFields();
@@ -582,12 +690,49 @@ function handleCustomerExport(e) {
         return;
     }
 
-    if (currentFormat === 'csv') {
-        downloadCsvFile(records, selectedFields);
-    } else if (currentFormat === 'excel') {
-        downloadExcelFile(records, selectedFields);
-    } else if (currentFormat === 'pdf') {
-        generatePdfDossier(records, selectedFields);
+    const csrfToken = window.DT_ADMIN_CSRF_TOKEN || '';
+    if (!csrfToken) {
+        window.showToast('Export stopped: the security token is unavailable. Reload this page and try again.');
+        return;
+    }
+    customerExportInProgress = true;
+    const submitButton = document.querySelector('#dtExportForm button[type="submit"]');
+    const submitLabel = submitButton ? submitButton.textContent : '';
+    if (submitButton) {
+        submitButton.disabled = true;
+        submitButton.textContent = 'Recording export…';
+    }
+    try {
+        try {
+            const auditResponse = await fetch('/api/customers.php', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+                body: JSON.stringify({ action: 'log_export', format: currentFormat, scope, row_count: records.length, field_count: selectedFields.length })
+            });
+            const auditResult = await auditResponse.json();
+            if (!auditResponse.ok || !auditResult.success) {
+                window.showToast(auditResult.message || 'Export stopped because the audit event could not be saved.');
+                return;
+            }
+        } catch (error) {
+            window.showToast('Export stopped because the audit service could not be reached.');
+            return;
+        }
+
+        if (currentFormat === 'csv') {
+            downloadCsvFile(records, selectedFields);
+        } else if (currentFormat === 'excel') {
+            downloadExcelFile(records, selectedFields);
+        } else if (currentFormat === 'pdf') {
+            generatePdfDossier(records, selectedFields);
+        }
+    } finally {
+        customerExportInProgress = false;
+        if (submitButton) {
+            submitButton.disabled = false;
+            submitButton.textContent = submitLabel;
+        }
     }
 }
 
@@ -611,7 +756,9 @@ function downloadCsvFile(records, fields) {
         // not "48,500", or the column will not add up.
         return fields.map(f => {
             const v = (r[f] === undefined || r[f] === null) ? '' : r[f];
-            return `"${String(v).replace(/"/g, '""')}"`;
+            let text = String(v);
+            if (/^(?:[\t\r]|[\s\x00-\x1F]*[=+@-])/.test(text)) text = "'" + text;
+            return `"${text.replace(/"/g, '""')}"`;
         }).join(",");
     });
 
@@ -653,7 +800,10 @@ function downloadExcelFile(records, fields) {
     records.forEach(r => {
         tableHtml += `<tr>`;
         fields.forEach(f => {
-            const shown = fmtCell(f, r[f]);
+            const raw = r[f];
+            const shown = CURRENCY_FIELDS.indexOf(f) === -1 && typeof raw === 'string'
+                ? sanitizeSpreadsheetText(fmtCell(f, raw))
+                : fmtCell(f, raw);
             if (CURRENCY_FIELDS.indexOf(f) !== -1) {
                 tableHtml += `<td class="currency">${shown === '' ? '' : '₹' + escHtml(shown)}</td>`;
             } else if (f === 'tier' && /vip/i.test(shown)) {

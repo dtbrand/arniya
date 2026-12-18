@@ -2,7 +2,7 @@
 
 > **Comprehensive Mastermind Blueprint, UI/UX Ecosystem, Popup & Modal Mapping, Backend Core Architecture, REST API Suite, Database Schema & Performance Standard**
 > *Platform: DT Brand's Luxury Ethnic Handlooms & B2B Wholesale CRM*
-> *Deployment Target: Hostinger Production Server (`147.93.99.134` / `/public_html/`) & GitHub (`dtbrand/arniya`)*
+> *Deployment Target: Hostinger Production Server (`[REDACTED_HOST]` / `/public_html/`) & GitHub (`dtbrand/arniya`)*
 
 ---
 
@@ -28,7 +28,7 @@
 │ • CustomerManager.php (Multi-Channel Identity CRM, Credit Balances, Tier Resolution)                  │
 │ • PricingCalculator.php (B2B Volume Tiering, 5% Textile GST, Margin & Commission Algorithms)          │
 ├────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-│ 🗄️ LIVE MYSQL DATABASE (u602484543_demodt121 — 21 Production Tables)                                  │
+│ 🗄️ LIVE MYSQL DATABASE ([REDACTED_DATABASE] — 21 Production Tables)                                  │
 │ • products, categories, subcategories, brands, attributes, product_media, product_reviews              │
 │ • orders, order_items, order_status_history, coupons, quotations, whatsapp_logs                       │
 │ • customers, wallets, wallet_transactions, admins, banners, settings, activity_logs                    │
@@ -93,7 +93,7 @@
 | **`/api/auth.php`** | `POST` | `action=login` or `action=register`, `identity`, `password`, `type` | Secure password verification via `password_verify` and registration with role handling. |
 | **`/api/cart.php`** | `GET`, `POST` | `items`, `coupon_code` | Validates cart items, verifies real-time stock availability, applies discounts. |
 | **`/api/wishlist.php`** | `GET`, `POST` | `customer_id`, `product_id` | Manages customer wishlist items. |
-| **`/api/db_health.php`** | `GET` | `key=Gautam9006MasterInstall&action=status` | Database diagnostic endpoint: reports live connection status, table row counts, and schema validation. |
+| **`/api/db_health.php`** | `GET` | Authenticated admin session; `action=status` | Read-only database diagnostic endpoint. Requires the admin API guard and a role permission. |
 
 ---
 
@@ -157,4 +157,4 @@ Every modification strictly follows the 3-step synchronization:
 
 1. **Local**: Clean validation and testing in `c:\Users\sai\Desktop\WhatsApp CRM`.
 2. **GitHub**: Auto-commit with clear descriptive commit message to `origin main`.
-3. **Hostinger Live FTP**: Binary deployment directly to `/public_html/` on IP `147.93.99.134`.
+3. **Hostinger Live FTP**: Binary deployment directly to `/public_html/` on IP `[REDACTED_HOST]`.

@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling product data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * product-gallery.php — Comprehensive Product Media Studio
@@ -93,7 +99,7 @@ $mainPhotoUrl = $prod['primary_image'] ?? ($prod['image'] ?? '');
                     </div>
 
                     <!-- Hidden Input File -->
-                    <input type="file" id="mainPhotoFileInput" accept="image/*" style="display:none;" onchange="handleMainPhotoUpload(this.files)">
+                    <input type="file" id="mainPhotoFileInput" accept="image/jpeg,image/png,image/webp,image/gif" style="display:none;" onchange="handleMainPhotoUpload(this.files)">
                 </div>
             </div>
 
@@ -169,7 +175,7 @@ $mainPhotoUrl = $prod['primary_image'] ?? ($prod['image'] ?? '');
                 <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="#8A681F" stroke-width="1.8" style="margin-bottom:3px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
                 <h4 style="font-weight:700; font-size:12px; color:#1d2327; margin:0 0 2px 0;">Drag &amp; Drop Additional Photos or Click to Browse</h4>
                 <p style="font-size:10.5px; color:#646970; margin:0;">Supports multiple WebP, PNG, JPG files • Click "Set Main" on any photo to switch.</p>
-                <input type="file" id="dtGalleryFileInput" style="display:none;" multiple accept="image/*" onchange="handleGalleryUpload(this.files)">
+                <input type="file" id="dtGalleryFileInput" style="display:none;" multiple accept="image/jpeg,image/png,image/webp,image/gif" onchange="handleGalleryUpload(this.files)">
             </div>
 
             <!-- Dynamic Gallery Thumbnails Grid (Starts Clean & Empty) -->

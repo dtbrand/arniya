@@ -1,11 +1,17 @@
 <?php
-/* DT admin access guard */ $__dtg = __DIR__ . '/../includes/adminguard.php'; if (!is_file($__dtg)) $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling customer data. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * pending.php — Trade Account Approval Queue
  * DT Brand's & Jai Hanuman Tex — Luxury Master Design System
  *
- * Wholesale and reseller signups are recorded with status='pending' by
+ * Wholesale, retailer and reseller signups are recorded with status='pending' by
  * Auth::register and cannot sign in (Auth::login only accepts status='active')
  * until someone here approves them. Without this screen those applications
  * would sit in the customers table unseen, so a genuine trade buyer would
@@ -32,10 +38,10 @@ if ($pdo === null || Database::isMockMode()) {
 } else {
     try {
         $stmt = $pdo->query("
-            SELECT `id`, `name`, `phone`, `email`, `type`, `city`, `state`,
-                   `gstin`, `pan`, `created_at`
+            SELECT `id`, `name`, `business_name`, `phone`, `email`, `type`, `city`, `state`,
+                   `gstin`, `pan`, `kyc_status`, `created_at`
             FROM `customers`
-            WHERE `status` = 'pending'
+            WHERE `status` = 'pending' AND `type` IN ('wholesale', 'retailer', 'reseller')
             ORDER BY `created_at` DESC
         ");
         $pendingRows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
@@ -76,8 +82,7 @@ $pendingCount = count($pendingRows);
                             </span>
                         </h1>
                         <p class="dt-cust-subtitle">
-                            Wholesale and reseller applications. Approving an account activates it and grants that tier's
-                            pricing on every future order, so verify the GSTIN before approving.
+                            Wholesale, retailer and reseller applications. Mark KYC verified only after reviewing the submitted business identity; an account cannot be activated before that decision.
                         </p>
                     </div>
                     <div class="dt-cust-actions">
@@ -99,6 +104,7 @@ $pendingCount = count($pendingRows);
                                 <th>Contact</th>
                                 <th>Requested Tier</th>
                                 <th>GSTIN / PAN</th>
+                                <th>KYC Review</th>
                                 <th>Location</th>
                                 <th>Applied</th>
                                 <th style="text-align:right;">Decision</th>
@@ -107,7 +113,7 @@ $pendingCount = count($pendingRows);
                         <tbody>
                         <?php if ($pendingCount === 0 && $loadError === ''): ?>
                             <tr>
-                                <td colspan="7" style="text-align:center; padding:40px; color:#8C8478; font-weight:700;">
+                                <td colspan="8" style="text-align:center; padding:40px; color:#8C8478; font-weight:700;">
                                     No trade applications are waiting for review.
                                 </td>
                             </tr>
@@ -115,16 +121,25 @@ $pendingCount = count($pendingRows);
                         <?php foreach ($pendingRows as $row): ?>
                             <?php
                                 $rid = (int)$row['id'];
+                                $businessName = trim((string)($row['business_name'] ?? ''));
                                 $tier = strtolower((string)($row['type'] ?? 'retail'));
-                                $tierLabel = $tier === 'wholesale' ? 'Wholesale' : ($tier === 'reseller' ? 'Reseller' : 'Retail');
+                                $tierLabel = $tier === 'wholesale' ? 'Wholesale' : ($tier === 'reseller' ? 'Reseller' : ($tier === 'retailer' ? 'Retailer' : 'Retail'));
                                 $gstin = trim((string)($row['gstin'] ?? ''));
                                 $pan = trim((string)($row['pan'] ?? ''));
+                                $hasKycIdentifier = $gstin !== '' || $pan !== '';
+                                $kycIdentifierBlock = !$hasKycIdentifier ? 'Add a GSTIN or PAN in the customer profile before verification.'
+                                    : (($gstin !== '' && !preg_match('/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/', strtoupper(preg_replace('/\s+/', '', $gstin)))) ? 'Correct the invalid GSTIN before verification.'
+                                    : (($pan !== '' && !preg_match('/^[A-Z]{5}[0-9]{4}[A-Z]$/', strtoupper(preg_replace('/\s+/', '', $pan)))) ? 'Correct the invalid PAN before verification.' : ''));
+                                $kycStatus = strtolower((string)($row['kyc_status'] ?? 'unverified'));
                                 $place = trim(trim((string)($row['city'] ?? '')) . ', ' . trim((string)($row['state'] ?? '')), ', ');
                                 $applied = !empty($row['created_at']) ? date('d M Y, g:i a', strtotime((string)$row['created_at'])) : '—';
                             ?>
                             <tr id="pendingRow_<?= $rid ?>">
                                 <td>
                                     <strong style="font-size:13px;"><?= htmlspecialchars((string)$row['name']) ?></strong>
+                                    <?php if ($businessName !== '' && strcasecmp($businessName, (string)$row['name']) !== 0): ?>
+                                        <div style="font-size:11px;color:#334155;font-weight:700;">Business: <?= htmlspecialchars($businessName, ENT_QUOTES, 'UTF-8') ?></div>
+                                    <?php endif; ?>
                                     <div style="font-size:11px; color:#8C8478;">Customer #<?= $rid ?></div>
                                 </td>
                                 <td style="font-size:12px;">
@@ -138,21 +153,34 @@ $pendingCount = count($pendingRows);
                                 </td>
                                 <td style="font-size:12px;">
                                     <?php if ($gstin !== '' || $pan !== ''): ?>
-                                        <?php if ($gstin !== ''): ?><div>GSTIN: <?= htmlspecialchars($gstin) ?></div><?php endif; ?>
-                                        <?php if ($pan !== ''): ?><div style="color:#8C8478;">PAN: <?= htmlspecialchars($pan) ?></div><?php endif; ?>
+                                        <?php if ($gstin !== ''): ?><div>GSTIN: <?= htmlspecialchars(strtoupper($gstin)) ?></div><?php endif; ?>
+                                        <?php if ($pan !== ''): ?><div style="color:#8C8478;">PAN: <?= htmlspecialchars(strtoupper($pan)) ?></div><?php endif; ?>
                                     <?php else: ?>
-                                        <span style="color:#B45309; font-weight:700;">Not supplied &mdash; verify manually</span>
+                                        <span style="color:#B45309; font-weight:700;">Not supplied &mdash; add before verification</span>
+                                    <?php endif; ?>
+                                </td>
+                                <td id="pendingKycCell_<?= $rid ?>" style="min-width:150px;">
+                                    <span id="pendingKycBadge_<?= $rid ?>" class="dt-status-pill-clean <?= $kycStatus === 'verified' ? 'emerald' : ($kycStatus === 'rejected' ? 'crimson' : 'amber') ?>"><?= htmlspecialchars(strtoupper($kycStatus)) ?></span>
+                                    <?php if ($kycStatus !== 'verified'): ?>
+                                        <textarea id="kycReviewNote_<?= $rid ?>" maxlength="500" rows="2" aria-label="KYC review note for customer <?= $rid ?>" placeholder="Short reason only; do not enter personal data. Required for rejection." style="display:block;width:190px;max-width:100%;margin-top:6px;padding:6px;border:1px solid #D6D3D1;border-radius:6px;font:inherit;font-size:10px;resize:vertical;"></textarea>
+                                        <div style="display:flex; gap:4px; margin-top:6px;">
+                                            <button type="button" class="dt-btn dt-btn-pale" style="height:25px; font-size:10px; <?= $kycIdentifierBlock !== '' ? 'opacity:.5;cursor:not-allowed;' : '' ?>" <?= $kycIdentifierBlock !== '' ? 'disabled title="' . htmlspecialchars($kycIdentifierBlock, ENT_QUOTES, 'UTF-8') . '"' : '' ?> onclick="dtReviewTradeKyc(<?= $rid ?>, 'verified', <?php echo htmlspecialchars(json_encode((string)($row['name'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">Mark Verified</button>
+                                            <button type="button" class="dt-btn dt-btn-pale" style="height:25px; font-size:10px; color:#b32d2e; border-color:#fca5a5;" onclick="dtReviewTradeKyc(<?= $rid ?>, 'rejected', <?php echo htmlspecialchars(json_encode((string)($row['name'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">Reject KYC</button>
+                                        </div>
+                                        <?php if ($kycIdentifierBlock !== ''): ?>
+                                            <a href="/admin/customers/edit.php?id=<?= $rid ?>" style="display:inline-block;margin-top:5px;font-size:10px;color:#8A681F;font-weight:700;">Edit business identity</a>
+                                        <?php endif; ?>
                                     <?php endif; ?>
                                 </td>
                                 <td style="font-size:12px;"><?= htmlspecialchars($place !== '' ? $place : '—') ?></td>
                                 <td style="font-size:12px; color:#8C8478;"><?= htmlspecialchars($applied) ?></td>
                                 <td style="text-align:right; white-space:nowrap;">
-                                    <button type="button" class="dt-btn dt-btn-gold" style="height:28px; font-size:11.5px; font-weight:800;"
-                                            onclick="dtDecideTradeAccount(<?= $rid ?>, 'active', '<?= htmlspecialchars(addslashes((string)$row['name']), ENT_QUOTES) ?>', '<?= htmlspecialchars($tierLabel, ENT_QUOTES) ?>')">
+                                    <button id="approveTrade_<?= $rid ?>" type="button" class="dt-btn dt-btn-gold" style="height:28px; font-size:11.5px; font-weight:800; <?= $kycStatus === 'verified' ? '' : 'opacity:.5;cursor:not-allowed;' ?>" <?= $kycStatus === 'verified' ? '' : 'disabled title="Verify KYC before approving this trade account"' ?>
+                                            onclick="dtDecideTradeAccount(<?= $rid ?>, 'active', <?php echo htmlspecialchars(json_encode((string)($row['name'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($tierLabel), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">
                                         Approve
                                     </button>
                                     <button type="button" class="dt-btn dt-btn-pale" style="height:28px; font-size:11.5px; font-weight:700; color:#b32d2e; border-color:#fca5a5;"
-                                            onclick="dtDecideTradeAccount(<?= $rid ?>, 'suspended', '<?= htmlspecialchars(addslashes((string)$row['name']), ENT_QUOTES) ?>', '<?= htmlspecialchars($tierLabel, ENT_QUOTES) ?>')">
+                                            onclick="dtDecideTradeAccount(<?= $rid ?>, 'suspended', <?php echo htmlspecialchars(json_encode((string)($row['name'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($tierLabel), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">
                                         Reject
                                     </button>
                                 </td>
@@ -170,14 +198,60 @@ $pendingCount = count($pendingRows);
 
 <script src="/admin/assets/js/admin.js?v=<?php echo time(); ?>"></script>
 <script>
-/* Approving flips customers.status to 'active', which is what actually unlocks
-   the requested tier: Auth::login accepts only active accounts, and
-   OrderManager::resolveChannel grants wholesale/reseller pricing only while the
-   row is active. The requested tier already sits in customers.type, so nothing
-   else needs changing.
+/* The server enforces that KYC is verified before activating a trade account.
+   Remove the row only after a successful response. */
+function dtReviewTradeKyc(id, status, name) {
+    var noteField = document.getElementById('kycReviewNote_' + id);
+    var reviewNote = noteField ? noteField.value.trim() : '';
+    if (status === 'rejected' && !reviewNote) {
+        dtApprovalToast('Add a short review reason before rejecting KYC.');
+        if (noteField) noteField.focus();
+        return;
+    }
+    var label = status === 'verified' ? 'mark ' + name + ' as KYC verified' : 'reject ' + name + '\'s KYC';
+    if (!confirm('Please confirm you reviewed the submitted business identity and ' + label + '?')) return;
+    var params = new URLSearchParams();
+    params.append('action', 'update_kyc_status');
+    params.append('id', id);
+    params.append('kyc_status', status);
+    params.append('review_note', reviewNote);
+    window.dtAdminFetch('/api/customers.php', { method: 'POST', body: params })
+        .then(function (res) { return res.json().then(function (data) { return { ok: res.ok, data: data }; }); })
+        .then(function (result) {
+            if (!result.ok || !result.data || !result.data.success) {
+                dtApprovalToast((result.data && result.data.message) || 'Could not save KYC review.');
+                return;
+            }
+            var badge = document.getElementById('pendingKycBadge_' + id);
+            if (badge) {
+                badge.textContent = status.toUpperCase();
+                badge.className = 'dt-status-pill-clean ' + (status === 'verified' ? 'emerald' : 'crimson');
+            }
+            var cell = document.getElementById('pendingKycCell_' + id);
+            if (cell) {
+                var actions = cell.querySelectorAll('button');
+                actions.forEach(function (button) { button.remove(); });
+                var noteField = document.getElementById('kycReviewNote_' + id);
+                if (noteField) noteField.remove();
+                if (status !== 'verified') {
+                    var note = document.createElement('div');
+                    note.style.cssText = 'font-size:10px;color:#b32d2e;margin-top:5px;font-weight:700';
+                    note.textContent = 'KYC rejected — account cannot be approved.';
+                    cell.appendChild(note);
+                }
+            }
+            var approve = document.getElementById('approveTrade_' + id);
+            if (approve && status === 'verified') {
+                approve.disabled = false;
+                approve.removeAttribute('title');
+                approve.style.opacity = '1';
+                approve.style.cursor = 'pointer';
+            }
+            dtApprovalToast(status === 'verified' ? 'KYC marked verified. You may now approve this account.' : 'KYC rejected.');
+        })
+        .catch(function () { dtApprovalToast('Network error — KYC review was not saved.'); });
+}
 
-   The row is only removed once the server confirms the change — a rejected or
-   failed request must not look like a completed approval. */
 function dtDecideTradeAccount(id, newStatus, name, tierLabel) {
     var approving = (newStatus === 'active');
     var question = approving
@@ -190,7 +264,7 @@ function dtDecideTradeAccount(id, newStatus, name, tierLabel) {
     params.append('id', id);
     params.append('status', newStatus);
 
-    fetch('/api/customers.php', { method: 'POST', body: params })
+    window.dtAdminFetch('/api/customers.php', { method: 'POST', body: params })
         .then(function (res) { return res.json(); })
         .then(function (data) {
             if (data && data.success) {
@@ -228,7 +302,7 @@ function dtRefreshPendingCount() {
     if (remaining === 0) {
         var tbody = document.querySelector('.dt-cust-table tbody');
         if (tbody && !tbody.querySelector('td[colspan]')) {
-            tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:40px; color:#8C8478; font-weight:700;">No trade applications are waiting for review.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:40px; color:#8C8478; font-weight:700;">No trade applications are waiting for review.</td></tr>';
         }
     }
 }

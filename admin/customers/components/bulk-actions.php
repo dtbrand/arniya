@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = __DIR__ . '/../../includes/adminguard.php'; if (!is_file($__dtg)) $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling customer data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * bulk-actions.php — Floating Bulk Action Toolbar Component
@@ -32,9 +38,9 @@
             <span>Suspend</span>
         </button>
 
-        <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" onclick="bulkExportCustomers()" title="Opens the Export Studio — it exports by cohort, not by selection">
+        <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" onclick="bulkExportCustomers()" title="Download a CSV containing only the selected customers">
             <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-            <span>Export Studio</span>
+            <span>Export Selected</span>
         </button>
 
         <button type="button" class="dt-btn dt-btn-sm" onclick="bulkDeleteCustomers()" style="background:#DC2626; color:#FFFFFF; border:1px solid #B91C1C; font-weight:800; display:inline-flex; align-items:center; gap:5px; cursor:pointer;" title="Permanently Delete Selected Customers from Database">

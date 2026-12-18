@@ -35,29 +35,29 @@ class Database
         }
         self::$attempted = true;
 
-        // Auto-load .env if not loaded yet
-        if (!getenv('DB_DATABASE') && !getenv('DB_NAME')) {
-            $envFile = dirname(__DIR__) . '/.env';
-            if (!file_exists($envFile)) {
-                $envFile = dirname(dirname(__DIR__)) . '/.env';
-            }
-            if (!file_exists($envFile) && isset($_SERVER['DOCUMENT_ROOT'])) {
-                $envFile = rtrim((string)$_SERVER['DOCUMENT_ROOT'], '/\\') . '/.env';
-            }
-            if (file_exists($envFile)) {
-                $lines = @file($envFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [];
-                foreach ($lines as $line) {
-                    $line = trim($line);
-                    if ($line === '' || $line[0] === '#') continue;
-                    if (strpos($line, '=') !== false) {
-                        [$k, $v] = explode('=', $line, 2);
-                        $k = trim($k);
-                        $v = trim($v, " \t\"'");
-                        if (!getenv($k)) {
-                            putenv("{$k}={$v}");
-                            $_ENV[$k] = $v;
-                            $_SERVER[$k] = $v;
-                        }
+        // Load every missing setting from .env while preserving host-provided
+        // values. A single exported DB variable must not suppress other secrets.
+        $envFile = dirname(__DIR__) . '/.env';
+        if (!file_exists($envFile)) {
+            $envFile = dirname(dirname(__DIR__)) . '/.env';
+        }
+        if (!file_exists($envFile) && isset($_SERVER['DOCUMENT_ROOT'])) {
+            $envFile = rtrim((string)$_SERVER['DOCUMENT_ROOT'], '/\\') . '/.env';
+        }
+        if (file_exists($envFile)) {
+            $lines = @file($envFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [];
+            foreach ($lines as $line) {
+                $line = trim($line);
+                if ($line === '' || $line[0] === '#') continue;
+                if (strpos($line, '=') !== false) {
+                    [$k, $v] = explode('=', $line, 2);
+                    $k = trim($k);
+                    $v = trim($v, " \t\"'");
+                    $existingValue = getenv($k);
+                    if ($existingValue === false || $existingValue === '') {
+                        putenv("{$k}={$v}");
+                        $_ENV[$k] = $v;
+                        $_SERVER[$k] = $v;
                     }
                 }
             }
@@ -74,21 +74,24 @@ class Database
 
         $host     = getenv('DB_HOST')     ?: ($cfg['host'] ?? 'localhost');
         $port     = getenv('DB_PORT')     ?: ($cfg['port'] ?? '3306');
-        $dbName   = getenv('DB_DATABASE') ?: (getenv('DB_NAME') ?: ($cfg['database'] ?? 'u602484543_demodt121'));
-        $username = getenv('DB_USERNAME') ?: (getenv('DB_USER') ?: ($cfg['username'] ?? 'u602484543_demodt121'));
-        $password = getenv('DB_PASSWORD') ?: (getenv('DB_PASS') ?: ($cfg['password'] ?? 'Gautam@9006'));
+        $dbName   = getenv('DB_DATABASE') ?: (getenv('DB_NAME') ?: ($cfg['database'] ?? ''));
+        $username = getenv('DB_USERNAME') ?: (getenv('DB_USER') ?: ($cfg['username'] ?? ''));
+        $password = getenv('DB_PASSWORD') ?: (getenv('DB_PASS') ?: ($cfg['password'] ?? ''));
 
-        $candidates = array_unique(array_filter([
-            $host,
-            'localhost',
-            '127.0.0.1',
-        ]));
+        // Never guess a production database or credential. An unconfigured
+        // instance stays unavailable instead of silently connecting elsewhere.
+        if ($dbName === '' || $username === '') {
+            self::$isMockMode = true;
+            self::$pdo = null;
+            return null;
+        }
 
-        // Ensure both the configured and master production db name are attempted
-        $dbCandidates = array_unique([$dbName, 'u602484543_demodt121']);
+        $candidates = [$host];
+
+        $dbCandidates = [$dbName];
 
         foreach ($dbCandidates as $dbTarget) {
-            $userTarget = ($dbTarget === 'u602484543_demodt121') ? 'u602484543_demodt121' : $username;
+            $userTarget = $username;
             foreach (array_unique($candidates) as $h) {
                 try {
                     $dsn = "mysql:host={$h};port={$port};dbname={$dbTarget};charset=utf8mb4";
@@ -97,6 +100,12 @@ class Database
                         \PDO::ATTR_DEFAULT_FETCH_MODE => \PDO::FETCH_ASSOC,
                         \PDO::ATTR_EMULATE_PREPARES => false
                     ];
+                    $bufferedAttr = defined('\\Pdo\\Mysql::ATTR_USE_BUFFERED_QUERY')
+                        ? constant('\\Pdo\\Mysql::ATTR_USE_BUFFERED_QUERY')
+                        : (defined('\\PDO::MYSQL_ATTR_USE_BUFFERED_QUERY') ? \PDO::MYSQL_ATTR_USE_BUFFERED_QUERY : null);
+                    if ($bufferedAttr !== null) {
+                        $options[$bufferedAttr] = true;
+                    }
                     self::$pdo = new \PDO($dsn, $userTarget, $password, $options);
                     self::$isMockMode = false;
                     return self::$pdo;

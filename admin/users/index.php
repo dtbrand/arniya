@@ -5,11 +5,13 @@
  * Section 34: Admin Users / Roles / Permissions
  */
 
+/* Require the admin guard before reading or changing staff access. */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) require_once $__dtg;
+require_once $__dtg;
 
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/AdminSecurityManager.php';
@@ -24,14 +26,22 @@ $current_subnav = "users";
 $overview = $secManager->getSecurityOverview();
 $users = $secManager->getAdminUsers();
 $roles = $secManager->getRoles();
+$usersReadStatus = $secManager->getReadStatus('admin_users');
+$usersAreLive = ($usersReadStatus === 'database');
+$accountRosterBadge = $usersAreLive
+    ? number_format(count($users)) . ' Accounts'
+    : ($usersReadStatus === 'demo' ? number_format(count($users)) . ' Demo Accounts' : 'Accounts Unavailable');
+$securityOverviewIsLive = !empty($overview['data_live']);
 
 $sessionRole = strtolower((string)($_SESSION['admin_user']['role'] ?? $_SESSION['admin_role'] ?? 'admin'));
 $isSuper = ($sessionRole === 'super_admin');
-$currentAdminId = (int)($_SESSION['admin_user']['id'] ?? 1);
+$currentAdminId = (int)($_SESSION['admin_user']['id'] ?? $_SESSION['admin_user_id'] ?? $_SESSION['admin_id'] ?? ($_SESSION['admin']['id'] ?? 0));
 ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <meta name="csrf-token" content="<?= htmlspecialchars(function_exists('dt_csrf_token') ? dt_csrf_token() : '', ENT_QUOTES, 'UTF-8') ?>">
+
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Admin Security &amp; Staff Access — DT Brand's Admin</title>
@@ -43,7 +53,7 @@ $currentAdminId = (int)($_SESSION['admin_user']['id'] ?? 1);
     <link rel="stylesheet" href="/admin/assets/css/admin.css?v=<?= @filemtime(__DIR__ . '/../assets/css/admin.css') ?: '3.2.1' ?>">
     <link rel="stylesheet" href="/admin/users/users.css?v=<?= @filemtime(__DIR__ . '/users.css') ?: '3.2.1' ?>">
 </head>
-<body>
+<body data-current-admin-id="<?php echo $currentAdminId; ?>">
 <div class="adm-layout">
     <?php include_once __DIR__ . '/../includes/adminsidebar.php'; ?>
     <div class="adm-main">
@@ -65,7 +75,7 @@ $currentAdminId = (int)($_SESSION['admin_user']['id'] ?? 1);
                         Login Audit
                     </a>
                     <?php if ($isSuper): ?>
-                    <button type="button" onclick="dtOpenModal('modalCreateUser')" class="dt-btn-gold">
+                    <button type="button" onclick="dtOpenModal('modalCreateUser')" class="dt-btn-gold" <?php echo !$usersAreLive ? 'disabled title="Persistent account storage is unavailable"' : ''; ?>>
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
                         + Create Staff Account
                     </button>
@@ -73,15 +83,21 @@ $currentAdminId = (int)($_SESSION['admin_user']['id'] ?? 1);
                 </div>
             </div>
 
+            <?php if (!$securityOverviewIsLive): ?>
+            <div role="status" style="margin:0 0 14px;padding:11px 14px;border:1px solid #FDE68A;border-radius:8px;background:#FFFBEB;color:#78350F;font-size:13px;font-weight:700;">
+                <?php echo in_array('query_error', [$secManager->getReadStatus('admin_users'), $secManager->getActiveSessionsReadStatus(), $secManager->getReadStatus('login_stats')], true) ? 'One or more security data sources failed to load. Security KPIs are hidden until live data is available.' : 'Security examples are shown in demo mode or storage is unavailable. These values are not live security telemetry.'; ?>
+            </div>
+            <?php endif; ?>
+
             <!-- KPI Summary Ribbon -->
             <div class="dt-kpi-grid">
                 <div class="dt-kpi-card gold-border">
                     <div>
                         <div class="dt-kpi-title">Staff Accounts</div>
-                        <div class="dt-kpi-value"><?php echo (int)$overview['total_staff']; ?></div>
+                        <div class="dt-kpi-value"><?php echo $securityOverviewIsLive ? (int)$overview['total_staff'] : '—'; ?></div>
                         <div class="dt-kpi-sub">
-                            <span class="dt-badge success"><?php echo (int)$overview['active_staff']; ?> Active</span>
-                            <span>&bull; <?php echo (int)$overview['super_admin_count']; ?> Super Admin</span>
+                            <span class="dt-badge success"><?php echo $securityOverviewIsLive ? (int)$overview['active_staff'] . ' Active' : 'Unconfirmed'; ?></span>
+                            <span>&bull; <?php echo $securityOverviewIsLive ? (int)$overview['super_admin_count'] . ' Super Admin' : 'Live data unavailable'; ?></span>
                         </div>
                     </div>
                     <div class="dt-kpi-icon">
@@ -92,7 +108,7 @@ $currentAdminId = (int)($_SESSION['admin_user']['id'] ?? 1);
                 <div class="dt-kpi-card emerald-border">
                     <div>
                         <div class="dt-kpi-title">Active Sessions</div>
-                        <div class="dt-kpi-value"><?php echo (int)$overview['active_sessions']; ?></div>
+                        <div class="dt-kpi-value"><?php echo $securityOverviewIsLive ? (int)$overview['active_sessions'] : '—'; ?></div>
                         <div class="dt-kpi-sub">
                             <span style="color:#15803D; font-weight:700;">Live Device Handshakes</span>
                         </div>
@@ -105,9 +121,9 @@ $currentAdminId = (int)($_SESSION['admin_user']['id'] ?? 1);
                 <div class="dt-kpi-card amber-border">
                     <div>
                         <div class="dt-kpi-title">24h Sign-Ins</div>
-                        <div class="dt-kpi-value"><?php echo (int)$overview['signins_24h']; ?></div>
+                        <div class="dt-kpi-value"><?php echo $securityOverviewIsLive ? (int)$overview['signins_24h'] : '—'; ?></div>
                         <div class="dt-kpi-sub">
-                            <span style="color:#B45309; font-weight:700;"><?php echo (int)$overview['failed_attempts_24h']; ?> Failed Attempts</span>
+                            <span style="color:#B45309; font-weight:700;"><?php echo $securityOverviewIsLive ? (int)$overview['failed_attempts_24h'] . ' Failed Attempts' : 'Unconfirmed'; ?></span>
                         </div>
                     </div>
                     <div class="dt-kpi-icon" style="background:#FEF3C7; color:#B45309;">
@@ -118,9 +134,9 @@ $currentAdminId = (int)($_SESSION['admin_user']['id'] ?? 1);
                 <div class="dt-kpi-card crimson-border">
                     <div>
                         <div class="dt-kpi-title">Security Health</div>
-                        <div class="dt-kpi-value"><?php echo (int)$overview['health_score']; ?>%</div>
+                        <div class="dt-kpi-value"><?php echo $securityOverviewIsLive ? (int)$overview['health_score'] . '%' : '—'; ?></div>
                         <div class="dt-kpi-sub">
-                            <span class="dt-badge <?php echo $overview['health_score'] >= 90 ? 'success' : 'warning'; ?>"><?php echo htmlspecialchars($overview['status_label']); ?></span>
+                            <span class="dt-badge <?php echo $securityOverviewIsLive ? ($overview['health_score'] >= 90 ? 'success' : 'warning') : 'info'; ?>"><?php echo $securityOverviewIsLive ? htmlspecialchars($overview['status_label']) : 'Unavailable'; ?></span>
                         </div>
                     </div>
                     <div class="dt-kpi-icon" style="background:#FEF2F2; color:#DC2626;">
@@ -186,12 +202,12 @@ $currentAdminId = (int)($_SESSION['admin_user']['id'] ?? 1);
                     <div>
                         <h3 class="adm-card-title">
                             <span>Administrator &amp; Staff Accounts Roster</span>
-                            <span class="dt-badge gold"><?php echo count($users); ?> Accounts</span>
+                            <span class="dt-badge gold"><?php echo htmlspecialchars($accountRosterBadge, ENT_QUOTES, 'UTF-8'); ?></span>
                         </h3>
                         <p style="font-size:0.75rem; color:#64748B; margin-top:2px;">Live authenticated users enrolled in the system authentication engine.</p>
                     </div>
                     <?php if ($isSuper): ?>
-                    <button type="button" onclick="dtOpenModal('modalCreateUser')" class="dt-btn-gold">
+                    <button type="button" onclick="dtOpenModal('modalCreateUser')" class="dt-btn-gold" <?php echo !$usersAreLive ? 'disabled title="Persistent account storage is unavailable"' : ''; ?>>
                         + Add Staff
                     </button>
                     <?php endif; ?>
@@ -246,17 +262,21 @@ $currentAdminId = (int)($_SESSION['admin_user']['id'] ?? 1);
                                 <td style="text-align:right;">
                                     <div style="display:inline-flex; gap:6px; align-items:center;">
                                         <?php if ($isSuper): ?>
-                                        <button type="button" onclick="dtOpenEditUser(<?php echo (int)$u['id']; ?>, '<?php echo addslashes((string)$u['name']); ?>', '<?php echo addslashes((string)$u['email']); ?>', '<?php echo addslashes((string)($u['phone'] ?? '')); ?>', '<?php echo addslashes((string)$u['role']); ?>')" class="dt-btn-pale" title="Edit Profile">
+                                        <button type="button" onclick="dtOpenEditUser(<?php echo (int)$u['id']; ?>, <?php echo htmlspecialchars(json_encode((string)$u['name'], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)$u['email'], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($u['phone'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)$u['role'], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)" class="dt-btn-pale" title="Edit Profile">
                                             Edit
                                         </button>
-                                        <button type="button" onclick="dtOpenResetPassword(<?php echo (int)$u['id']; ?>, '<?php echo addslashes((string)$u['name']); ?>')" class="dt-btn-pale" title="Reset Password">
+                                        <button type="button" onclick="dtOpenResetPassword(<?php echo (int)$u['id']; ?>, <?php echo htmlspecialchars(json_encode((string)$u['name'], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)" class="dt-btn-pale" title="Reset Password">
                                             Password
                                         </button>
+                                        <?php if ((int)$u['id'] !== $currentAdminId): ?>
                                         <button type="button" onclick="dtToggleUserStatus(<?php echo (int)$u['id']; ?>)" class="dt-btn-pale" title="Toggle Status">
                                             <?php echo ($u['status'] ?? 'active') === 'active' ? 'Deactivate' : 'Activate'; ?>
                                         </button>
+                                        <?php else: ?>
+                                        <span title="The signed-in account cannot change its own active status here" style="font-size:0.75rem;color:#64748B;">Current account</span>
+                                        <?php endif; ?>
                                         <?php if ((int)$u['id'] !== $currentAdminId && $u['role'] !== 'super_admin'): ?>
-                                        <button type="button" onclick="dtDeleteUser(<?php echo (int)$u['id']; ?>, '<?php echo addslashes((string)$u['name']); ?>')" class="dt-btn-danger" title="Delete Account">
+                                        <button type="button" onclick="dtDeleteUser(<?php echo (int)$u['id']; ?>, <?php echo htmlspecialchars(json_encode((string)$u['name'], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)" class="dt-btn-danger" title="Delete Account">
                                             Delete
                                         </button>
                                         <?php endif; ?>
@@ -288,15 +308,15 @@ $currentAdminId = (int)($_SESSION['admin_user']['id'] ?? 1);
         <form onsubmit="dtSubmitCreateUser(event)">
             <div class="dt-form-group">
                 <label class="dt-form-label">Full Name</label>
-                <input type="text" name="name" class="dt-sec-input" placeholder="e.g., Rajesh Mehta" required>
+                <input type="text" name="name" class="dt-sec-input" maxlength="150" placeholder="e.g., Rajesh Mehta" required>
             </div>
             <div class="dt-form-group">
                 <label class="dt-form-label">Official Email Address</label>
-                <input type="email" name="email" class="dt-sec-input" placeholder="e.g., rajesh@dtbrand.in" required>
+                <input type="email" name="email" class="dt-sec-input" maxlength="150" placeholder="e.g., rajesh@dtbrand.in" required>
             </div>
             <div class="dt-form-group">
                 <label class="dt-form-label">Phone Number (Optional)</label>
-                <input type="text" name="phone" class="dt-sec-input" placeholder="+91 98251 00000">
+                <input type="text" name="phone" class="dt-sec-input" maxlength="20" placeholder="+91 98251 00000">
             </div>
             <div class="dt-form-group">
                 <label class="dt-form-label">Assigned Role</label>
@@ -305,12 +325,14 @@ $currentAdminId = (int)($_SESSION['admin_user']['id'] ?? 1);
                     <option value="manager">Operations Manager (Dispatch & Inventory)</option>
                     <option value="catalog_staff">Catalog Staff (Products & Media)</option>
                     <option value="support_staff">Customer Support Staff (Concierge)</option>
+                    <option value="staff">Restricted Staff (No Access by Default)</option>
                     <option value="super_admin">Super Admin (Master Unrestricted)</option>
                 </select>
             </div>
             <div class="dt-form-group">
                 <label class="dt-form-label">Initial Password (Min 8 Characters)</label>
-                <input type="password" name="password" class="dt-sec-input" placeholder="••••••••••••" minlength="8" required>
+                <input type="password" name="password" class="dt-sec-input" placeholder="••••••••••••" minlength="8" maxlength="72" aria-describedby="createPasswordLimit" required>
+                <small id="createPasswordLimit">Use 8–72 bytes; the configured bcrypt password hash has a 72-byte limit.</small>
             </div>
             <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:24px;">
                 <button type="button" onclick="dtCloseModal('modalCreateUser')" class="dt-btn-pale">Cancel</button>
@@ -331,15 +353,15 @@ $currentAdminId = (int)($_SESSION['admin_user']['id'] ?? 1);
             <input type="hidden" id="edit_user_id" name="id">
             <div class="dt-form-group">
                 <label class="dt-form-label">Full Name</label>
-                <input type="text" id="edit_name" name="name" class="dt-sec-input" required>
+                <input type="text" id="edit_name" name="name" class="dt-sec-input" maxlength="150" required>
             </div>
             <div class="dt-form-group">
                 <label class="dt-form-label">Official Email</label>
-                <input type="email" id="edit_email" name="email" class="dt-sec-input" required>
+                <input type="email" id="edit_email" name="email" class="dt-sec-input" maxlength="150" required>
             </div>
             <div class="dt-form-group">
                 <label class="dt-form-label">Phone Number</label>
-                <input type="text" id="edit_phone" name="phone" class="dt-sec-input">
+                <input type="text" id="edit_phone" name="phone" class="dt-sec-input" maxlength="20">
             </div>
             <div class="dt-form-group">
                 <label class="dt-form-label">Assigned Role</label>
@@ -349,7 +371,9 @@ $currentAdminId = (int)($_SESSION['admin_user']['id'] ?? 1);
                     <option value="manager">Operations Manager</option>
                     <option value="catalog_staff">Catalog Staff</option>
                     <option value="support_staff">Customer Support Staff</option>
+                    <option value="staff">Restricted Staff</option>
                 </select>
+                <small id="editRoleSelfNote" hidden>Your signed-in Super Admin role is locked here. Use another active Super Admin account for role changes.</small>
             </div>
             <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:24px;">
                 <button type="button" onclick="dtCloseModal('modalEditUser')" class="dt-btn-pale">Cancel</button>
@@ -374,7 +398,8 @@ $currentAdminId = (int)($_SESSION['admin_user']['id'] ?? 1);
             </p>
             <div class="dt-form-group">
                 <label class="dt-form-label">New Password (Min 8 Characters)</label>
-                <input type="password" id="reset_password" name="password" class="dt-sec-input" minlength="8" placeholder="••••••••••••" required>
+                <input type="password" id="reset_password" name="password" class="dt-sec-input" minlength="8" maxlength="72" aria-describedby="resetPasswordLimit" placeholder="••••••••••••" required>
+                <small id="resetPasswordLimit">Use 8–72 bytes; the configured bcrypt password hash has a 72-byte limit.</small>
             </div>
             <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:24px;">
                 <button type="button" onclick="dtCloseModal('modalResetPassword')" class="dt-btn-pale">Cancel</button>

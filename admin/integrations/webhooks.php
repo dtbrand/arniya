@@ -1,105 +1,50 @@
 <?php
 /**
- * admin/integrations/webhooks.php — Webhooks Central Station
- * Section 32 (Integrations Admin)
- * DT Brand's & Jai Hanuman Tex
+ * Webhook configuration directory.
+ * This page reports stored callback URLs and integration log entries; it does
+ * not claim that a remote provider is currently delivering signed webhooks.
  */
-
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) require_once $__dtg;
+require_once $__dtg;
 
-// Database Connection
-$pdo = null;
-$dbFile = __DIR__ . '/../../config/database.php';
-if (!is_file($dbFile)) {
-    $dbFile = __DIR__ . '/../../includes/db.php';
-}
-if (is_file($dbFile)) {
-    try {
-        require_once $dbFile;
-        if (isset($pdo) && $pdo instanceof PDO) {
-            // using existing $pdo
-        } elseif (isset($conn) && $conn instanceof PDO) {
-            $pdo = $conn;
-        } elseif (defined('DB_HOST') && defined('DB_NAME') && defined('DB_USER') && defined('DB_PASS')) {
-            $pdo = new PDO("mysql:host=" . DB_HOST . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [
-                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-                PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC
-            ]);
-        }
-    } catch (Exception $e) {
-        $pdo = null;
-    }
-}
+require_once __DIR__ . '/../../src/Database.php';
+$pdo = \DTBrand\Database::getConnection();
 
 require_once __DIR__ . '/../../src/IntegrationManager.php';
 use DT\Services\IntegrationManager;
+use DTBrand\Database;
 
 $manager = IntegrationManager::getInstance($pdo);
-
-$page_title = "Webhooks Central Station";
-$active_nav = "integrations";
-$active_subnav = "webhooks";
-
-$webhooksList = [
-    [
-        'name' => 'Razorpay Payment Capture Webhook',
-        'slug' => 'razorpay',
-        'endpoint' => 'https://jaihanumantex.in/api/webhooks/razorpay.php',
-        'events' => ['payment.captured', 'payment.failed', 'refund.processed', 'order.paid'],
-        'signature' => 'HMAC-SHA256 (Protected Secret: ••••••••••••••••)',
-        'status' => 'active',
-        'last_received' => date('Y-m-d H:i:s', strtotime('-4 minutes')),
-        'success_rate' => 100
-    ],
-    [
-        'name' => 'Delhivery Shipment Status Webhook',
-        'slug' => 'delhivery',
-        'endpoint' => 'https://jaihanumantex.in/api/webhooks/delhivery.php',
-        'events' => ['package.manifested', 'package.in_transit', 'package.out_for_delivery', 'package.delivered', 'package.rto'],
-        'signature' => 'Client API Token Header (Protected: ••••••••••••••••)',
-        'status' => 'active',
-        'last_received' => date('Y-m-d H:i:s', strtotime('-12 minutes')),
-        'success_rate' => 99.4
-    ],
-    [
-        'name' => 'WhatsApp Cloud API Status Webhook',
-        'slug' => 'whatsapp',
-        'endpoint' => 'https://jaihanumantex.in/api/webhooks/whatsapp.php',
-        'events' => ['messages.sent', 'messages.delivered', 'messages.read', 'messages.failed'],
-        'signature' => 'X-Hub-Signature-256 (Protected: ••••••••••••••••)',
-        'status' => 'active',
-        'last_received' => date('Y-m-d H:i:s', strtotime('-1 minute')),
-        'success_rate' => 100
-    ],
-    [
-        'name' => 'Cashfree Drop PG Payment Webhook',
-        'slug' => 'cashfree',
-        'endpoint' => 'https://jaihanumantex.in/api/webhooks/cashfree.php',
-        'events' => ['PAYMENT_SUCCESS_WEBHOOK', 'PAYMENT_FAILED_WEBHOOK', 'USER_DROPPED_WEBHOOK'],
-        'signature' => 'Timestamp + Base64 HMAC (Protected: ••••••••••••••••)',
-        'status' => 'active',
-        'last_received' => date('Y-m-d H:i:s', strtotime('-18 minutes')),
-        'success_rate' => 99.1
-    ]
-];
-
+$integrations = $manager->getAll();
+$integrationReadStatus = $manager->getIntegrationsReadStatus();
+$webhookRows = array_values(array_filter($integrations, static function ($row) {
+    return trim((string)($row['webhook_url'] ?? '')) !== '';
+}));
 $recentLogs = $manager->getLogs(null, null, 10);
+$logsReadStatus = $manager->getLogsReadStatus();
+$demoMode = Database::isMockMode();
+$page_title = 'Webhook Configuration';
+$active_nav = 'integrations';
+$active_subnav = 'webhooks';
+$e = static function ($value): string {
+    return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
+};
 ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Webhooks Central — DT Brand's Admin</title>
+    <title>Webhook Configuration — DT Brand's Admin</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800;900&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/admin/assets/css/admin.css?v=<?php echo time(); ?>">
-    <link rel="stylesheet" href="/admin/integrations/integrations.css?v=<?php echo time(); ?>">
+    <link rel="stylesheet" href="/admin/assets/css/admin.css?v=<?= (int)(@filemtime(__DIR__ . '/../assets/css/admin.css') ?: 1) ?>">
+    <link rel="stylesheet" href="/admin/integrations/integrations.css?v=<?= (int)(@filemtime(__DIR__ . '/integrations.css') ?: 1) ?>">
 </head>
 <body>
 <div class="adm-layout">
@@ -107,142 +52,99 @@ $recentLogs = $manager->getLogs(null, null, 10);
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
-            
-            <div class="adm-page-head" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:24px;">
+            <div class="adm-page-head" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:20px;">
                 <div class="adm-page-title-group">
-                    <h1 class="adm-page-title" style="display:flex; align-items:center; gap:10px; margin:0;">
-                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#1D4ED8" stroke-width="2.2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
-                        <span>Webhooks Central Station</span>
-                        <span class="adm-badge blue" style="font-size:0.72rem; font-weight:800;">REAL-TIME INBOUND</span>
+                    <h1 class="adm-page-title" style="display:flex;align-items:center;gap:9px;">
+                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
+                        <span>Webhook Configuration</span>
                     </h1>
-                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">
-                        Real-time signature verification, subscribed events, and incoming carrier payload receipts.
-                    </p>
+                    <p class="adm-page-subtitle">Callback URLs and integration records saved in the integrations table. Provider delivery and signature health are not verified on this page.</p>
                 </div>
-                <div class="adm-page-actions" style="display:flex; gap:8px;">
-                    <a href="/admin/integrations/" class="dt-btn dt-btn-pale" style="text-decoration:none; height:36px; font-size:12px; font-weight:700; display:inline-flex; align-items:center; gap:6px;">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
-                        <span>All Integrations</span>
-                    </a>
-                </div>
+                <a href="/admin/integrations/" class="dt-btn dt-btn-pale" style="display:inline-flex;align-items:center;gap:6px;">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
+                    All Integrations
+                </a>
             </div>
 
-            <!-- Active Webhooks Table -->
-            <div style="background:#FFFFFF; border:1px solid #E2E8F0; border-radius:14px; overflow:hidden; box-shadow:0 1px 3px rgba(0,0,0,0.05); margin-bottom:30px;">
-                <div style="padding:16px 20px; background:#F8FAFC; border-bottom:1px solid #E2E8F0; display:flex; justify-content:space-between; align-items:center;">
-                    <h3 style="margin:0; font-size:0.95rem; font-weight:800; color:#111827; display:flex; align-items:center; gap:8px;">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
-                        <span>Active Inbound Webhook Listeners</span>
-                    </h3>
-                    <span style="font-size:0.78rem; font-weight:700; color:#15803D;">4/4 Verified Endpoints</span>
-                </div>
+            <?php if ($demoMode): ?>
+            <div role="status" class="adm-alert" style="margin:0 0 16px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">Demo integration records are shown. Callback values and log rows below are examples, not live configuration or provider receipts.</div>
+            <?php elseif ($integrationReadStatus === 'query_error'): ?>
+            <div role="alert" class="adm-alert" style="margin:0 0 16px;padding:12px 16px;border:1px solid #FECACA;border-radius:10px;background:#FEF2F2;color:#991B1B;font-weight:600;">Integration records could not be read. Check that the integrations migration is applied and the database user can read the table.</div>
+            <?php elseif ($pdo === null): ?>
+            <div role="alert" class="adm-alert" style="margin:0 0 16px;padding:12px 16px;border:1px solid #FECACA;border-radius:10px;background:#FEF2F2;color:#991B1B;font-weight:600;">The integration database is unavailable. Live callback configuration cannot be displayed.</div>
+            <?php endif; ?>
+
+            <div role="note" class="adm-alert" style="margin:0 0 20px;padding:12px 16px;border:1px solid #BFDBFE;border-radius:10px;background:#EFF6FF;color:#1E3A8A;">
+                A saved URL does not confirm that its endpoint exists, has a valid signing secret, or has received an event. Connector-backed webhook probes are unavailable; no test ping is sent here.
+            </div>
+
+            <section class="adm-card" style="margin-bottom:20px;">
+                <div class="adm-card-head"><h2 class="adm-card-title" style="display:flex;align-items:center;gap:8px;">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>
+                    Saved Callback URLs
+                </h2></div>
                 <div class="adm-table-responsive">
-                    <table class="adm-table" style="width:100%; border-collapse:collapse;">
-                        <thead>
-                            <tr style="background:#F1F5F9; text-align:left; font-size:0.75rem; color:#475569; text-transform:uppercase;">
-                                <th style="padding:12px 18px;">Gateway &amp; Name</th>
-                                <th style="padding:12px 18px;">Inbound Endpoint URL</th>
-                                <th style="padding:12px 18px;">Subscribed Events</th>
-                                <th style="padding:12px 18px;">Signature Verification</th>
-                                <th style="padding:12px 18px;">Status</th>
-                                <th style="padding:12px 18px; text-align:right;">Actions</th>
-                            </tr>
-                        </thead>
+                    <table class="adm-table">
+                        <thead><tr><th>Integration</th><th>Callback URL</th><th>Saved Integration Status</th><th>Verification</th></tr></thead>
                         <tbody>
-                            <?php foreach ($webhooksList as $wb): ?>
-                                <tr style="border-bottom:1px solid #F1F5F9; font-size:0.84rem;">
-                                    <td style="padding:14px 18px; font-weight:700; color:#111827;">
-                                        <?php echo $wb['name']; ?>
-                                        <div style="font-size:0.72rem; color:#64748B; font-weight:500;">Last payload: <?php echo date('H:i, d M', strtotime($wb['last_received'])); ?></div>
-                                    </td>
-                                    <td style="padding:14px 18px; font-family:monospace; font-size:0.78rem; color:#1D4ED8;">
-                                        <?php echo $wb['endpoint']; ?>
-                                    </td>
-                                    <td style="padding:14px 18px;">
-                                        <div style="display:flex; flex-wrap:wrap; gap:4px; max-width:280px;">
-                                            <?php foreach ($wb['events'] as $ev): ?>
-                                                <span style="background:#EFF6FF; color:#1D4ED8; font-size:0.7rem; font-weight:700; padding:2px 6px; border-radius:4px;"><?php echo $ev; ?></span>
-                                            <?php endforeach; ?>
-                                        </div>
-                                    </td>
-                                    <td style="padding:14px 18px; font-size:0.75rem; color:#475569;">
-                                        <?php echo $wb['signature']; ?>
-                                    </td>
-                                    <td style="padding:14px 18px;">
-                                        <span class="itg-status-badge active"><span class="itg-pulse-dot"></span> 100% OK</span>
-                                    </td>
-                                    <td style="padding:14px 18px; text-align:right;">
-                                        <button type="button" class="dt-btn dt-btn-gold" style="height:30px; font-size:11px; padding:0 10px; display:inline-flex; align-items:center; gap:5px;" onclick="testIntegrationConnection('<?php echo $wb['slug']; ?>', this)">
-                                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
-                                            <span>Test Ping</span>
-                                        </button>
-                                    </td>
-                                </tr>
-                            <?php endforeach; ?>
+                        <?php if (!$webhookRows): ?>
+                            <tr><td colspan="4" style="text-align:center;padding:24px;color:#64748B;">
+                                <?php if ($integrationReadStatus === 'query_error'): ?>Callback records are unavailable because the integration table could not be read.
+                                <?php elseif ($integrationReadStatus === 'demo'): ?>Example callback records are not configured in live storage.
+                                <?php else: ?>No callback URLs are saved.
+                                <?php endif; ?>
+                            </td></tr>
+                        <?php else: foreach ($webhookRows as $row): ?>
+                            <tr>
+                                <td><strong><?= $e($row['name'] ?? $row['slug'] ?? 'Integration') ?></strong><div style="font-size:.75rem;color:#64748B;"><?= $e($row['slug'] ?? '') ?></div></td>
+                                <td><code style="overflow-wrap:anywhere;"><?= $e($row['webhook_url']) ?></code></td>
+                                <td><?= $e($row['webhook_status'] ?? $row['status'] ?? 'unknown') ?></td>
+                                <td><span class="dt-badge info">Not probed</span></td>
+                            </tr>
+                        <?php endforeach; endif; ?>
                         </tbody>
                     </table>
                 </div>
-            </div>
+            </section>
 
-            <!-- Recent Webhook Events Log -->
-            <div style="background:#FFFFFF; border:1px solid #E2E8F0; border-radius:14px; overflow:hidden; box-shadow:0 1px 3px rgba(0,0,0,0.05);">
-                <div style="padding:16px 20px; background:#F8FAFC; border-bottom:1px solid #E2E8F0; display:flex; justify-content:space-between; align-items:center;">
-                    <h3 style="margin:0; font-size:0.95rem; font-weight:800; color:#111827; display:flex; align-items:center; gap:8px;">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
-                        <span>Recent Inbound Webhook Activity Ledger</span>
-                    </h3>
-                    <a href="/admin/integrations/logs.php" style="font-size:0.78rem; font-weight:700; color:#8A681F; text-decoration:none; display:inline-flex; align-items:center; gap:4px;">
-                        <span>View Full Logs</span>
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>
+            <section class="adm-card">
+                <div class="adm-card-head" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+                    <h2 class="adm-card-title" style="display:flex;align-items:center;gap:8px;">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+                        Recent Integration Log Records
+                    </h2>
+                    <a href="/admin/integrations/logs.php" class="dt-btn dt-btn-pale" style="display:inline-flex;align-items:center;gap:6px;">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
+                        View Integration Logs
                     </a>
                 </div>
                 <div class="adm-table-responsive">
-                    <table class="adm-table" style="width:100%; border-collapse:collapse;">
-                        <thead>
-                            <tr style="background:#F1F5F9; text-align:left; font-size:0.75rem; color:#475569; text-transform:uppercase;">
-                                <th style="padding:12px 18px;">Timestamp</th>
-                                <th style="padding:12px 18px;">Gateway</th>
-                                <th style="padding:12px 18px;">Event Action</th>
-                                <th style="padding:12px 18px;">Payload Summary</th>
-                                <th style="padding:12px 18px;">HTTP Status</th>
-                                <th style="padding:12px 18px;">Origin IP</th>
-                            </tr>
-                        </thead>
+                    <table class="adm-table">
+                        <thead><tr><th>Timestamp</th><th>Integration</th><th>Action</th><th>Recorded Status</th><th>HTTP Status</th></tr></thead>
                         <tbody>
-                            <?php foreach ($recentLogs as $log): ?>
-                                <tr style="border-bottom:1px solid #F1F5F9; font-size:0.82rem;">
-                                    <td style="padding:12px 18px; color:#64748B; font-size:0.75rem;">
-                                        <?php echo date('H:i:s, d M', strtotime($log['created_at'])); ?>
-                                    </td>
-                                    <td style="padding:12px 18px; font-weight:800; text-transform:uppercase; color:#111827;">
-                                        <?php echo htmlspecialchars($log['integration_slug']); ?>
-                                    </td>
-                                    <td style="padding:12px 18px; font-weight:600; color:#0F172A;">
-                                        <?php echo htmlspecialchars($log['action']); ?>
-                                    </td>
-                                    <td style="padding:12px 18px; font-family:monospace; font-size:0.75rem; color:#475569; max-width:280px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-                                        <?php echo htmlspecialchars($log['payload_summary'] ?? 'N/A'); ?>
-                                    </td>
-                                    <td style="padding:12px 18px;">
-                                        <span style="background:#DCFCE7; color:#15803D; padding:2px 8px; border-radius:4px; font-size:0.72rem; font-weight:800;">
-                                            <?php echo (int)$log['http_status']; ?> OK
-                                        </span>
-                                    </td>
-                                    <td style="padding:12px 18px; color:#64748B; font-size:0.75rem;">
-                                        <?php echo htmlspecialchars($log['ip_address'] ?? '127.0.0.1'); ?>
-                                    </td>
-                                </tr>
-                            <?php endforeach; ?>
+                        <?php if (!$recentLogs): ?>
+                            <tr><td colspan="5" style="text-align:center;padding:24px;color:#64748B;">
+                                <?php if ($logsReadStatus === 'demo'): ?>Example log rows are shown because live log storage is not connected.
+                                <?php elseif ($logsReadStatus === 'query_error'): ?>Integration logs could not be read from the database.
+                                <?php else: ?>No integration log records are saved.
+                                <?php endif; ?>
+                            </td></tr>
+                        <?php else: foreach ($recentLogs as $log): ?>
+                            <tr>
+                <td><?= $e($log['created_at'] ?? '—') ?></td>
+                                <td><?= $e($log['integration_slug'] ?? 'unknown') ?></td>
+                                <td><?= $e($log['action'] ?? 'unknown') ?></td>
+                                <td><?= $e($log['status'] ?? 'unknown') ?></td>
+                                <td><?= isset($log['http_status']) && $log['http_status'] !== null ? (int)$log['http_status'] : '—' ?></td>
+                            </tr>
+                        <?php endforeach; endif; ?>
                         </tbody>
                     </table>
                 </div>
-            </div>
-
+            </section>
         </main>
+        <?php include_once __DIR__ . '/../includes/adminfooter.php'; ?>
     </div>
 </div>
-
-<script src="/admin/assets/js/admin.js?v=<?php echo time(); ?>"></script>
-<script src="/admin/integrations/integrations.js?v=<?php echo time(); ?>"></script>
 </body>
 </html>

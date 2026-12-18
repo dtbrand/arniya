@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = __DIR__ . '/../../includes/adminguard.php'; if (!is_file($__dtg)) $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling customer data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * customer-status.php — Status Update & Account Suspension Modal
@@ -32,9 +38,9 @@
             <div>
                 <label style="font-size:0.74rem; font-weight:800; color:#181512; display:block; margin-bottom:4px;">Select Account Status</label>
                 <select id="dtCustNewStatusSelect" class="dt-cust-select" style="width:100%;">
-                    <option value="active">Active Verified (Full Ordering & Wishlist Access)</option>
-                    <option value="inactive">Inactive / Dormant Account</option>
-                    <option value="suspended">Suspended (Block Ordering & Cod Abuse Protection)</option>
+                    <option value="active">Active account (sign-in permitted by account status)</option>
+                    <option value="pending">Pending approval (sign-in disabled)</option>
+                    <option value="suspended">Suspended account (sign-in disabled)</option>
                 </select>
             </div>
 

@@ -12,11 +12,11 @@ CREATE TABLE IF NOT EXISTS `shipping_zones` (
     `state_names` TEXT NULL COMMENT 'Comma-separated state names mapped to this zone',
     `city_names` TEXT NULL COMMENT 'Key cities or hubs mapped to this zone',
     `pincode_prefixes` VARCHAR(255) NULL COMMENT 'Comma-separated 2-digit pincode prefixes',
-    `base_rate` DECIMAL(10,2) NOT NULL DEFAULT 40.00,
-    `per_unit_rate` DECIMAL(10,2) NOT NULL DEFAULT 20.00,
-    `free_threshold` DECIMAL(10,2) NOT NULL DEFAULT 999.00,
-    `sla` VARCHAR(100) NOT NULL DEFAULT '24–48 Hours',
-    `is_active` TINYINT(1) DEFAULT 1,
+    `base_rate` DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+    `per_unit_rate` DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+    `free_threshold` DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+    `sla` VARCHAR(100) NOT NULL DEFAULT 'Not configured',
+    `is_active` TINYINT(1) NOT NULL DEFAULT 0,
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX `idx_zone_active` (`is_active`)
@@ -30,8 +30,8 @@ CREATE TABLE IF NOT EXISTS `shipping_carriers` (
     `carrier_type` VARCHAR(50) NOT NULL DEFAULT 'express' COMMENT 'express, air, surface, b2b_cargo',
     `api_endpoint` VARCHAR(255) NOT NULL,
     `sla_description` VARCHAR(150) NULL,
-    `is_active` TINYINT(1) DEFAULT 1,
-    `is_configured` TINYINT(1) DEFAULT 0,
+    `is_active` TINYINT(1) NOT NULL DEFAULT 0,
+    `is_configured` TINYINT(1) NOT NULL DEFAULT 0,
     `last_successful_call` DATETIME NULL,
     `last_error` VARCHAR(255) NULL,
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -79,17 +79,11 @@ CREATE TABLE IF NOT EXISTS `shipping_audit_logs` (
     INDEX `idx_audit_created` (`created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 5. Seed Initial Default Zones if Table is Empty
-INSERT IGNORE INTO `shipping_zones` (`zone_code`, `zone_name`, `state_names`, `city_names`, `pincode_prefixes`, `base_rate`, `per_unit_rate`, `free_threshold`, `sla`, `is_active`) VALUES
-('zone_a', 'Zone A — Gujarat Intra-State & Surat Depot', 'Gujarat, Daman & Diu, Dadra & Nagar Haveli', 'Surat, Ahmedabad, Vadodara, Rajkot, Bhavnagar', '36,37,38,39', 40.00, 20.00, 999.00, '24–48 Hours', 1),
-('zone_b', 'Zone B — Tier-1 Metro Corridor', 'Maharashtra, Delhi, Karnataka, Telangana, Tamil Nadu, West Bengal', 'Mumbai, Delhi NCR, Bengaluru, Hyderabad, Chennai, Kolkata', '11,12,13,40,41,42,43,44,50,56,60,70', 60.00, 30.00, 1499.00, '2–3 Days', 1),
-('zone_c', 'Zone C — Rest of India (Air / Express Surface)', 'Rajasthan, Madhya Pradesh, Uttar Pradesh, Punjab, Haryana, Kerala, Odisha, Bihar', 'Jaipur, Indore, Lucknow, Chandigarh, Kochi, Bhubaneswar, Patna', '14,15,16,17,20,21,22,23,24,25,26,27,28,30,31,32,33,34,45,46,47,48,49,67,68,69,75,76,77,80,81,82,83,84,85', 80.00, 40.00, 1999.00, '3–5 Days', 1),
-('zone_d', 'Zone D — Special Regions & Hill Tracts', 'Assam, Meghalaya, Manipur, Mizoram, Nagaland, Tripura, Arunachal Pradesh, Jammu & Kashmir, Ladakh', 'Guwahati, Shillong, Imphal, Srinagar, Jammu, Leh', '18,19,78,79', 120.00, 60.00, 2999.00, '5–7 Days', 1),
-('wholesale_b2b', 'Wholesale Master B2B Bales (>20 kg)', 'All India Freight Transport Hubs', 'All Major Commercial Mill Corridors via TCI Freight / V-Trans', 'ALL', 18.00, 18.00, 25000.00, '3–6 Days Regional', 1);
+-- Zones and rates are merchant configuration; start with no active estimates.
 
 -- 6. Seed Initial Logistics Carriers
 INSERT IGNORE INTO `shipping_carriers` (`carrier_code`, `carrier_name`, `carrier_type`, `api_endpoint`, `sla_description`, `is_active`, `is_configured`, `last_successful_call`) VALUES
-('delhivery', 'Delhivery Express Surface & Air', 'express', 'https://track.delhivery.com/api/v1/', '19,000+ Pincodes | SLA: 2–4 Business Days | Full COD & Prepaid', 1, 1, NOW()),
-('bluedart', 'BlueDart Air Express (Priority)', 'air', 'https://api.bluedart.com/servlet/RoutingServlet', 'Overnight Metro Air SLA: 24–48 Hours | High Security Bridal Ware', 1, 1, NOW()),
-('tci', 'TCI Freight B2B Cargo Logistics', 'b2b_cargo', 'https://tcil.com/tcil/tracking.html', 'Surface Transport for Master Bales >20kg | SLA: 3–6 Days Regional', 1, 1, NOW()),
-('dtdc', 'DTDC Express Regional Logistics', 'surface', 'https://tracking.dtdc.com/ct/track', 'Extensive Tier-2/3 Reach | SLA: 2–5 Days Domestic Pincodes', 1, 1, NOW());
+('delhivery', 'Delhivery', 'express', 'https://track.delhivery.com/api/v1/', NULL, 0, 0, NULL),
+('bluedart', 'Blue Dart', 'air', 'https://api.bluedart.com/servlet/RoutingServlet', NULL, 0, 0, NULL),
+('tci', 'TCI Freight', 'b2b_cargo', 'https://tcil.com/tcil/tracking.html', NULL, 0, 0, NULL),
+('dtdc', 'DTDC', 'surface', 'https://tracking.dtdc.com/ct/track', NULL, 0, 0, NULL);

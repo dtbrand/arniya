@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling catalogue data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * banners/reorder.php — Reorder Banners
@@ -35,8 +41,38 @@ $active_subnav = "banners";
                     <h1 class="wp-heading-inline" style="font-size:20px; font-weight:800; color:#181512; margin:0;">Reorder Banners</h1>
                     <p style="font-size:12px; color:#64748b; margin:2px 0 0 0;">Control carousel sequence and priority order.</p>
                 </div>
-                <button type="button" class="dt-btn-action-sm gold" onclick="if(window.DT_CATALOGUE) window.DT_CATALOGUE.showToast('Banner display sequence saved live!')" style="height:30px; padding:0 14px; font-size:11.5px;">Save Order</button>
+                <button type="button" class="dt-btn-action-sm gold" onclick="window.dtSaveBannerOrder()" style="height:30px; padding:0 14px; font-size:11.5px;">Save Order</button>
             </div>
+            <script>
+            window.dtMoveBanner = function(button, direction) {
+                var card = button.closest('.dt-banner-card');
+                var grid = document.getElementById('dtBannerGridList');
+                if (!card || !grid) return;
+                var sibling = direction < 0 ? card.previousElementSibling : card.nextElementSibling;
+                if (!sibling || !sibling.classList.contains('dt-banner-card')) return;
+                if (direction < 0) grid.insertBefore(card, sibling);
+                else grid.insertBefore(sibling, card);
+                Array.from(grid.querySelectorAll('.dt-banner-card')).forEach(function(item, index) {
+                    var priority = item.querySelector('.dt-banner-priority');
+                    if (priority) priority.textContent = 'Priority #' + (index + 1);
+                });
+            };
+            window.dtSaveBannerOrder = function() {
+                var ids = Array.from(document.querySelectorAll('#dtBannerGridList .dt-banner-card')).map(function(c) { return Number(c.dataset.bannerId); }).filter(Boolean);
+                window.dtAdminFetch('/api/content.php', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: 'reorder_banners', order: ids })
+                })
+                .then(function(r) { return r.json().then(function(res) { return { ok: r.ok, res: res }; }); })
+                .then(function(result) {
+                    if (!result.ok || !result.res || result.res.success !== true) throw new Error((result.res && result.res.message) || 'Banner sequence could not be saved.');
+                    if (window.DT_CATALOGUE) window.DT_CATALOGUE.showToast(result.res.message || 'Banner sequence saved!');
+                })
+                .catch(function(error) { if (window.DT_CATALOGUE) window.DT_CATALOGUE.showToast(error.message || 'Network error saving banner order.'); });
+            };
+            </script>
 
             <?php include_once __DIR__ . '/../components/banner-manager.php'; ?>
 

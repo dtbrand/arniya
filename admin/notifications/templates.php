@@ -5,11 +5,13 @@
  * DT Brand's & Jai Hanuman Tex
  */
 
+/* Require the admin guard before handling notification settings or records. */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) require_once $__dtg;
+require_once $__dtg;
 
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/NotificationManager.php';
@@ -20,6 +22,7 @@ use DTBrand\NotificationManager;
 $page_title = "Notification Templates Studio";
 $active_nav = "notifications";
 $active_subnav = "templates";
+$notificationDemoMode = Database::isMockMode();
 
 $channelFilter = $_GET['channel'] ?? 'all';
 $categoryFilter = $_GET['category'] ?? 'all';
@@ -30,6 +33,7 @@ $templates = NotificationManager::getTemplates([
     'category' => $categoryFilter,
     'search' => $search
 ]);
+$templatesDataStatus = NotificationManager::getLastTemplatesDataStatus();
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -49,16 +53,22 @@ $templates = NotificationManager::getTemplates([
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php if (\DTBrand\Database::isMockMode()): ?>
+            <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">Demo mode: sample notification records are shown. Provider checks and delivery actions do not contact providers, and template changes are unavailable until the database is connected.</div>
+            <?php endif; ?>
+            <?php if (in_array($templatesDataStatus, ['unavailable', 'query_error'], true)): ?>
+            <div role="alert" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #FECACA;border-radius:10px;background:#FEF2F2;color:#991B1B;font-weight:600;">Template data could not be read. No templates can be confirmed until the database is available.</div>
+            <?php endif; ?>
 
             <!-- Page Header -->
             <div class="adm-page-head" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:18px;">
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title" style="display:flex; align-items:center; gap:10px; margin:0;">
                         <span>Notification Templates Studio</span>
-                        <span class="adm-badge gold" style="font-size:0.7rem; font-weight:800;"><?= count($templates) ?> ACTIVE</span>
+                        <span class="adm-badge gold" style="font-size:0.7rem; font-weight:800;"><?= in_array($templatesDataStatus, ['unavailable', 'query_error'], true) ? 'N/A' : count($templates) ?> TEMPLATES</span>
                     </h1>
                     <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">
-                        Pre-approved WhatsApp Cloud API HSM, Hostinger SMTP invoices, DLT SMS headers &amp; Push copy with safe variable substitution.
+                        Saved message templates and provider identifiers. Provider approval and message delivery are not verified here.
                     </p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:8px;">
@@ -85,6 +95,7 @@ $templates = NotificationManager::getTemplates([
                                 <option value="email" <?= $channelFilter === 'email' ? 'selected' : '' ?>>Transactional Email</option>
                                 <option value="sms" <?= $channelFilter === 'sms' ? 'selected' : '' ?>>DLT SMS</option>
                                 <option value="push" <?= $channelFilter === 'push' ? 'selected' : '' ?>>Lockscreen Push</option>
+                                <option value="in_app" <?= $channelFilter === 'in_app' ? 'selected' : '' ?>>In-app notification</option>
                             </select>
                         </div>
                         <div style="display:flex; align-items:center; gap:4px;">
@@ -111,7 +122,7 @@ $templates = NotificationManager::getTemplates([
             <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); gap:16px;">
                 <?php if (empty($templates)): ?>
                     <div class="adm-card" style="grid-column: 1 / -1; text-align:center; padding:36px; color:#64748B;">
-                        No notification templates matched your query.
+                        <?= in_array($templatesDataStatus, ['unavailable', 'query_error'], true) ? 'Template data is unavailable.' : 'No notification templates matched your query.' ?>
                     </div>
                 <?php else: ?>
                     <?php foreach ($templates as $t): ?>
@@ -158,7 +169,7 @@ $templates = NotificationManager::getTemplates([
                                             <span style="font-size:0.72rem; color:#94A3B8;">Static text (No variables)</span>
                                         <?php else: ?>
                                             <?php foreach ($vars as $v): ?>
-                                                <span class="dt-var-tag" title="Click to copy" onclick="navigator.clipboard.writeText('{{<?= htmlspecialchars($v) ?>}}'); window.DTNotifications.showToast('Copied {{<?= htmlspecialchars($v) ?>}}');">
+                                                <span class="dt-var-tag" title="Click to copy" onclick="navigator.clipboard.writeText(<?php echo htmlspecialchars(json_encode((string)('{{' . (string)$v . '}}'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>); window.DTNotifications.showToast(<?php echo htmlspecialchars(json_encode((string)('Copied {{' . (string)$v . '}}'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>);">
                                                     {{<?= htmlspecialchars($v) ?>}}
                                                 </span>
                                             <?php endforeach; ?>
@@ -168,13 +179,13 @@ $templates = NotificationManager::getTemplates([
 
                                 <?php if (!empty($t['meta_template_id'])): ?>
                                     <div style="font-size:0.72rem; color:#64748B; margin-bottom:4px;">
-                                        <strong>Meta WABA ID:</strong> <code><?= htmlspecialchars($t['meta_template_id']) ?></code>
+                                        <strong>Saved Meta template ID (not verified):</strong> <code><?= htmlspecialchars($t['meta_template_id']) ?></code>
                                     </div>
                                 <?php endif; ?>
 
                                 <?php if (!empty($t['dlt_template_id'])): ?>
                                     <div style="font-size:0.72rem; color:#64748B; margin-bottom:4px;">
-                                        <strong>TRAI DLT ID:</strong> <code><?= htmlspecialchars($t['dlt_template_id']) ?></code>
+                                        <strong>Saved DLT template ID (not verified):</strong> <code><?= htmlspecialchars($t['dlt_template_id']) ?></code>
                                     </div>
                                 <?php endif; ?>
                             </div>
@@ -182,9 +193,9 @@ $templates = NotificationManager::getTemplates([
                             <div style="display:flex; justify-content:space-between; align-items:center; border-top:1px solid #EAE5D9; padding-top:10px; margin-top:8px;">
                                 <span style="font-size:0.72rem; color:#64748B;">Category: <strong><?= htmlspecialchars($t['category']) ?></strong></span>
                                 <div style="display:flex; gap:6px;">
-                                    <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" onclick='editTemplate(<?= htmlspecialchars(json_encode($t), ENT_QUOTES, "UTF-8") ?>)'>Edit</button>
-                                    <button type="button" class="dt-btn dt-btn-gold dt-btn-sm" onclick='testTemplateSend(<?= htmlspecialchars(json_encode($t), ENT_QUOTES, "UTF-8") ?>)'>Test Send</button>
-                                    <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="color:#DC2626; border-color:#FECACA;" onclick="deleteTemplateConfirm(<?= (int)$t['id'] ?>, '<?= addslashes($t['title']) ?>')">Delete</button>
+                                    <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" onclick='editTemplate(<?= htmlspecialchars(json_encode($t, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, "UTF-8") ?>)'>Edit</button>
+                                    <button type="button" class="dt-btn <?= $notificationDemoMode ? 'dt-btn-pale' : 'dt-btn-gold' ?> dt-btn-sm" <?= $notificationDemoMode ? '' : 'disabled title="Provider dispatch is not implemented"' ?> onclick='testTemplateSend(<?= htmlspecialchars(json_encode($t, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, "UTF-8") ?>)'><?= $notificationDemoMode ? 'Preview Demo Send' : 'Send unavailable' ?></button>
+                                    <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="color:#DC2626; border-color:#FECACA;" onclick='deleteTemplateConfirm(<?= (int)$t['id'] ?>, <?= htmlspecialchars(json_encode((string)$t['title'], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, "UTF-8") ?>)'>Delete</button>
                                 </div>
                             </div>
                         </div>
@@ -210,7 +221,7 @@ $templates = NotificationManager::getTemplates([
                 <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
                     <div>
                         <label style="font-size:0.75rem; font-weight:700; color:#111827; display:block; margin-bottom:4px;">Unique Template Key *</label>
-                        <input type="text" id="tplKey" placeholder="e.g. dt_sample_ready_wa" required style="width:100%; height:36px; border:1.5px solid #EAE5D9; border-radius:6px; padding:0 10px; font-weight:700; box-sizing:border-box;">
+                        <input type="text" id="tplKey" placeholder="e.g. dt_sample_ready_wa" maxlength="80" pattern="[A-Za-z0-9_-]+" title="Use letters, numbers, underscores, or hyphens (maximum 80 characters)." required style="width:100%; height:36px; border:1.5px solid #EAE5D9; border-radius:6px; padding:0 10px; font-weight:700; box-sizing:border-box;">
                     </div>
                     <div>
                         <label style="font-size:0.75rem; font-weight:700; color:#111827; display:block; margin-bottom:4px;">Channel *</label>
@@ -219,6 +230,7 @@ $templates = NotificationManager::getTemplates([
                             <option value="email">Transactional Email</option>
                             <option value="sms">DLT SMS</option>
                             <option value="push">Push Notification</option>
+                            <option value="in_app">In-app notification</option>
                         </select>
                     </div>
                 </div>
@@ -226,7 +238,7 @@ $templates = NotificationManager::getTemplates([
                 <div style="display:grid; grid-template-columns:1.4fr 1fr; gap:10px;">
                     <div>
                         <label style="font-size:0.75rem; font-weight:700; color:#111827; display:block; margin-bottom:4px;">Human Title *</label>
-                        <input type="text" id="tplHumanTitle" placeholder="e.g. Sample Swatch Ready Notification" required style="width:100%; height:36px; border:1.5px solid #EAE5D9; border-radius:6px; padding:0 10px; font-weight:600; box-sizing:border-box;">
+                        <input type="text" id="tplHumanTitle" placeholder="e.g. Sample Swatch Ready Notification" maxlength="150" required style="width:100%; height:36px; border:1.5px solid #EAE5D9; border-radius:6px; padding:0 10px; font-weight:600; box-sizing:border-box;">
                     </div>
                     <div>
                         <label style="font-size:0.75rem; font-weight:700; color:#111827; display:block; margin-bottom:4px;">Category</label>
@@ -240,7 +252,7 @@ $templates = NotificationManager::getTemplates([
 
                 <div id="subjectGroup">
                     <label style="font-size:0.75rem; font-weight:700; color:#111827; display:block; margin-bottom:4px;">Email / Push Subject Line</label>
-                    <input type="text" id="tplSubject" placeholder="e.g. Your Handloom Order #{{order_no}} Confirmation" style="width:100%; height:36px; border:1.5px solid #EAE5D9; border-radius:6px; padding:0 10px; font-weight:600; box-sizing:border-box;">
+                    <input type="text" id="tplSubject" placeholder="e.g. Your Handloom Order #{{order_no}} Confirmation" maxlength="255" style="width:100%; height:36px; border:1.5px solid #EAE5D9; border-radius:6px; padding:0 10px; font-weight:600; box-sizing:border-box;">
                 </div>
 
                 <div>
@@ -255,17 +267,17 @@ $templates = NotificationManager::getTemplates([
                             <span class="dt-var-tag" onclick="window.DTNotifications.insertVariable('tplContent', 'tracking_url')">+ url</span>
                         </div>
                     </div>
-                    <textarea id="tplContent" rows="4" required style="width:100%; border:1.5px solid #EAE5D9; border-radius:6px; padding:8px 10px; font-size:0.82rem; font-weight:600; box-sizing:border-box; resize:none;"></textarea>
+                    <textarea id="tplContent" rows="4" maxlength="65535" required style="width:100%; border:1.5px solid #EAE5D9; border-radius:6px; padding:8px 10px; font-size:0.82rem; font-weight:600; box-sizing:border-box; resize:none;"></textarea>
                 </div>
 
                 <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
                     <div>
-                        <label style="font-size:0.75rem; font-weight:700; color:#111827; display:block; margin-bottom:4px;">Meta WABA ID</label>
-                        <input type="text" id="tplMetaId" placeholder="e.g. dt_sample_ready_v1" style="width:100%; height:34px; border:1.5px solid #EAE5D9; border-radius:6px; padding:0 8px; font-size:0.8rem; box-sizing:border-box;">
+                        <label style="font-size:0.75rem; font-weight:700; color:#111827; display:block; margin-bottom:4px;">Saved Meta template ID (unverified)</label>
+                        <input type="text" id="tplMetaId" maxlength="100" placeholder="e.g. dt_sample_ready_v1" style="width:100%; height:34px; border:1.5px solid #EAE5D9; border-radius:6px; padding:0 8px; font-size:0.8rem; box-sizing:border-box;">
                     </div>
                     <div>
-                        <label style="font-size:0.75rem; font-weight:700; color:#111827; display:block; margin-bottom:4px;">DLT Template ID</label>
-                        <input type="text" id="tplDltId" placeholder="e.g. DLT_1407161234999" style="width:100%; height:34px; border:1.5px solid #EAE5D9; border-radius:6px; padding:0 8px; font-size:0.8rem; box-sizing:border-box;">
+                        <label style="font-size:0.75rem; font-weight:700; color:#111827; display:block; margin-bottom:4px;">Saved DLT template ID (unverified)</label>
+                        <input type="text" id="tplDltId" maxlength="100" placeholder="e.g. DLT_1407161234999" style="width:100%; height:34px; border:1.5px solid #EAE5D9; border-radius:6px; padding:0 8px; font-size:0.8rem; box-sizing:border-box;">
                     </div>
                 </div>
             </div>
@@ -365,7 +377,7 @@ function handleSaveTemplate(e) {
         variables_json: extractVariables(document.getElementById('tplContent').value)
     };
 
-    fetch('/api/notifications.php', {
+    window.dtAdminFetch('/api/notifications.php', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -392,19 +404,53 @@ function extractVariables(text) {
     return [...new Set(matches.map(m => m.replace(/[\{\}]/g, '')))];
 }
 function deleteTemplateConfirm(id, title) {
-    if (!confirm(`Are you sure you want to delete template "${title}"?`)) return;
-    fetch('/api/notifications.php', {
+    const overlay = document.createElement('div');
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', 'Confirm template deletion');
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:10000;background:rgba(15,23,42,.55);display:grid;place-items:center;padding:20px;';
+    const panel = document.createElement('div');
+    panel.style.cssText = 'width:min(100%,420px);background:#fff;border:1px solid #D4AF37;border-radius:14px;padding:22px;box-shadow:0 18px 48px rgba(0,0,0,.25);';
+    const heading = document.createElement('h2');
+    heading.textContent = 'Delete notification template?';
+    const message = document.createElement('p');
+    message.textContent = `Delete “${title}”? This action cannot be undone.`;
+    const actions = document.createElement('div');
+    actions.style.cssText = 'display:flex;justify-content:flex-end;gap:10px;margin-top:22px;';
+    const cancel = document.createElement('button');
+    cancel.type = 'button'; cancel.className = 'dt-btn dt-btn-pale'; cancel.textContent = 'Cancel';
+    const remove = document.createElement('button');
+    remove.type = 'button'; remove.className = 'dt-btn dt-btn-gold'; remove.textContent = 'Delete template';
+    cancel.addEventListener('click', () => overlay.remove());
+    remove.addEventListener('click', () => {
+        remove.disabled = true;
+        window.dtAdminFetch('/api/notifications.php', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'delete_template', id: id })
-    })
-    .then(r => r.json())
-    .then(data => {
-        if (data.success) {
-            window.DTNotifications.showToast('Template deleted');
-            setTimeout(() => window.location.reload(), 600);
-        }
+        })
+        .then(r => r.json())
+        .then(data => {
+            if (data.success) {
+                overlay.remove();
+                window.DTNotifications.showToast('Template deleted');
+                setTimeout(() => window.location.reload(), 600);
+            } else {
+                window.DTNotifications.showToast(data.message || data.error || 'Failed to delete template', 'error');
+                remove.disabled = false;
+            }
+        })
+        .catch(err => {
+            window.DTNotifications.showToast(err.message || 'Failed to delete template', 'error');
+            remove.disabled = false;
+        });
     });
+    actions.append(cancel, remove);
+    panel.append(heading, message, actions);
+    overlay.append(panel);
+    overlay.addEventListener('click', event => { if (event.target === overlay) overlay.remove(); });
+    document.body.append(overlay);
+    cancel.focus();
 }
 function testTemplateSend(t) {
     document.getElementById('testChannel').value = t.channel;

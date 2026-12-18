@@ -71,6 +71,30 @@ $res = testApiEndpoint(__DIR__ . '/../api/reseller.php', 'GET', [
 assert($res !== null && $res['success'] === true && $res['count'] === 0, "Unauthenticated reseller get_orders with phone must return 0 orders");
 echo "✅ PASS: Unauthenticated reseller get_orders returns 0 orders for injected phone.\n";
 
+// 6b. Reseller margin calculation exposes reseller-specific pricing and must require the reseller role.
+$res = testApiEndpoint(__DIR__ . '/../api/reseller.php', 'GET', [
+    'action' => 'calculate_margin',
+    'product_id' => 1,
+    'margin_percent' => 15
+]);
+assert($res !== null && $res['success'] === false, "Unauthenticated reseller margin calculation must be blocked");
+echo "✅ PASS: Unauthenticated reseller margin calculation blocked.\n";
+
+// 6b-2. Admin-only wallet review and settlement must reject non-admin callers.
+$res = testApiEndpoint(__DIR__ . '/../api/reseller.php', 'GET', [
+    'action' => 'admin_wallet_requests'
+]);
+assert($res !== null && $res['success'] === false, "Unauthenticated B2B wallet request listing must be blocked");
+echo "✅ PASS: Unauthenticated B2B wallet request listing blocked.\n";
+
+$res = testApiEndpoint(__DIR__ . '/../api/reseller.php', 'POST', [
+    'action' => 'admin_settle_wallet_request',
+    'transaction_id' => 1,
+    'decision' => 'approve'
+]);
+assert($res !== null && $res['success'] === false, "Unauthenticated B2B wallet settlement must be blocked");
+echo "✅ PASS: Unauthenticated B2B wallet settlement blocked.\n";
+
 // 7. Test unauthenticated get_dashboard for retailer, wholesale, and reseller
 $res = testApiEndpoint(__DIR__ . '/../api/retailer.php', 'GET', ['action' => 'get_dashboard']);
 assert($res !== null && $res['success'] === true && $res['is_logged_in'] === false, "retailer get_dashboard must return success=true, is_logged_in=false");

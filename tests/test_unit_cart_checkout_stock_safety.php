@@ -140,6 +140,15 @@ assertTest(
 );
 
 // 1.6 Wholesaler MCQ Validation for Single Piece
+$pdpJsSource = (string)file_get_contents(__DIR__ . '/../assets/js/singleproduct.js');
+$pdpPhpSource = (string)file_get_contents(__DIR__ . '/../product.php');
+assertTest(
+    !str_contains($pdpJsSource, "color: 'All Colors ('")
+        && str_contains($pdpJsSource, 'variant_id: matched ? (matched.id || matched.variant_id || null) : null')
+        && str_contains($pdpPhpSource, 'Wholesale quantity must be ordered in'),
+    'Wholesale PDP sends the shopper-selected variant and explains the MCQ multiple'
+);
+
 $p1 = ProductCatalog::getById(1);
 if ($p1) {
     $mcqInfo = ProductCatalog::calculateWholesalerMcq($p1);
@@ -331,10 +340,65 @@ assertTest(
     $addrVal['valid'] === true && $addrVal['data']['customer_phone'] === '9170463528' && $addrVal['data']['shipping_pincode'] === '395002',
     "Checkout Step 3: Correctly normalizes Indian phone number to 10 digits and validates 6-digit PIN"
 );
+$trunkPhoneAddr = CheckoutManager::validateShippingAddress(array_merge($validAddrData, ['customer_phone' => '09170463528']));
+assertTest(
+    $trunkPhoneAddr['valid'] === true && $trunkPhoneAddr['data']['customer_phone'] === '9170463528',
+    "Checkout Step 3: Normalizes Indian domestic trunk-prefix mobile numbers"
+);
+foreach (['+1 91704 63528', '91704635280'] as $invalidPhone) {
+    $invalidPhoneAddr = CheckoutManager::validateShippingAddress(array_merge($validAddrData, ['customer_phone' => $invalidPhone]));
+    assertTest(
+        $invalidPhoneAddr['valid'] === false && ($invalidPhoneAddr['field'] ?? '') === 'customer_phone',
+        "Checkout Step 3: Rejects unsupported or overlong mobile number {$invalidPhone}"
+    );
+}
+
+$unsupportedPayment = CheckoutManager::processCheckout(array_merge($validAddrData, [
+    'items' => [['id' => 1, 'qty' => 1]],
+    'payment_method' => 'unconfigured_gateway'
+]));
+assertTest(
+    $unsupportedPayment['success'] === false
+        && ($unsupportedPayment['step'] ?? 0) === 13
+        && ($unsupportedPayment['field'] ?? '') === 'payment_method',
+    "Checkout Step 13: Rejects unsupported payment methods before order creation"
+);
 
 
 // ── GROUP 4: SECTION 47 — PAYMENT IDEMPOTENCY ──
 echo "\n--- GROUP 4: SECTION 47 — PAYMENT IDEMPOTENCY ---\n";
+
+$checkoutSource = (string)file_get_contents(__DIR__ . '/../Shared/checkout.php');
+$checkoutManagerSource = (string)file_get_contents(__DIR__ . '/../src/CheckoutManager.php');
+$orderManagerSource = (string)file_get_contents(__DIR__ . '/../src/OrderManager.php');
+$ordersApiSource = (string)file_get_contents(__DIR__ . '/../api/orders.php');
+assertTest(
+    str_contains($checkoutSource, "sessionStorage.getItem('dt_checkout_pending_order_number')")
+        && str_contains($checkoutSource, "sessionStorage.setItem('dt_checkout_pending_order_number'")
+        && str_contains($checkoutSource, "sessionStorage.removeItem('dt_checkout_pending_order_number')")
+        && str_contains($checkoutManagerSource, "'order_number'       => trim((string)(\$payload['order_number'] ?? ''))"),
+    'Checkout retry carries its pending order number into server-side order reuse across page reloads'
+);
+assertTest(
+    !str_contains($checkoutManagerSource, 'CartManager::clearCart(')
+        && str_contains($checkoutSource, "action: 'clear'"),
+    'Persisted cart is kept until checkout reaches its order confirmation step'
+);
+assertTest(
+    str_contains($ordersApiSource, "'idempotency_conflict'")
+        && str_contains($checkoutSource, 'orderError.idempotencyConflict'),
+    'Changed cart or buyer clears a conflicting pending order number for a fresh retry'
+);
+assertTest(
+    str_contains($orderManagerSource, 'PhoneNumber::normalizeIndianMobile((string)($order[\'customer_phone\'] ?? \'\'))')
+        && str_contains($orderManagerSource, 'PhoneNumber::normalizeIndianMobile($customerPhone)'),
+    'Order retry ownership compares canonical Indian mobile numbers without suffix truncation'
+);
+assertTest(
+    str_contains($orderManagerSource, 'PhoneNumber::normalizeIndianMobile($customerPhone)')
+        && str_contains($orderManagerSource, 'PhoneNumber::normalizeIndianMobile((string)($candidate[\'customer_phone\'] ?? \'\'))'),
+    'Rapid duplicate order detection confirms canonical phone equality after its indexed suffix candidate lookup'
+);
 
 // 4.1 Webhook replay protection
 $gw = 'razorpay';

@@ -5,35 +5,16 @@
  * DT Brand's & Jai Hanuman Tex
  */
 
+/* Require the admin guard before handling integration requests. */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) require_once $__dtg;
+require_once $__dtg;
 
-// Database Connection
-$pdo = null;
-$dbFile = __DIR__ . '/../../config/database.php';
-if (!is_file($dbFile)) {
-    $dbFile = __DIR__ . '/../../includes/db.php';
-}
-if (is_file($dbFile)) {
-    try {
-        require_once $dbFile;
-        if (isset($pdo) && $pdo instanceof PDO) {
-            // using existing $pdo
-        } elseif (isset($conn) && $conn instanceof PDO) {
-            $pdo = $conn;
-        } elseif (defined('DB_HOST') && defined('DB_NAME') && defined('DB_USER') && defined('DB_PASS')) {
-            $pdo = new PDO("mysql:host=" . DB_HOST . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [
-                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-                PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC
-            ]);
-        }
-    } catch (Exception $e) {
-        $pdo = null;
-    }
-}
+require_once __DIR__ . '/../../src/Database.php';
+$pdo = \DTBrand\Database::getConnection();
 
 require_once __DIR__ . '/../../src/IntegrationManager.php';
 use DT\Services\IntegrationManager;
@@ -49,6 +30,7 @@ $filterStatus = $_GET['status'] ?? 'all';
 $limit = isset($_GET['limit']) ? (int)$_GET['limit'] : 50;
 
 $logs = $manager->getLogs($filterSlug, $filterStatus, $limit);
+$logsReadStatus = $manager->getLogsReadStatus();
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -73,11 +55,11 @@ $logs = $manager->getLogs($filterSlug, $filterStatus, $limit);
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title" style="display:flex; align-items:center; gap:10px; margin:0;">
                         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
-                        <span>Integration Request Ledger</span>
-                        <span class="adm-badge gold" style="font-size:0.72rem; font-weight:800;">AUDIT TRAIL</span>
+                        <span>Integration Log Records</span>
+                        <span class="adm-badge gold" style="font-size:0.72rem; font-weight:800;">SAVED LOGS</span>
                     </h1>
                     <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">
-                        Real-time audit log of external API dispatches, carrier tracking syncs, and webhook payloads.
+                        Recorded integration actions. These rows do not by themselves confirm a provider request, webhook receipt, or live connection.
                     </p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:8px;">
@@ -87,6 +69,12 @@ $logs = $manager->getLogs($filterSlug, $filterStatus, $limit);
                     </a>
                 </div>
             </div>
+
+            <?php if ($logsReadStatus !== 'database'): ?>
+            <div role="status" style="margin:0 0 16px;padding:11px 14px;border:1px solid <?php echo $logsReadStatus === 'demo' ? '#FDE68A' : '#FECACA'; ?>;border-radius:8px;background:<?php echo $logsReadStatus === 'demo' ? '#FFFBEB' : '#FEF2F2'; ?>;color:<?php echo $logsReadStatus === 'demo' ? '#78350F' : '#991B1B'; ?>;font-size:13px;font-weight:700;">
+                <?php echo $logsReadStatus === 'demo' ? 'Demo integration log examples are shown because no live integration log database is connected.' : 'Integration log records could not be read from the database. No live log results are available.'; ?>
+            </div>
+            <?php endif; ?>
 
             <!-- Filters Toolbar -->
             <form method="GET" style="background:#FFFFFF; border:1px solid #E2E8F0; border-radius:12px; padding:16px 20px; margin-bottom:24px; display:flex; align-items:center; flex-wrap:wrap; gap:14px;">
@@ -165,10 +153,11 @@ $logs = $manager->getLogs($filterSlug, $filterStatus, $limit);
                                 </tr>
                             <?php else: ?>
                                 <?php foreach ($logs as $log): ?>
+                                    <?php $logStatus = (string)($log['status'] ?? 'unknown'); ?>
                                     <tr style="border-bottom:1px solid #F1F5F9; font-size:0.82rem;">
-                                        <td style="padding:12px 18px; color:#64748B; font-weight:700;">#<?php echo $log['id']; ?></td>
+                                        <td style="padding:12px 18px; color:#64748B; font-weight:700;">#<?php echo (int)$log['id']; ?></td>
                                         <td style="padding:12px 18px; color:#475569; font-size:0.75rem;">
-                                            <?php echo date('H:i:s, d M', strtotime($log['created_at'])); ?>
+                                            <?php $createdAt = strtotime((string)($log['created_at'] ?? '')); echo $createdAt ? date('H:i:s, d M', $createdAt) : '—'; ?>
                                         </td>
                                         <td style="padding:12px 18px; font-weight:800; color:#111827; text-transform:uppercase;">
                                             <?php echo htmlspecialchars($log['integration_slug']); ?>
@@ -177,21 +166,22 @@ $logs = $manager->getLogs($filterSlug, $filterStatus, $limit);
                                             <?php echo htmlspecialchars($log['action']); ?>
                                         </td>
                                         <td style="padding:12px 18px; font-family:monospace; font-size:0.75rem; color:#1D4ED8; max-width:200px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-                                            <?php echo htmlspecialchars($log['endpoint'] ?? 'Cloud API'); ?>
+                                            <?php echo htmlspecialchars($log['endpoint'] ?? '—'); ?>
                                         </td>
-                                        <td style="padding:12px 18px; font-weight:700; color:#15803D;">
-                                            <?php echo (int)($log['latency_ms'] ?? 45); ?> ms
+                                        <td style="padding:12px 18px; font-weight:700; color:#475569;">
+                                            <?php echo isset($log['latency_ms']) && $log['latency_ms'] !== null ? (int)$log['latency_ms'] . ' ms' : '—'; ?>
                                         </td>
                                         <td style="padding:12px 18px;">
-                                            <span style="background:<?php echo ($log['status'] ?? '') === 'success' ? '#DCFCE7' : '#FEF2F2'; ?>; color:<?php echo ($log['status'] ?? '') === 'success' ? '#15803D' : '#DC2626'; ?>; padding:2px 8px; border-radius:4px; font-size:0.72rem; font-weight:800;">
-                                                <?php echo (int)$log['http_status']; ?> <?php echo strtoupper($log['status']); ?>
+                                            <?php $statusColor = $logStatus === 'success' ? '#15803D' : ($logStatus === 'warning' ? '#B45309' : '#DC2626'); $statusBg = $logStatus === 'success' ? '#DCFCE7' : ($logStatus === 'warning' ? '#FEF3C7' : '#FEF2F2'); ?>
+                                            <span style="background:<?= $statusBg ?>; color:<?= $statusColor ?>; padding:2px 8px; border-radius:4px; font-size:0.72rem; font-weight:800;">
+                                                <?php echo isset($log['http_status']) && $log['http_status'] !== null && (int)$log['http_status'] > 0 ? (int)$log['http_status'] . ' · ' : ''; ?><?= htmlspecialchars(strtoupper($logStatus), ENT_QUOTES, 'UTF-8') ?>
                                             </span>
                                         </td>
                                         <td style="padding:12px 18px; font-family:monospace; font-size:0.72rem; color:#64748B; max-width:220px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
                                             <?php echo htmlspecialchars($log['payload_summary'] ?? 'N/A'); ?>
                                         </td>
                                         <td style="padding:12px 18px; color:#64748B; font-size:0.75rem;">
-                                            <?php echo htmlspecialchars($log['ip_address'] ?? '127.0.0.1'); ?>
+                                            <?php echo htmlspecialchars($log['ip_address'] ?? '—'); ?>
                                         </td>
                                     </tr>
                                 <?php endforeach; ?>

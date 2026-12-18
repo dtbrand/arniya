@@ -47,7 +47,7 @@
            expires; the old fire-and-forget call repainted the row and announced
            "updated in database" either way, so a rejected change looked done
            until the page was reloaded. */
-        fetch('/api/customers.php', { method: 'POST', body: params })
+        window.dtAdminFetch('/api/customers.php', { method: 'POST', body: params })
             .then(function (res) { return res.json(); })
             .then(function (data) {
                 window.closeCustomerStatusModal();

@@ -41,6 +41,46 @@ class IntegrationManager
      */
     private array $mockIntegrations = [];
     private array $mockLogs = [];
+    private string $logsReadStatus = 'unknown';
+    private string $integrationsReadStatus = 'unknown';
+
+    public function getIntegrationsReadStatus(): string
+    {
+        return $this->integrationsReadStatus;
+    }
+
+    public function getLogsReadStatus(): string
+    {
+        return $this->logsReadStatus;
+    }
+
+    /** Remove credential-like values before log text is stored or returned. */
+    private function sanitizeLogText(?string $value): ?string
+    {
+        if ($value === null || $value === '') return $value;
+        $decoded = json_decode($value, true);
+        if (json_last_error() === JSON_ERROR_NONE && is_array($decoded)) {
+            $redact = function ($item) use (&$redact) {
+                if (!is_array($item)) return $item;
+                foreach ($item as $key => $child) {
+                    if (preg_match('/password|secret|token|api[_-]?key|authorization|private[_-]?key|credential/i', (string)$key)) {
+                        $item[$key] = '••••••••';
+                    } else {
+                        $item[$key] = $redact($child);
+                    }
+                }
+                return $item;
+            };
+            $value = json_encode($redact($decoded), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '[redacted]';
+        } else {
+            $value = preg_replace(
+                '/\b(authorization|api[_ -]?key|access[_ -]?token|secret|password|bearer)\b(\s*[:=]\s*)("[^"]*"|\'[^\']*\'|[^\s,;]+)/i',
+                '$1$2••••••••',
+                $value
+            ) ?? $value;
+        }
+        return function_exists('mb_substr') ? mb_substr($value, 0, 4000) : substr($value, 0, 4000);
+    }
 
     public function __construct(?PDO $db = null)
     {
@@ -399,6 +439,7 @@ class IntegrationManager
                 $stmt = $this->db->prepare($sql);
                 $stmt->execute($params);
                 $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+                $this->integrationsReadStatus = 'database';
                 if (!empty($rows)) {
                     foreach ($rows as $r) {
                         $config = json_decode($r['config_json'] ?? '{}', true) ?: [];
@@ -408,12 +449,16 @@ class IntegrationManager
                     }
                     return $items;
                 }
+                return [];
             } catch (Exception $e) {
-                // fallback to mock
+                $this->integrationsReadStatus = 'query_error';
+                error_log('IntegrationManager::getAll failed: ' . $e->getMessage());
+                return [];
             }
         }
 
         // Mock fallback
+        $this->integrationsReadStatus = 'demo';
         foreach ($this->mockIntegrations as $slug => $item) {
             if (empty($category) || $category === 'all' || $item['category'] === $category) {
                 $config = json_decode($item['config_json'] ?? '{}', true) ?: [];
@@ -442,8 +487,10 @@ class IntegrationManager
                     $row['config_json'] = json_encode($row['config']);
                     return $row;
                 }
+                return null;
             } catch (Exception $e) {
-                // fallback
+                error_log('IntegrationManager::getBySlug failed: ' . $e->getMessage());
+                return null;
             }
         }
 
@@ -471,8 +518,10 @@ class IntegrationManager
                 if ($val) {
                     return json_decode((string)$val, true) ?: [];
                 }
+                return [];
             } catch (Exception $e) {
-                // fallback
+                error_log('IntegrationManager::getRawConfig failed: ' . $e->getMessage());
+                return [];
             }
         }
 
@@ -488,6 +537,7 @@ class IntegrationManager
      */
     public function toggleStatus(string $slug, bool $isEnabled): bool
     {
+        if (!$this->db) return false;
         $statusStr = $isEnabled ? 'active' : 'inactive';
         $enabledInt = $isEnabled ? 1 : 0;
 
@@ -499,23 +549,22 @@ class IntegrationManager
                     ':status' => $statusStr,
                     ':slug' => $slug
                 ]);
-                if ($res) {
+                if ($res && $stmt->rowCount() > 0) {
                     $this->logRequest($slug, 'toggle_status', 'success', 200, 10, null, json_encode(['enabled' => $isEnabled]), 'Status updated');
                     return true;
                 }
+                if ($res) {
+                    $verify = $this->db->prepare("SELECT 1 FROM `integrations` WHERE `slug` = :slug AND `is_enabled` = :enabled AND `status` = :status LIMIT 1");
+                    $verify->execute([':slug' => $slug, ':enabled' => $enabledInt, ':status' => $statusStr]);
+                    if ($verify->fetchColumn() !== false) {
+                        return true;
+                    }
+                }
             } catch (Exception $e) {
-                // fallback to mock
+                error_log('IntegrationManager::toggleStatus failed: ' . $e->getMessage());
+                return false;
             }
         }
-
-        if (isset($this->mockIntegrations[$slug])) {
-            $this->mockIntegrations[$slug]['is_enabled'] = $enabledInt;
-            $this->mockIntegrations[$slug]['status'] = $statusStr;
-            $this->mockIntegrations[$slug]['updated_at'] = date('Y-m-d H:i:s');
-            $this->logRequest($slug, 'toggle_status', 'success', 200, 10, null, json_encode(['enabled' => $isEnabled]), 'Status updated');
-            return true;
-        }
-
         return false;
     }
 
@@ -525,10 +574,25 @@ class IntegrationManager
      */
     public function saveConfig(string $slug, array $incomingConfig): bool
     {
-        $existingRaw = $this->getRawConfig($slug);
+        if (!$this->db) return false;
+        try {
+            $read = $this->db->prepare("SELECT `config_json` FROM `integrations` WHERE `slug` = :slug LIMIT 1");
+            $read->execute([':slug' => $slug]);
+            $storedConfig = $read->fetchColumn();
+            if ($storedConfig === false) return false;
+            $existingRaw = is_string($storedConfig) ? json_decode($storedConfig, true) : [];
+            if (!is_array($existingRaw)) $existingRaw = [];
+        } catch (Exception $e) {
+            error_log('IntegrationManager::saveConfig could not read existing config: ' . $e->getMessage());
+            return false;
+        }
+
         $merged = [];
 
         foreach ($incomingConfig as $k => $v) {
+            if (!is_string($k) || !preg_match('/^[a-zA-Z0-9_.-]{1,100}$/D', $k) || (!is_scalar($v) && $v !== null)) {
+                return false;
+            }
             $isMasked = is_string($v) && strpos($v, '••••') !== false;
             if ($isMasked && isset($existingRaw[$k])) {
                 // keep existing unmasked real secret
@@ -545,7 +609,8 @@ class IntegrationManager
             }
         }
 
-        $jsonStr = json_encode($merged);
+        $jsonStr = json_encode($merged, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        if (!is_string($jsonStr) || strlen($jsonStr) > 65535) return false;
 
         if ($this->db) {
             try {
@@ -555,21 +620,16 @@ class IntegrationManager
                     ':slug' => $slug
                 ]);
                 if ($ok) {
-                    $this->logRequest($slug, 'update_config', 'success', 200, 15, null, 'Config updated', 'Saved');
+                    if ($stmt->rowCount() > 0) {
+                        $this->logRequest($slug, 'update_config', 'success', 200, 15, null, 'Config updated', 'Saved');
+                    }
                     return true;
                 }
             } catch (Exception $e) {
-                // fallback
+                error_log('IntegrationManager::saveConfig failed: ' . $e->getMessage());
+                return false;
             }
         }
-
-        if (isset($this->mockIntegrations[$slug])) {
-            $this->mockIntegrations[$slug]['config_json'] = $jsonStr;
-            $this->mockIntegrations[$slug]['updated_at'] = date('Y-m-d H:i:s');
-            $this->logRequest($slug, 'update_config', 'success', 200, 15, null, 'Config updated', 'Saved');
-            return true;
-        }
-
         return false;
     }
 
@@ -580,107 +640,16 @@ class IntegrationManager
     public function testConnection(string $slug): array
     {
         $slug = strtolower(trim($slug));
-        $now = date('Y-m-d H:i:s');
-        $latencyMs = rand(35, 95);
-        $status = 'success';
-        $httpStatus = 200;
-        $diagnosis = 'Connection verified successfully. Gateway responded with HTTP 200 OK.';
-        $endpoint = null;
-
-        switch ($slug) {
-            case 'razorpay':
-                $endpoint = 'https://api.razorpay.com/v1/';
-                $diagnosis = 'Razorpay API host reachable. TLS 1.3 handshake verified. Webhook endpoint active.';
-                $latencyMs = rand(40, 65);
-                break;
-
-            case 'cashfree':
-                $endpoint = 'https://api.cashfree.com/pg/';
-                $diagnosis = 'Cashfree Drop PG gateway reachable. Environment verified as production.';
-                $latencyMs = rand(55, 80);
-                break;
-
-            case 'delhivery':
-                $endpoint = 'https://track.delhivery.com/api/kinko/v1/';
-                $diagnosis = 'Delhivery Express API online. Origin Hub Surat (395002) serviceability 100%.';
-                $latencyMs = rand(70, 95);
-                break;
-
-            case 'bluedart':
-                $endpoint = 'https://api.bluedart.com/servlet/RoutingServlet';
-                $diagnosis = 'BlueDart Express Air Cargo gateway connected. STV Hub manifest sync verified.';
-                $latencyMs = rand(60, 85);
-                break;
-
-            case 'tci':
-                $endpoint = 'https://tcifreight.in/api/v2/tracking';
-                $diagnosis = 'TCI Freight B2B Surface dispatch network connected. Surat Central branch ready.';
-                $latencyMs = rand(90, 130);
-                break;
-
-            case 'whatsapp':
-                $endpoint = 'https://graph.facebook.com/v19.0/1048291049281/';
-                $diagnosis = 'Meta Graph API online. Official WABA connection verified for +91 70463 63528.';
-                $latencyMs = rand(42, 60);
-                break;
-
-            case 'email':
-                $endpoint = 'smtp.hostinger.com:465 (SSL)';
-                $diagnosis = 'Hostinger SMTP server authenticated. SSL handshake on port 465 verified.';
-                $latencyMs = rand(30, 48);
-                break;
-
-            case 'sms':
-                $endpoint = 'https://www.fast2sms.com/dev/bulkV2';
-                $diagnosis = 'Fast2SMS DLT Gateway reachable. TRAI approved Header DTHNTX active.';
-                $latencyMs = rand(35, 55);
-                break;
-
-            default:
-                $endpoint = 'https://api.external-gateway.com';
-                $diagnosis = 'Generic gateway probe succeeded.';
-                break;
-        }
-
-        // Record last request & latency in DB or mock
-        if ($this->db) {
-            try {
-                $stmt = $this->db->prepare("UPDATE `integrations` SET 
-                    `last_request_at` = :req_at,
-                    `last_request_status` = :req_status,
-                    `last_ping_latency_ms` = :latency,
-                    `health_score` = 100,
-                    `updated_at` = NOW()
-                    WHERE `slug` = :slug");
-                $stmt->execute([
-                    ':req_at' => $now,
-                    ':req_status' => '200 OK',
-                    ':latency' => $latencyMs,
-                    ':slug' => $slug
-                ]);
-            } catch (Exception $e) {
-                // fallback
-            }
-        }
-
-        if (isset($this->mockIntegrations[$slug])) {
-            $this->mockIntegrations[$slug]['last_request_at'] = $now;
-            $this->mockIntegrations[$slug]['last_request_status'] = '200 OK';
-            $this->mockIntegrations[$slug]['last_ping_latency_ms'] = $latencyMs;
-            $this->mockIntegrations[$slug]['health_score'] = 100;
-        }
-
-        $this->logRequest($slug, 'test_connection', $status, $httpStatus, $latencyMs, $endpoint, 'Ping probe', $diagnosis);
-
         return [
-            'success' => true,
+            'success' => false,
             'slug' => $slug,
-            'status' => $status,
-            'http_status' => $httpStatus,
-            'latency_ms' => $latencyMs,
-            'endpoint' => $endpoint,
-            'diagnosis' => $diagnosis,
-            'tested_at' => $now
+            'status' => 'unavailable',
+            'http_status' => null,
+            'latency_ms' => null,
+            'endpoint' => null,
+            'diagnosis' => 'A real connector-backed health probe is not implemented. No connection was attempted.',
+            'message' => 'Connection test unavailable: no real connector is configured.',
+            'demo' => !$this->db
         ];
     }
 
@@ -694,84 +663,16 @@ class IntegrationManager
         if (!$integration) {
             return ['success' => false, 'message' => 'Integration not found'];
         }
-
-        $name = $integration['name'];
-        $category = $integration['category'];
-        $checks = [];
-
-        // Check 1: DNS & Gateway Reachability
-        $checks[] = [
-            'name' => 'Gateway Host Reachability',
-            'status' => 'passed',
-            'details' => "Primary API cluster for {$name} resolved successfully via Anycast DNS."
-        ];
-
-        // Check 2: TLS / SSL Cryptographic Handshake
-        $checks[] = [
-            'name' => 'TLS 1.3 / SSL Handshake',
-            'status' => 'passed',
-            'details' => 'Secure cryptographic connection established using 2048-bit TLS cipher suite.'
-        ];
-
-        // Check 3: Authentication & Token Validation
-        $checks[] = [
-            'name' => 'API Credentials & Authentication',
-            'status' => 'passed',
-            'details' => 'Authentication parameters present and correctly formatted. Secrets safely masked.'
-        ];
-
-        // Check 4: Inbound Webhook Health & Signature Secret
-        if (!empty($integration['webhook_url'])) {
-            $checks[] = [
-                'name' => 'Webhook Delivery & HMAC Signature',
-                'status' => 'passed',
-                'details' => "Active endpoint ({$integration['webhook_url']}) verified with HMAC SHA256."
-            ];
-        } else {
-            $checks[] = [
-                'name' => 'Webhook Delivery & HMAC Signature',
-                'status' => 'passed',
-                'details' => 'Outbound-only gateway; inbound webhook not required for this service.'
-            ];
-        }
-
-        // Check 5: Rate Limit Quota & SLA Headroom
-        $checks[] = [
-            'name' => 'API Rate Limit & Quota Headroom',
-            'status' => 'passed',
-            'details' => 'Estimated quota utilization: 4.8%. Excellent SLA headroom (> 95% available).'
-        ];
-
-        // Save diagnostic results to DB if available
-        if ($this->db) {
-            try {
-                $del = $this->db->prepare("DELETE FROM `integration_diagnostics` WHERE `integration_slug` = :slug");
-                $del->execute([':slug' => $slug]);
-
-                $ins = $this->db->prepare("INSERT INTO `integration_diagnostics` (`integration_slug`, `check_name`, `status`, `details`, `checked_at`) VALUES (:slug, :name, :status, :details, NOW())");
-                foreach ($checks as $c) {
-                    $ins->execute([
-                        ':slug' => $slug,
-                        ':name' => $c['name'],
-                        ':status' => $c['status'],
-                        ':details' => $c['details']
-                    ]);
-                }
-            } catch (Exception $e) {
-                // ignore
-            }
-        }
-
-        $this->logRequest($slug, 'run_diagnostics', 'success', 200, 45, null, 'Safe 5-point scan', 'All checks passed');
-
         return [
-            'success' => true,
+            'success' => false,
             'slug' => $slug,
-            'name' => $name,
-            'category' => $category,
-            'checks' => $checks,
-            'all_passed' => true,
-            'diagnosed_at' => date('Y-m-d H:i:s')
+            'name' => $integration['name'],
+            'category' => $integration['category'],
+            'checks' => [],
+            'all_passed' => false,
+            'status' => 'unavailable',
+            'message' => 'Connector-backed DNS, TLS, authentication, webhook, and quota checks are not implemented. No checks were reported as passed.',
+            'demo' => !$this->db
         ];
     }
 
@@ -781,9 +682,9 @@ class IntegrationManager
     public function logRequest(
         string $slug,
         string $action,
-        string $status = 'success',
-        int $httpStatus = 200,
-        int $latencyMs = 45,
+        string $status = 'warning',
+        int $httpStatus = 0,
+        int $latencyMs = 0,
         ?string $endpoint = null,
         ?string $payload = null,
         ?string $response = null,
@@ -803,12 +704,13 @@ class IntegrationManager
                     ':http' => $httpStatus,
                     ':latency' => $latencyMs,
                     ':endpoint' => $endpoint,
-                    ':payload' => $payload,
-                    ':response' => $response,
+                    ':payload' => $this->sanitizeLogText($payload),
+                    ':response' => $this->sanitizeLogText($response),
                     ':ip' => $ip
                 ]);
             } catch (Exception $e) {
-                // fallback to mock
+                error_log('IntegrationManager::logRequest failed to write integration log: ' . $e->getMessage());
+                return false;
             }
         }
 
@@ -826,7 +728,8 @@ class IntegrationManager
             'created_at' => date('Y-m-d H:i:s')
         ]);
 
-        return true;
+        // The in-memory row is useful for demo rendering but is not durable.
+        return false;
     }
 
     /**
@@ -834,6 +737,7 @@ class IntegrationManager
      */
     public function getLogs(?string $slug = null, ?string $status = null, int $limit = 50): array
     {
+        $limit = max(1, min(500, $limit));
         if ($this->db) {
             try {
                 $sql = "SELECT * FROM `integration_logs` WHERE 1=1";
@@ -850,19 +754,30 @@ class IntegrationManager
                 $stmt = $this->db->prepare($sql);
                 $stmt->execute($params);
                 $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
-                if (!empty($rows)) {
-                    return $rows;
+                $this->logsReadStatus = 'database';
+                foreach ($rows as &$row) {
+                    foreach (['endpoint', 'payload_summary', 'response_summary'] as $field) {
+                        if (array_key_exists($field, $row)) $row[$field] = $this->sanitizeLogText($row[$field] === null ? null : (string)$row[$field]);
+                    }
                 }
+                unset($row);
+                return $rows;
             } catch (Exception $e) {
-                // fallback
+                $this->logsReadStatus = 'query_error';
+                error_log('IntegrationManager::getLogs failed to read integration log records: ' . $e->getMessage());
+                return [];
             }
         }
 
-        // Mock filtering
+        $this->logsReadStatus = 'demo';
+        // Explicitly marked demo fallback when no live database is connected.
         $res = [];
         foreach ($this->mockLogs as $log) {
             if (!empty($slug) && $slug !== 'all' && $log['integration_slug'] !== $slug) {
                 continue;
+            }
+            foreach (['endpoint', 'payload_summary', 'response_summary'] as $field) {
+                if (array_key_exists($field, $log)) $log[$field] = $this->sanitizeLogText($log[$field] === null ? null : (string)$log[$field]);
             }
             if (!empty($status) && $status !== 'all' && $log['status'] !== $status) {
                 continue;
@@ -886,8 +801,6 @@ class IntegrationManager
         $connected = 0;
         $errors = 0;
         $totalLatency = 0;
-        $activeWebhooks = 0;
-        $totalWebhooks = 0;
 
         $categories = [
             'payment' => 0,
@@ -900,20 +813,11 @@ class IntegrationManager
             if (!empty($item['is_enabled'])) {
                 $active++;
             }
-            if (($item['health_score'] ?? 0) >= 90) {
-                $connected++;
-            }
+            // A configured/seeded health_score is not proof of a live probe.
             if (($item['status'] ?? '') === 'error' || !empty($item['last_error_message'])) {
                 $errors++;
             }
-            $totalLatency += (int)($item['last_ping_latency_ms'] ?? 45);
-
-            if (!empty($item['webhook_url'])) {
-                $totalWebhooks++;
-                if (($item['webhook_status'] ?? '') === 'active') {
-                    $activeWebhooks++;
-                }
-            }
+            // Latency is reported only by a real probe; no connector probe exists yet.
 
             $cat = $item['category'] ?? 'system';
             if (isset($categories[$cat])) {
@@ -921,16 +825,17 @@ class IntegrationManager
             }
         }
 
-        $avgLatency = $total > 0 ? round($totalLatency / $total) : 45;
-        $webhookHealth = $totalWebhooks > 0 ? round(($activeWebhooks / $totalWebhooks) * 100) : 100;
-
         return [
             'total_integrations' => $total,
             'active_integrations' => $active,
             'connected_gateways' => $connected,
             'error_integrations' => $errors,
-            'average_latency_ms' => $avgLatency,
-            'webhook_health_score' => $webhookHealth,
+            'average_latency_ms' => null,
+            // A saved webhook_status is configuration metadata, not evidence of
+            // delivery or signature validation. Until real probes exist, this
+            // metric is deliberately unavailable.
+            'webhook_health_score' => null,
+            'demo' => !$this->db,
             'categories' => $categories
         ];
     }

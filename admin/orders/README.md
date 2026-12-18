@@ -65,5 +65,5 @@ Frontend/Admin/orders/
 - **0ms Debounced Live Search**: Instant filtering by Order ID, customer name, phone, and SKU.
 - **Full Workflow Validations**: Update status modal with reason logs and cancellation safeguards.
 - **Printable B2B Invoices & Slips**: GST tax invoice, packing slip, and shipping labels with barcodes.
-- **RMA Returns & Refund Drawer**: Authorize reverse pickups and calculate eligible refunds.
+- **RMA Return Review**: Record return decisions, depot receipts, inspection notes, and courier references for pickups arranged externally. This module does not book pickups, issue refunds, or dispatch replacements; confirm settlement in the payment ledger.
 - **Triple-Sync Deployment**: Synced locally, on GitHub, and deployed live to Hostinger FTP.

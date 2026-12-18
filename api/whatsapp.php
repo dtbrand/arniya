@@ -19,6 +19,7 @@ require_once __DIR__ . '/../src/Database.php';
 require_once __DIR__ . '/../src/CustomerManager.php';
 require_once __DIR__ . '/../src/NotificationManager.php';
 require_once __DIR__ . '/../src/AuditManager.php';
+require_once __DIR__ . '/_guard.php';
 
 use DTBrand\Database;
 use DTBrand\CustomerManager;
@@ -34,6 +35,64 @@ try {
 
     $action = $data['action'] ?? ($_GET['action'] ?? 'get_info');
 
+    if (!is_string($action) || strlen($action) > 64) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => 'invalid_action']);
+        exit;
+    }
+
+    // State-changing WhatsApp actions must never be reachable through GET,
+    // because GET requests intentionally do not require a CSRF token below.
+    // Keep reads on GET and writes on POST so browser navigation cannot mutate
+    // CRM or template state through a logged-in admin session.
+    $actionMethods = [
+        'get_info' => ['GET'], 'generate_link' => ['GET', 'POST'],
+        'get_audience' => ['GET'], 'audience' => ['GET'],
+        'get_templates' => ['GET'], 'templates' => ['GET'],
+        'leads_list' => ['GET'], 'get_leads' => ['GET'],
+        'test_ping' => ['GET'], 'ping' => ['GET'],
+        'send_notification' => ['POST'], 'send_message' => ['POST'],
+        'broadcast' => ['POST'], 'save_template' => ['POST'],
+        'update_lead_status' => ['POST']
+    ];
+    if (isset($actionMethods[$action]) && !in_array($method, $actionMethods[$action], true)) {
+        $allowedMethods = $actionMethods[$action];
+        http_response_code(405);
+        header('Allow: ' . implode(', ', $allowedMethods));
+        echo json_encode([
+            'success' => false,
+            'error' => 'method_not_allowed',
+            'message' => 'This WhatsApp action requires ' . implode(' or ', $allowedMethods) . '.'
+        ]);
+        exit;
+    }
+
+    $publicActions = ['get_info', 'generate_link'];
+    if (!in_array($action, $publicActions, true)) {
+        if (in_array($action, ['get_audience', 'audience', 'leads_list', 'get_leads'], true)) {
+            dt_api_require_admin('view customer contacts for WhatsApp outreach', 'customers');
+        } elseif ($action === 'update_lead_status') {
+            dt_api_require_admin('edit customer lead status', 'customers');
+        } else {
+            dt_api_require_admin('manage WhatsApp messaging');
+        }
+        if ($method !== 'GET') {
+            dt_api_require_csrf(null, $data);
+        }
+    }
+
+    // The current project has no real Meta dispatch or health-check client.
+    // Never claim that a message was sent or a gateway is operational.
+    if (in_array($action, ['send_notification', 'send_message', 'broadcast', 'test_ping', 'ping'], true)) {
+        http_response_code(503);
+        echo json_encode([
+            'success' => false,
+            'error' => 'whatsapp_provider_unavailable',
+            'message' => 'WhatsApp Cloud API dispatch is not configured. No messages were sent.'
+        ]);
+        exit;
+    }
+
     // ── 1. GET WHATSAPP CONCIERGE INFO ──
     if ($action === 'get_info' || ($method === 'GET' && empty($_GET['action']))) {
         echo json_encode([
@@ -47,9 +106,7 @@ try {
             'cloud_api' => [
                 'provider' => 'Meta WhatsApp Business Cloud API',
                 'version' => 'v19.0',
-                'status' => 'operational',
-                'phone_number_id' => '1029384756',
-                'waba_id' => '9876543210'
+                'status' => 'configuration_required'
             ]
         ], JSON_PRETTY_PRINT);
         exit;
@@ -172,6 +229,10 @@ try {
             } catch (\Throwable $e) {
                 $recipientCount = 0;
             }
+        } elseif (!Database::isMockMode()) {
+            http_response_code(503);
+            echo json_encode(['success' => false, 'error' => 'audience_unavailable', 'message' => 'Customer database is unavailable.']);
+            exit;
         }
 
         // Realistic fallback count if empty or in mock mode
@@ -224,6 +285,12 @@ try {
     // ── 5. GET AUDIENCE CONTACT LIST ──
     if ($action === 'get_audience' || $action === 'audience') {
         $type = strtolower(trim((string)($data['type'] ?? ($data['audience'] ?? 'all'))));
+        $allowedAudiences = ['all', 'wholesale', 'reseller', 'retailer', 'retail'];
+        if (!in_array($type, $allowedAudiences, true)) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_audience']);
+            exit;
+        }
         $contacts = [];
 
         $pdo = Database::getConnection();
@@ -235,11 +302,17 @@ try {
                     $contacts = Database::query("SELECT id, name, phone, type, status, COALESCE(lifetime_spend, 0) as spend FROM customers WHERE type = ? AND status = 'active' AND phone != '' ORDER BY lifetime_spend DESC LIMIT 500", [$type]);
                 }
             } catch (\Throwable $e) {
-                $contacts = [];
+                http_response_code(503);
+                echo json_encode(['success' => false, 'error' => 'audience_unavailable', 'message' => 'Customer audience could not be loaded.']);
+                exit;
             }
+        } elseif (!Database::isMockMode()) {
+            http_response_code(503);
+            echo json_encode(['success' => false, 'error' => 'audience_unavailable', 'message' => 'Customer database is unavailable.']);
+            exit;
         }
 
-        if (empty($contacts)) {
+        if (Database::isMockMode()) {
             // Seeded realistic contacts for instant testability
             $contacts = [
                 ['id' => 101, 'name' => 'Rajesh Textiles (Surat)', 'phone' => '919820112345', 'type' => 'wholesale', 'status' => 'active', 'spend' => 450000],
@@ -267,8 +340,8 @@ try {
         NotificationManager::initMockDataIfNeeded();
         $templates = NotificationManager::getTemplates(['channel' => 'whatsapp']);
 
-        // Default templates fallback if empty
-        if (empty($templates)) {
+        // Keep mock fixtures available only while the database is in explicit demo mode.
+        if (empty($templates) && Database::isMockMode()) {
             $templates = [
                 [
                     'id' => 1,
@@ -338,6 +411,22 @@ try {
             $templateKey = 'dt_' . strtolower(preg_replace('/[^a-zA-Z0-9_]/', '_', $title));
         }
 
+        $saved = NotificationManager::saveTemplate([
+            'template_key' => $templateKey,
+            'channel' => 'whatsapp',
+            'title' => $title,
+            'category' => 'Marketing',
+            'content' => $content,
+            'variables_json' => [],
+            'meta_template_id' => $metaId,
+            'is_active' => 1
+        ]);
+        if (!$saved) {
+            http_response_code(500);
+            echo json_encode(['success' => false, 'error' => 'template_save_failed', 'message' => 'WhatsApp template could not be saved.']);
+            exit;
+        }
+
         // Audit template update
         try {
             AuditManager::getInstance()->log([
@@ -355,7 +444,9 @@ try {
 
         echo json_encode([
             'success' => true,
-            'message' => "WhatsApp HSM template '{$title}' saved and synchronized with Meta Cloud API.",
+            'message' => Database::isMockMode()
+                ? "WhatsApp template '{$title}' saved in demo mode only."
+                : "WhatsApp template '{$title}' saved. Meta approval status is unchanged.",
             'template' => [
                 'template_key' => $templateKey,
                 'title' => $title,
@@ -406,11 +497,17 @@ try {
                      LIMIT 100"
                 );
             } catch (\Throwable $e) {
-                $leads = [];
+                http_response_code(503);
+                echo json_encode(['success' => false, 'error' => 'leads_unavailable', 'message' => 'CRM leads could not be loaded.']);
+                exit;
             }
+        } elseif (!Database::isMockMode()) {
+            http_response_code(503);
+            echo json_encode(['success' => false, 'error' => 'leads_unavailable', 'message' => 'Customer database is unavailable.']);
+            exit;
         }
 
-        if (empty($leads)) {
+        if (Database::isMockMode()) {
             $leads = [
                 ['id' => 201, 'name' => 'Surat Weaves Mart', 'phone' => '919820112345', 'type' => 'wholesale', 'status' => 'pending', 'lifetime_spend' => 0, 'created_at' => date('Y-m-d H:i:s', strtotime('-2 hours'))],
                 ['id' => 202, 'name' => 'Royal Heritage Silks', 'phone' => '919825123456', 'type' => 'wholesale', 'status' => 'active', 'lifetime_spend' => 380000, 'created_at' => date('Y-m-d H:i:s', strtotime('-1 day'))],
@@ -439,13 +536,33 @@ try {
             exit;
         }
 
+        if (!in_array($newStatus, ['active', 'pending', 'suspended'], true)) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_lead_status']);
+            exit;
+        }
+
         $pdo = Database::getConnection();
-        if ($pdo !== null && !Database::isMockMode()) {
-            try {
-                Database::execute("UPDATE customers SET status = ? WHERE id = ?", [$newStatus, $leadId]);
-            } catch (\Throwable $e) {
-                // Ignore failure
+        if ($pdo === null || Database::isMockMode()) {
+            http_response_code(503);
+            echo json_encode(['success' => false, 'error' => 'crm_unavailable', 'message' => 'Lead status was not changed because the live database is unavailable.']);
+            exit;
+        }
+        try {
+            $existingLead = Database::fetchOne('SELECT id FROM customers WHERE id = ? LIMIT 1', [$leadId]);
+            if (!$existingLead) {
+                http_response_code(404);
+                echo json_encode(['success' => false, 'error' => 'lead_not_found']);
+                exit;
             }
+            $updated = Database::execute("UPDATE customers SET status = ? WHERE id = ?", [$newStatus, $leadId]);
+            if (!$updated) {
+                throw new \RuntimeException('Lead update failed');
+            }
+        } catch (\Throwable $e) {
+            http_response_code(500);
+            echo json_encode(['success' => false, 'error' => 'lead_update_failed', 'message' => 'Lead status could not be updated.']);
+            exit;
         }
 
         // Audit log
@@ -476,8 +593,9 @@ try {
     exit;
 
 } catch (\Throwable $e) {
+    error_log('WhatsApp API failure: ' . $e->getMessage());
     http_response_code(500);
-    echo json_encode(['success' => false, 'error' => 'WhatsApp engine error: ' . $e->getMessage()]);
+    echo json_encode(['success' => false, 'error' => 'WhatsApp request could not be completed. Please try again shortly.']);
     exit;
 }
 

@@ -4,22 +4,113 @@
  * Section 35: Central Enterprise Audit Log Admin
  */
 
-header('Access-Control-Allow-Origin: *');
-header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
-header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With');
-
-if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'OPTIONS') {
-    http_response_code(200);
-    exit;
-}
-
+require_once __DIR__ . '/cors.php';
+cors_json();
 require_once __DIR__ . '/_guard.php';
 require_once __DIR__ . '/../src/AuditManager.php';
 
 use DTBrand\AuditManager;
 
 $auditManager = AuditManager::getInstance();
-$action = isset($_GET['action']) ? strtolower(trim($_GET['action'])) : (isset($_POST['action']) ? strtolower(trim($_POST['action'])) : 'logs');
+$method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+
+if (!in_array($method, ['GET', 'POST'], true)) {
+    http_response_code(405);
+    header('Allow: GET, POST, OPTIONS');
+    echo json_encode(['success' => false, 'error' => 'method_not_allowed', 'message' => 'Use GET or POST for this endpoint.']);
+    exit;
+}
+
+if ($method === 'POST' && str_contains(strtolower((string)($_SERVER['CONTENT_TYPE'] ?? '')), 'application/json')) {
+    $rawBody = (string)file_get_contents('php://input');
+    $jsonBody = json_decode($rawBody);
+    if (!is_object($jsonBody)) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => 'invalid_json', 'message' => 'Request body must be a JSON object.']);
+        exit;
+    }
+    $_POST = array_merge($_POST, (array)$jsonBody);
+}
+
+$rawAction = $method === 'GET' ? ($_GET['action'] ?? 'logs') : ($_POST['action'] ?? '');
+if (!is_string($rawAction)) {
+    http_response_code(400);
+    echo json_encode(['success' => false, 'error' => 'invalid_action', 'message' => 'Action must be plain text.']);
+    exit;
+}
+$action = strtolower(trim($rawAction));
+
+$auditActionMethods = [
+    'logs' => 'GET',
+    'detail' => 'GET',
+    'stats' => 'GET',
+    'trace' => 'GET',
+    'entity_history' => 'GET',
+    'export' => 'GET',
+    'log' => 'POST',
+    'purge' => 'POST',
+];
+if (!isset($auditActionMethods[$action])) {
+    http_response_code(400);
+    echo json_encode(['success' => false, 'error' => 'unsupported_action', 'message' => 'The requested audit action is not supported.']);
+    exit;
+}
+if ($auditActionMethods[$action] !== $method) {
+    http_response_code(405);
+    header('Allow: ' . $auditActionMethods[$action]);
+    echo json_encode(['success' => false, 'error' => 'method_not_allowed', 'message' => 'This audit action does not support the request method.']);
+    exit;
+}
+
+if ($method === 'GET') {
+    $numericQuery = ['page' => 10, 'limit' => 10, 'id' => 10];
+    $textQuery = [
+        'search' => 200, 'entity_type' => 80, 'action_filter' => 100, 'status' => 40,
+        'actor' => 120, 'correlation_id' => 100, 'date_from' => 10, 'date_to' => 10, 'entity_id' => 100,
+    ];
+    $invalidField = null;
+    foreach ($numericQuery as $key => $maxDigits) {
+        if (!array_key_exists($key, $_GET)) continue;
+        $value = $_GET[$key];
+        if (!(is_int($value) && $value >= 0) && !(is_string($value) && preg_match('/^[0-9]{1,' . $maxDigits . '}$/D', $value))) {
+            $invalidField = $key;
+            break;
+        }
+    }
+    if ($invalidField === null) {
+        foreach ($textQuery as $key => $maxLength) {
+            if (!array_key_exists($key, $_GET)) continue;
+            $value = $_GET[$key];
+            if (!is_string($value) || strlen($value) > $maxLength) {
+                $invalidField = $key;
+                break;
+            }
+        }
+    }
+    if ($invalidField !== null) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => 'invalid_query', 'field' => $invalidField, 'message' => 'Audit filter has an invalid format.']);
+        exit;
+    }
+}
+
+if ($method === 'GET') {
+    dt_api_require_admin($action === 'export' ? 'export audit logs' : 'view audit logs');
+    if ($action === 'export' && strtolower((string)($_SESSION['admin_user']['role'] ?? $_SESSION['admin_role'] ?? '')) !== 'super_admin') {
+        http_response_code(403);
+        echo json_encode(['success' => false, 'error' => 'forbidden', 'message' => 'Super Admin access is required to export audit records.']);
+        exit;
+    }
+} else {
+    $permissionIntent = $action === 'purge' ? 'purge audit logs' : 'record audit event';
+    dt_api_require_admin($permissionIntent);
+    dt_api_require_csrf(null, $_POST);
+    if ($action === 'log' && strtolower((string)($_SESSION['admin_user']['role'] ?? $_SESSION['admin_role'] ?? '')) !== 'super_admin') {
+        http_response_code(403);
+        echo json_encode(['success' => false, 'error' => 'forbidden', 'message' => 'Only Super Admin may append custom audit events.']);
+        exit;
+    }
+}
 
 // 1. CSV Stream Export Handler
 if ($action === 'export') {
@@ -35,6 +126,12 @@ if ($action === 'export') {
     ];
 
     $csv = $auditManager->exportCsv($filters);
+    if ($csv === '') {
+        http_response_code(503);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['success' => false, 'error' => 'audit_export_unavailable', 'message' => 'Audit records could not be read from persistent storage.']);
+        exit;
+    }
     $filename = "audit_log_export_" . date('Ymd_His') . ".csv";
 
     if (!headers_sent()) {
@@ -43,18 +140,6 @@ if ($action === 'export') {
         header('Cache-Control: max-age=0, no-cache, must-revalidate, proxy-revalidate');
     }
     echo $csv;
-    exit;
-}
-
-// 2. Ensure Admin Authentication for all API queries
-if (function_exists('dt_api_is_admin') && !dt_api_is_admin() && php_sapi_name() !== 'cli') {
-    http_response_code(401);
-    header('Content-Type: application/json; charset=utf-8');
-    echo json_encode([
-        'success' => false,
-        'error'   => 'unauthorized',
-        'message' => 'Administrative privileges required to access audit ledger.'
-    ]);
     exit;
 }
 
@@ -134,8 +219,8 @@ try {
             break;
 
         case 'log':
-            // Super-admin or staff with appropriate permission can record custom administrative events
-            $input = json_decode(file_get_contents('php://input'), true) ?? $_POST;
+            // Custom audit entries can otherwise be used to forge administrative history.
+            $input = $_POST;
             if (empty($input['action']) || empty($input['entity_type']) || empty($input['entity_id'])) {
                 http_response_code(400);
                 echo json_encode(['success' => false, 'message' => 'Action, entity_type, and entity_id are required fields.']);
@@ -152,14 +237,28 @@ try {
 
         case 'purge':
             // Super admin check
-            if ($sessionRole !== 'super_admin' && $sessionRole !== 'owner') {
+            if ($sessionRole !== 'super_admin') {
                 http_response_code(403);
                 echo json_encode(['success' => false, 'message' => 'Access Denied: Only Super Administrators may execute audit retention purges.']);
                 break;
             }
 
-            $input = json_decode(file_get_contents('php://input'), true) ?? $_POST;
-            $retentionDays = isset($input['retention_days']) ? (int)$input['retention_days'] : 90;
+            $input = $_POST;
+            $rawRetentionDays = $input['retention_days'] ?? 90;
+            if (is_int($rawRetentionDays)) {
+                $retentionDays = $rawRetentionDays;
+            } elseif (is_string($rawRetentionDays) && preg_match('/^[0-9]{1,5}$/D', $rawRetentionDays)) {
+                $retentionDays = (int)$rawRetentionDays;
+            } else {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'error' => 'invalid_retention_days', 'field' => 'retention_days', 'message' => 'Retention days must be a whole number from 7 to 3,650.']);
+                break;
+            }
+            if ($retentionDays < 7 || $retentionDays > 3650) {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'error' => 'invalid_retention_days', 'field' => 'retention_days', 'message' => 'Retention days must be a whole number from 7 to 3,650.']);
+                break;
+            }
 
             try {
                 $purged = $auditManager->purgeOldLogs($retentionDays, $adminName);
@@ -180,10 +279,11 @@ try {
             break;
     }
 } catch (\Throwable $e) {
+    error_log('Audit API request failed: ' . $e->getMessage());
     http_response_code(500);
     echo json_encode([
         'success' => false,
         'error'   => 'server_error',
-        'message' => $e->getMessage(),
+        'message' => 'The audit request could not be completed.',
     ]);
 }

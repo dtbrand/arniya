@@ -811,12 +811,32 @@ body.qv-modal-open #dtMobileBottomNav {
         'Pearl Cream': '#EFEBD9'
     };
 
+    function escapeQvHtml(value) {
+        return String(value == null ? '' : value)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#039;');
+    }
+
+    function safeQvImage(value) {
+        var fallback = '/assets/images/no-image.svg';
+        try {
+            var url = new URL(String(value || fallback), window.location.origin);
+            if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username || url.password) return fallback;
+            return url.href;
+        } catch (e) {
+            return fallback;
+        }
+    }
+
     // Helper to generate photo variations for catalog items
     function getProductImages(p) {
         if (p.gallery && Array.isArray(p.gallery) && p.gallery.length > 0) {
-            return p.gallery;
+            return p.gallery.map(safeQvImage).filter(Boolean);
         }
-        var baseImg = p.image || '/assets/images/product1.png';
+        var baseImg = safeQvImage(p.image || '/assets/images/product1.png');
         var list = [baseImg];
         var pid = parseInt(String(p.id).replace(/[^0-9]/g, ''), 10) || 1;
         var p1 = ((pid) % 8) + 1;
@@ -851,7 +871,7 @@ body.qv-modal-open #dtMobileBottomNav {
                 name: "DT Brand's Ethnic Saree",
                 price: 4999,
                 old_price: 6999,
-                image: '/Shared/Asset/images/product1.png',
+                image: '/assets/images/product1.png',
                 category: 'Sarees',
                 fabric: 'Pure Silk',
                 color: 'Gold'
@@ -861,18 +881,21 @@ body.qv-modal-open #dtMobileBottomNav {
         window.currentQVProduct = p;
 
         /* Sizes list */
-        var sizeArr = Array.isArray(p.size) ? p.size : ['Free Size'];
+        var sizeArr = (Array.isArray(p.size) ? p.size : ['Free Size']).slice(0, 30);
         var sizeBtnsHtml = sizeArr.map(function(s, idx) {
-            return '<button type="button" class="pdp-size-btn ' + (idx === 0 ? 'active' : '') + '" data-sz="' + s + '">' + s + '</button>';
+            var sizeLabel = escapeQvHtml(s);
+            return '<button type="button" class="pdp-size-btn ' + (idx === 0 ? 'active' : '') + '" data-sz="' + sizeLabel + '">' + sizeLabel + '</button>';
         }).join('');
 
         /* Colours list */
-        var colorArr = Array.isArray(p.colors) ? p.colors : (p.color ? [p.color] : ['Standard']);
-        var defaultColor = colorArr[0];
+        var colorArr = (Array.isArray(p.colors) ? p.colors : (p.color ? [p.color] : ['Standard'])).slice(0, 30);
+        var defaultColor = escapeQvHtml(colorArr[0] || 'Standard');
 
         var colorSwatchesHtml = colorArr.map(function(c, idx) {
-            var hex = colorHexMap[c] || '#8A681F';
-            return '<button type="button" class="pdp-color-btn ' + (idx === 0 ? 'active' : '') + '" data-color="' + c + '" style="background-color: ' + hex + ';" title="' + c + '" aria-label="' + c + '"><span class="pdp-color-inner-dot"></span></button>';
+            var colorName = String(c == null ? '' : c);
+            var hex = Object.prototype.hasOwnProperty.call(colorHexMap, colorName) ? colorHexMap[colorName] : '#8A681F';
+            var safeColorName = escapeQvHtml(colorName);
+            return '<button type="button" class="pdp-color-btn ' + (idx === 0 ? 'active' : '') + '" data-color="' + safeColorName + '" style="background-color: ' + hex + ';" title="' + safeColorName + '" aria-label="' + safeColorName + '"><span class="pdp-color-inner-dot"></span></button>';
         }).join('');
 
         var isWish = false;
@@ -881,7 +904,11 @@ body.qv-modal-open #dtMobileBottomNav {
         }
 
         // Get multiple photos for this product
-        var imagesList = getProductImages(p);
+        var imagesList = getProductImages(p).slice(0, 12);
+        if (!imagesList.length) imagesList = ['/assets/images/no-image.svg'];
+        var productName = escapeQvHtml(p.name || p.title || 'Ethnic Attire');
+        var badgeText = escapeQvHtml(p.badge || '');
+        var discountValue = Number(p.discount);
         var maxSlides = imagesList.length;
         var currentSlideIndex = 0;
 
@@ -893,12 +920,12 @@ body.qv-modal-open #dtMobileBottomNav {
         imagesList.forEach(function(imgUrl, idx) {
             slidesHtml += 
                 '<div class="qv-slide-img-wrap">' +
-                    '<img class="qv-slide-img" src="' + imgUrl + '" alt="' + p.name + ' - View ' + (idx+1) + '" />' +
+                    '<img class="qv-slide-img" src="' + escapeQvHtml(imgUrl) + '" alt="' + productName + ' - View ' + (idx+1) + '" />' +
                 '</div>';
             dotsHtml += '<div class="qv-dot ' + (idx === 0 ? 'active' : '') + '" data-idx="' + idx + '"></div>';
             thumbsHtml += 
                 '<div class="qv-thumb ' + (idx === 0 ? 'active' : '') + '" data-idx="' + idx + '">' +
-                    '<img src="' + imgUrl + '" alt="Thumb ' + (idx+1) + '" />' +
+                    '<img src="' + escapeQvHtml(imgUrl) + '" alt="Thumb ' + (idx+1) + '" />' +
                 '</div>';
         });
 
@@ -906,7 +933,7 @@ body.qv-modal-open #dtMobileBottomNav {
             // Left Column: Interactive Slider + Thumbnails
             '<div class="modal-image-area-wrap">' +
                 '<div class="qv-slider-container" id="qvSliderContainer">' +
-                    (p.badge ? '<span class="modal-badge-tag">' + p.badge + '</span>' : '') +
+                    (badgeText ? '<span class="modal-badge-tag">' + badgeText + '</span>' : '') +
                     '<div class="qv-slider-track" id="qvSliderTrack">' +
                         slidesHtml +
                     '</div>' +
@@ -922,14 +949,14 @@ body.qv-modal-open #dtMobileBottomNav {
             // Right Column: Details & Actions
             '<div class="modal-details">' +
                 '<div class="modal-brand-name">DT BRAND\'S ETHNIC LUXURY</div>' +
-                '<h2 class="modal-name">' + p.name + '</h2>' +
+                '<h2 class="modal-name">' + productName + '</h2>' +
 
                 '<!-- Exact PDP Matching Price Card -->' +
                 '<div class="qv-price-card">' +
                     '<div class="qv-price-main-row">' +
                         '<span class="qv-price-val">₹' + Number(p.price).toLocaleString('en-IN') + '</span>' +
                         (p.old_price ? '<span class="qv-mrp-val">MRP ₹' + Number(p.old_price).toLocaleString('en-IN') + '</span>' : '') +
-                        (p.discount ? '<span class="qv-discount-badge">' + p.discount + '% OFF</span>' : '') +
+                        (Number.isFinite(discountValue) && discountValue > 0 && discountValue <= 100 ? '<span class="qv-discount-badge">' + discountValue + '% OFF</span>' : '') +
                     '</div>' +
                     '<span class="qv-tax-line">Inclusive of all taxes &bull; 100% Authentic Silk Craftsmanship</span>' +
                 '</div>' +
@@ -975,7 +1002,7 @@ body.qv-modal-open #dtMobileBottomNav {
                             '<svg viewBox="0 0 24 24"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>' +
                             '<span>WISHLIST</span>' +
                         '</button>' +
-                        '<a href="https://api.whatsapp.com/send?phone=917046363528&text=' + encodeURIComponent('Hi DT Brand, I am interested in ' + (p.name || 'this product') + ' (₹' + (p.price || 0) + '). Please share details.') + '" target="_blank" class="pdp-wa-order-btn" id="qvWaBtn">' +
+                        '<a href="' + escapeQvHtml('https://api.whatsapp.com/send?phone=917046363528&text=' + encodeURIComponent('Hi DT Brand, I am interested in ' + (p.name || 'this product') + ' (₹' + (p.price || 0) + '). Please share details.')) + '" target="_blank" rel="noopener noreferrer" class="pdp-wa-order-btn" id="qvWaBtn">' +
                             '<svg viewBox="0 0 24 24"><path d="M12.04 2c-5.46 0-9.91 4.45-9.91 9.91 0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.816 9.816 0 0 0 12.04 2z"/></svg>' +
                             '<span>WHATSAPP ORDER</span>' +
                         '</a>' +
@@ -997,8 +1024,12 @@ body.qv-modal-open #dtMobileBottomNav {
         overlay.removeAttribute('inert');
         overlay.classList.add('open');
         overlay.setAttribute('aria-hidden', 'false');
-        document.body.style.overflow = 'hidden';
         document.body.classList.add('qv-modal-open');
+        if (typeof window.dtSyncBodyScrollLock === 'function') {
+            window.dtSyncBodyScrollLock();
+        } else {
+            document.body.style.overflow = 'hidden';
+        }
         content.scrollTop = 0;
 
         // Slider Elements Binding
@@ -1147,28 +1178,12 @@ body.qv-modal-open #dtMobileBottomNav {
         var qvClose = document.getElementById('qvClose');
         if (qvClose) qvClose.addEventListener('click', window.closeQV);
 
-        /* View Size Chart trigger */
+        /* View Size Chart & Full Product Details trigger */
         var qvPdBtn = document.getElementById('qvPdBtn');
         if (qvPdBtn) {
             qvPdBtn.addEventListener('click', function() {
+                window.closeQV();
                 window.openProductDetails(p.id);
-            });
-        }
-
-        /* Wishlist Toggle button */
-        var qvWishlist = document.getElementById('qvWishlist');
-        if (qvWishlist) {
-            qvWishlist.addEventListener('click', function() {
-                if (typeof window.dtToggleWishlist === 'function') {
-                    var inWish = window.dtToggleWishlist(p.id);
-                    qvWishlist.classList.toggle('active', inWish);
-                } else if (typeof window.toggleWishlistProduct === 'function') {
-                    window.toggleWishlistProduct(p.id);
-                    qvWishlist.classList.toggle('active');
-                } else if (typeof window.toggleWishlist === 'function') {
-                    window.toggleWishlist(p.id);
-                    qvWishlist.classList.toggle('active');
-                }
             });
         }
 
@@ -1177,34 +1192,36 @@ body.qv-modal-open #dtMobileBottomNav {
         if (qvAtc) {
             qvAtc.addEventListener('click', function() {
                 var activeSizeBtn = content.querySelector('.pdp-size-btn.active');
-                var selSize = activeSizeBtn ? activeSizeBtn.dataset.sz : 'Free Size';
+                var selSize = activeSizeBtn ? (activeSizeBtn.dataset.sz || activeSizeBtn.dataset.size || '') : '';
 
                 var activeColorBtn = content.querySelector('.pdp-color-btn.active');
-                var selColor = activeColorBtn ? activeColorBtn.dataset.color : (p.color || 'Standard');
+                var selColor = activeColorBtn ? (activeColorBtn.dataset.color || '') : (p.color || '');
 
+                window.closeQV();
                 if (typeof window.dtAddToCart === 'function') {
-                    window.dtAddToCart(p.id, 1, { size: selSize, color: selColor });
+                    window.dtAddToCart(p, { qty: 1, size: selSize, color: selColor, openDrawer: true });
                 } else if (typeof window.addToCart === 'function') {
                     window.addToCart(p, selSize, selColor, 1);
                 }
-                window.closeQV();
             });
         }
 
-        /* Buy Now (Instant Direct Checkout) */
+        /* Buy Now (Instant Direct Checkout without popping open cart drawer) */
         var qvBuyNow = document.getElementById('qvBuyNow');
         if (qvBuyNow) {
             qvBuyNow.addEventListener('click', function() {
                 var activeSizeBtn = content.querySelector('.pdp-size-btn.active');
-                var selSize = activeSizeBtn ? activeSizeBtn.dataset.sz : 'Free Size';
+                var selSize = activeSizeBtn ? (activeSizeBtn.dataset.sz || activeSizeBtn.dataset.size || '') : '';
 
                 var activeColorBtn = content.querySelector('.pdp-color-btn.active');
-                var selColor = activeColorBtn ? activeColorBtn.dataset.color : (p.color || 'Standard');
+                var selColor = activeColorBtn ? (activeColorBtn.dataset.color || '') : (p.color || '');
 
-                if (typeof window.dtAddToCart === 'function') {
-                    window.dtAddToCart(p.id, 1, { size: selSize, color: selColor });
-                } else if (typeof window.addToCart === 'function') {
-                    window.addToCart(p, selSize, selColor, 1);
+                if (typeof window.dtBuyNow === 'function') {
+                    window.dtBuyNow(p, { qty: 1, size: selSize, color: selColor });
+                    return;
+                }
+                if (typeof window.addToCart === 'function') {
+                    window.addToCart(p, { qty: 1, size: selSize, color: selColor, openDrawer: false });
                 }
                 window.closeQV();
                 setTimeout(function() {
@@ -1213,32 +1230,26 @@ body.qv-modal-open #dtMobileBottomNav {
                     } else if (typeof window.openCheckoutModal === 'function') {
                         window.openCheckoutModal();
                     } else {
-                        window.location.href = '/checkout';
+                        window.location.href = '/checkout.php?buy_id=' + encodeURIComponent(p.id);
                     }
                 }, 80);
             });
         }
 
-        /* Wishlist Toggle */
+        /* Single Clean Wishlist Toggle (avoid duplicate listeners) */
         var qvWish = document.getElementById('qvWishlist');
         if (qvWish) {
             qvWish.addEventListener('click', function() {
-                if (typeof window.toggleWishlistProduct === 'function') {
-                    var added = window.toggleWishlistProduct(p);
-                    qvWish.classList.toggle('active', added);
-                    if (typeof window.showToast === 'function') {
-                        window.showToast(added ? 'Saved to wishlist' : 'Removed from wishlist');
-                    }
+                var added = false;
+                if (typeof window.dtToggleWishlist === 'function') {
+                    added = window.dtToggleWishlist(p);
+                } else if (typeof window.toggleWishlistProduct === 'function') {
+                    added = window.toggleWishlistProduct(p);
+                } else if (typeof window.toggleWishlist === 'function') {
+                    added = window.toggleWishlist(p.id);
                 }
-            });
-        }
-
-        /* Product Details Full Spec Modal trigger */
-        var qvPdBtn = document.getElementById('qvPdBtn');
-        if (qvPdBtn) {
-            qvPdBtn.addEventListener('click', function() {
-                window.closeQV();
-                window.openProductDetails(p.id);
+                qvWish.classList.toggle('active', !!added);
+                qvWish.setAttribute('aria-pressed', added ? 'true' : 'false');
             });
         }
     };
@@ -1255,8 +1266,12 @@ body.qv-modal-open #dtMobileBottomNav {
             overlay.classList.remove('open');
             overlay.setAttribute('aria-hidden', 'true');
             overlay.setAttribute('inert', '');
-            document.body.style.overflow = '';
             document.body.classList.remove('qv-modal-open');
+            if (typeof window.dtSyncBodyScrollLock === 'function') {
+                window.dtSyncBodyScrollLock();
+            } else {
+                document.body.style.overflow = '';
+            }
         }
         if (window.qvSliderInterval) {
             clearInterval(window.qvSliderInterval);
@@ -1278,7 +1293,7 @@ body.qv-modal-open #dtMobileBottomNav {
 
         document.getElementById('pdTitle').textContent = p.name;
         document.getElementById('pdCategory').textContent = (p.category || 'Ethnic Wear') + ' &bull; DT Brand\'s Luxury';
-        document.getElementById('pdImg').src = p.image || '/Shared/Asset/images/product1.png';
+        document.getElementById('pdImg').src = safeQvImage(p.image || '/assets/images/product1.png');
         document.getElementById('pdPrice').textContent = '₹' + Number(p.price).toLocaleString('en-IN');
         
         var oldPriceEl = document.getElementById('pdOldPrice');
@@ -1301,7 +1316,7 @@ body.qv-modal-open #dtMobileBottomNav {
         var sizesWrap = document.getElementById('pdSizesWrap');
         if (sizesWrap) {
             var szs = Array.isArray(p.size) ? p.size : ['Free Size'];
-            sizesWrap.innerHTML = szs.map(function(s) { return '<span class="pd-size-pill">' + s + '</span>'; }).join('');
+            sizesWrap.innerHTML = szs.slice(0, 30).map(function(s) { return '<span class="pd-size-pill">' + escapeQvHtml(s) + '</span>'; }).join('');
         }
 
         /* Colours */
@@ -1309,9 +1324,10 @@ body.qv-modal-open #dtMobileBottomNav {
         if (colorsWrap) {
             var cols = Array.isArray(p.colors) ? p.colors : (p.color ? [p.color] : ['Standard']);
             colorsWrap.innerHTML = cols.map(function(c) {
-                var hex = colorHexMap[c] || '#8A681F';
-                return '<span class="pd-size-pill" style="display:inline-flex; align-items:center; gap:5px;"><span style="width:8px; height:8px; border-radius:50%; background:' + hex + '; display:inline-block; border:1px solid rgba(0,0,0,0.2);"></span>' + c + '</span>';
-            }).join('');
+                var colorName = String(c == null ? '' : c);
+                var hex = Object.prototype.hasOwnProperty.call(colorHexMap, colorName) ? colorHexMap[colorName] : '#8A681F';
+                return '<span class="pd-size-pill" style="display:inline-flex; align-items:center; gap:5px;"><span style="width:8px; height:8px; border-radius:50%; background:' + hex + '; display:inline-block; border:1px solid rgba(0,0,0,0.2);"></span>' + escapeQvHtml(colorName) + '</span>';
+            }).slice(0, 30).join('');
         }
 
         document.getElementById('pdFabricVal').textContent = p.fabric || 'Pure Silk';
@@ -1335,7 +1351,11 @@ body.qv-modal-open #dtMobileBottomNav {
             modal.classList.remove('active');
             modal.setAttribute('aria-hidden', 'true');
             modal.setAttribute('inert', '');
-            document.body.style.overflow = '';
+            if (typeof window.dtSyncBodyScrollLock === 'function') {
+                window.dtSyncBodyScrollLock();
+            } else {
+                document.body.style.overflow = '';
+            }
         }
     };
 

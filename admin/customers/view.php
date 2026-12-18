@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = __DIR__ . '/../includes/adminguard.php'; if (!is_file($__dtg)) $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling customer data. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * view.php — Customer 360° Profile & Deep Dossier
@@ -23,8 +29,14 @@ $customer_id = (int)preg_replace('/[^0-9]/', '', $customer_id_raw);
 // Loaded once here and read by the included panes, so a single page view does
 // not run the same three queries four times.
 $dossierCustomer  = $customer_id > 0 ? CustomerManager::getById($customer_id) : null;
+$dossierLookupStatus = $customer_id > 0 ? CustomerManager::getLookupStatus() : 'not_found';
+if ($dossierCustomer === null && $customer_id > 0) {
+    http_response_code(in_array($dossierLookupStatus, ['unavailable', 'query_error'], true) ? 503 : 404);
+}
 $dossierOrders    = [];
 $dossierAddresses = [];
+$dossierOrdersStatus = 'unavailable';
+$dossierAddressesStatus = 'unavailable';
 
 if ($dossierCustomer !== null) {
     $pdo = Database::getConnection();
@@ -43,13 +55,18 @@ if ($dossierCustomer !== null) {
             ");
             $stmt->execute([$customer_id]);
             $dossierOrders = $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
-        } catch (\Exception $e) {
+            $dossierOrdersStatus = 'database';
+        } catch (\Throwable $e) {
+            error_log('Admin customer dossier order history failed: ' . $e->getMessage());
+            $dossierOrdersStatus = 'query_error';
             $dossierOrders = [];
         }
 
         try {
-            $dossierAddresses = Auth::getCustomerAddresses($customer_id);
+            $dossierAddresses = Auth::getCustomerAddresses($customer_id, $dossierAddressesStatus);
         } catch (\Throwable $e) {
+            error_log('Admin customer dossier address history failed: ' . $e->getMessage());
+            $dossierAddressesStatus = 'query_error';
             $dossierAddresses = [];
         }
     }
@@ -58,7 +75,7 @@ if ($dossierCustomer !== null) {
 $dossierName = $dossierCustomer !== null ? (string)$dossierCustomer['name'] : '';
 $page_title = $dossierCustomer !== null
     ? "Customer 360° Dossier — " . $dossierName
-    : "Customer Not Found";
+    : (in_array($dossierLookupStatus, ['unavailable', 'query_error'], true) ? 'Customer Data Unavailable' : 'Customer Not Found');
 $active_nav = "customers";
 $active_subnav = "view";
 ?>
@@ -67,7 +84,7 @@ $active_subnav = "view";
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title><?php echo $page_title; ?> — DT Brand's Admin</title>
+    <title><?= htmlspecialchars((string)$page_title, ENT_QUOTES, 'UTF-8') ?> — DT Brand's Admin</title>
     <link rel="manifest" href="/manifest.json">
     <meta name="theme-color" content="#8A681F">
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -100,7 +117,11 @@ $active_subnav = "view";
                             <?php if ($dossierCustomer !== null): ?>
                                 Lifetime orders, address book and account standing for <?php echo htmlspecialchars($dossierName); ?>.
                             <?php else: ?>
-                                No customer matches this link.
+                                <?php if (in_array($dossierLookupStatus, ['unavailable', 'query_error'], true)): ?>
+                                    Customer data could not be confirmed because the database is unavailable or returned an error. Try again later.
+                                <?php else: ?>
+                                    No customer matches this link.
+                                <?php endif; ?>
                             <?php endif; ?>
                         </p>
                     </div>

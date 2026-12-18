@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) { require_once $__dtg; } elseif (is_file(__DIR__ . '/../includes/adminguard.php')) { require_once __DIR__ . '/../includes/adminguard.php'; }
+/* Require the admin guard before handling inventory requests. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * stock-out.php - DT Brand's Admin Stock Outward & Dispatch Log
@@ -7,6 +13,7 @@
  */
 require_once __DIR__ . '/../../src/ProductCatalog.php';
 require_once __DIR__ . '/../../src/Database.php';
+require_once __DIR__ . '/components/variant-data.php';
 
 use DTBrand\ProductCatalog;
 use DTBrand\Database;
@@ -49,9 +56,9 @@ $products = ProductCatalog::getAll(true);
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title" style="display:flex; align-items:center; gap:8px; margin:0;">
                         <span>Stock Outward &amp; Dispatch Log</span>
-                        <span class="adm-badge gold" style="font-size:0.68rem;">Order Dispatches</span>
+                        <span class="adm-badge gold" style="font-size:0.68rem;">Manual Stock Movement</span>
                     </h1>
-                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Record and audit inventory deductions for B2B wholesale bales, retail parcel dispatches, and exhibition lots.</p>
+                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Record a verified manual stock deduction with its purpose or reference. The change and authenticated admin are saved to the inventory ledger.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:8px;">
                     <a href="/admin/inventory/" class="dt-btn dt-btn-pale" style="text-decoration:none; height:32px; font-size:12px; font-weight:700; display:inline-flex; align-items:center; gap:6px;">
@@ -68,7 +75,7 @@ $products = ProductCatalog::getAll(true);
             <div class="adm-card" style="max-width:800px; margin-bottom:18px;">
                 <div class="adm-card-head" style="display:flex; justify-content:space-between; align-items:center;">
                     <h3 class="adm-card-title"><span style="display:inline-flex; align-items:center; gap:6px;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>Post Stock Outward Dispatch</span></h3>
-                    <span class="adm-badge" style="background:#FEF2F2; color:#DC2626; border:1px solid #FCA5A5; font-weight:700; font-size:11.5px;">Real-Time Stock Deduction</span>
+                    <span class="adm-badge" style="background:#FEF2F2; color:#DC2626; border:1px solid #FCA5A5; font-weight:700; font-size:11.5px;">Inventory Ledger Movement</span>
                 </div>
                 <form id="stockOutwardForm" onsubmit="handleStockOutward(event)" style="padding:18px 20px;">
                     <div class="dt-stock-grid">
@@ -76,23 +83,24 @@ $products = ProductCatalog::getAll(true);
                             <label class="adm-form-label" style="font-weight:700; font-size:0.75rem; color:#181512; margin-bottom:4px; display:block;">Select Saree SKU / Product *</label>
                             <select id="outwardProductSelect" class="adm-form-select" required style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; font-weight:600; padding:0 10px;">
                                 <?php foreach ($products as $p): ?>
-                                    <option value="<?= $p['id'] ?>" data-sku="<?= htmlspecialchars($p['sku'] ?? '') ?>" data-title="<?= htmlspecialchars($p['title'] ?? '') ?>">
-                                        <?= htmlspecialchars($p['sku'] ?? 'SKU') ?> — <?= htmlspecialchars($p['title'] ?? 'Product') ?> (Avail: <?= $p['stock_qty'] ?? 0 ?>)
+                                    <option value="<?= (int)$p['id'] ?>" data-sku="<?= htmlspecialchars((string)($p['sku'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" data-title="<?= htmlspecialchars((string)($p['title'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" data-variants="<?= dt_inventory_variants_attribute($p['variants'] ?? []) ?>">
+                                        <?= htmlspecialchars((string)($p['sku'] ?? 'SKU'), ENT_QUOTES, 'UTF-8') ?> — <?= htmlspecialchars((string)($p['title'] ?? 'Product'), ENT_QUOTES, 'UTF-8') ?> (Avail: <?= (int)($p['stock_qty'] ?? 0) ?>)
                                     </option>
                                 <?php endforeach; ?>
                             </select>
                         </div>
                         <div class="adm-form-group">
+                            <label class="adm-form-label" for="outwardVariantSelect" style="font-weight:700; font-size:0.75rem; color:#181512; margin-bottom:4px; display:block;">Stock source *</label>
+                            <select id="outwardVariantSelect" class="adm-form-select" style="width:100%; min-height:38px; border:1.5px solid #EAE5D9; border-radius:8px; font-weight:600; padding:6px 10px;"></select>
+                            <small id="outwardVariantNote" style="display:block; margin-top:5px; color:#64748B;"></small>
+                        </div>
+                        <div class="adm-form-group">
                             <label class="adm-form-label" style="font-weight:700; font-size:0.75rem; color:#181512; margin-bottom:4px; display:block;">Deducted Quantity (Pcs) *</label>
-                            <input type="number" id="outwardQty" class="adm-form-input" min="1" max="500" value="10" required style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; font-weight:700; padding:0 12px; box-sizing:border-box;">
+                            <input type="number" id="outwardQty" class="adm-form-input" min="1" max="500" required style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; font-weight:700; padding:0 12px; box-sizing:border-box;">
                         </div>
                         <div class="adm-form-group">
-                            <label class="adm-form-label" style="font-weight:700; font-size:0.75rem; color:#181512; margin-bottom:4px; display:block;">Dispatch Order Number / Purpose</label>
-                            <input type="text" id="outwardReason" class="adm-form-input" value="B2B Wholesale PO Dispatch" style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; font-weight:600; padding:0 12px; box-sizing:border-box;">
-                        </div>
-                        <div class="adm-form-group">
-                            <label class="adm-form-label" style="font-weight:700; font-size:0.75rem; color:#181512; margin-bottom:4px; display:block;">Depot Operator</label>
-                            <input type="text" class="adm-form-input" value="Surat Dispatch Lead" style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; font-weight:600; padding:0 12px; box-sizing:border-box;">
+                            <label class="adm-form-label" style="font-weight:700; font-size:0.75rem; color:#181512; margin-bottom:4px; display:block;">Purpose / Dispatch Reference *</label>
+                            <input type="text" id="outwardReason" class="adm-form-input" maxlength="255" required placeholder="Enter the actual purpose or order reference" style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; font-weight:600; padding:0 12px; box-sizing:border-box;">
                         </div>
                     </div>
                     
@@ -129,9 +137,9 @@ if ($pdo !== null && !\DTBrand\Database::isMockMode()) {
                 <div class="adm-card-head" style="display:flex; justify-content:space-between; align-items:center;">
                     <h3 class="adm-card-title" style="display:flex; align-items:center; gap:8px;">
                         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#8A681F" stroke-width="2.3"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
-                        <span>Recent Outward Dispatch History</span>
+                        <span>Recent Order Items</span>
                     </h3>
-                    <span class="adm-badge" style="background:#FAF5E8; color:#8A681F; border:1px solid #D4AF37; font-weight:800; font-size:11.5px;">Live Audit Log</span>
+                    <span class="adm-badge" style="background:#FAF5E8; color:#8A681F; border:1px solid #D4AF37; font-weight:800; font-size:11.5px;">Order Records</span>
                 </div>
                 <div class="adm-table-responsive">
                     <table class="adm-table">
@@ -139,9 +147,9 @@ if ($pdo !== null && !\DTBrand\Database::isMockMode()) {
                             <tr>
                                 <th>Timestamp</th>
                                 <th>SKU &amp; Product</th>
-                                <th>Deducted Quantity</th>
-                                <th>Dispatch Reference</th>
-                                <th style="text-align:right;">Operator</th>
+                                <th>Order Quantity</th>
+                                <th>Order Number</th>
+                                <th>Courier</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -149,16 +157,16 @@ if ($pdo !== null && !\DTBrand\Database::isMockMode()) {
                                 <?php foreach ($outwardLogs as $log): ?>
                                     <tr>
                                         <td><?= date('d M Y, h:i A', strtotime($log['created_at'])) ?></td>
-                                        <td><code style="background:#FAF5E8; padding:2px 6px; border-radius:4px; color:#8A681F; font-weight:700;"><?= htmlspecialchars($log['sku'] ?: 'DT-SKU') ?></code> <?= htmlspecialchars($log['product_title']) ?></td>
-                                        <td><strong style="color:#DC2626;">-<?= (int)$log['quantity'] ?> pcs</strong></td>
-                                        <td>#<?= htmlspecialchars($log['order_number']) ?></td>
-                                        <td style="text-align:right;"><?= htmlspecialchars($log['courier_name'] ?: 'Surat Dispatch Team') ?></td>
+                                        <td><code style="background:#FAF5E8; padding:2px 6px; border-radius:4px; color:#8A681F; font-weight:700;"><?= htmlspecialchars((string)($log['sku'] ?? ''), ENT_QUOTES, 'UTF-8') ?></code> <?= htmlspecialchars((string)($log['product_title'] ?? ''), ENT_QUOTES, 'UTF-8') ?></td>
+                                        <td><strong><?= (int)$log['quantity'] ?> pcs</strong></td>
+                                        <td>#<?= htmlspecialchars((string)$log['order_number'], ENT_QUOTES, 'UTF-8') ?></td>
+                                        <td style="text-align:right;"><?= htmlspecialchars((string)($log['courier_name'] ?? '—'), ENT_QUOTES, 'UTF-8') ?></td>
                                     </tr>
                                 <?php endforeach; ?>
                             <?php else: ?>
                                 <tr>
                                     <td colspan="5" style="text-align:center; padding:32px; color:#64748B;">
-                                        No recent outward dispatches recorded. Placed orders will automatically log stock deductions here.
+                                        No order items are available to display.
                                     </td>
                                 </tr>
                             <?php endif; ?>
@@ -178,8 +186,25 @@ function handleStockOutward(e) {
     const id = select.value;
     const selectedOpt = select.options[select.selectedIndex];
     const title = selectedOpt.getAttribute('data-title') || 'Product';
-    const qty = parseInt(document.getElementById('outwardQty').value) || 10;
-    const reason = document.getElementById('outwardReason').value || 'B2B Outward Dispatch';
+    const variantSelect = document.getElementById('outwardVariantSelect');
+    const variantId = variantSelect && /^[1-9][0-9]{0,9}$/.test(variantSelect.value) ? variantSelect.value : '';
+    if (variantSelect?.required && !variantSelect.value) {
+        if (typeof window.showToast === 'function') window.showToast('Select the dispatched variant or product-level stock source.', 'error');
+        return;
+    }
+    const qty = Number(document.getElementById('outwardQty').value);
+    const reason = document.getElementById('outwardReason').value.trim();
+    const button = e.submitter;
+    const originalButton = button ? button.innerHTML : '';
+    if (!Number.isInteger(qty) || qty < 1 || qty > 500) {
+        if (typeof window.showToast === 'function') window.showToast('Enter a whole-number outward quantity from 1 to 500.', 'error');
+        return;
+    }
+    if (!reason) {
+        if (typeof window.showToast === 'function') window.showToast('Enter the actual purpose or dispatch reference.', 'error');
+        return;
+    }
+    if (button) { button.disabled = true; button.textContent = 'Saving outward stock...'; }
 
     const params = new URLSearchParams();
     params.append('action', 'adjust_stock');
@@ -187,27 +212,23 @@ function handleStockOutward(e) {
     params.append('adjustment', -qty);
     params.append('reason', reason);
     params.append('movement_type', 'outward');
+    if (variantId) params.append('variant_id', variantId);
 
-    fetch('/api/products.php', { method: 'POST', body: params })
-        .then(res => res.json())
-        .then(data => {
-            if (typeof window.showToast === 'function') {
-                window.showToast(`Stock deducted -${qty} pcs for "${title}" into MySQL ledger.`);
-            }
-            setTimeout(() => {
-                window.location.href = '/admin/inventory/ledger.php';
-            }, 600);
+    window.dtAdminFetch('/api/products.php', { method: 'POST', body: params })
+        .then(async res => ({ res, data: await res.json() }))
+        .then(({ res, data }) => {
+            if (!res.ok || !data.success) throw new Error(data.message || 'Outward stock was not saved.');
+            if (typeof window.showToast === 'function') window.showToast(data.message || `Deducted ${qty} pcs for "${title}".`, 'success');
+            setTimeout(() => { window.location.href = '/admin/inventory/ledger.php'; }, 600);
         })
-        .catch(() => {
-            if (typeof window.showToast === 'function') {
-                window.showToast(`Deducted -${qty} pcs outward dispatch.`);
-            }
-            setTimeout(() => {
-                window.location.href = '/admin/inventory/ledger.php';
-            }, 600);
+        .catch(error => {
+            if (button) { button.disabled = false; button.innerHTML = originalButton; }
+            if (typeof window.showToast === 'function') window.showToast(error.message || 'Outward stock failed. No success was confirmed.', 'error');
         });
 }
 </script>
+<script src="/admin/inventory/assets/variant-stock-picker.js?v=1"></script>
+<script>window.dtInventoryVariantStockPicker({ productSelectId: 'outwardProductSelect', variantSelectId: 'outwardVariantSelect', noteId: 'outwardVariantNote' });</script>
 <script src="/admin/assets/js/admin.js?v=<?php echo time(); ?>"></script>
 </body>
 </html>

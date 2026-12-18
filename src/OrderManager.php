@@ -4,6 +4,8 @@ namespace DTBrand;
 
 require_once __DIR__ . '/Database.php';
 require_once __DIR__ . '/PricingCalculator.php';
+require_once __DIR__ . '/PaymentManager.php';
+require_once __DIR__ . '/PhoneNumber.php';
 
 /**
  * OrderManager — Multi-Channel Order Processing, Stock Management & Fulfillment Engine
@@ -11,6 +13,20 @@ require_once __DIR__ . '/PricingCalculator.php';
  */
 class OrderManager
 {
+    private static bool $lastGetAllReadAvailable = false;
+    private static string $lastOrderDetailsReadStatus = 'unavailable';
+
+    /** Read state for the most recent getOrderDetails() call: available, not_found, unavailable. */
+    public static function getLastOrderDetailsReadStatus(): string
+    {
+        return self::$lastOrderDetailsReadStatus;
+    }
+
+    public static function wasLastGetAllReadAvailable(): bool
+    {
+        return self::$lastGetAllReadAvailable;
+    }
+
     /**
      * In-memory cache for idempotency keys when in mock/offline mode or testing
      */
@@ -84,8 +100,11 @@ class OrderManager
             }
         }
 
-        // If explicitly requested trade channel with direct customer payload from verified backend/api call
-        if (in_array($requested, ['wholesale', 'retailer'], true) && !empty($orderData['is_trade_order'])) {
+        // Only verified admin sessions may place direct B2B/trade orders on behalf of a customer
+        if (in_array($requested, ['wholesale', 'retailer', 'reseller'], true)
+            && !empty($orderData['is_trade_order'])
+            && !empty($_SESSION['admin_logged_in'])
+        ) {
             return $requested;
         }
 
@@ -246,13 +265,15 @@ class OrderManager
         $items = $orderData['items'] ?? [];
         $idempotencyKey = trim((string)($orderData['idempotency_key'] ?? ''));
 
-        // Fast-path idempotency check from in-memory cache
-        if ($idempotencyKey !== '' && isset(self::$mockIdempotencyCache[$idempotencyKey])) {
-            return self::$mockIdempotencyCache[$idempotencyKey];
-        }
-
         $pdo = Database::getConnection();
         $liveDb = ($pdo !== null && !Database::isMockMode());
+
+        // This cache only models idempotency when no durable database exists.
+        // A live request must always compare against the persisted order and
+        // its line items, even when it repeats a key in the same PHP process.
+        if (!$liveDb && $idempotencyKey !== '' && isset(self::$mockIdempotencyCache[$idempotencyKey])) {
+            return self::$mockIdempotencyCache[$idempotencyKey];
+        }
 
         // Channel first: it decides the price tier, so it must be settled before
         // anything is priced.
@@ -285,6 +306,56 @@ class OrderManager
                 if ($sellingType === 'full_set' && !$isTradeChannel) {
                     $unavailable[] = $row['title'] . ' (Full Set products are exclusively available to verified Retailers & Wholesalers)';
                     continue;
+                }
+
+                // A submitted variant must belong to this product and match
+                // the selected color/size. Otherwise a caller could pair a
+                // product with another product's variant ID.
+                if ($sellingType !== 'full_set') {
+                    $variants = is_array($row['variants'] ?? null) ? $row['variants'] : [];
+                    $requestedVariantId = (int)($item['variant_id'] ?? 0);
+                    $requestedColor = trim((string)($item['color'] ?? $item['variant_color'] ?? ''));
+                    $requestedSize = trim((string)($item['size'] ?? $item['variant_size'] ?? ''));
+                    $matchedVariant = null;
+
+                    if ($requestedVariantId > 0) {
+                        foreach ($variants as $variant) {
+                            if ((int)($variant['id'] ?? 0) === $requestedVariantId) {
+                                $matchedVariant = $variant;
+                                break;
+                            }
+                        }
+                    } elseif ($variants !== [] && $requestedColor !== '' && $requestedSize !== '') {
+                        foreach ($variants as $variant) {
+                            if (strcasecmp((string)($variant['color_name'] ?? ''), $requestedColor) === 0
+                                && strcasecmp((string)($variant['size_name'] ?? ''), $requestedSize) === 0) {
+                                $matchedVariant = $variant;
+                                break;
+                            }
+                        }
+                    }
+
+                    if ($requestedVariantId > 0 || $variants !== []) {
+                        $matchedColor = trim((string)($matchedVariant['color_name'] ?? ''));
+                        $matchedSize = trim((string)($matchedVariant['size_name'] ?? ''));
+                        $variantStatus = strtolower(trim((string)($matchedVariant['status'] ?? 'active')));
+                        if (!$matchedVariant || $variantStatus !== 'active'
+                            || ($requestedColor !== '' && strcasecmp($matchedColor, $requestedColor) !== 0)
+                            || ($requestedSize !== '' && strcasecmp($matchedSize, $requestedSize) !== 0)) {
+                            $unavailable[] = $row['title'] . ' (selected variant is not available for this product)';
+                            continue;
+                        }
+                        if ((int)($matchedVariant['stock_qty'] ?? 0) < $qty) {
+                            $unavailable[] = $row['title'] . ' (' . $matchedColor . ' / ' . $matchedSize . ' has insufficient stock)';
+                            continue;
+                        }
+                        $item['variant_id'] = (int)$matchedVariant['id'];
+                        $item['color'] = $matchedColor;
+                        $item['size'] = $matchedSize;
+                        if (!empty($matchedVariant['sku'])) {
+                            $item['sku'] = (string)$matchedVariant['sku'];
+                        }
+                    }
                 }
 
                 // Wholesaler MCQ Validation for Single Piece
@@ -387,15 +458,30 @@ class OrderManager
             $discount = self::resolveCouponDiscount($couponCode, $subtotal, $channel, $customerPhone, $customerId);
         }
         $shipping = (float)($orderData['shipping'] ?? 0.0);
-        $gstRate = (float)($orderData['gst_rate'] ?? 5.0);
+        $gstRate = PricingCalculator::getConfiguredGstRate();
+        // Handling fee is sourced from the server-side gateway config and
+        // persisted separately so checkout, payment ledger, and order totals agree.
+        $paymentMethod = strtolower(trim((string)($orderData['payment_method'] ?? 'direct_upi')));
+        $paymentFee = 0.0;
+        if ($paymentMethod === 'cod' && $liveDb && self::ordersHasColumn($pdo, 'payment_fee')) {
+            $codGateway = PaymentManager::getGateway('cod');
+            if (!empty($codGateway['is_active'])) {
+                $paymentFee = max(0.0, round((float)($codGateway['config']['handling_fee'] ?? 0), 2));
+            }
+        }
 
         $calc = PricingCalculator::calculateOrderTotal($subtotal, $discount, $shipping, $gstRate);
-        $grandTotal = (float)($calc['grand_total'] ?? $subtotal);
+        $grandTotal = round((float)($calc['grand_total'] ?? $subtotal) + $paymentFee, 2);
+        $calc['payment_fee'] = $paymentFee;
+        $calc['grand_total'] = $grandTotal;
+        $calc['formatted_grand_total'] = PricingCalculator::formatInr($grandTotal);
         $gstAmount = (float)($calc['gst_amount'] ?? $calc['gst'] ?? 0.0);
         $shippingAddress = trim((string)($orderData['shipping_address'] ?? ''));
+        $shippingCity = trim((string)($orderData['shipping_city'] ?? ''));
+        $shippingState = trim((string)($orderData['shipping_state'] ?? ''));
+        $shippingPincode = trim((string)($orderData['shipping_pincode'] ?? ''));
         // $channel was already resolved from the session above — do not re-read
         // it from the request here.
-        $paymentMethod = $orderData['payment_method'] ?? 'direct_upi';
         $paymentStatus = $orderData['payment_status'] ?? 'pending';
         $fulfillmentStatus = $orderData['fulfillment_status'] ?? 'processing';
 
@@ -410,10 +496,10 @@ class OrderManager
         // retry failed payments, or double-click submit during checkout.
         if ($liveDb) {
             $passedOrderNum = trim((string)($orderData['order_number'] ?? ''));
-            $cleanDigits = preg_replace('/[^\d]/', '', $customerPhone);
-            $last10Phone = strlen($cleanDigits) >= 10 ? substr($cleanDigits, -10) : $cleanDigits;
+            $phoneKey = PhoneNumber::normalizeIndianMobile($customerPhone);
 
             $existing = null;
+            $matchedByIdempotencyKey = false;
 
             // Step 0: Check by idempotency_key if provided
             if ($idempotencyKey !== '') {
@@ -424,9 +510,47 @@ class OrderManager
                         $foundIdem = $idemStmt->fetch(\PDO::FETCH_ASSOC);
                         if ($foundIdem) {
                             $existing = $foundIdem;
+                            $matchedByIdempotencyKey = true;
                         }
                     }
                 } catch (\Throwable $ie) {}
+            }
+
+            // An idempotency key is bound to the original buyer, address,
+            // channel, total and exact line items. Reusing a key for an edited
+            // cart must never return an old order alongside new checkout data.
+            if ($matchedByIdempotencyKey && !self::idempotencyPayloadMatches(
+                $pdo,
+                $existing,
+                $items,
+                $channel,
+                $customerPhone,
+                $shippingAddress,
+                $grandTotal,
+                $paymentFee
+            )) {
+                return [
+                    'success' => false,
+                    'id' => 0,
+                    'order_number' => (string)($existing['order_number'] ?? ''),
+                    'message' => 'This checkout retry key is already bound to a different order request. Start a new checkout.',
+                    'idempotency_conflict' => true
+                ];
+            }
+
+            if ($matchedByIdempotencyKey) {
+                $existingFulfillment = strtolower(trim((string)(
+                    $existing['fulfillment_status'] ?? ($existing['order_status'] ?? ($existing['status'] ?? ''))
+                )));
+                if ($existingFulfillment === 'cancelled') {
+                    return [
+                        'success' => false,
+                        'id' => 0,
+                        'order_number' => (string)($existing['order_number'] ?? ''),
+                        'message' => 'This unpaid order was cancelled after its payment window expired. Start checkout again to place a new order.',
+                        'idempotency_conflict' => true
+                    ];
+                }
             }
 
             // Step 1: Check by explicit order_number if provided
@@ -437,24 +561,71 @@ class OrderManager
             }
 
             // Step 2: Check for rapid double-click duplicate (exact same total & phone within 15 seconds)
-            if (!$existing && empty($passedOrderNum) && !empty($last10Phone)) {
+            if (!$existing && empty($passedOrderNum) && $phoneKey !== null) {
                 $isSqlite = ($pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite');
                 $timeClause = $isSqlite
                     ? "created_at >= datetime('now', '-15 seconds')"
                     : "created_at >= (NOW() - INTERVAL 15 SECOND)";
                 $dedupStmt = $pdo->prepare("
                     SELECT * FROM orders 
-                    WHERE (customer_phone LIKE ? OR customer_phone = ?)
+                    WHERE " . PhoneNumber::sqlDigitsExpression('customer_phone') . " LIKE ?
                       AND channel = ?
                       AND ABS(total_amount - ?) < 0.01
                       AND payment_status IN ('pending', 'unpaid')
                       AND {$timeClause}
-                    ORDER BY id DESC LIMIT 1
+                    ORDER BY id DESC LIMIT 50
                 ");
-                $dedupStmt->execute(['%' . $last10Phone, $cleanDigits, $channel, $grandTotal]);
-                $found = $dedupStmt->fetch(\PDO::FETCH_ASSOC);
-                if ($found) {
-                    $existing = $found;
+                $dedupStmt->execute(['%' . $phoneKey, $channel, $grandTotal]);
+                foreach ($dedupStmt->fetchAll(\PDO::FETCH_ASSOC) ?: [] as $candidate) {
+                    $candidatePhoneKey = PhoneNumber::normalizeIndianMobile((string)($candidate['customer_phone'] ?? ''));
+                    if ($candidatePhoneKey === null || !hash_equals($phoneKey, $candidatePhoneKey)) continue;
+                    $foundStatus = strtolower(trim((string)($candidate['fulfillment_status'] ?? ($candidate['order_status'] ?? ($candidate['status'] ?? '')))));
+                    if ($foundStatus !== 'cancelled') {
+                        $existing = $candidate;
+                        break;
+                    }
+                }
+            }
+
+            // A caller-provided order number can point at another buyer's
+            // pending order. Reuse only when the persisted buyer, address,
+            // channel, total, and line items match this request. A rapid
+            // duplicate candidate with a different cart is ignored so a new
+            // order can be created; an explicit conflicting number is rejected.
+            if ($existing && !$matchedByIdempotencyKey && !self::idempotencyPayloadMatches(
+                $pdo,
+                $existing,
+                $items,
+                $channel,
+                $customerPhone,
+                $shippingAddress,
+                $grandTotal,
+                $paymentFee
+            )) {
+                if ($passedOrderNum !== '') {
+                    return [
+                        'success' => false,
+                        'id' => 0,
+                        'order_number' => '',
+                        'message' => 'This order number cannot be reused for a different buyer or checkout request.',
+                        'idempotency_conflict' => true
+                    ];
+                }
+                $existing = null;
+            }
+
+            if ($existing) {
+                $existingFulfillment = strtolower(trim((string)(
+                    $existing['fulfillment_status'] ?? ($existing['order_status'] ?? ($existing['status'] ?? ''))
+                )));
+                if ($existingFulfillment === 'cancelled') {
+                    return [
+                        'success' => false,
+                        'id' => 0,
+                        'order_number' => (string)($existing['order_number'] ?? ''),
+                        'message' => 'This unpaid order was cancelled after its payment window expired. Start checkout again to place a new order.',
+                        'idempotency_conflict' => true
+                    ];
                 }
             }
 
@@ -462,14 +633,24 @@ class OrderManager
             if ($existing && in_array(strtolower((string)($existing['payment_status'] ?? '')), ['pending', 'unpaid', 'credit'], true)) {
                 $dbOrderId = (int)$existing['id'];
                 $orderNumber = (string)$existing['order_number'];
-                $orderTotal = (float)$existing['total_amount'];
+                $orderTotal = $grandTotal;
 
                 try {
-                    $updCols = "payment_method = ?, customer_name = ?";
-                    $updParams = [$paymentMethod, $customerName];
+                    $updCols = "payment_method = ?, customer_name = ?, total_amount = ?";
+                    $updParams = [$paymentMethod, $customerName, $grandTotal];
+                    if (self::ordersHasColumn($pdo, 'payment_fee')) {
+                        $updCols .= ', payment_fee = ?';
+                        $updParams[] = $paymentFee;
+                    }
                     if ($shippingAddress !== '' && self::ordersHasColumn($pdo, 'shipping_address')) {
                         $updCols .= ", shipping_address = ?";
                         $updParams[] = $shippingAddress;
+                    }
+                    foreach (['shipping_city' => $shippingCity, 'shipping_state' => $shippingState, 'shipping_pincode' => $shippingPincode] as $addressColumn => $addressValue) {
+                        if ($addressValue !== '' && self::ordersHasColumn($pdo, $addressColumn)) {
+                            $updCols .= ", {$addressColumn} = ?";
+                            $updParams[] = $addressValue;
+                        }
                     }
                     $updParams[] = $dbOrderId;
                     $pdo->prepare("UPDATE orders SET {$updCols} WHERE id = ?")->execute($updParams);
@@ -497,9 +678,6 @@ class OrderManager
                     'reused' => true,
                     'message' => 'Active order session reused and updated.'
                 ];
-                if ($idempotencyKey !== '') {
-                    self::$mockIdempotencyCache[$idempotencyKey] = $reusedPayload;
-                }
                 return $reusedPayload;
             }
         }
@@ -565,10 +743,8 @@ class OrderManager
                 // Insert into orders table. shipping_address is included only when the
                 // live table actually has the column, so order creation never fails on a
                 // database that predates the column (it self-heals once migrate.php re-runs).
-                $trackingNum = 'TRK-' . strtoupper(substr(uniqid(), -8));
-
                 $cols = "order_number, customer_id, customer_name, customer_phone, channel, subtotal, discount, gst_rate, gst_amount, shipping_fee, total_amount, payment_method, payment_status, fulfillment_status, tracking_number, courier_name";
-                $vals = "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Delhivery Express'";
+                $vals = "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL";
                 $orderParams = [
                     $orderNumber,
                     $customerId,
@@ -583,14 +759,26 @@ class OrderManager
                     $grandTotal,
                     $paymentMethod,
                     $validPayment,
-                    $validFulfillment,
-                    $trackingNum
+                    $validFulfillment
                 ];
+
+                if (self::ordersHasColumn($pdo, 'payment_fee')) {
+                    $cols .= ', payment_fee';
+                    $vals .= ', ?';
+                    $orderParams[] = $paymentFee;
+                }
 
                 if ($shippingAddress !== '' && self::ordersHasColumn($pdo, 'shipping_address')) {
                     $cols .= ", shipping_address";
                     $vals .= ", ?";
                     $orderParams[] = $shippingAddress;
+                }
+                foreach (['shipping_city' => $shippingCity, 'shipping_state' => $shippingState, 'shipping_pincode' => $shippingPincode] as $addressColumn => $addressValue) {
+                    if ($addressValue !== '' && self::ordersHasColumn($pdo, $addressColumn)) {
+                        $cols .= ", {$addressColumn}";
+                        $vals .= ", ?";
+                        $orderParams[] = $addressValue;
+                    }
                 }
 
                 if (self::ordersHasColumn($pdo, 'notes')) {
@@ -657,7 +845,7 @@ class OrderManager
                 $variantByIdStockStmt = $pdo->prepare("
                     UPDATE product_variants
                     SET stock_qty = {$safeStockExpr}
-                    WHERE id = ? AND stock_qty >= ?
+                    WHERE id = ? AND product_id = ? AND stock_qty >= ?
                 ");
 
                 $variantStockStmt = $pdo->prepare("
@@ -701,8 +889,15 @@ class OrderManager
 
                         // Decrement products table stock
                         $stockStmt->execute([$totalPhysicalQty, $prodId, $totalPhysicalQty]);
+                        if ($stockStmt->rowCount() !== 1) {
+                            throw new \RuntimeException("Insufficient stock to reserve full-set product #{$prodId}.");
+                        }
                         // Decrement each variant in product_variants
                         $variantAllStockStmt->execute([$qty, $prodId, $qty]);
+                        $expectedVariants = is_array($it['variants'] ?? null) ? count($it['variants']) : 0;
+                        if ($expectedVariants > 0 && $variantAllStockStmt->rowCount() !== $expectedVariants) {
+                            throw new \RuntimeException("One or more variants for full-set product #{$prodId} could not be reserved.");
+                        }
                     } else {
                         $totalItemPrice = round($unitPrice * $qty, 2);
                         $vColor = self::variantValue($it['color'] ?? $it['variant_color'] ?? '', ['standard']);
@@ -752,12 +947,21 @@ class OrderManager
 
                         // Decrement products table stock
                         $stockStmt->execute([$qty, $prodId, $qty]);
+                        if ($stockStmt->rowCount() !== 1) {
+                            throw new \RuntimeException("Insufficient stock to reserve product #{$prodId}.");
+                        }
 
                         // Decrement specific variant stock by ID if present, otherwise by color & size
                         if ($varId && $varId > 0) {
-                            $variantByIdStockStmt->execute([$qty, $varId, $qty]);
-                        } elseif ($vColor !== '' && $vSize !== '') {
+                            $variantByIdStockStmt->execute([$qty, $varId, $prodId, $qty]);
+                            if ($variantByIdStockStmt->rowCount() !== 1) {
+                                throw new \RuntimeException("Insufficient stock to reserve variant #{$varId}.");
+                            }
+                        } elseif (is_string($vColor) && $vColor !== '' && is_string($vSize) && $vSize !== '') {
                             $variantStockStmt->execute([$qty, $prodId, $vColor, $vSize, $qty]);
+                            if ($variantStockStmt->rowCount() !== 1) {
+                                throw new \RuntimeException("Selected variant stock could not be reserved for product #{$prodId}.");
+                            }
                         }
                     }
                 }
@@ -778,7 +982,7 @@ class OrderManager
                 if ($discount > 0 && !empty($couponCode)) {
                     try {
                         require_once __DIR__ . '/DiscountEngine.php';
-                        DiscountEngine::recordRedemption(
+                        $couponRecorded = DiscountEngine::recordRedemption(
                             $couponCode,
                             $dbOrderId,
                             $orderNumber,
@@ -789,8 +993,11 @@ class OrderManager
                             $subtotal,
                             $channel
                         );
+                        if (!$couponRecorded) {
+                            throw new \RuntimeException('Coupon redemption could not be recorded.');
+                        }
                     } catch (\Throwable $cpe) {
-                        error_log('[OrderManager] Coupon redemption record skipped: ' . $cpe->getMessage());
+                        throw new \RuntimeException('Coupon redemption could not be recorded.', 0, $cpe);
                     }
                 }
 
@@ -799,6 +1006,10 @@ class OrderManager
                 if ($pdo->inTransaction()) {
                     $pdo->rollBack();
                 }
+                // lastInsertId() is assigned before stock reservation and item
+                // persistence finish. A later exception rolls the transaction
+                // back, so never expose that now-invalid ID as a successful order.
+                $dbOrderId = 0;
                 $dbError = $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine();
                 error_log("[ORDER CREATION ERROR] " . $dbError);
             }
@@ -825,7 +1036,7 @@ class OrderManager
             'whatsapp_notice' => self::generateWhatsAppNotice($orderNumber, $grandTotal, $customerName)
         ];
 
-        if ($idempotencyKey !== '') {
+        if (!$liveDb && $idempotencyKey !== '') {
             self::$mockIdempotencyCache[$idempotencyKey] = $orderResultPayload;
         }
 
@@ -839,6 +1050,60 @@ class OrderManager
     private static function ordersHasColumn(\PDO $pdo, string $column): bool
     {
         return self::tableHasColumn($pdo, 'orders', $column);
+    }
+
+    /** Verify that a persisted order is an exact match for an idempotent retry. */
+    private static function idempotencyPayloadMatches(
+        \PDO $pdo,
+        array $order,
+        array $items,
+        string $channel,
+        string $customerPhone,
+        string $shippingAddress,
+        float $grandTotal,
+        float $paymentFee = 0.0
+    ): bool {
+        $orderPhone = PhoneNumber::normalizeIndianMobile((string)($order['customer_phone'] ?? ''));
+        $retryPhone = PhoneNumber::normalizeIndianMobile($customerPhone);
+
+        if ($orderPhone === null || $retryPhone === null || !hash_equals($orderPhone, $retryPhone)
+            || strtolower((string)($order['channel'] ?? '')) !== strtolower($channel)
+            || abs(((float)($order['total_amount'] ?? 0) - max(0.0, (float)($order['payment_fee'] ?? 0))) - ($grandTotal - $paymentFee)) >= 0.01) {
+            return false;
+        }
+        if (self::ordersHasColumn($pdo, 'shipping_address')
+            && trim((string)($order['shipping_address'] ?? '')) !== trim($shippingAddress)) {
+            return false;
+        }
+
+        try {
+            $hasVariantId = self::tableHasColumn($pdo, 'order_items', 'variant_id');
+            $hasSellingType = self::tableHasColumn($pdo, 'order_items', 'selling_type');
+            $variantExpr = $hasVariantId ? 'variant_id' : '0 AS variant_id';
+            $sellingExpr = $hasSellingType ? 'selling_type' : "'single_piece' AS selling_type";
+            $stmt = $pdo->prepare("SELECT product_id, {$variantExpr}, {$sellingExpr}, quantity, unit_price FROM order_items WHERE order_id = ?");
+            $stmt->execute([(int)($order['id'] ?? 0)]);
+            $storedItems = $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        } catch (\Throwable $e) {
+            return false;
+        }
+
+        $normalize = static function (array $rows, bool $fromDatabase): array {
+            $normalized = [];
+            foreach ($rows as $row) {
+                $normalized[] = [
+                    (int)($row['product_id'] ?? $row['id'] ?? 0),
+                    (int)($row['variant_id'] ?? 0),
+                    strtolower((string)($row['selling_type'] ?? 'single_piece')),
+                    max(1, (int)($row['quantity'] ?? $row['qty'] ?? 1)),
+                    round((float)($fromDatabase ? ($row['unit_price'] ?? 0) : ($row['price'] ?? $row['unit_price'] ?? 0)), 2)
+                ];
+            }
+            sort($normalized);
+            return $normalized;
+        };
+
+        return $normalize($storedItems, true) === $normalize($items, false);
     }
 
     /**
@@ -915,26 +1180,33 @@ class OrderManager
     /**
      * Get orders by customer ID or customer phone number
      */
-    public static function getByCustomerOrPhone(int $customerId, string $phone): array
+    public static function getByCustomerOrPhone(int $customerId, string $phone, bool $includeLegacyUnowned = false): array
     {
         $db = Database::getConnection();
         if ($db !== null && !Database::isMockMode()) {
             try {
-                $digits = preg_replace('/\D+/', '', $phone);
-                if (strlen($digits) > 10) {
-                    $digits = substr($digits, -10);
+                $phoneKey = PhoneNumber::normalizeIndianMobile($phone);
+                $phoneParam = $phoneKey !== null ? ('%' . $phoneKey) : '---NO-PHONE---';
+                $legacyPhoneClause = $includeLegacyUnowned
+                    ? " OR ((o.customer_id IS NULL OR o.customer_id = 0)
+                           AND (REPLACE(REPLACE(REPLACE(REPLACE(o.customer_phone, ' ', ''), '-', ''), '+91', ''), '+', '') LIKE ?
+                                OR o.customer_phone LIKE ?))"
+                    : '';
+                $params = [$customerId, $customerId];
+                if ($includeLegacyUnowned) {
+                    $params[] = $phoneParam;
+                    $params[] = $phoneParam;
                 }
-                $phoneParam = !empty($digits) ? ('%' . $digits) : '---NO-PHONE---';
 
                 $stmt = $db->prepare("
                     SELECT o.*,
                            COALESCE(o.fulfillment_status, o.order_status, 'processing') as status,
-                           COALESCE(o.courier_name, 'Delhivery Logistics') as courier,
+                           o.courier_name as courier,
                            COALESCE(o.tracking_number, '') as awb,
                            CASE 
                                WHEN o.customer_name IS NOT NULL AND o.customer_name != '' THEN o.customer_name 
                                WHEN c.name IS NOT NULL AND c.name != '' THEN c.name 
-                               ELSE 'Valued Customer' 
+                           ELSE 'Not recorded'
                            END as display_customer_name,
                            CASE 
                                WHEN o.customer_phone IS NOT NULL AND o.customer_phone != '' THEN o.customer_phone 
@@ -945,12 +1217,20 @@ class OrderManager
                     FROM orders o
                     LEFT JOIN customers c ON o.customer_id = c.id
                     WHERE (? > 0 AND o.customer_id = ?)
-                       OR REPLACE(REPLACE(REPLACE(REPLACE(o.customer_phone, ' ', ''), '-', ''), '+91', ''), '+', '') LIKE ?
-                       OR o.customer_phone LIKE ?
+                       {$legacyPhoneClause}
                     ORDER BY o.id DESC LIMIT 100
                 ");
-                $stmt->execute([$customerId, $customerId, $phoneParam, $phoneParam]);
+                $stmt->execute($params);
                 $orders = $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+
+                if ($includeLegacyUnowned) {
+                    $orders = array_values(array_filter($orders, static function (array $candidate) use ($phoneKey): bool {
+                        if ((int)($candidate['customer_id'] ?? 0) > 0) return true;
+                        if ($phoneKey === null) return false;
+                        $candidatePhoneKey = PhoneNumber::normalizeIndianMobile((string)($candidate['customer_phone'] ?? ''));
+                        return $candidatePhoneKey !== null && hash_equals($phoneKey, $candidatePhoneKey);
+                    }));
+                }
 
                 // Fetch line items for each order
                 foreach ($orders as &$ord) {
@@ -965,18 +1245,49 @@ class OrderManager
                     unset($it);
 
                     $ord['items'] = $items;
+                    $savedTracking = (string)($ord['tracking_number'] ?? ($ord['awb_number'] ?? ''));
+                    if (strpos($savedTracking, 'TRK-') === 0 || (!$savedTracking && in_array(strtolower((string)($ord['courier'] ?? '')), ['delhivery express', 'delhivery logistics'], true))) {
+                        $ord['tracking_number'] = '';
+                        $ord['awb_number'] = '';
+                        $ord['courier'] = '';
+                    }
                     $firstItem = $items[0] ?? [];
-                    $itemCount = count($items) > 0 ? count($items) : (int)($ord['items_count'] ?? 1);
+                    $itemCount = count($items);
+                    $quantityTotal = array_sum(array_map(static fn(array $item): int => (int)($item['quantity'] ?? 0), $items));
                     $ord['productName'] = !empty($firstItem['product_title'])
                         ? ($firstItem['product_title'] . ($itemCount > 1 ? " (+".($itemCount-1)." more)" : ""))
                         : ('Order #' . ($ord['order_number'] ?? $orderId));
                     $ord['sku'] = (string)($firstItem['sku'] ?? ('SKU-' . $orderId));
                     $ord['image'] = (string)($firstItem['img'] ?? '/assets/images/placeholder-product.svg');
                     $ord['color'] = (string)($firstItem['variant_color'] ?? 'Standard');
-                    $ord['qty'] = $itemCount;
+                    $ord['qty'] = $quantityTotal;
                     $ord['total'] = (float)($ord['total_amount'] ?? 0);
-                    $ord['payment'] = (string)($ord['payment_method'] ?? 'Bank Transfer');
+                    $ord['payment'] = (string)($ord['payment_method'] ?? 'Not recorded');
                     $ord['date'] = date('d M Y, h:i A', strtotime($ord['created_at'] ?? 'now'));
+
+                    // Return cases are optional on older database installs. Load
+                    // the customer's latest saved case without making order history
+                    // depend on the returns migration being present.
+                    $ord['return_request'] = null;
+                    try {
+                        $returnStmt = $db->prepare('SELECT return_number, return_type, status, courier_partner, awb_number, customer_message, created_at FROM order_returns WHERE order_id = ? ORDER BY id DESC LIMIT 1');
+                        $returnStmt->execute([$orderId]);
+                        $returnRecord = $returnStmt->fetch(\PDO::FETCH_ASSOC);
+                        if ($returnRecord) $ord['return_request'] = $returnRecord;
+                    } catch (\Throwable $returnLookupError) {
+                        // Keep older installs usable before the customer-message migration.
+                        try {
+                            $legacyReturnStmt = $db->prepare('SELECT return_number, return_type, status, courier_partner, awb_number, created_at FROM order_returns WHERE order_id = ? ORDER BY id DESC LIMIT 1');
+                            $legacyReturnStmt->execute([$orderId]);
+                            $legacyReturnRecord = $legacyReturnStmt->fetch(\PDO::FETCH_ASSOC);
+                            if ($legacyReturnRecord) {
+                                $legacyReturnRecord['customer_message'] = null;
+                                $ord['return_request'] = $legacyReturnRecord;
+                            }
+                        } catch (\Throwable $legacyReturnLookupError) {
+                            // The RMA table is not installed on all legacy sites yet.
+                        }
+                    }
                 }
                 unset($ord);
 
@@ -994,7 +1305,7 @@ class OrderManager
      */
     public static function getByPhone(string $phone): array
     {
-        return self::getByCustomerOrPhone(0, $phone);
+        return self::getByCustomerOrPhone(0, $phone, true);
     }
 
     /**
@@ -1015,33 +1326,46 @@ class OrderManager
      */
     public static function getAll(): array
     {
+        self::$lastGetAllReadAvailable = false;
         $db = Database::getConnection();
         if ($db !== null && !Database::isMockMode()) {
             try {
-                $rows = Database::query("
+                $getAllStmt = $db->prepare("
                     SELECT o.*, 
                            CASE 
                                WHEN o.customer_name IS NOT NULL AND o.customer_name != '' THEN o.customer_name 
                                WHEN c.name IS NOT NULL AND c.name != '' THEN c.name 
-                               ELSE 'Direct Customer' 
+                               ELSE 'Not recorded'
                            END as display_name,
                            CASE 
                                WHEN o.customer_phone IS NOT NULL AND o.customer_phone != '' THEN o.customer_phone 
                                WHEN c.phone IS NOT NULL AND c.phone != '' THEN c.phone 
-                               ELSE '+91 70463 63528' 
+                               ELSE 'Not recorded'
                            END as display_phone,
-                           COALESCE(c.type, o.channel, 'Retail') as display_type,
+                           COALESCE(NULLIF(c.type, ''), NULLIF(o.channel, ''), 'Not recorded') as display_type,
                            (SELECT COUNT(*) FROM order_items WHERE order_id = o.id) as real_items_count,
-                           (SELECT product_title FROM order_items WHERE order_id = o.id ORDER BY id ASC LIMIT 1) as first_item_name
+                           (SELECT product_title FROM order_items WHERE order_id = o.id ORDER BY id ASC LIMIT 1) as first_item_name,
+                           (SELECT sku FROM order_items WHERE order_id = o.id ORDER BY id ASC LIMIT 1) as first_item_sku
                     FROM orders o
                     LEFT JOIN customers c ON o.customer_id = c.id
                     ORDER BY o.id DESC
                 ");
+                $getAllStmt->execute();
+                $rows = $getAllStmt->fetchAll(\PDO::FETCH_ASSOC);
+                self::$lastGetAllReadAvailable = true;
                 if (!empty($rows)) {
                     $result = [];
                     foreach ($rows as $r) {
-                        $itemCount = (int)($r['real_items_count'] ?? 1);
-                        $summary = $r['first_item_name'] ? ($r['first_item_name'] . ($itemCount > 1 ? " (+".($itemCount-1)." more)" : "")) : 'Ethnic Silk Sarees';
+                        $storedStatus = strtolower(trim((string)($r['fulfillment_status'] ?? $r['order_status'] ?? $r['status'] ?? 'pending')));
+                        // Older supported schemas store fulfillment in order_status
+                        // and use "new" for the initial state.
+                        $displayStatus = $storedStatus === 'new' ? 'pending' : ($storedStatus !== '' ? $storedStatus : 'pending');
+                        $itemCount = (int)($r['real_items_count'] ?? 0);
+                        $summary = $r['first_item_name'] ? ($r['first_item_name'] . ($itemCount > 1 ? " (+".($itemCount-1)." more)" : "")) : 'Items not recorded';
+                        $trackingValue = trim((string)($r['tracking_number'] ?? ''));
+                        if ($trackingValue === '') $trackingValue = trim((string)($r['awb_number'] ?? ''));
+                        $courierValue = trim((string)($r['courier_name'] ?? ''));
+                        if ($courierValue === '') $courierValue = trim((string)($r['courier_partner'] ?? ''));
 
                         $result[] = [
                             'id' => $r['order_number'] ?? ('DTB-' . str_pad($r['id'], 6, '0', STR_PAD_LEFT)),
@@ -1049,22 +1373,27 @@ class OrderManager
                             'customer' => $r['display_name'],
                             'customer_type' => ucfirst($r['display_type']),
                             'phone' => $r['display_phone'],
-                            'date' => date('d M Y, h:i A', strtotime($r['created_at'] ?? 'now')),
+                            'date' => !empty($r['created_at']) ? date('d M Y, h:i A', strtotime($r['created_at'])) : 'Not recorded',
+                            'date_iso' => !empty($r['created_at']) && strtotime((string)$r['created_at']) !== false ? date('Y-m-d', strtotime((string)$r['created_at'])) : '',
                             'items_count' => $itemCount . ($itemCount > 1 ? ' items' : ' item'),
                             'items_summary' => $summary,
-                            'amount' => (float)($r['total_amount'] ?? 0),
-                            'payment' => $r['payment_method'] ?? 'Bank Wire / RTGS',
-                            'payment_status' => $r['payment_status'] ?? 'paid',
-                            'shipping' => !empty($r['courier_name']) ? $r['courier_name'] : 'Standard Logistics',
-                            'tracking' => !empty($r['tracking_number']) ? $r['tracking_number'] : '-',
-                            'status' => $r['fulfillment_status'] ?? 'processing',
-                            'source' => ucfirst($r['channel'] ?? 'Online Shop'),
-                            'updated' => 'Just now'
+                            'sku' => (string)($r['first_item_sku'] ?? ''),
+                            'amount' => isset($r['total_amount']) && is_numeric($r['total_amount']) ? (float)$r['total_amount'] : null,
+                            'payment' => !empty($r['payment_method']) ? $r['payment_method'] : 'Not recorded',
+                            'payment_ref' => !empty($r['gateway_payment_id']) ? (string)$r['gateway_payment_id'] : 'Not recorded',
+                            'payment_gateway' => !empty($r['payment_gateway']) ? (string)$r['payment_gateway'] : 'Not recorded',
+                            'payment_status' => !empty($r['payment_status']) ? $r['payment_status'] : 'unknown',
+                            'shipping' => $courierValue !== '' ? $courierValue : 'Not assigned',
+                            'tracking' => $trackingValue !== '' ? $trackingValue : '—',
+                            'status' => $displayStatus,
+                            'source' => !empty($r['channel']) ? ucfirst($r['channel']) : 'Not recorded',
+                            'updated' => !empty($r['updated_at']) ? date('d M Y, h:i A', strtotime($r['updated_at'])) : 'Not recorded'
                         ];
                     }
                     return $result;
                 }
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
+                self::$lastGetAllReadAvailable = false;
                 error_log("OrderManager::getAll error: " . $e->getMessage());
             }
         }
@@ -1095,11 +1424,100 @@ class OrderManager
     /**
      * Update Order Fulfillment Status by ID or Order Number with Audit Trail Logging
      */
-    public static function updateStatus($orderIdentifier, string $status, ?string $trackingNumber = null, ?string $courier = null, string $updatedBy = 'Admin'): bool
+    public static function cancelStalePendingOrders(int $olderThanHours = 24, int $limit = 100): array
     {
+        $olderThanHours = max(1, min(720, $olderThanHours));
+        $limit = max(1, min(500, $limit));
         $db = Database::getConnection();
+        if ($db === null || Database::isMockMode()) {
+            return ['success' => false, 'cancelled' => 0, 'skipped' => 0, 'error' => 'Persistent order storage is unavailable.'];
+        }
+        if (!self::ordersHasColumn($db, 'payment_status') || !self::ordersHasColumn($db, 'created_at')) {
+            return ['success' => false, 'cancelled' => 0, 'skipped' => 0, 'error' => 'Order status or creation timestamp columns are unavailable.'];
+        }
+
+        try {
+            $cutoff = date('Y-m-d H:i:s', time() - ($olderThanHours * 3600));
+            $stateColumn = '';
+            foreach (['fulfillment_status', 'order_status', 'status'] as $candidateColumn) {
+                if (self::ordersHasColumn($db, $candidateColumn)) {
+                    $stateColumn = $candidateColumn;
+                    break;
+                }
+            }
+            $notCancelled = $stateColumn !== ''
+                ? " AND LOWER(COALESCE(`{$stateColumn}`, '')) <> 'cancelled'"
+                : '';
+            $stmt = $db->prepare(
+                "SELECT order_number FROM orders
+                 WHERE LOWER(COALESCE(payment_status, 'pending')) IN ('pending', 'unpaid')
+                   AND LOWER(COALESCE(payment_method, '')) NOT IN ('cod', 'cash_on_delivery')
+                   AND created_at <= ?
+                   {$notCancelled}
+                 ORDER BY created_at ASC
+                 LIMIT {$limit}"
+            );
+            $stmt->execute([$cutoff]);
+            $orderNumbers = $stmt->fetchAll(\PDO::FETCH_COLUMN) ?: [];
+        } catch (\Throwable $e) {
+            error_log('Stale pending order query failed: ' . $e->getMessage());
+            return ['success' => false, 'cancelled' => 0, 'skipped' => 0, 'error' => 'Pending orders could not be scanned.'];
+        }
+
+        $cancelled = 0;
+        $skipped = 0;
+        foreach ($orderNumbers as $orderNumber) {
+            if (self::updateStatus(
+                (string)$orderNumber,
+                'cancelled',
+                null,
+                null,
+                'System/TimeoutCleanup',
+                "Automatically cancelled unpaid order older than {$olderThanHours} hours."
+            )) {
+                $cancelled++;
+            } else {
+                // This includes orders that raced with payment capture or were
+                // changed by an administrator; their state must be reconciled.
+                $skipped++;
+            }
+        }
+        return ['success' => true, 'cancelled' => $cancelled, 'skipped' => $skipped, 'scanned' => count($orderNumbers)];
+    }
+
+    public static function updateStatus($orderIdentifier, string $status, ?string $trackingNumber = null, ?string $courier = null, string $updatedBy = 'Admin', string $reason = ''): bool
+    {
+        $status = strtolower(trim($status));
+        $reason = trim($reason);
+        $trackingNumber = $trackingNumber !== null ? trim($trackingNumber) : null;
+        $courier = $courier !== null ? trim($courier) : null;
+        if ($trackingNumber !== null && in_array(strtolower($trackingNumber), ['', '—', '-', 'not assigned', 'not recorded', 'not available', 'n/a'], true)) {
+            $trackingNumber = null;
+        }
+        if ($courier !== null && in_array(strtolower($courier), ['', '—', '-', 'not assigned', 'not recorded', 'not available', 'n/a', 'standard logistics'], true)) {
+            $courier = null;
+        }
+        if (strlen($reason) > 500) return false;
+        $allowedStatuses = [
+            'pending', 'confirmed', 'unfulfilled', 'processing', 'packed',
+            'dispatched', 'shipped', 'out_for_delivery', 'delivered',
+            'return_initiated', 'cancelled', 'returned'
+        ];
+        if (!in_array($status, $allowedStatuses, true)) {
+            return false;
+        }
+
+        $db = Database::getConnection();
+        if ($db === null || Database::isMockMode()) {
+            return false;
+        }
         if ($db !== null && !Database::isMockMode()) {
+            $ownsTransaction = false;
             try {
+                if (!$db->inTransaction()) {
+                    $db->beginTransaction();
+                    $ownsTransaction = true;
+                }
                 // 1. Get current order state
                 $currentOrder = null;
                 $whereClauses = ["id = ?", "order_number = ?"];
@@ -1112,17 +1530,109 @@ class OrderManager
                     $whereClauses[] = "awb_number = ?";
                     $whereParams[] = (string)$orderIdentifier;
                 }
-                $cStmt = $db->prepare("SELECT * FROM orders WHERE " . implode(' OR ', $whereClauses) . " LIMIT 1");
+                $statusLock = $db->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+                $cStmt = $db->prepare("SELECT * FROM orders WHERE " . implode(' OR ', $whereClauses) . " LIMIT 1{$statusLock}");
                 $cStmt->execute($whereParams);
                 $currentOrder = $cStmt->fetch(\PDO::FETCH_ASSOC);
 
                 if (!$currentOrder) {
+                    if ($ownsTransaction && $db->inTransaction()) $db->rollBack();
                     return false;
                 }
 
-                $prevStatus = $currentOrder['fulfillment_status'] ?? ($currentOrder['order_status'] ?? ($currentOrder['status'] ?? 'pending'));
+                $prevStatus = strtolower(trim((string)($currentOrder['fulfillment_status'] ?? '')));
+                if ($prevStatus === '') {
+                    $prevStatus = strtolower(trim((string)($currentOrder['order_status'] ?? ($currentOrder['status'] ?? 'pending'))));
+                }
+                if ($prevStatus === 'new') $prevStatus = 'pending';
                 $orderDbId = (int)($currentOrder['id'] ?? 0);
                 $orderNumber = (string)($currentOrder['order_number'] ?? $orderIdentifier);
+
+                // Retries of an identical status request are successful but do
+                // not create duplicate history rows or repeat side effects.
+                if ($status === $prevStatus) {
+                    $existingTracking = trim((string)($currentOrder['tracking_number'] ?? ($currentOrder['awb_number'] ?? '')));
+                    $existingCourier = trim((string)($currentOrder['courier_name'] ?? ($currentOrder['courier_partner'] ?? '')));
+                    $incomingTracking = trim((string)$trackingNumber);
+                    $incomingCourier = trim((string)$courier);
+                    $trackingUnchanged = $incomingTracking === '' || hash_equals($existingTracking, $incomingTracking);
+                    $courierUnchanged = $incomingCourier === '' || hash_equals($existingCourier, $incomingCourier);
+                    if ($trackingUnchanged && $courierUnchanged) {
+                        if ($ownsTransaction && $db->inTransaction()) $db->commit();
+                        return true;
+                    }
+                }
+
+                if (in_array($status, ['shipped', 'dispatched', 'out_for_delivery'], true)) {
+                    $effectiveTracking = trim((string)$trackingNumber);
+                    if (in_array(strtolower($effectiveTracking), ['', '—', '-', 'not assigned', 'not recorded', 'not available', 'n/a'], true)) {
+                        $effectiveTracking = trim((string)($currentOrder['tracking_number'] ?? $currentOrder['awb_number'] ?? ''));
+                    }
+                    $effectiveCourier = trim((string)$courier);
+                    if ($effectiveCourier === '') $effectiveCourier = trim((string)($currentOrder['courier_name'] ?? ''));
+                    if ($effectiveCourier === '') $effectiveCourier = trim((string)($currentOrder['courier_partner'] ?? ''));
+                    if (in_array(strtolower($effectiveTracking), ['', '—', '-', 'not assigned', 'not recorded', 'not available', 'n/a'], true)
+                        || in_array(strtolower($effectiveCourier), ['', '—', '-', 'not assigned', 'not recorded', 'not available', 'n/a', 'standard logistics'], true)) {
+                        if ($ownsTransaction && $db->inTransaction()) $db->rollBack();
+                        return false;
+                    }
+                }
+
+                // Cancellation is terminal for fulfillment. This also closes the
+                // webhook race where a callback checked status before cancellation
+                // and attempts to reopen the order afterward.
+                if (strtolower((string)$prevStatus) === 'cancelled' && $status !== 'cancelled') {
+                    if ($ownsTransaction && $db->inTransaction()) $db->rollBack();
+                    return false;
+                }
+
+                $progressionRank = [
+                    'pending' => 0, 'unfulfilled' => 0, 'confirmed' => 1, 'processing' => 2,
+                    'packed' => 3, 'dispatched' => 4, 'shipped' => 4, 'out_for_delivery' => 5,
+                    'delivered' => 6, 'return_initiated' => 7, 'returned' => 8
+                ];
+                $previousState = strtolower(trim((string)$prevStatus));
+                if ($status === 'return_initiated' && $previousState !== 'delivered') {
+                    if ($ownsTransaction && $db->inTransaction()) $db->rollBack();
+                    return false;
+                }
+                if ($status === 'returned' && $previousState !== 'return_initiated') {
+                    if ($ownsTransaction && $db->inTransaction()) $db->rollBack();
+                    return false;
+                }
+                if ($status === 'cancelled' && in_array($previousState, ['dispatched', 'shipped', 'out_for_delivery', 'delivered', 'return_initiated', 'returned'], true)) {
+                    if ($ownsTransaction && $db->inTransaction()) $db->rollBack();
+                    return false;
+                }
+                if (isset($progressionRank[$previousState], $progressionRank[$status])
+                    && $progressionRank[$status] < $progressionRank[$previousState]
+                    && !($previousState === 'return_initiated' && $status === 'delivered')) {
+                    if ($ownsTransaction && $db->inTransaction()) $db->rollBack();
+                    return false;
+                }
+
+                // Paid orders are not restocked by a fulfillment cancellation;
+                // refunds/returns need their own verified inventory workflow.
+                if (strtolower($status) === 'cancelled' && strtolower((string)$prevStatus) !== 'cancelled'
+                    && strtolower((string)($currentOrder['payment_status'] ?? 'pending')) !== 'paid') {
+                    self::releaseReservedOrderStock($db, $currentOrder);
+                }
+
+                $paidCancellation = $status === 'cancelled'
+                    && strtolower((string)$prevStatus) !== 'cancelled'
+                    && strtolower((string)($currentOrder['payment_status'] ?? 'pending')) === 'paid';
+                if ($paidCancellation) {
+                    if (!self::ordersHasColumn($db, 'notes')) {
+                        throw new \RuntimeException('Paid order cancellation requires an audit note field; cancellation was not applied.');
+                    }
+                    if (strpos((string)($currentOrder['notes'] ?? ''), '[paid_order_cancel_refund_required]') === false) {
+                        $noteAppend = $db->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite'
+                            ? "COALESCE(`notes`, '') || ' [paid_order_cancel_refund_required]'"
+                            : "CONCAT(COALESCE(`notes`, ''), ' [paid_order_cancel_refund_required]')";
+                        $db->prepare("UPDATE orders SET notes = {$noteAppend} WHERE id = ?")
+                            ->execute([$orderDbId]);
+                    }
+                }
 
                 // Build dynamic update SET based on available columns
                 $setCols = [];
@@ -1161,6 +1671,7 @@ class OrderManager
                 }
 
                 if (empty($setCols)) {
+                    if ($ownsTransaction && $db->inTransaction()) $db->rollBack();
                     return false;
                 }
 
@@ -1173,6 +1684,7 @@ class OrderManager
 
                 // 2. Log in order_status_history if table exists
                 if ($res && $orderDbId > 0) {
+                    $hasHistory = false;
                     try {
                         $hasHistory = self::tableHasColumn($db, 'order_status_history', 'order_id');
                         if ($hasHistory) {
@@ -1186,6 +1698,7 @@ class OrderManager
                             $hasCreatedBy = self::tableHasColumn($db, 'order_status_history', 'created_by');
 
                             $comment = "Order status updated to " . ucfirst(str_replace('_', ' ', $status)) . ($trackingNumber ? " (AWB: {$trackingNumber})" : "");
+                            if ($reason !== '') $comment .= ' | Reason: ' . $reason;
 
                             $hCols = ['order_id'];
                             $hVals = ['?'];
@@ -1219,17 +1732,159 @@ class OrderManager
                             $hStmt->execute($hParams);
                         }
                     } catch (\Throwable $ex) {
-                        error_log("order_status_history insert warning: " . $ex->getMessage());
+                        if ($hasHistory) {
+                            // A configured audit history must commit with the
+                            // status change; otherwise leave both unchanged.
+                            throw $ex;
+                        }
+                        error_log("order_status_history unavailable on legacy schema: " . $ex->getMessage());
                     }
                 }
 
+                if (!$res) {
+                    if ($ownsTransaction && $db->inTransaction()) $db->rollBack();
+                    return false;
+                }
+                if ($ownsTransaction && $db->inTransaction()) $db->commit();
+
                 return $res;
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
+                if ($ownsTransaction && $db->inTransaction()) {
+                    try { $db->rollBack(); } catch (\Throwable $rollbackError) {}
+                }
                 error_log("OrderManager::updateStatus error: " . $e->getMessage());
                 return false;
             }
         }
-        return true;
+        return false;
+    }
+
+    /** Restore inventory exactly once when an unpaid reserved order is cancelled. */
+    private static function releaseReservedOrderStock(\PDO $db, array $order): void
+    {
+        $notes = (string)($order['notes'] ?? '');
+        $hasStockFlag = self::ordersHasColumn($db, 'stock_decremented');
+        $reserved = ($hasStockFlag && !empty($order['stock_decremented']))
+            || strpos($notes, '[stock_reserved]') !== false;
+
+        // A gateway may have recorded capture before it acquires the order lock.
+        // Keep the reservation intact until that capture is reconciled to the order.
+        if (!empty($order['order_number'])) {
+            try {
+                $captured = $db->prepare("SELECT COUNT(*) FROM payment_transactions WHERE order_number = ? AND LOWER(status) IN ('captured', 'paid')");
+                $captured->execute([(string)$order['order_number']]);
+                if ((int)$captured->fetchColumn() > 0) {
+                    throw new \RuntimeException('A captured payment is awaiting reconciliation; cancellation was not applied.');
+                }
+            } catch (\RuntimeException $e) {
+                throw $e;
+            } catch (\Throwable $e) {
+                error_log('Captured payment cancellation guard unavailable: ' . $e->getMessage());
+                throw new \RuntimeException('Payment ledger could not be checked; cancellation was not applied.', 0, $e);
+            }
+        }
+        if (!$reserved || strpos($notes, '[stock_released]') !== false) return;
+
+        $items = $db->prepare("SELECT * FROM order_items WHERE order_id = ? ORDER BY id ASC");
+        $items->execute([(int)($order['id'] ?? 0)]);
+        $rows = $items->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        if (!$rows) {
+            throw new \RuntimeException('Cannot release inventory for a cancelled order with no line items.');
+        }
+
+        $stockColumn = self::tableHasColumn($db, 'products', 'stock_qty') ? 'stock_qty' : 'stock';
+        if (!self::tableHasColumn($db, 'products', $stockColumn)) {
+            throw new \RuntimeException('Product inventory column is unavailable; order cancellation was not applied.');
+        }
+        $restoreProduct = $db->prepare("UPDATE products SET `{$stockColumn}` = `{$stockColumn}` + ? WHERE id = ?");
+        $hasVariantId = self::tableHasColumn($db, 'order_items', 'variant_id');
+        $hasSellingType = self::tableHasColumn($db, 'order_items', 'selling_type');
+        $hasVariantColor = self::tableHasColumn($db, 'order_items', 'variant_color');
+        $hasVariantSize = self::tableHasColumn($db, 'order_items', 'variant_size');
+
+        foreach ($rows as $item) {
+            $productId = (int)($item['product_id'] ?? 0);
+            $quantity = (int)($item['quantity'] ?? 0);
+            if ($productId <= 0 || $quantity <= 0) {
+                throw new \RuntimeException('Cancelled order contains an invalid inventory line item.');
+            }
+
+            $variantId = $hasVariantId ? (int)($item['variant_id'] ?? 0) : 0;
+            $sellingType = $hasSellingType ? strtolower((string)($item['selling_type'] ?? 'single_piece')) : 'single_piece';
+            $variantCount = 0;
+            if ($sellingType === 'full_set') {
+                $countStmt = $db->prepare('SELECT COUNT(*) FROM product_variants WHERE product_id = ?');
+                $countStmt->execute([$productId]);
+                $variantCount = (int)$countStmt->fetchColumn();
+                if ($variantCount <= 0) $variantCount = 1;
+            }
+            $productRestoreQty = $sellingType === 'full_set' ? $quantity * $variantCount : $quantity;
+            $restoreProduct->execute([$productRestoreQty, $productId]);
+            if ($restoreProduct->rowCount() !== 1) {
+                throw new \RuntimeException("Could not restore stock for product #{$productId}.");
+            }
+
+            if ($sellingType === 'full_set') {
+                if ($variantCount > 0) {
+                    $restoreVariants = $db->prepare('UPDATE product_variants SET stock_qty = stock_qty + ? WHERE product_id = ?');
+                    $restoreVariants->execute([$quantity, $productId]);
+                    if ($restoreVariants->rowCount() !== $variantCount) {
+                        throw new \RuntimeException("Could not restore all variant stock for full-set product #{$productId}.");
+                    }
+                }
+            } elseif ($variantId > 0) {
+                $restoreVariant = $db->prepare('UPDATE product_variants SET stock_qty = stock_qty + ? WHERE id = ? AND product_id = ?');
+                $restoreVariant->execute([$quantity, $variantId, $productId]);
+                if ($restoreVariant->rowCount() !== 1) {
+                    throw new \RuntimeException("Could not restore stock for variant #{$variantId}.");
+                }
+            } elseif ($hasVariantColor && $hasVariantSize
+                && trim((string)($item['variant_color'] ?? '')) !== ''
+                && trim((string)($item['variant_size'] ?? '')) !== '') {
+                $restoreVariant = $db->prepare('UPDATE product_variants SET stock_qty = stock_qty + ? WHERE product_id = ? AND LOWER(color_name) = LOWER(?) AND LOWER(size_name) = LOWER(?)');
+                $restoreVariant->execute([$quantity, $productId, $item['variant_color'], $item['variant_size']]);
+                if ($restoreVariant->rowCount() !== 1) {
+                    throw new \RuntimeException("Could not restore selected variant stock for product #{$productId}.");
+                }
+            }
+
+            try {
+                $newQtyStmt = $db->prepare("SELECT `{$stockColumn}` FROM products WHERE id = ?");
+                $newQtyStmt->execute([$productId]);
+                $newQty = (int)$newQtyStmt->fetchColumn();
+                $nowSql = $db->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? "datetime('now')" : 'NOW()';
+                $db->prepare("INSERT INTO inventory_ledger (product_id, variant_id, sku, movement_type, previous_qty, adjustment_qty, new_qty, reason, reference_id, operator, created_at) SELECT id, ?, sku, 'order_cancellation', ?, ?, ?, ?, ?, 'System/OrderManager', {$nowSql} FROM products WHERE id = ? LIMIT 1")
+                    ->execute([$variantId > 0 ? $variantId : null, $newQty - $productRestoreQty, $productRestoreQty, $newQty, 'Cancelled unpaid order stock release', (string)($order['order_number'] ?? ''), $productId]);
+            } catch (\Throwable $ledgerError) {
+                error_log('Cancelled order stock release ledger warning: ' . $ledgerError->getMessage());
+                throw new \RuntimeException('Inventory audit could not be recorded; cancellation was not applied.', 0, $ledgerError);
+            }
+        }
+
+        if ($hasStockFlag) {
+            $db->prepare("UPDATE orders SET stock_decremented = 0 WHERE id = ?")->execute([(int)$order['id']]);
+        }
+        if (self::ordersHasColumn($db, 'notes')) {
+            $updatedNotes = trim(str_replace('[stock_reserved]', '', $notes) . ' [stock_released]');
+            $db->prepare('UPDATE orders SET notes = ? WHERE id = ?')->execute([$updatedNotes, (int)$order['id']]);
+        }
+    }
+
+    /** Return whether the saved order is cancelled; null means the state was unavailable. */
+    public static function isOrderCancelled(string $orderNumber): ?bool
+    {
+        $db = Database::getConnection();
+        if ($db === null || Database::isMockMode()) return null;
+        try {
+            $stmt = $db->prepare('SELECT fulfillment_status FROM orders WHERE order_number = ? LIMIT 1');
+            $stmt->execute([trim($orderNumber)]);
+            $status = $stmt->fetchColumn();
+            if ($status === false) return null;
+            return strtolower((string)$status) === 'cancelled';
+        } catch (\Throwable $e) {
+            error_log('Order cancellation state lookup failed: ' . $e->getMessage());
+            return null;
+        }
     }
 
     /**
@@ -1237,6 +1892,7 @@ class OrderManager
      */
     public static function getOrderDetails($orderIdentifier): ?array
     {
+        self::$lastOrderDetailsReadStatus = 'unavailable';
         $db = Database::getConnection();
         if ($db !== null && !Database::isMockMode()) {
             try {
@@ -1256,16 +1912,33 @@ class OrderManager
                 $order = $stmt->fetch(\PDO::FETCH_ASSOC);
 
                 if ($order) {
+                    self::$lastOrderDetailsReadStatus = 'available';
                     $orderId = (int)$order['id'];
-                    $itemsStmt = $db->prepare("
-                        SELECT oi.*, p.primary_image 
-                        FROM order_items oi 
-                        LEFT JOIN products p ON oi.product_id = p.id 
-                        WHERE oi.order_id = ? 
-                        ORDER BY oi.id ASC
-                    ");
-                    $itemsStmt->execute([$orderId]);
-                    $items = $itemsStmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+                    $order['items_read_available'] = true;
+                    try {
+                        $itemsStmt = $db->prepare("
+                            SELECT oi.*, p.primary_image
+                            FROM order_items oi
+                            LEFT JOIN products p ON oi.product_id = p.id
+                            WHERE oi.order_id = ?
+                            ORDER BY oi.id ASC
+                        ");
+                        $itemsStmt->execute([$orderId]);
+                        $items = $itemsStmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+                    } catch (\Throwable $itemsError) {
+                        try {
+                            // Product imagery is optional catalogue data. A missing
+                            // image column/table must not hide readable saved order lines.
+                            $itemsStmt = $db->prepare('SELECT * FROM order_items WHERE order_id = ? ORDER BY id ASC');
+                            $itemsStmt->execute([$orderId]);
+                            $items = $itemsStmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+                            error_log('OrderManager::getOrderDetails catalogue image lookup unavailable: ' . $itemsError->getMessage());
+                        } catch (\Throwable $lineItemsError) {
+                            $items = [];
+                            $order['items_read_available'] = false;
+                            error_log('OrderManager::getOrderDetails line-item read failed: ' . $lineItemsError->getMessage());
+                        }
+                    }
                     foreach ($items as &$it) {
                         $it['img'] = !empty($it['primary_image']) ? $it['primary_image'] : '/assets/images/placeholder-product.svg';
                     }
@@ -1273,13 +1946,17 @@ class OrderManager
                     $order['items'] = $items;
 
                     $order['status'] = $order['fulfillment_status'] ?? ($order['order_status'] ?? ($order['status'] ?? 'processing'));
-                    $order['courier'] = $order['courier_name'] ?? ($order['courier_partner'] ?? 'Delhivery Logistics');
+                    $order['courier'] = $order['courier_name'] ?? ($order['courier_partner'] ?? '');
                     $order['awb'] = $order['tracking_number'] ?? ($order['awb_number'] ?? '');
+                    if (strpos((string)$order['awb'], 'TRK-') === 0 || (!$order['awb'] && in_array(strtolower((string)$order['courier']), ['delhivery express', 'delhivery logistics'], true))) {
+                        $order['awb'] = '';
+                        $order['courier'] = '';
+                    }
                     $order['total'] = (float)($order['total_amount'] ?? 0);
                     $order['subtotal'] = (float)($order['subtotal'] ?? 0);
                     $order['discount'] = (float)($order['discount'] ?? 0);
                     $order['tax'] = (float)($order['gst_amount'] ?? 0);
-                    $order['payment'] = (string)($order['payment_method'] ?? 'Bank Transfer');
+                    $order['payment'] = (string)($order['payment_method'] ?? 'Not recorded');
                     $order['date'] = date('d M Y, h:i A', strtotime($order['created_at'] ?? 'now'));
 
                     // Status history
@@ -1294,7 +1971,8 @@ class OrderManager
 
                     return $order;
                 }
-            } catch (\Exception $e) {
+                self::$lastOrderDetailsReadStatus = 'not_found';
+            } catch (\Throwable $e) {
                 error_log("OrderManager::getOrderDetails error: " . $e->getMessage());
                 return null;
             }
@@ -1303,7 +1981,7 @@ class OrderManager
     }
 
     /**
-     * Delete Order permanently along with line items, status history, and transactions
+     * Delete an eligible order and its line items and status history atomically.
      */
     public static function deleteOrder($orderId): bool
     {
@@ -1314,40 +1992,67 @@ class OrderManager
 
         $db = Database::getConnection();
         if ($db !== null && !Database::isMockMode()) {
+            $ownsTransaction = false;
             try {
-                // 1. Locate the exact numerical ID and order_number
+                if (!$db->inTransaction()) {
+                    $db->beginTransaction();
+                    $ownsTransaction = true;
+                }
+
+                // Serialize deletion against payment capture, which locks the same order row.
+                $lockClause = $db->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
                 $orderRow = null;
-                if (is_numeric($orderId)) {
-                    $stmt = $db->prepare("SELECT id, order_number FROM orders WHERE id = ? OR order_number = ? LIMIT 1");
-                    $stmt->execute([(int)$orderId, $orderId]);
+                if (ctype_digit($orderId)) {
+                    $stmt = $db->prepare("SELECT * FROM orders WHERE id = ? LIMIT 1{$lockClause}");
+                    $stmt->execute([(int)$orderId]);
                     $orderRow = $stmt->fetch(\PDO::FETCH_ASSOC);
-                } else {
-                    $stmt = $db->prepare("SELECT id, order_number FROM orders WHERE order_number = ? LIMIT 1");
+                }
+                if (!$orderRow) {
+                    $stmt = $db->prepare("SELECT * FROM orders WHERE order_number = ? LIMIT 1{$lockClause}");
                     $stmt->execute([$orderId]);
                     $orderRow = $stmt->fetch(\PDO::FETCH_ASSOC);
                 }
 
                 if (!$orderRow) {
-                    // Try direct delete by order_number or id anyway
-                    if (is_numeric($orderId)) {
-                        $del = $db->prepare("DELETE FROM orders WHERE id = ? OR order_number = ?");
-                        $del->execute([(int)$orderId, $orderId]);
-                    } else {
-                        $del = $db->prepare("DELETE FROM orders WHERE order_number = ?");
-                        $del->execute([$orderId]);
-                    }
-                    return true;
+                    if ($ownsTransaction && $db->inTransaction()) $db->rollBack();
+                    return false;
+                }
+
+                if (strtolower((string)($orderRow['payment_status'] ?? '')) === 'paid') {
+                    if ($ownsTransaction && $db->inTransaction()) $db->rollBack();
+                    return false;
+                }
+
+                // A reserved order must pass through the cancellation workflow so
+                // inventory is restored exactly once and the release is audited.
+                // Deleting the row directly would permanently lose that evidence.
+                $orderNotes = (string)($orderRow['notes'] ?? '');
+                $stockReserved = !empty($orderRow['stock_decremented'])
+                    || (strpos($orderNotes, '[stock_reserved]') !== false
+                        && strpos($orderNotes, '[stock_released]') === false);
+                if ($stockReserved) {
+                    if ($ownsTransaction && $db->inTransaction()) $db->rollBack();
+                    return false;
                 }
 
                 $numericId = (int)$orderRow['id'];
                 $orderNumber = (string)$orderRow['order_number'];
 
-                $inTransaction = false;
                 try {
-                    $db->beginTransaction();
-                    $inTransaction = true;
-                } catch (\Throwable $te) {
-                    $inTransaction = false;
+                    // Keep the financial audit trail intact once any payment attempt
+                    // has been recorded. Pending attempts may still complete later.
+                    $ledgerStmt = $db->prepare("SELECT COUNT(*) FROM payment_transactions WHERE order_number = ?");
+                    $ledgerStmt->execute([$orderNumber]);
+                    if ((int)$ledgerStmt->fetchColumn() > 0) {
+                        if ($ownsTransaction && $db->inTransaction()) $db->rollBack();
+                        return false;
+                    }
+                } catch (\PDOException $ledgerError) {
+                    $missingLedgerTable = preg_match('/no such table|doesn.t exist|unknown table/i', $ledgerError->getMessage()) === 1;
+                    if (!$missingLedgerTable) throw $ledgerError;
+                    // Older databases may not have a transaction ledger yet;
+                    // other ledger errors fail closed to avoid deleting across a DB fault.
+                    error_log('Order delete payment ledger unavailable on legacy schema: ' . $ledgerError->getMessage());
                 }
 
                 // 2. Cascade delete order_items
@@ -1355,33 +2060,36 @@ class OrderManager
                     $itStmt = $db->prepare("DELETE FROM order_items WHERE order_id = ?");
                     $itStmt->execute([$numericId]);
                 } catch (\Throwable $ie) {
-                    error_log("deleteOrder items warning: " . $ie->getMessage());
+                    if (preg_match('/no such table|doesn.t exist|unknown table/i', $ie->getMessage()) !== 1) throw $ie;
+                    error_log("Order delete skipped unavailable legacy order_items table: " . $ie->getMessage());
                 }
 
                 // 3. Cascade delete order_status_history
                 try {
                     $histStmt = $db->prepare("DELETE FROM order_status_history WHERE order_id = ?");
                     $histStmt->execute([$numericId]);
-                } catch (\Throwable $he) {}
+                } catch (\Throwable $he) {
+                    if (preg_match('/no such table|doesn.t exist|unknown table/i', $he->getMessage()) !== 1) throw $he;
+                    error_log("Order delete skipped unavailable legacy order_status_history table: " . $he->getMessage());
+                }
 
-                // 4. Cascade delete payment_transactions if any
-                try {
-                    $txStmt = $db->prepare("DELETE FROM payment_transactions WHERE order_id = ? OR order_number = ?");
-                    $txStmt->execute([$numericId, $orderNumber]);
-                } catch (\Throwable $txe) {}
+                // A row with any payment attempt is rejected above; keep the ledger intact.
 
-                // 5. Delete order from orders table
+                // 4. Delete order from orders table
                 $stmt = $db->prepare("DELETE FROM orders WHERE id = ?");
                 $ok = $stmt->execute([$numericId]);
+                if (!$ok || $stmt->rowCount() !== 1) {
+                    throw new \RuntimeException('The order row was not deleted.');
+                }
 
-                if ($inTransaction) {
+                if ($ownsTransaction && $db->inTransaction()) {
                     $db->commit();
                 }
 
                 return $ok;
-            } catch (\Exception $e) {
-                if (isset($inTransaction) && $inTransaction && $db->inTransaction()) {
-                    $db->rollBack();
+            } catch (\Throwable $e) {
+                if ($ownsTransaction && $db->inTransaction()) {
+                    try { $db->rollBack(); } catch (\Throwable $rollbackError) {}
                 }
                 error_log("OrderManager::deleteOrder error: " . $e->getMessage());
                 return false;
@@ -1397,46 +2105,117 @@ class OrderManager
     {
         $deletedCount = 0;
         $deletedIds = [];
+        $failedIds = [];
+        $seenIds = [];
+
+        if (count($orderIds) > 100) {
+            return [
+                'success' => false,
+                'partial' => false,
+                'deleted_count' => 0,
+                'failed_count' => count($orderIds),
+                'deleted_ids' => [],
+                'failed_ids' => [],
+                'message' => 'Bulk deletion is limited to 100 orders per request.'
+            ];
+        }
 
         foreach ($orderIds as $rawId) {
+            if (!is_scalar($rawId)) {
+                $failedIds[] = '[invalid-id]';
+                continue;
+            }
             $id = trim((string)$rawId);
-            if ($id === '') continue;
+            if ($id === '') {
+                $failedIds[] = '[empty-id]';
+                continue;
+            }
+            if (strlen($id) > 128) {
+                $failedIds[] = '[invalid-id]';
+                continue;
+            }
+            if (isset($seenIds[$id])) continue;
+            $seenIds[$id] = true;
 
             if (self::deleteOrder($id)) {
                 $deletedCount++;
                 $deletedIds[] = $id;
+            } else {
+                $failedIds[] = $id;
             }
         }
 
         return [
-            'success' => $deletedCount > 0 || empty($orderIds),
+            'success' => $deletedCount > 0,
+            'partial' => $deletedCount > 0 && !empty($failedIds),
             'deleted_count' => $deletedCount,
-            'deleted_ids' => $deletedIds
+            'failed_count' => count($failedIds),
+            'deleted_ids' => $deletedIds,
+            'failed_ids' => $failedIds
         ];
     }
 
     /**
      * Bulk Update Orders status
      */
-    public static function bulkUpdateStatus(array $orderIds, string $status, ?string $tracking = null, ?string $courier = null): array
+    public static function bulkUpdateStatus(array $orderIds, string $status, ?string $tracking = null, ?string $courier = null, string $updatedBy = 'Admin'): array
     {
         $updatedCount = 0;
         $updatedIds = [];
+        $failedIds = [];
+        $normalizedIds = [];
+        $seenIds = [];
+
+        if (count($orderIds) > 100) {
+            return [
+                'success' => false,
+                'partial' => false,
+                'updated_count' => 0,
+                'failed_count' => count($orderIds),
+                'updated_ids' => [],
+                'failed_ids' => [],
+                'status' => $status,
+                'message' => 'Bulk status updates are limited to 100 orders per request.'
+            ];
+        }
 
         foreach ($orderIds as $rawId) {
+            if (!is_scalar($rawId)) {
+                $failedIds[] = '[invalid-id]';
+                continue;
+            }
             $id = trim((string)$rawId);
-            if ($id === '') continue;
+            if ($id === '') {
+                $failedIds[] = '[empty-id]';
+                continue;
+            }
 
-            if (self::updateStatus($id, $status, $tracking, $courier)) {
+            if (strlen($id) > 128) {
+                $failedIds[] = '[invalid-id]';
+                continue;
+            }
+
+            if (isset($seenIds[$id])) continue;
+            $seenIds[$id] = true;
+            $normalizedIds[] = $id;
+        }
+
+        foreach ($normalizedIds as $id) {
+            if (self::updateStatus($id, $status, $tracking, $courier, $updatedBy)) {
                 $updatedCount++;
                 $updatedIds[] = $id;
+            } else {
+                $failedIds[] = $id;
             }
         }
 
         return [
-            'success' => $updatedCount > 0 || empty($orderIds),
+            'success' => $updatedCount > 0,
+            'partial' => $updatedCount > 0 && !empty($failedIds),
             'updated_count' => $updatedCount,
+            'failed_count' => count($failedIds),
             'updated_ids' => $updatedIds,
+            'failed_ids' => $failedIds,
             'status' => $status
         ];
     }

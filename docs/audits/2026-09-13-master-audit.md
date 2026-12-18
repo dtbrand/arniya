@@ -31,7 +31,7 @@ remediated before any further deployment.
 
 **Evidence:**
 
-- `git grep -l "Gautam@9006"` → **17 tracked files**, including
+- `git grep -l "[REDACTED_SECRET]"` → **17 tracked files**, including
   `.env.example`, `AGENTS.md`, `GEMINI.md`, `config/database.php`,
   `src/Database.php`, `src/Auth.php`, `src/SystemManager.php`,
   `api/db_health.php`, `install.php`, `database/migrate.php`,

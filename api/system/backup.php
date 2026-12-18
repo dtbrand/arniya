@@ -13,40 +13,100 @@
  * This endpoint produces a genuine .sql dump of every table in the current
  * database (schema + rows) via PDO SHOW CREATE TABLE / SELECT, stores it in
  * the git-ignored backups/ directory, and lists what is actually on disk.
- * Actions: POST create | POST verify | GET list (default)
+ * Actions: GET list/download | POST create/verify
  */
 
 if (!headers_sent()) {
     header('Content-Type: application/json; charset=utf-8');
 }
 
-require_once __DIR__ . '/../../src/Database.php';
+$method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+if (!in_array($method, ['GET', 'POST'], true)) {
+    http_response_code(405);
+    header('Allow: GET, POST');
+    echo json_encode(['success' => false, 'error' => 'method_not_allowed', 'message' => 'Use GET or POST for this endpoint.']);
+    exit;
+}
+
+$rawAction = $method === 'GET' ? ($_GET['action'] ?? 'list') : ($_POST['action'] ?? '');
+if (!is_string($rawAction)) {
+    http_response_code(400);
+    echo json_encode(['success' => false, 'error' => 'invalid_action', 'message' => 'Action must be plain text.']);
+    exit;
+}
+$action = strtolower(trim($rawAction));
+$backupActionMethods = [
+    'list' => 'GET',
+    'download' => 'GET',
+    'create' => 'POST',
+    'verify' => 'POST',
+];
+if (!isset($backupActionMethods[$action])) {
+    http_response_code(400);
+    echo json_encode(['success' => false, 'error' => 'unsupported_action', 'message' => 'The requested backup action is not supported.']);
+    exit;
+}
+if ($backupActionMethods[$action] !== $method) {
+    http_response_code(405);
+    header('Allow: ' . $backupActionMethods[$action]);
+    echo json_encode(['success' => false, 'error' => 'method_not_allowed', 'message' => 'This backup action does not support the request method.']);
+    exit;
+}
+
 require_once __DIR__ . '/../_guard.php';
-
-use DTBrand\Database;
-
-dt_api_require_admin('manage database backups');
+if ($method === 'POST') {
+    dt_api_require_admin('manage database backups');
+    dt_api_require_csrf();
+} else {
+    dt_api_require_admin($action === 'download' ? 'download database backups' : 'view database backups');
+}
 
 // Super-admin only: a dump contains every customer row, password hash and
 // order record in the business.
 $sessionRole = strtolower((string)($_SESSION['admin_user']['role'] ?? ''));
 if ($sessionRole !== 'super_admin') {
     http_response_code(403);
-    echo json_encode(['success' => false, 'message' => 'Only a Super Admin may create or verify database backups.']);
+    echo json_encode(['success' => false, 'message' => 'Only a Super Admin may manage or download database backups.']);
     exit;
 }
 
-$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+$snapshotName = '';
+if ($action === 'download' || $action === 'verify') {
+    $namePayload = $method === 'GET' ? $_GET : $_POST;
+    $rawName = $namePayload['name'] ?? null;
+    if (!is_string($rawName)) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => 'invalid_snapshot_name', 'message' => 'Snapshot name must be a canonical filename.']);
+        exit;
+    }
+    $snapshotName = trim($rawName);
+    if ($snapshotName === ''
+        || basename($snapshotName) !== $snapshotName
+        || !preg_match('/^dt_snapshot_[A-Za-z0-9_]+\.sql$/', $snapshotName)) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => 'invalid_snapshot_name', 'message' => 'Snapshot name must be a canonical filename.']);
+        exit;
+    }
+}
+
+require_once __DIR__ . '/../../src/Database.php';
+require_once __DIR__ . '/../../src/SystemManager.php';
+
+use DTBrand\Database;
+
 $backupDir = dirname(__DIR__, 2) . '/backups';
-if (!is_dir($backupDir)) {
-    @mkdir($backupDir, 0755, true);
-}
 
-$pdo = Database::getConnection();
-if ($pdo === null || Database::isMockMode()) {
-    http_response_code(503);
-    echo json_encode(['success' => false, 'message' => 'Database unreachable — no snapshot possible.']);
-    exit;
+/** Resolve only a direct child snapshot with the supported filename format. */
+function dt_backup_snapshot_path(string $dir, string $name): ?string
+{
+    if (!preg_match('/^dt_snapshot_[A-Za-z0-9_]+\.sql$/', $name)) return null;
+    if (is_link($dir) || is_link($dir . '/' . $name)) return null;
+    $realDir = realpath($dir);
+    $realFile = realpath($dir . '/' . $name);
+    if ($realDir === false || $realFile === false || dirname($realFile) !== $realDir || !is_file($realFile)) {
+        return null;
+    }
+    return $realFile;
 }
 
 /** @return array<int,array<string,mixed>> real files on disk, newest first */
@@ -54,6 +114,8 @@ function dt_backup_list(string $dir): array
 {
     $out = [];
     foreach (glob($dir . '/dt_snapshot_*.sql') ?: [] as $f) {
+        $verified = \DTBrand\SystemManager::getInstance()->verifySnapshot(basename($f));
+        if (empty($verified['success'])) continue;
         $out[] = [
             'name'      => basename($f),
             'size'      => (int)filesize($f),
@@ -69,13 +131,14 @@ function dt_backup_list(string $dir): array
     return $out;
 }
 
-if ($method === 'GET' && ($_GET['action'] ?? '') === 'download') {
-    $name = basename(trim((string)($_GET['name'] ?? '')));
-    $path = $backupDir . '/' . $name;
-    if ($name === '' || !is_file($path) || strpos((string)realpath($path), (string)realpath($backupDir)) !== 0) {
+if ($action === 'download') {
+    $name = $snapshotName;
+    $path = dt_backup_snapshot_path($backupDir, $name);
+    $verified = $path !== null ? SystemManager::getInstance()->verifySnapshot($name) : ['success' => false];
+    if ($path === null || empty($verified['success'])) {
         http_response_code(404);
         header('Content-Type: application/json; charset=utf-8');
-        echo json_encode(['success' => false, 'message' => 'Snapshot not found: ' . $name]);
+        echo json_encode(['success' => false, 'message' => 'Verified snapshot not found.']);
         exit;
     }
 
@@ -88,84 +151,39 @@ if ($method === 'GET' && ($_GET['action'] ?? '') === 'download') {
     exit;
 }
 
-if ($method === 'POST' && ($_POST['action'] ?? '') === 'verify') {
-    $name = basename(trim((string)($_POST['name'] ?? '')));
-    $path = $backupDir . '/' . $name;
-    if ($name === '' || !is_file($path) || strpos(realpath($path), realpath($backupDir)) !== 0) {
+if ($action === 'verify') {
+    $name = $snapshotName;
+    $path = dt_backup_snapshot_path($backupDir, $name);
+    if ($path === null) {
         http_response_code(404);
-        echo json_encode(['success' => false, 'message' => 'Snapshot not found: ' . $name]);
+        echo json_encode(['success' => false, 'message' => 'Snapshot not found.']);
         exit;
     }
-    // A snapshot is only verifiable if it parses as SQL: check it has the
-    // header, at least one CREATE TABLE, and ends complete.
-    $head = (string)file_get_contents($path, false, null, 0, 4096);
-    $tail = (string)file_get_contents($path, false, null, max(0, filesize($path) - 256));
-    $ok = strpos($head, '-- DT Brand\'s database snapshot') === 0
-        && strpos((string)file_get_contents($path), 'CREATE TABLE') !== false
-        && strpos($tail, 'SET FOREIGN_KEY_CHECKS=1;') !== false;
-    echo json_encode([
-        'success' => $ok,
-        'name' => $name,
-        'message' => $ok ? 'Snapshot verified: header, schema and completion marker all present.' : 'Snapshot is corrupt or incomplete — take a fresh one.',
-    ]);
+    echo json_encode(SystemManager::getInstance()->verifySnapshot($name));
     exit;
 }
 
-if ($method === 'POST' && ($_POST['action'] ?? '') === 'create') {
-    @set_time_limit(300);
-    try {
-        $tables = $pdo->query('SHOW TABLES')->fetchAll(\PDO::FETCH_COLUMN);
-        $stamp = date('Ymd_His');
-        $name = 'dt_snapshot_' . $stamp . '.sql';
-        $path = $backupDir . '/' . $name;
-
-        $fh = fopen($path, 'w');
-        if ($fh === false) {
-            http_response_code(500);
-            echo json_encode(['success' => false, 'message' => 'Could not write to the backups directory.']);
-            exit;
-        }
-        fwrite($fh, "-- DT Brand's database snapshot\n");
-        fwrite($fh, '-- Generated: ' . date('c') . "\n");
-        fwrite($fh, "-- Database: " . getenv('DB_NAME') . "\n\n");
-        fwrite($fh, "SET FOREIGN_KEY_CHECKS=0;\n\n");
-
-        foreach ($tables as $table) {
-            $create = $pdo->query("SHOW CREATE TABLE `" . str_replace('`', '', (string)$table) . "`")->fetch(\PDO::FETCH_NUM);
-            if (!$create) continue;
-            fwrite($fh, "DROP TABLE IF EXISTS `{$table}`;\n");
-            fwrite($fh, $create[1] . ";\n\n");
-
-            $stmt = $pdo->query("SELECT * FROM `{$table}`");
-            while ($row = $stmt->fetch(\PDO::FETCH_ASSOC)) {
-                $cols = '`' . implode('`, `', array_keys($row)) . '`';
-                $vals = array_map(static fn($v) => $v === null ? 'NULL' : $pdo->quote((string)$v), array_values($row));
-                fwrite($fh, "INSERT INTO `{$table}` ({$cols}) VALUES (" . implode(', ', $vals) . ");\n");
-            }
-            fwrite($fh, "\n");
-        }
-
-        fwrite($fh, "SET FOREIGN_KEY_CHECKS=1;\n");
-        fclose($fh);
-
-        echo json_encode([
-            'success' => true,
-            'name' => $name,
-            'size' => filesize($path),
-            'sha256' => hash_file('sha256', $path),
-            'tables' => count($tables),
-            'message' => 'Snapshot ' . $name . ' created (' . count($tables) . ' tables).',
-        ]);
-    } catch (\Throwable $e) {
-        http_response_code(500);
-        echo json_encode(['success' => false, 'message' => 'Snapshot failed: ' . $e->getMessage()]);
+if ($action === 'create') {
+    $pdo = Database::getConnection();
+    if ($pdo === null || Database::isMockMode()) {
+        http_response_code(503);
+        echo json_encode(['success' => false, 'message' => 'Database unreachable — no snapshot possible.']);
+        exit;
     }
+
+    $adminId = (int)($_SESSION['admin_user']['id'] ?? 0);
+    $result = \DTBrand\SystemManager::getInstance()->createSnapshot($adminId > 0 ? $adminId : null);
+    if (empty($result['success'])) {
+        http_response_code(503);
+    }
+    echo json_encode($result, JSON_UNESCAPED_SLASHES);
     exit;
 }
 
-// GET list — real files only.
+// GET list — only structurally verified snapshots.
+$backups = is_dir($backupDir) && !is_link($backupDir) ? dt_backup_list($backupDir) : [];
 echo json_encode([
     'success' => true,
-    'count' => count(dt_backup_list($backupDir)),
-    'backups' => dt_backup_list($backupDir),
+    'count' => count($backups),
+    'backups' => $backups,
 ]);

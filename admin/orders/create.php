@@ -1,7 +1,13 @@
 <?php
 declare(strict_types=1);
 
-/* DT admin access guard */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) { require_once $__dtg; } elseif (is_file(__DIR__ . '/../includes/adminguard.php')) { require_once __DIR__ . '/../includes/adminguard.php'; }
+/* Require the admin guard before handling order data. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * create.php - Manual order creation console.
@@ -12,10 +18,13 @@ $active_nav = 'orders';
 $active_subnav = 'create';
 
 require_once __DIR__ . '/../../src/ProductCatalog.php';
+require_once __DIR__ . '/../../src/Database.php';
+require_once __DIR__ . '/../../src/PricingCalculator.php';
 
 use DTBrand\ProductCatalog;
 
 $products = ProductCatalog::getAll(true);
+$configuredGstRate = \DTBrand\PricingCalculator::getConfiguredGstRate();
 $productPayload = array_map(static function (array $p): array {
     return [
         'id' => (int)($p['id'] ?? 0),
@@ -24,10 +33,20 @@ $productPayload = array_map(static function (array $p): array {
         'selling_type' => (string)($p['selling_type'] ?? 'single_piece'),
         'stock_qty' => (int)($p['stock_qty'] ?? ($p['stock'] ?? 0)),
         'customer_price' => (float)($p['customer_price'] ?? $p['retail_price'] ?? 0),
+        'effective_customer_price' => (float)($p['effective_customer_price'] ?? $p['effective_price'] ?? 0),
         'retail_price' => (float)($p['retail_price'] ?? 0),
-        'retailer_price' => (float)($p['retailer_price'] ?? $p['retail_price'] ?? 0),
-        'wholesale_price' => (float)($p['wholesale_price'] ?? 0),
-        'reseller_price' => (float)($p['reseller_price'] ?? 0),
+        'effective_retail_price' => (float)($p['effective_retail_price'] ?? $p['effective_price'] ?? 0),
+        'effective_wholesale_price' => (float)($p['effective_wholesale_price'] ?? $p['effective_price'] ?? 0),
+        'effective_reseller_price' => (float)($p['effective_reseller_price'] ?? $p['effective_price'] ?? 0),
+        'effective_full_set_retailer_price' => (float)($p['effective_full_set_retailer_price'] ?? 0),
+        'effective_full_set_wholesale_price' => (float)($p['effective_full_set_wholesale_price'] ?? 0),
+        'full_set_retailer_price' => (float)($p['full_set_retailer_price'] ?? 0),
+        'full_set_wholesale_price' => (float)($p['full_set_wholesale_price'] ?? 0),
+        'full_set_retailer_sale_price' => (float)($p['full_set_retailer_sale_price'] ?? 0),
+        'full_set_wholesale_sale_price' => (float)($p['full_set_wholesale_sale_price'] ?? 0),
+        'has_full_set_retailer_sale_price' => !empty($p['has_full_set_retailer_sale_price']),
+        'has_full_set_wholesale_sale_price' => !empty($p['has_full_set_wholesale_sale_price']),
+        'sale_price' => (float)($p['sale_price'] ?? 0),
         'full_set_pieces' => (int)($p['full_set_pieces'] ?? 1),
         'wholesaler_mcq' => (int)($p['wholesaler_mcq'] ?? 0),
     ];
@@ -228,40 +247,26 @@ $productPayload = array_map(static function (array $p): array {
                                 <option value="cod">Cash on Delivery</option>
                                 <option value="bank_transfer">Bank Transfer</option>
                                 <option value="whatsapp_pay">WhatsApp Pay</option>
-                            </select>
-                        </div>
-                        <div class="dt-field">
-                            <label for="paymentStatus">Payment Status</label>
-                            <select id="paymentStatus" name="payment_status">
-                                <option value="pending">Pending</option>
-                                <option value="paid">Paid</option>
                                 <option value="credit">Trade Credit</option>
-                                <option value="refunded">Refunded</option>
                             </select>
                         </div>
                         <div class="dt-field">
-                            <label for="fulfillmentStatus">Fulfillment Status</label>
-                            <select id="fulfillmentStatus" name="fulfillment_status">
-                                <option value="unfulfilled">Unfulfilled</option>
-                                <option value="processing">Processing</option>
-                                <option value="dispatched">Dispatched</option>
-                                <option value="delivered">Delivered</option>
-                                <option value="cancelled">Cancelled</option>
-                            </select>
+                            <label>Initial Order State</label>
+                            <div style="min-height:38px;display:flex;align-items:center;padding:8px 10px;border:1.2px solid #E5E1D7;border-radius:8px;background:#FAF8F4;color:#334155;font:600 12px 'Inter',sans-serif;">Processing · payment pending unless Trade Credit is selected</div>
                         </div>
                         <div class="dt-field">
                             <label for="shippingFee">Shipping Fee</label>
                             <input id="shippingFee" name="shipping" type="number" min="0" step="0.01" value="0">
                         </div>
                         <div class="dt-field">
-                            <label for="gstRate">GST Rate</label>
-                            <input id="gstRate" name="gst_rate" type="number" min="0" max="28" step="0.01" value="5">
+                            <label for="gstRate">Configured GST Rate</label>
+                            <input id="gstRate" type="number" min="0" max="100" step="0.01" value="<?= htmlspecialchars((string)$configuredGstRate, ENT_QUOTES, 'UTF-8') ?>" readonly aria-readonly="true">
                         </div>
                     </div>
 
                     <div class="dt-field" style="margin-top:12px;">
                         <label for="shippingAddress">Shipping Address</label>
-                        <textarea id="shippingAddress" name="shipping_address" placeholder="Complete delivery address"></textarea>
+                        <textarea id="shippingAddress" name="shipping_address" maxlength="2000" placeholder="Complete delivery address" required></textarea>
                     </div>
                 </section>
 
@@ -315,7 +320,7 @@ $productPayload = array_map(static function (array $p): array {
 </div>
 
 <script>
-window.DT_ORDER_PRODUCTS = <?php echo json_encode($productPayload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE); ?>;
+window.DT_ORDER_PRODUCTS = <?php echo json_encode($productPayload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE); ?>;
 
 (function() {
     'use strict';
@@ -336,10 +341,22 @@ window.DT_ORDER_PRODUCTS = <?php echo json_encode($productPayload, JSON_UNESCAPE
 
     function productPrice(product, channel) {
         if (!product) return 0;
-        if (channel === 'wholesale') return Number(product.wholesale_price || product.retail_price || product.customer_price || 0);
-        if (channel === 'reseller') return Number(product.reseller_price || product.retail_price || product.customer_price || 0);
-        if (channel === 'retailer') return Number(product.retailer_price || product.retail_price || product.customer_price || 0);
-        return Number(product.customer_price || product.retail_price || 0);
+        if (product.selling_type === 'full_set') {
+            if (channel === 'wholesale') {
+                return product.has_full_set_wholesale_sale_price
+                    ? Number(product.full_set_wholesale_sale_price || 0)
+                    : Math.max(0, Number(product.full_set_wholesale_price || 0) - Number(product.sale_price || 0));
+            }
+            if (channel === 'retailer') {
+                return product.has_full_set_retailer_sale_price
+                    ? Number(product.full_set_retailer_sale_price || 0)
+                    : Math.max(0, Number(product.full_set_retailer_price || 0) - Number(product.sale_price || 0));
+            }
+        }
+        if (channel === 'wholesale') return Number(product.effective_wholesale_price || 0);
+        if (channel === 'reseller') return Number(product.effective_reseller_price || 0);
+        if (channel === 'retailer') return Number(product.effective_retail_price || 0);
+        return Number(product.effective_customer_price || 0);
     }
 
     function getProduct(id) {
@@ -426,11 +443,23 @@ window.DT_ORDER_PRODUCTS = <?php echo json_encode($productPayload, JSON_UNESCAPE
         event.preventDefault();
         const items = [];
         const channel = channelEl.value || 'retail';
+        let itemIssue = '';
 
         lineItems.querySelectorAll('.dt-line-row').forEach(function(row) {
             const product = getProduct(row.querySelector('.dt-line-product').value);
             if (!product) return;
             const qty = Math.max(1, parseInt(row.querySelector('.dt-line-qty').value || '1', 10));
+            if (product.selling_type === 'full_set' && !['wholesale', 'retailer'].includes(channel)) {
+                itemIssue = 'Full Set products can only be ordered through the Wholesale or Retailer channel.';
+            }
+            if (channel === 'wholesale' && product.selling_type === 'single_piece' && Number(product.wholesaler_mcq || 0) > 0
+                && (qty < Number(product.wholesaler_mcq) || qty % Number(product.wholesaler_mcq) !== 0)) {
+                itemIssue = 'Wholesale quantities must match a whole multiple of each product’s minimum lot.';
+            }
+            const physicalQty = product.selling_type === 'full_set' ? qty * Math.max(1, Number(product.full_set_pieces || 1)) : qty;
+            if (physicalQty > Number(product.stock_qty || 0)) {
+                itemIssue = 'One or more selected products do not have enough recorded stock for the requested quantity.';
+            }
             items.push({
                 id: product.id,
                 quantity: qty,
@@ -440,6 +469,10 @@ window.DT_ORDER_PRODUCTS = <?php echo json_encode($productPayload, JSON_UNESCAPE
 
         if (!items.length) {
             showAlert('Add at least one valid product before creating the order.', 'error');
+            return;
+        }
+        if (itemIssue) {
+            showAlert(itemIssue, 'error');
             return;
         }
 
@@ -452,10 +485,7 @@ window.DT_ORDER_PRODUCTS = <?php echo json_encode($productPayload, JSON_UNESCAPE
             channel: channel,
             is_trade_order: ['wholesale', 'retailer'].includes(channel),
             payment_method: document.getElementById('paymentMethod').value,
-            payment_status: document.getElementById('paymentStatus').value,
-            fulfillment_status: document.getElementById('fulfillmentStatus').value,
             shipping: Math.max(0, Number(shippingEl.value || 0)),
-            gst_rate: Math.max(0, Number(gstEl.value || 0)),
             items: items
         };
 
@@ -479,7 +509,9 @@ window.DT_ORDER_PRODUCTS = <?php echo json_encode($productPayload, JSON_UNESCAPE
                 throw new Error(result.data.message || 'Order creation failed.');
             }
             const order = result.data.order || {};
-            showAlert('Order created successfully: ' + (order.order_number || 'new order'), 'success');
+            const confirmedTotal = Number(order.total_amount);
+            const totalMessage = Number.isFinite(confirmedTotal) ? ' · Server-calculated total ₹' + money(confirmedTotal) : '';
+            showAlert('Order created successfully: ' + (order.order_number || 'new order') + totalMessage, 'success');
             setTimeout(function() {
                 window.location.href = '/admin/orders/view.php?id=' + encodeURIComponent(order.order_number || order.id || '');
             }, 700);

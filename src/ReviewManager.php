@@ -14,6 +14,17 @@ class ReviewManager
     private static array $mockReviews = [];
     private static array $mockAuditLogs = [];
     private static bool $initialized = false;
+    private static string $reviewsDataStatus = 'unknown';
+    private static string $reviewStatsDataStatus = 'unknown';
+
+    /** Report whether review rows and summary metrics came from saved data or demo fixtures. */
+    public static function getDataStatus(): array
+    {
+        return [
+            'reviews' => self::$reviewsDataStatus,
+            'stats' => self::$reviewStatsDataStatus,
+        ];
+    }
 
     /**
      * Seed realistic mock reviews if offline/mock mode
@@ -256,6 +267,8 @@ class ReviewManager
         self::$mockReviews = [];
         self::$mockAuditLogs = [];
         self::$initialized = false;
+        self::$reviewsDataStatus = 'unknown';
+        self::$reviewStatsDataStatus = 'unknown';
         self::initMockDataIfNeeded();
     }
 
@@ -268,56 +281,12 @@ class ReviewManager
     {
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
+            self::$reviewsDataStatus = 'demo';
             return self::getFilteredMockReviews($filters);
         }
 
         try {
-            $where = [];
-            $params = [];
-
-            // Status filter
-            if (!empty($filters['status']) && $filters['status'] !== 'all') {
-                if (is_array($filters['status'])) {
-                    $placeholders = implode(',', array_fill(0, count($filters['status']), '?'));
-                    $where[] = "r.status IN ($placeholders)";
-                    foreach ($filters['status'] as $st) {
-                        $params[] = $st;
-                    }
-                } else {
-                    $where[] = "r.status = ?";
-                    $params[] = $filters['status'];
-                }
-            }
-
-            // Product ID filter
-            if (!empty($filters['product_id']) && (int)$filters['product_id'] > 0) {
-                $where[] = "r.product_id = ?";
-                $params[] = (int)$filters['product_id'];
-            }
-
-            // Rating filter (1-5)
-            if (!empty($filters['rating']) && (int)$filters['rating'] > 0) {
-                $where[] = "r.rating = ?";
-                $params[] = (int)$filters['rating'];
-            }
-
-            // Verified buyer filter
-            if (isset($filters['verified_only']) && $filters['verified_only']) {
-                $where[] = "r.verified_buyer = 1";
-            }
-
-            // Text search
-            if (!empty($filters['search'])) {
-                $q = '%' . trim($filters['search']) . '%';
-                $where[] = "(r.customer_name LIKE ? OR r.review_title LIKE ? OR r.review_text LIKE ? OR r.city LIKE ? OR p.title LIKE ?)";
-                $params[] = $q;
-                $params[] = $q;
-                $params[] = $q;
-                $params[] = $q;
-                $params[] = $q;
-            }
-
-            $whereSql = !empty($where) ? "WHERE " . implode(" AND ", $where) : "";
+            [$whereSql, $params] = self::buildReviewWhere($filters);
 
             // Sorting
             $sortSql = "ORDER BY r.id DESC";
@@ -344,27 +313,94 @@ class ReviewManager
             $limit = isset($filters['limit']) ? max(1, min(500, (int)$filters['limit'])) : 100;
             $offset = isset($filters['offset']) ? max(0, (int)$filters['offset']) : 0;
 
-            $sql = "SELECT r.*, p.title AS product_title, p.sku AS product_sku, p.price AS product_price 
-                    FROM reviews r 
-                    LEFT JOIN products p ON p.id = r.product_id 
-                    $whereSql 
-                    $sortSql 
+            $sql = "SELECT r.*, p.title AS product_title, p.sku AS product_sku, COALESCE(NULLIF(p.customer_price, 0), p.retail_price, 0) AS product_price
+                    FROM reviews r
+                    LEFT JOIN products p ON p.id = r.product_id
+                    $whereSql
+                    $sortSql
                     LIMIT $limit OFFSET $offset";
 
             $stmt = $db->prepare($sql);
             $stmt->execute($params);
             $results = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-            if (!empty($results)) {
-                return $results;
-            }
+            self::$reviewsDataStatus = 'database';
+            return $results;
 
-            // If DB query returned empty, return mock items if mock mode or fallback
-            return self::getFilteredMockReviews($filters);
-
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             error_log("ReviewManager::getReviews error: " . $e->getMessage());
-            return self::getFilteredMockReviews($filters);
+            self::$reviewsDataStatus = 'query_error';
+            return [];
+        }
+    }
+
+    /** Build the shared, parameterized filter used by review counts and pages. */
+    private static function buildReviewWhere(array $filters): array
+    {
+        $where = [];
+        $params = [];
+
+        if (!empty($filters['status']) && $filters['status'] !== 'all') {
+            if (is_array($filters['status'])) {
+                $statuses = array_values(array_filter($filters['status'], static fn($status): bool => is_scalar($status) && (string)$status !== ''));
+                if (!$statuses) {
+                    $where[] = '1 = 0';
+                } else {
+                    $where[] = 'r.status IN (' . implode(',', array_fill(0, count($statuses), '?')) . ')';
+                    foreach ($statuses as $status) $params[] = (string)$status;
+                }
+            } else {
+                $where[] = 'r.status = ?';
+                $params[] = (string)$filters['status'];
+            }
+        }
+        if (!empty($filters['product_id']) && (int)$filters['product_id'] > 0) {
+            $where[] = 'r.product_id = ?';
+            $params[] = (int)$filters['product_id'];
+        }
+        if (!empty($filters['rating']) && (int)$filters['rating'] > 0) {
+            $where[] = 'r.rating = ?';
+            $params[] = (int)$filters['rating'];
+        }
+        if (!empty($filters['verified_only'])) {
+            $where[] = 'r.verified_buyer = 1';
+        }
+        if (!empty($filters['public_only'])) {
+            $where[] = 'r.rating BETWEEN 1 AND 5';
+        }
+        if (!empty($filters['search'])) {
+            $query = '%' . trim((string)$filters['search']) . '%';
+            if (!empty($filters['public_only'])) {
+                $where[] = '(r.customer_name LIKE ? OR r.review_title LIKE ? OR r.review_text LIKE ? OR p.title LIKE ?)';
+                array_push($params, $query, $query, $query, $query);
+            } else {
+                $where[] = '(r.customer_name LIKE ? OR r.review_title LIKE ? OR r.review_text LIKE ? OR r.city LIKE ? OR p.title LIKE ?)';
+                array_push($params, $query, $query, $query, $query, $query);
+            }
+        }
+
+        return [$where ? 'WHERE ' . implode(' AND ', $where) : '', $params];
+    }
+
+    /** Return the exact live row count for the same filters as getReviews(), or null if unavailable. */
+    public static function countReviews(array $filters = []): ?int
+    {
+        $db = Database::getConnection();
+        if ($db === null || Database::isMockMode()) {
+            self::$reviewsDataStatus = 'demo';
+            return null;
+        }
+
+        try {
+            [$whereSql, $params] = self::buildReviewWhere($filters);
+            $stmt = $db->prepare("SELECT COUNT(*) FROM reviews r LEFT JOIN products p ON p.id = r.product_id {$whereSql}");
+            $stmt->execute($params);
+            self::$reviewsDataStatus = 'database';
+            return (int)$stmt->fetchColumn();
+        } catch (\Throwable $e) {
+            error_log('ReviewManager::countReviews error: ' . $e->getMessage());
+            self::$reviewsDataStatus = 'query_error';
+            return null;
         }
     }
 
@@ -449,9 +485,9 @@ class ReviewManager
         $db = Database::getConnection();
         if ($db !== null && !Database::isMockMode()) {
             try {
-                $stmt = $db->prepare("SELECT r.*, p.title AS product_title, p.sku AS product_sku, p.price AS product_price 
-                                      FROM reviews r 
-                                      LEFT JOIN products p ON p.id = r.product_id 
+                $stmt = $db->prepare("SELECT r.*, p.title AS product_title, p.sku AS product_sku, COALESCE(NULLIF(p.customer_price, 0), p.retail_price, 0) AS product_price
+                                      FROM reviews r
+                                      LEFT JOIN products p ON p.id = r.product_id
                                       WHERE r.id = ? LIMIT 1");
                 $stmt->execute([$id]);
                 $res = $stmt->fetch(PDO::FETCH_ASSOC);
@@ -476,23 +512,24 @@ class ReviewManager
         if ($db !== null && !Database::isMockMode()) {
             try {
                 $stmt = $db->query("
-                    SELECT 
+                    SELECT
                         COUNT(*) as total,
                         SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) as pending,
                         SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) as approved,
                         SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) as rejected,
                         SUM(CASE WHEN status = 'flagged' THEN 1 ELSE 0 END) as flagged,
-                        AVG(CASE WHEN status = 'approved' THEN rating ELSE NULL END) as avg_rating,
-                        SUM(CASE WHEN rating = 5 AND status = 'approved' THEN 1 ELSE 0 END) as five_star,
+                        AVG(CASE WHEN status = 'approved' AND rating BETWEEN 1 AND 5 THEN rating ELSE NULL END) as avg_rating,
+                        SUM(CASE WHEN rating = 5 AND status = 'approved' AND rating BETWEEN 1 AND 5 THEN 1 ELSE 0 END) as five_star,
                         SUM(CASE WHEN verified_buyer = 1 THEN 1 ELSE 0 END) as verified_count,
                         SUM(CASE WHEN store_reply IS NOT NULL AND TRIM(store_reply) != '' THEN 1 ELSE 0 END) as replied_count
                     FROM reviews
                 ");
                 $row = $stmt->fetch(PDO::FETCH_ASSOC);
-                if ($row && $row['total'] > 0) {
+                if ($row) {
+                    self::$reviewStatsDataStatus = 'database';
                     $total = (int)$row['total'];
                     $verified = (int)($row['verified_count'] ?? 0);
-                    $avgRating = round((float)($row['avg_rating'] ?? 5.0), 1);
+                    $avgRating = round((float)($row['avg_rating'] ?? 0.0), 1);
                     return [
                         'total' => $total,
                         'total_reviews' => $total,
@@ -503,16 +540,24 @@ class ReviewManager
                         'avg_rating' => $avgRating,
                         'average_rating' => $avgRating,
                         'five_star' => (int)($row['five_star'] ?? 0),
-                        'verified_percentage' => $total > 0 ? round(($verified / $total) * 100, 1) : 100.0,
+                        'verified_percentage' => $total > 0 ? round(($verified / $total) * 100, 1) : 0.0,
                         'replied_count' => (int)($row['replied_count'] ?? 0)
                     ];
                 }
-            } catch (Exception $e) {
+            } catch (\Throwable $e) {
                 error_log("ReviewManager::getReviewStats error: " . $e->getMessage());
+                self::$reviewStatsDataStatus = 'query_error';
+                return [
+                    'total' => 0, 'total_reviews' => 0, 'pending' => 0, 'approved' => 0,
+                    'rejected' => 0, 'flagged' => 0, 'avg_rating' => 0.0,
+                    'average_rating' => 0.0, 'five_star' => 0, 'verified_percentage' => 0.0,
+                    'replied_count' => 0,
+                ];
             }
         }
 
         // Calculate from mock reviews
+        self::$reviewStatsDataStatus = 'demo';
         self::initMockDataIfNeeded();
         $total = count(self::$mockReviews);
         $pending = 0;
@@ -588,10 +633,10 @@ class ReviewManager
                 self::ensureModerationColumns($db);
 
                 $stmt = $db->prepare("
-                    UPDATE reviews 
-                    SET status = ?, 
-                        moderated_by = ?, 
-                        moderated_at = ?, 
+                    UPDATE reviews
+                    SET status = ?,
+                        moderated_by = ?,
+                        moderated_at = ?,
                         moderation_notes = ?,
                         flag_reason = CASE WHEN ? = 'flagged' THEN ? ELSE flag_reason END,
                         updated_at = ?
@@ -666,9 +711,9 @@ class ReviewManager
                 self::ensureModerationColumns($db);
 
                 $stmt = $db->prepare("
-                    UPDATE reviews 
-                    SET store_reply = ?, 
-                        store_replied_at = ?, 
+                    UPDATE reviews
+                    SET store_reply = ?,
+                        store_replied_at = ?,
                         store_replied_by = ?,
                         updated_at = ?
                     WHERE id = ?
@@ -819,8 +864,9 @@ class ReviewManager
                     $now
                 ]);
                 $record['id'] = (int)$db->lastInsertId();
-            } catch (Exception $e) {
+            } catch (\Throwable $e) {
                 error_log("ReviewManager::createReview error: " . $e->getMessage());
+                throw new \RuntimeException('Review could not be saved to persistent storage.', 0, $e);
             }
         }
 
@@ -965,7 +1011,8 @@ class ReviewManager
                 'moderated_by' => 'VARCHAR(100) NULL AFTER store_replied_by',
                 'moderated_at' => 'DATETIME NULL AFTER moderated_by',
                 'moderation_notes' => 'TEXT NULL AFTER moderated_at',
-                'flag_reason' => 'VARCHAR(255) NULL AFTER moderation_notes'
+                'flag_reason' => 'VARCHAR(255) NULL AFTER moderation_notes',
+                'updated_at' => 'DATETIME NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP AFTER created_at'
             ];
 
             foreach ($cols as $colName => $colDef) {

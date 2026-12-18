@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before changing pricing. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * admin/pricing/history.php — B2B Price History & Rate Audit Ledger
@@ -40,6 +46,74 @@ $filters = [
 
 $historyData = $manager->getAllHistory($filters, $page, $limit);
 $stats = $manager->getSummaryStats();
+
+if ((string)($_GET['export'] ?? '') === 'csv') {
+    require_once __DIR__ . '/../../src/AdminSecurityManager.php';
+    $batch = $manager->getAllHistory($filters, 1, 100);
+    if (empty($batch['available']) || ($batch['source'] ?? '') !== 'database') {
+        http_response_code(503);
+        exit('Price history export is unavailable until live database records can be read.');
+    }
+
+    $expectedCount = (int)($batch['total_items'] ?? -1);
+    $totalPages = (int)($batch['total_pages'] ?? 0);
+    if ($expectedCount < 0 || $totalPages !== (int)ceil($expectedCount / 100)) {
+        http_response_code(503);
+        exit('Price history export could not verify the filtered record count.');
+    }
+
+    // Build the complete CSV before sending download headers so a mid-read failure
+    // returns a clear error instead of a truncated file that looks successful.
+    $out = fopen('php://temp/maxmemory:5242880', 'w+b');
+    if ($out === false) {
+        http_response_code(503);
+        exit('Price history export could not allocate a temporary file.');
+    }
+    fwrite($out, "\xEF\xBB\xBF");
+    fputcsv($out, ['Timestamp', 'Product', 'SKU', 'Field', 'Old Value', 'New Value', 'Role Tier', 'Product Type', 'Changed By', 'Reason']);
+    $exportedCount = 0;
+    try {
+        for ($exportPage = 1; $exportPage <= $totalPages; $exportPage++) {
+            if ($exportPage > 1) {
+                $batch = $manager->getAllHistory($filters, $exportPage, 100);
+            }
+            if (empty($batch['available']) || ($batch['source'] ?? '') !== 'database'
+                || (int)($batch['total_items'] ?? -1) !== $expectedCount
+                || (int)($batch['total_pages'] ?? -1) !== $totalPages
+                || !isset($batch['items']) || !is_array($batch['items'])) {
+                throw new RuntimeException('Price history changed or became unavailable during export.');
+            }
+            foreach ($batch['items'] as $record) {
+            $values = [
+                $record['created_at'] ?? '', $record['product_name'] ?? ($record['product_title'] ?? ''),
+                $record['sku'] ?? ($record['product_sku'] ?? ''), $record['field_name'] ?? '',
+                $record['old_value'] ?? '', $record['new_value'] ?? '', $record['role_tier'] ?? '',
+                $record['product_type'] ?? '', $record['changed_by'] ?? '', $record['change_reason'] ?? ''
+            ];
+            fputcsv($out, array_map(static fn($value): string => \DTBrand\AdminSecurityManager::sanitizeCsvValue((string)$value), $values));
+                $exportedCount++;
+            }
+        }
+    } catch (Throwable $e) {
+        fclose($out);
+        error_log('[PRICE HISTORY EXPORT] ' . $e->getMessage());
+        http_response_code(503);
+        exit('Price history export stopped because the complete filtered dataset could not be verified.');
+    }
+    if ($exportedCount !== $expectedCount) {
+        fclose($out);
+        http_response_code(503);
+        exit('Price history export stopped because the exported row count did not match the database count.');
+    }
+    rewind($out);
+    header('Content-Type: text/csv; charset=utf-8');
+    header('Content-Disposition: attachment; filename="dt-price-history-' . date('Ymd-Hi') . '.csv"');
+    header('X-Content-Type-Options: nosniff');
+    header('Cache-Control: private, no-cache, no-store, must-revalidate');
+    fpassthru($out);
+    fclose($out);
+    exit;
+}
 
 $records = $historyData['items'];
 $totalItems = $historyData['total_items'];
@@ -283,7 +357,7 @@ $totalPages = $historyData['total_pages'];
                         </div>
 
                         <div>
-                            <button type="button" class="dt-btn-pale" onclick="DTComponents.toast('Exporting price audit trail to CSV...', 'info');" style="font-size:0.8rem;">
+                            <button type="button" onclick="exportPriceHistoryCsv()" class="dt-btn-pale" style="display:inline-flex; align-items:center; font-size:0.8rem;">
                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="vertical-align:middle; margin-right:4px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                                 Export CSV
                             </button>
@@ -424,6 +498,14 @@ $totalPages = $historyData['total_pages'];
     </div>
 </div>
 
+<script src="/admin/assets/js/admin.js?v=<?= @filemtime(__DIR__ . '/../assets/js/admin.js') ?: '3.2.1' ?>"></script>
+<script>
+function exportPriceHistoryCsv() {
+    const params = new URLSearchParams(window.location.search);
+    params.set('export', 'csv');
+    window.dtDownloadCsv(window.location.pathname + '?' + params.toString(), 'dt-price-history.csv');
+}
+</script>
 <script src="/admin/assets/js/components.js?v=<?= time() ?>"></script>
 </body>
 </html>

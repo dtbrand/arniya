@@ -7,19 +7,25 @@
 /* DT admin access guard */
 $__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) {
-    require_once $__dtg;
-}
+require_once $__dtg;
 
+require_once __DIR__ . '/report-filters.php';
 require_once __DIR__ . '/../../src/ReportManager.php';
 use DTBrand\ReportManager;
 
-$range = isset($_GET['range']) ? trim($_GET['range']) : 'all';
+$rangeFilter = dt_reports_normalize_filter($_GET['range'] ?? null, ['all', 'today', 'yesterday', '7d', '30d', 'mtd', 'last_month', 'ytd'], 'all');
+$range = $rangeFilter['value'];
+$invalidReportFilter = $rangeFilter['invalid'];
 
 // Handle Direct CSV Export if requested
 if (isset($_GET['download']) && in_array($_GET['download'], ['pnl', 'csv', 'excel'], true)) {
+    if ($invalidReportFilter) {
+        http_response_code(400);
+        exit('Choose a supported report date range before exporting.');
+    }
     if ($_GET['download'] === 'excel') {
         ReportManager::exportToExcel('revenue', $range);
     } else {
@@ -29,6 +35,7 @@ if (isset($_GET['download']) && in_array($_GET['download'], ['pnl', 'csv', 'exce
 }
 
 $revData = ReportManager::getRevenueReport($range);
+$revenueUnavailable = in_array($revData['data_status'] ?? 'unavailable', ['unavailable', 'query_error'], true);
 
 $page_title = "Revenue & Net Profit Statement";
 $active_nav = "reports";
@@ -56,6 +63,19 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php dt_reports_filter_warning($invalidReportFilter); ?>
+
+            <?php if ($revenueUnavailable): ?>
+            <div role="alert" style="margin:0 0 16px;padding:14px 16px;border:1px solid #DC2626;border-radius:10px;background:#FEF2F2;color:#991B1B;">Revenue records could not be loaded. Check the order data source, then refresh.</div>
+            <?php elseif (($revData['data_mode'] ?? '') === 'demo'): ?>
+            <div role="status" style="margin:0 0 16px;padding:14px 16px;border:1px solid #D97706;border-radius:10px;background:#FFFBEB;color:#92400E;">
+                Demo figures are enabled for this non-production environment. They are illustrative and are not business records.
+            </div>
+            <?php elseif (empty($revData['pnl_available'])): ?>
+            <div role="status" style="margin:0 0 16px;padding:14px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;">
+                Revenue is read from order records. Profit and inventory cost are unavailable until actual purchase costs and operating expenses are recorded; no margin estimate is shown.
+            </div>
+            <?php endif; ?>
             
             <div class="adm-page-head">
                 <div class="adm-page-title-group">
@@ -63,17 +83,17 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                         <span>Revenue &amp; Net Profit Statement</span>
                         <span class="dt-badge emerald">P&amp;L Ledger</span>
                     </h1>
-                    <p class="adm-page-subtitle">Comprehensive manufacturing P&amp;L analysis: raw silk lots, metallurgy zari, weaver wages, transit freight, and net operating margins.</p>
+                    <p class="adm-page-subtitle">Billed order revenue is available now. Cost, profit, and margin appear after actual purchase-cost and expense ledgers are configured.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:10px; align-items:center;">
                     <a href="/admin/reports/" class="dt-btn dt-btn-pale">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
                         All Reports
                     </a>
-                    <a href="/admin/reports/revenue.php?download=pnl&range=<?= urlencode($range) ?>" class="dt-btn dt-btn-gold">
+                    <button type="button" onclick="window.dtDownloadCsv('/admin/reports/revenue.php?download=pnl&amp;range=<?= rawurlencode($range) ?>', 'dtbrand-revenue.csv')" class="dt-btn dt-btn-gold">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                         Download P&amp;L Statement
-                    </a>
+                    </button>
                 </div>
             </div>
 
@@ -106,9 +126,9 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
                         </div>
                     </div>
-                    <div class="dt-report-kpi-val"><?= $rupeeSvg ?> <?= number_format($revData['gross_revenue']) ?></div>
+                    <div class="dt-report-kpi-val"><?= $revenueUnavailable || $revData['gross_revenue'] === null ? 'N/A' : $rupeeSvg . ' ' . number_format($revData['gross_revenue']) ?></div>
                     <div class="dt-report-kpi-sub">
-                        <span class="dt-badge emerald">100.0% Gross Baseline</span>
+                        <span class="dt-badge emerald"><?= $revenueUnavailable ? 'Unavailable' : 'Recorded order revenue' ?></span>
                     </div>
                 </div>
 
@@ -119,9 +139,9 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"></rect><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"></path></svg>
                         </div>
                     </div>
-                    <div class="dt-report-kpi-val"><?= $rupeeSvg ?> <?= number_format($revData['total_cogs']) ?></div>
+                    <div class="dt-report-kpi-val"><?= $revData['total_cogs'] === null ? 'N/A' : $rupeeSvg . ' ' . number_format($revData['total_cogs']) ?></div>
                     <div class="dt-report-kpi-sub">
-                        <span class="dt-badge amber">Direct Material &amp; Labor</span>
+                        <span class="dt-badge amber"><?= empty($revData['pnl_available']) ? 'Purchase cost data required' : 'Direct Material &amp; Labor' ?></span>
                     </div>
                 </div>
 
@@ -132,9 +152,9 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>
                         </div>
                     </div>
-                    <div class="dt-report-kpi-val"><?= $rupeeSvg ?> <?= number_format($revData['gross_profit']) ?></div>
+                    <div class="dt-report-kpi-val"><?= $revData['gross_profit'] === null ? 'N/A' : $rupeeSvg . ' ' . number_format($revData['gross_profit']) ?></div>
                     <div class="dt-report-kpi-sub">
-                        <span class="dt-badge gold"><?= $revData['gross_margin_pct'] ?>% Wholesale Margin</span>
+                        <span class="dt-badge gold"><?= $revData['gross_margin_pct'] === null ? 'N/A' : $revData['gross_margin_pct'] . '%' ?> Gross Margin</span>
                     </div>
                 </div>
 
@@ -145,9 +165,9 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="8" r="7"></circle><polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88"></polyline></svg>
                         </div>
                     </div>
-                    <div class="dt-report-kpi-val"><?= $rupeeSvg ?> <?= number_format($revData['net_profit']) ?></div>
+                    <div class="dt-report-kpi-val"><?= $revData['net_profit'] === null ? 'N/A' : $rupeeSvg . ' ' . number_format($revData['net_profit']) ?></div>
                     <div class="dt-report-kpi-sub">
-                        <span class="dt-badge emerald"><?= $revData['net_margin_pct'] ?>% Net Operating Surplus</span>
+                        <span class="dt-badge emerald"><?= $revData['net_margin_pct'] === null ? 'N/A' : $revData['net_margin_pct'] . '%' ?> Net Margin</span>
                     </div>
                 </div>
             </div>
@@ -175,9 +195,9 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                             <tr style="background:#F8FAFC; font-weight:800;">
                                 <td style="color:#111827;">GROSS BILLED REVENUE</td>
                                 <td style="color:#64748B;">B2B Wholesale + D2C Retail Invoiced Volume</td>
-                                <td style="text-align:right; color:#111827;"><?= $rupeeSvg ?> <?= number_format($revData['gross_revenue'], 2) ?></td>
-                                <td style="text-align:center;"><span class="dt-badge gold">100.0%</span></td>
-                                <td style="text-align:center;"><span class="dt-badge emerald">Realized</span></td>
+                                <td style="text-align:right; color:#111827;"><?= $revenueUnavailable || $revData['gross_revenue'] === null ? 'N/A' : $rupeeSvg . ' ' . number_format($revData['gross_revenue'], 2) ?></td>
+                                <td style="text-align:center;"><span class="dt-badge gold"><?= $revenueUnavailable ? 'N/A' : '100.0%' ?></span></td>
+                                <td style="text-align:center;"><span class="dt-badge emerald"><?= $revenueUnavailable ? 'Unavailable' : 'Order records' ?></span></td>
                             </tr>
                             <?php foreach ($revData['cogs_items'] as $item): ?>
                             <tr>
@@ -185,36 +205,36 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                 <td style="color:#64748B; font-size:0.78rem;"><?= htmlspecialchars($item['desc']) ?></td>
                                 <td style="text-align:right; color:#B45309; font-weight:700;">- <?= $rupeeSvg ?> <?= number_format($item['amount'], 2) ?></td>
                                 <td style="text-align:center; color:#64748B;"><?= $item['pct'] ?>%</td>
-                                <td style="text-align:center;"><span class="dt-badge blue">Disbursed</span></td>
+                                <td style="text-align:center;"><span class="dt-badge blue"><?= ($revData['data_mode'] ?? '') === 'demo' ? 'Demo estimate' : 'Not recorded' ?></span></td>
                             </tr>
                             <?php endforeach; ?>
                             <tr style="background:#FAF8F4; font-weight:800; border-top:2px solid #E6CA65;">
                                 <td style="color:#8A681F;">TOTAL COST OF GOODS SOLD (COGS)</td>
                                 <td style="color:#64748B;">Direct textile procurement &amp; artisanal production</td>
-                                <td style="text-align:right; color:#B45309;"><?= $rupeeSvg ?> <?= number_format($revData['total_cogs'], 2) ?></td>
-                                <td style="text-align:center;"><?= round(100 - $revData['gross_margin_pct'], 1) ?>%</td>
-                                <td style="text-align:center;"><span class="dt-badge amber">Settled</span></td>
+                                <td style="text-align:right; color:#B45309;"><?= $revData['total_cogs'] === null ? 'N/A' : $rupeeSvg . ' ' . number_format($revData['total_cogs'], 2) ?></td>
+                                <td style="text-align:center;"><?= $revData['gross_margin_pct'] === null ? 'N/A' : round(100 - $revData['gross_margin_pct'], 1) . '%' ?></td>
+                                <td style="text-align:center;"><span class="dt-badge amber"><?= ($revData['data_mode'] ?? '') === 'demo' ? 'Demo estimate' : 'Not recorded' ?></span></td>
                             </tr>
                             <tr style="background:#F0FDF4; font-weight:800;">
                                 <td style="color:#15803D;">GROSS TRADING PROFIT</td>
-                                <td style="color:#64748B;">Surat Depot Wholesale Trading Surplus</td>
-                                <td style="text-align:right; color:#15803D;"><?= $rupeeSvg ?> <?= number_format($revData['gross_profit'], 2) ?></td>
-                                <td style="text-align:center;"><span class="dt-badge gold"><?= $revData['gross_margin_pct'] ?>%</span></td>
-                                <td style="text-align:center;"><span class="dt-badge emerald">Retained</span></td>
+                                <td style="color:#64748B;">Revenue less recorded costs, when cost data is available</td>
+                                <td style="text-align:right; color:#15803D;"><?= $revData['gross_profit'] === null ? 'N/A' : $rupeeSvg . ' ' . number_format($revData['gross_profit'], 2) ?></td>
+                                <td style="text-align:center;"><span class="dt-badge gold"><?= $revData['gross_margin_pct'] === null ? 'N/A' : $revData['gross_margin_pct'] . '%' ?></span></td>
+                                <td style="text-align:center;"><span class="dt-badge emerald"><?= empty($revData['pnl_available']) ? 'Unavailable' : 'Retained' ?></span></td>
                             </tr>
                             <tr>
                                 <td style="padding-left:28px; font-weight:600; color:#334155;">Operating &amp; Depot Overheads</td>
-                                <td style="color:#64748B; font-size:0.78rem;">Surat depot lease, electricity, administrative staff, IT servers</td>
-                                <td style="text-align:right; color:#DC2626; font-weight:700;">- <?= $rupeeSvg ?> <?= number_format($revData['operating_expenses'], 2) ?></td>
-                                <td style="text-align:center; color:#64748B;">8.0%</td>
-                                <td style="text-align:center;"><span class="dt-badge blue">Paid</span></td>
+                                <td style="color:#64748B; font-size:0.78rem;">Operating expenses require an expense ledger</td>
+                                <td style="text-align:right; color:#DC2626; font-weight:700;">- <?= $revData['operating_expenses'] === null ? 'N/A' : $rupeeSvg . ' ' . number_format($revData['operating_expenses'], 2) ?></td>
+                                <td style="text-align:center; color:#64748B;"><?= $revData['operating_expenses'] === null ? 'N/A' : 'Actual ledger' ?></td>
+                                <td style="text-align:center;"><span class="dt-badge blue"><?= ($revData['data_mode'] ?? '') === 'demo' ? 'Demo estimate' : 'Not recorded' ?></span></td>
                             </tr>
                             <tr style="background:#ECFDF5; font-weight:800; font-size:0.95rem; border-top:2px solid #15803D;">
                                 <td style="color:#111827;">NET RETAINED PROFIT (EBITDA)</td>
                                 <td style="color:#64748B;">Post-Operational Retained Net Earnings</td>
-                                <td style="text-align:right; color:#15803D;"><?= $rupeeSvg ?> <?= number_format($revData['net_profit'], 2) ?></td>
-                                <td style="text-align:center;"><span class="dt-badge emerald"><?= $revData['net_margin_pct'] ?>%</span></td>
-                                <td style="text-align:center;"><span class="dt-badge emerald">Surplus</span></td>
+                                <td style="text-align:right; color:#15803D;"><?= $revData['net_profit'] === null ? 'N/A' : $rupeeSvg . ' ' . number_format($revData['net_profit'], 2) ?></td>
+                                <td style="text-align:center;"><span class="dt-badge emerald"><?= $revData['net_margin_pct'] === null ? 'N/A' : $revData['net_margin_pct'] . '%' ?></span></td>
+                                <td style="text-align:center;"><span class="dt-badge emerald"><?= empty($revData['pnl_available']) ? 'Unavailable' : 'Surplus' ?></span></td>
                             </tr>
                         </tbody>
                     </table>

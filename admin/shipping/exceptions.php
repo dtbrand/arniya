@@ -1,11 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */
-$__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
-if (is_file($__dtg)) {
-    require_once $__dtg;
-} else if (is_file(__DIR__ . '/../includes/adminguard.php')) {
-    require_once __DIR__ . '/../includes/adminguard.php';
+/* Require the admin guard before handling shipping requests. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
+require_once $__dtg;
 
 /**
  * exceptions.php — Delivery Exceptions & NDR (Non-Delivery Reports) Hub
@@ -22,67 +22,23 @@ $active_subnav = "exceptions";
 
 $pdo = Database::getConnection();
 $exceptions = [];
+$exceptionsAvailable = false;
+$exceptionsReadStatus = Database::isMockMode() ? 'demo' : 'unavailable';
 
 if ($pdo !== null && !Database::isMockMode()) {
     try {
         $hasTable = (int)$pdo->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='shipping_exceptions'")->fetchColumn();
         if ($hasTable > 0) {
             $exceptions = $pdo->query("SELECT * FROM `shipping_exceptions` ORDER BY id DESC LIMIT 50")->fetchAll(\PDO::FETCH_ASSOC);
+            $exceptionsAvailable = true;
+            $exceptionsReadStatus = 'database';
+        } else {
+            $exceptionsReadStatus = 'table_missing';
         }
-    } catch (\Throwable $e) {}
-}
-
-if (empty($exceptions)) {
-    $exceptions = [
-        [
-            'id' => 1,
-            'order_id' => 101,
-            'order_number' => 'DT-2026-9042',
-            'awb_number' => 'DELH9824001928',
-            'carrier' => 'Delhivery Express',
-            'exception_type' => 'CUSTOMER_UNAVAILABLE',
-            'exception_reason' => 'Customer phone unanswered during doorstep delivery attempt.',
-            'status' => 'PENDING',
-            'attempts_count' => 2,
-            'customer_name' => 'Meera Ben Patel',
-            'customer_phone' => '+91 98251 44321',
-            'shipping_city' => 'Ahmedabad, Gujarat',
-            'reported_at' => date('Y-m-d H:i:s', strtotime('-4 hours')),
-            'resolution_notes' => 'Customer requested handover after 6:00 PM.'
-        ],
-        [
-            'id' => 2,
-            'order_id' => 102,
-            'order_number' => 'DT-2026-9038',
-            'awb_number' => 'BD7728192039',
-            'carrier' => 'BlueDart Air Express',
-            'exception_type' => 'ADDRESS_INCOMPLETE',
-            'exception_reason' => 'Shop premises landmark required in wholesale market street.',
-            'status' => 'RE_ATTEMPT_SCHEDULED',
-            'attempts_count' => 1,
-            'customer_name' => 'Rajesh Textiles',
-            'customer_phone' => '+91 98202 11234',
-            'shipping_city' => 'Mumbai, Maharashtra',
-            'reported_at' => date('Y-m-d H:i:s', strtotime('-18 hours')),
-            'resolution_notes' => 'Updated address with Shop #42, Mangaldas Market.'
-        ],
-        [
-            'id' => 3,
-            'order_id' => 103,
-            'order_number' => 'DT-2026-9015',
-            'awb_number' => 'TCI9001928341',
-            'carrier' => 'TCI Freight B2B',
-            'exception_type' => 'RTO_INITIATED',
-            'exception_reason' => 'Consignee godown closed on Sunday. RTO hold active.',
-            'status' => 'RTO_IN_TRANSIT',
-            'attempts_count' => 3,
-            'customer_name' => 'Varanasi Saree Emporium',
-            'customer_phone' => '+91 94152 88990',
-            'shipping_city' => 'Varanasi, UP',
-            'reported_at' => date('Y-m-d H:i:s', strtotime('-2 days')),
-            'resolution_notes' => 'Bale held at regional TCI transshipment depot.'
-        ]
-    ];
+    } catch (\Throwable $e) {
+        $exceptionsReadStatus = 'query_error';
+        error_log('Shipping exception list unavailable: ' . $e->getMessage());
+    }
 }
 
 $pendingCount = 0;
@@ -149,7 +105,7 @@ foreach ($exceptions as $ex) {
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title" style="display:flex; align-items:center; gap:8px; margin:0;">
                         <span>Delivery Exceptions &amp; NDR Hub</span>
-                        <span class="adm-badge" style="background:#FEF2F2; color:#DC2626; border:1px solid #FCA5A5; font-weight:800; font-size:11px;">RTO Reduction Suite</span>
+                        <span class="adm-badge" style="background:#FEF2F2; color:#DC2626; border:1px solid #FCA5A5; font-weight:800; font-size:11px;">NDR Operations</span>
                     </h1>
                     <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Manage Non-Delivery Reports (NDR), customer doorstep contact, and re-attempt dispatches.</p>
                 </div>
@@ -160,7 +116,7 @@ foreach ($exceptions as $ex) {
                     </a>
                     <a href="/admin/shipping/tracking.php" class="dt-btn dt-btn-gold" style="text-decoration:none; height:32px; font-size:12px; font-weight:800; display:inline-flex; align-items:center; gap:6px;">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#111827" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"></polygon></svg>
-                        <span>Live Tracking</span>
+                        <span>Saved Tracking</span>
                     </a>
                 </div>
             </div>
@@ -174,8 +130,8 @@ foreach ($exceptions as $ex) {
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#DC2626" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val" style="color:#DC2626;"><?= $pendingCount ?> Pending</div>
-                    <div class="adm-kpi-bottom"><span class="adm-kpi-delta down">Immediate Action Required</span></div>
+                    <div class="adm-kpi-val" style="color:#DC2626;"><?= $exceptionsAvailable ? $pendingCount . ' Pending' : 'Unavailable' ?></div>
+                    <div class="adm-kpi-bottom"><span class="adm-kpi-delta down"><?= $exceptionsAvailable ? 'Saved status count' : 'Exception storage not readable' ?></span></div>
                 </div>
                 <div class="adm-kpi-card">
                     <div class="adm-kpi-top">
@@ -184,8 +140,8 @@ foreach ($exceptions as $ex) {
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val"><?= $reattemptCount ?> Consignments</div>
-                    <div class="adm-kpi-bottom"><span class="adm-kpi-delta up">Scheduled Handover</span></div>
+                    <div class="adm-kpi-val"><?= $exceptionsAvailable ? $reattemptCount . ' Records' : 'Unavailable' ?></div>
+                    <div class="adm-kpi-bottom"><span class="adm-kpi-delta up">Saved re-attempt status</span></div>
                 </div>
                 <div class="adm-kpi-card">
                     <div class="adm-kpi-top">
@@ -194,8 +150,8 @@ foreach ($exceptions as $ex) {
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val"><?= $rtoCount ?> Parcels</div>
-                    <div class="adm-kpi-bottom"><span class="adm-kpi-delta up">Return to Surat Mill</span></div>
+                    <div class="adm-kpi-val"><?= $exceptionsAvailable ? $rtoCount . ' Records' : 'Unavailable' ?></div>
+                    <div class="adm-kpi-bottom"><span class="adm-kpi-delta up">Saved RTO status</span></div>
                 </div>
                 <div class="adm-kpi-card">
                     <div class="adm-kpi-top">
@@ -204,8 +160,8 @@ foreach ($exceptions as $ex) {
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="2.2"><polyline points="20 6 9 17 4 12"></polyline></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val" style="color:#15803D;"><?= $resolvedCount ?> Handed Over</div>
-                    <div class="adm-kpi-bottom"><span class="adm-kpi-delta up">Verified Customer Received</span></div>
+                    <div class="adm-kpi-val" style="color:#15803D;"><?= $exceptionsAvailable ? $resolvedCount . ' Records' : 'Unavailable' ?></div>
+                    <div class="adm-kpi-bottom"><span class="adm-kpi-delta up">Marked resolved in this ledger</span></div>
                 </div>
             </div>
 
@@ -213,8 +169,13 @@ foreach ($exceptions as $ex) {
             <div class="adm-card">
                 <div class="adm-card-head" style="display:flex; justify-content:space-between; align-items:center;">
                     <h3 class="adm-card-title"><span>Non-Delivery Reports &amp; Escalations</span></h3>
-                    <span class="adm-badge" style="background:#FEF2F2; color:#DC2626; font-weight:700; font-size:11.5px;"><?= count($exceptions) ?> Active Records</span>
+                    <span class="adm-badge" style="background:#FEF2F2; color:#DC2626; font-weight:700; font-size:11.5px;"><?= $exceptionsAvailable ? count($exceptions) . ' Saved Records (latest 50)' : 'Data unavailable' ?></span>
                 </div>
+                <?php if (!$exceptionsAvailable): ?>
+                    <div role="status" style="padding:18px; color:#92400E; background:#FFFBEB; border:1px solid #FDE68A; border-radius:8px; margin:12px;"><?php if ($exceptionsReadStatus === 'demo'): ?>Demo mode: shipping exception data is not loaded from persistent storage.<?php elseif ($exceptionsReadStatus === 'table_missing'): ?>Shipping exception table is missing. Apply the shipping admin migration.<?php elseif ($exceptionsReadStatus === 'query_error'): ?>Shipping exception records could not be read. KPI values are unavailable; the empty result does not mean there are no exceptions.<?php else: ?>Shipping exception records are unavailable. Check the database connection.<?php endif; ?></div>
+                <?php elseif (empty($exceptions)): ?>
+                    <div role="status" style="padding:18px; color:#475569;">No delivery exceptions have been recorded.</div>
+                <?php else: ?>
                 <div class="adm-table-responsive">
                     <table class="adm-table">
                         <thead>
@@ -263,7 +224,7 @@ foreach ($exceptions as $ex) {
                                         <span class="adm-badge gold" style="font-weight:800; font-size:11px;"><?= (int)($ex['attempts_count'] ?? 1) ?> Attempts</span>
                                     </td>
                                     <td>
-                                        <span class="adm-badge <?= $badgeClass ?>" style="font-size:11px;"><?= str_replace('_', ' ', $status) ?></span>
+                                        <span class="adm-badge <?= $badgeClass ?>" style="font-size:11px;"><?= htmlspecialchars(str_replace('_', ' ', (string)$status), ENT_QUOTES, 'UTF-8') ?></span>
                                     </td>
                                     <td style="text-align:right;">
                                         <div style="display:inline-flex; gap:6px;">
@@ -271,7 +232,7 @@ foreach ($exceptions as $ex) {
                                                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
                                                 <span>WhatsApp</span>
                                             </a>
-                                            <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="font-size:11px; font-weight:700;" onclick='openResolveModal(<?= json_encode($ex) ?>)'>Resolve</button>
+                                            <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="font-size:11px; font-weight:700;" onclick='openResolveModal(<?= htmlspecialchars(json_encode($ex, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, "UTF-8") ?>)'>Resolve</button>
                                         </div>
                                     </td>
                                 </tr>
@@ -279,6 +240,7 @@ foreach ($exceptions as $ex) {
                         </tbody>
                     </table>
                 </div>
+                <?php endif; ?>
             </div>
         </main>
         <?php include_once __DIR__ . '/../includes/adminfooter.php'; ?>
@@ -335,7 +297,7 @@ function submitResolution() {
         notes: document.getElementById('resNotes').value
     };
 
-    fetch('/api/shipping.php', {
+    window.dtAdminFetch('/api/shipping.php', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)

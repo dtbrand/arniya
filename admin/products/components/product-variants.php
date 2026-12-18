@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before handling product data. */
+$__dtg = __DIR__ . '/../../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * product-variants.php — Colours, Sizes and the per-variant matrix
@@ -202,5 +208,5 @@ $vZari   = trim((string)($prod['zari_type'] ?? ''));
 <script>
 // Real rows from product_variants for this product, or an empty list on a new
 // product. variants.js renders these; nothing is seeded when there is nothing.
-window.DT_VARIANT_SEED = <?php echo json_encode($vSeedVariants, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE); ?>;
+window.DT_VARIANT_SEED = <?php echo json_encode($vSeedVariants, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE); ?>;
 </script>

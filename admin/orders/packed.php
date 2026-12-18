@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) { require_once $__dtg; } elseif (is_file(__DIR__ . '/../includes/adminguard.php')) { require_once __DIR__ . '/../includes/adminguard.php'; }
+/* Require the admin guard before handling order data. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * packed.php — Packed Orders Filtered View
@@ -38,7 +44,7 @@ $filter_status = "packed";
                 <div class="dt-orders-head">
                     <div class="dt-orders-title-group">
                         <h1 class="dt-orders-title">
-                            <span>Packed &amp; QC Passed Orders</span>
+                            <span>Packed Orders</span>
                             <span class="dt-title-counter-badge">
                                 <span class="dt-counter-dot" style="background:#8A681F; box-shadow:0 0 0 2px rgba(138,104,31,0.2);"></span>
 <?php
@@ -48,10 +54,10 @@ $matching_count = count(array_filter($orders_all, function($o) use ($active_stat
     return ($o['status'] ?? '') === $active_status_key;
 }));
 ?>
-                                <strong><?php echo number_format($matching_count); ?></strong> Packed
+                                <strong><?php echo \DTBrand\OrderManager::wasLastGetAllReadAvailable() ? number_format($matching_count) : '—'; ?></strong> Packed
                             </span>
                         </h1>
-                        <p class="dt-orders-subtitle">Consignments sealed with Silk Mark QC tags ready for courier pickup.</p>
+                        <p class="dt-orders-subtitle">Orders marked packed. This workflow does not record a quality-control inspection.</p>
                     </div>
                     <div class="dt-orders-actions">
                         <a href="/admin/orders/index.php" class="dt-btn dt-btn-pale">

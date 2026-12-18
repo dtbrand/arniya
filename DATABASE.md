@@ -2,7 +2,7 @@
 
 **Source of truth:** the 25 SQL migrations in `database/migrations/`
 (applied lexicographically by `install.php` / `api/db_health.php?action=migrate`).
-Production database: `u602484543_demodt121` (MySQL, utf8mb4).
+Production database: `[REDACTED_DATABASE]` (MySQL, utf8mb4).
 
 ## Migration Ledger
 

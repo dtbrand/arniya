@@ -1,5 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require authentication before rendering protected admin chrome. */
+$__dtg = __DIR__ . '/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * adminheader.php — Luxury Top Header with Shop-Style Clean Desktop & Full-Width Mobile Search Bar
@@ -614,9 +620,9 @@ $adminCsrfToken = dt_csrf_token();
             </button>
 
             <!-- Live WhatsApp CRM Status Indicator (Unified WhatsApp CRM Suite Link) -->
-            <a href="/admin/whatsapp/" class="adm-live-wa-pill" title="WhatsApp Business Cloud Gateway Connected — Open CRM Suite" style="text-decoration:none; cursor:pointer;">
+            <a href="/admin/whatsapp/" class="adm-live-wa-pill" title="Open WhatsApp CRM" style="text-decoration:none; cursor:pointer;">
                 <span class="adm-pulse-dot"></span>
-                <span class="adm-wa-text">WhatsApp Live</span>
+                <span class="adm-wa-text">WhatsApp CRM</span>
             </a>
 
             <!-- Fast Action: Clear Cache & Purge Asset Memory -->
@@ -625,10 +631,9 @@ $adminCsrfToken = dt_csrf_token();
             </button>
 
             <!-- Notification Bell -->
-            <button type="button" class="adm-hdr-btn" title="Notifications" onclick="if(typeof window.showToast==='function') window.showToast('3 new wholesale orders received today!')">
+            <a href="/admin/notifications/" class="adm-hdr-btn" title="Open Notifications" aria-label="Open Notifications">
                 <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.2" fill="none"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
-                <span class="adm-hdr-badge">3</span>
-            </button>
+            </a>
 
             <!-- Fast Action: + Add Product -->
             <a href="/admin/products/add.php" class="adm-btn-primary" title="Add Product">
@@ -686,7 +691,7 @@ $adminCsrfToken = dt_csrf_token();
                             </a>
                         </li>
                         <li>
-                            <a href="/" target="_blank" class="adm-dd-item">
+                            <a href="/" target="_blank" rel="noopener noreferrer" class="adm-dd-item">
                                 <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.2" fill="none"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
                                 <span>View Live Storefront</span>
                             </a>
@@ -809,7 +814,10 @@ window.showToast = window.showToast || function(msg, type) {
     const bg = isErr ? '#DC2626' : '#181512';
     const border = isErr ? '#B91C1C' : '#D4AF37';
     toast.style.cssText = 'background:' + bg + '; color:#FAF5E8; border:1px solid ' + border + '; border-radius:8px; padding:12px 18px; font-weight:700; font-size:13px; font-family:"Plus Jakarta Sans", sans-serif; box-shadow:0 8px 24px rgba(0,0,0,0.3); pointer-events:auto; display:flex; align-items:center; gap:8px; transition:all 0.25s ease;';
-    toast.innerHTML = `<span style="display:inline-flex; align-items:center; color:${isErr ? '#FFF' : '#D4AF37'};"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></span> <span>${msg}</span>`;
+    toast.innerHTML = `<span style="display:inline-flex; align-items:center; color:${isErr ? '#FFF' : '#D4AF37'};"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></span>`;
+    const message = document.createElement('span');
+    message.textContent = String(msg || '');
+    toast.appendChild(message);
     box.appendChild(toast);
     setTimeout(() => {
         toast.style.opacity = '0';
@@ -822,10 +830,59 @@ window.showToast = window.showToast || function(msg, type) {
 (function() {
     'use strict';
 
+    function escapeAdmSearchHtml(value) {
+        return String(value == null ? '' : value)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#039;');
+    }
+
+    function safeAdmSearchImage(value) {
+        const image = String(value == null ? '' : value).trim();
+        if (!image || /[\\\u0000-\u001f\u007f]/.test(image)) return '/assets/images/no-image.svg';
+        if (/^(?:\/(?:assets|uploads|storage)\/|(?:assets|uploads|storage)\/)/i.test(image)) return image;
+        if (/^https:\/\/[^\s"'<>]+$/i.test(image)) return image;
+        return '/assets/images/no-image.svg';
+    }
+
+    function admSearchText(value) {
+        return String(value == null ? '' : value);
+    }
+
+    function admSearchNumber(value) {
+        const number = Number(value);
+        return Number.isFinite(number) ? Math.max(0, number) : 0;
+    }
+
+    function bindAdmSearchResultActions() {
+        ['admGlobalSearchResults', 'admMobileGlobalSearchResults'].forEach(function(id) {
+            const container = document.getElementById(id);
+            if (!container || container.dataset.searchActionsBound === 'true') return;
+            container.dataset.searchActionsBound = 'true';
+
+            function activateSearchAction(event) {
+                const item = event.target.closest('[data-search-action]');
+                if (!item || !container.contains(item)) return;
+                if (event.type === 'keydown' && event.key !== 'Enter' && event.key !== ' ') return;
+                if (event.type === 'keydown') event.preventDefault();
+                const action = item.dataset.searchAction;
+                if (action === 'product') window.selectSearchProduct(item.dataset.searchId || '', item.dataset.searchSku || '');
+                else if (action === 'order') window.selectSearchOrder(item.dataset.searchId || '');
+                else if (action === 'partner') window.selectSearchPartner(item.dataset.searchName || '');
+                else if (action === 'all') window.executeGlobalSearch(item.dataset.searchQuery || '');
+            }
+
+            container.addEventListener('click', activateSearchAction);
+            container.addEventListener('keydown', activateSearchAction);
+        });
+    }
+
     // Universal Global Search across all Admin pages — Live Database Datasets
-    window.DT_GLOBAL_PRODS = <?= json_encode($hdrProds, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?>;
-    window.DT_GLOBAL_ORDERS = <?= json_encode($hdrOrders, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?>;
-    window.DT_GLOBAL_PARTNERS = <?= json_encode($hdrPartners, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?>;
+    window.DT_GLOBAL_PRODS = <?= json_encode($hdrProds, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) ?>;
+    window.DT_GLOBAL_ORDERS = <?= json_encode($hdrOrders, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) ?>;
+    window.DT_GLOBAL_PARTNERS = <?= json_encode($hdrPartners, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) ?>;
 
     // ════ UNIVERSAL AUTO CLEAR CACHE ENGINE ════
     window.dtAutoClearCache = function() {
@@ -906,21 +963,21 @@ window.showToast = window.showToast || function(msg, type) {
 
         const q = query.trim().toLowerCase();
         const prods = (window.products || window.DT_GLOBAL_PRODS || []).filter(p => 
-            (p.name && p.name.toLowerCase().includes(q)) || 
-            (p.sku && p.sku.toLowerCase().includes(q)) ||
-            (p.category && p.category.toLowerCase().includes(q))
+            admSearchText(p.name).toLowerCase().includes(q) ||
+            admSearchText(p.sku).toLowerCase().includes(q) ||
+            admSearchText(p.category).toLowerCase().includes(q)
         ).slice(0, 4);
 
         const ords = (window.orders || window.DT_GLOBAL_ORDERS || []).filter(o => 
-            (o.id && o.id.toLowerCase().includes(q)) || 
-            (o.customer && o.customer.toLowerCase().includes(q)) ||
-            (o.city && o.city.toLowerCase().includes(q))
+            admSearchText(o.id).toLowerCase().includes(q) ||
+            admSearchText(o.customer).toLowerCase().includes(q) ||
+            admSearchText(o.city).toLowerCase().includes(q)
         ).slice(0, 3);
 
         const parts = (window.partners || window.DT_GLOBAL_PARTNERS || []).filter(pt => 
-            (pt.name && pt.name.toLowerCase().includes(q)) || 
-            (pt.city && pt.city.toLowerCase().includes(q)) ||
-            (pt.phone && pt.phone.toLowerCase().includes(q))
+            admSearchText(pt.name).toLowerCase().includes(q) ||
+            admSearchText(pt.city).toLowerCase().includes(q) ||
+            admSearchText(pt.phone).toLowerCase().includes(q)
         ).slice(0, 3);
 
         const totalMatches = prods.length + ords.length + parts.length;
@@ -929,7 +986,7 @@ window.showToast = window.showToast || function(msg, type) {
             targetContainer.innerHTML = `
                 <div class="adm-live-search-empty">
                     <div style="display:flex; justify-content:center; margin-bottom:6px;"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#64748B" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg></div>
-                    <div style="font-weight:700; color:#181512; margin-bottom:3px;">No direct records for "${query}"</div>
+                    <div style="font-weight:700; color:#181512; margin-bottom:3px;">No direct records for "${escapeAdmSearchHtml(query)}"</div>
                     <div style="font-size:11px; color:#64748B;">Try searching <i>Saree</i>, <i>KLN-SR-111</i>, or <i>DTB-001620</i>.</div>
                 </div>
             `;
@@ -939,7 +996,7 @@ window.showToast = window.showToast || function(msg, type) {
 
         let html = `
             <div class="adm-live-search-header">
-                <span style="display:inline-flex; align-items:center; gap:6px;"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg><span>Live Results for "<b>${query}</b>"</span></span>
+                <span style="display:inline-flex; align-items:center; gap:6px;"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg><span>Live Results for "<b>${escapeAdmSearchHtml(query)}</b>"</span></span>
                 <span class="adm-live-search-count-badge">${totalMatches} Record${totalMatches === 1 ? '' : 's'}</span>
             </div>
         `;
@@ -953,20 +1010,25 @@ window.showToast = window.showToast || function(msg, type) {
                     </div>
             `;
             prods.forEach(p => {
+                const productId = admSearchText(p.id);
+                const sku = admSearchText(p.sku);
+                const name = admSearchText(p.name);
+                const category = admSearchText(p.category);
+                const image = safeAdmSearchImage(p.image);
                 html += `
-                    <div class="adm-live-search-item" onclick="window.selectSearchProduct('${p.id}', '${p.sku}')">
-                        <img src="${p.image}" onerror="this.src='/assets/images/product1.png';" alt="${p.name}" class="adm-live-search-thumb">
+                    <div class="adm-live-search-item" data-search-action="product" data-search-id="${escapeAdmSearchHtml(productId)}" data-search-sku="${escapeAdmSearchHtml(sku)}" role="button" tabindex="0">
+                        <img src="${escapeAdmSearchHtml(image)}" onerror="this.src='/assets/images/no-image.svg';" alt="${escapeAdmSearchHtml(name)}" class="adm-live-search-thumb">
                         <div class="adm-live-search-info">
-                            <div class="adm-live-search-title">${p.name}</div>
+                            <div class="adm-live-search-title">${escapeAdmSearchHtml(name)}</div>
                             <div class="adm-live-search-sub">
-                                <span style="font-weight:700; color:#8A681F;">${p.sku}</span>
+                                <span style="font-weight:700; color:#8A681F;">${escapeAdmSearchHtml(sku)}</span>
                                 <span>•</span>
-                                <span>${p.category}</span>
+                                <span>${escapeAdmSearchHtml(category)}</span>
                                 <span>•</span>
-                                <span style="color:#15803D; font-weight:700;">₹${(p.wholesale_price || 0).toLocaleString()} (Wholesale)</span>
+                                <span style="color:#15803D; font-weight:700;">₹${admSearchNumber(p.wholesale_price).toLocaleString()} (Wholesale)</span>
                             </div>
                         </div>
-                        <span class="adm-live-search-badge" style="background:#DCFCE7; color:#15803D; border:1px solid #BBF7D0;">${p.stock} in Stock</span>
+                        <span class="adm-live-search-badge" style="background:#DCFCE7; color:#15803D; border:1px solid #BBF7D0;">${admSearchNumber(p.stock)} in Stock</span>
                     </div>
                 `;
             });
@@ -984,18 +1046,19 @@ window.showToast = window.showToast || function(msg, type) {
             ords.forEach(o => {
                 const statusColor = o.status === 'Delivered' ? '#15803D' : (o.status === 'Processing' ? '#B45309' : '#1D4ED8');
                 const statusBg = o.status === 'Delivered' ? '#DCFCE7' : (o.status === 'Processing' ? '#FEF3C7' : '#EFF6FF');
+                const orderId = admSearchText(o.id);
                 html += `
-                    <div class="adm-live-search-item" onclick="window.selectSearchOrder('${o.id}')">
+                    <div class="adm-live-search-item" data-search-action="order" data-search-id="${escapeAdmSearchHtml(orderId)}" role="button" tabindex="0">
                         <div class="adm-live-search-avatar" style="border-radius:6px; display:inline-flex; align-items:center; justify-content:center;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg></div>
                         <div class="adm-live-search-info">
-                            <div class="adm-live-search-title">Order #${o.id} — ${o.customer}</div>
+                            <div class="adm-live-search-title">Order #${escapeAdmSearchHtml(orderId)} — ${escapeAdmSearchHtml(o.customer)}</div>
                             <div class="adm-live-search-sub">
-                                <span>${o.city || 'Surat Central Depot'}</span>
+                                <span>${escapeAdmSearchHtml(o.city || 'Surat Central Depot')}</span>
                                 <span>•</span>
-                                <span style="font-weight:700; color:#181512;">₹${(o.amount || 0).toLocaleString()}</span>
+                                <span style="font-weight:700; color:#181512;">₹${admSearchNumber(o.amount).toLocaleString()}</span>
                             </div>
                         </div>
-                        <span class="adm-live-search-badge" style="background:${statusBg}; color:${statusColor}; border:1px solid ${statusColor}33;">${o.status}</span>
+                        <span class="adm-live-search-badge" style="background:${statusBg}; color:${statusColor}; border:1px solid ${statusColor}33;">${escapeAdmSearchHtml(o.status)}</span>
                     </div>
                 `;
             });
@@ -1011,19 +1074,20 @@ window.showToast = window.showToast || function(msg, type) {
                     </div>
             `;
             parts.forEach(pt => {
-                const initials = pt.name ? pt.name.split(' ').map(w => w[0]).join('').substring(0,2).toUpperCase() : 'PT';
+                const partnerName = admSearchText(pt.name);
+                const initials = partnerName ? partnerName.split(' ').map(w => w[0]).join('').substring(0,2).toUpperCase() : 'PT';
                 html += `
-                    <div class="adm-live-search-item" onclick="window.selectSearchPartner('${pt.name}')">
-                        <div class="adm-live-search-avatar">${initials}</div>
+                    <div class="adm-live-search-item" data-search-action="partner" data-search-name="${escapeAdmSearchHtml(partnerName)}" role="button" tabindex="0">
+                        <div class="adm-live-search-avatar">${escapeAdmSearchHtml(initials)}</div>
                         <div class="adm-live-search-info">
-                            <div class="adm-live-search-title">${pt.name}</div>
+                            <div class="adm-live-search-title">${escapeAdmSearchHtml(partnerName)}</div>
                             <div class="adm-live-search-sub">
-                                <span>${pt.city}</span>
+                                <span>${escapeAdmSearchHtml(pt.city)}</span>
                                 <span>•</span>
-                                <span>${pt.phone}</span>
+                                <span>${escapeAdmSearchHtml(pt.phone)}</span>
                             </div>
                         </div>
-                        <span class="adm-live-search-badge" style="background:#FAF5E8; color:#8A681F; border:1px solid #D4AF37;">${pt.tier || 'Verified Wholesaler'}</span>
+                        <span class="adm-live-search-badge" style="background:#FAF5E8; color:#8A681F; border:1px solid #D4AF37;">${escapeAdmSearchHtml(pt.tier || 'Verified Wholesaler')}</span>
                     </div>
                 `;
             });
@@ -1033,7 +1097,7 @@ window.showToast = window.showToast || function(msg, type) {
         html += `
             <div class="adm-live-search-footer">
                 <span>Click any record to open</span>
-                <span style="color:#8A681F; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:4px;" onclick="window.executeGlobalSearch('${query}')"><span>View in CRM</span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg></span>
+                <span style="color:#8A681F; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:4px;" data-search-action="all" data-search-query="${escapeAdmSearchHtml(query)}" role="button" tabindex="0"><span>View in CRM</span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg></span>
             </div>
         `;
 
@@ -1128,6 +1192,7 @@ window.showToast = window.showToast || function(msg, type) {
 
     // Auto-setup listeners when DOM is loaded
     function setupHeaderSearchEngine() {
+        bindAdmSearchResultActions();
         const desktopInput = document.getElementById('admGlobalSearch');
         const desktopClear = document.getElementById('admGlobalSearchClear');
         const mobileInput = document.getElementById('admMobileGlobalSearch');
@@ -1274,10 +1339,17 @@ window.showToast = window.showToast || function(msg, type) {
         } catch(e) {}
 
         // 2. Call backend logout endpoint
-        fetch('/admin/logout.php', { method: 'POST' })
-            .catch(() => {})
-            .finally(() => {
+        window.dtAdminFetch('/admin/logout.php', { method: 'POST' })
+            .then(response => {
+                if (!response.ok) throw new Error('Logout security check failed. Refresh the page and try again.');
                 window.location.href = '/admin/login/?logged_out=1';
+            })
+            .catch(error => {
+                if (confirmBtn) {
+                    confirmBtn.disabled = false;
+                    confirmBtn.textContent = 'Sign Out';
+                }
+                if (typeof window.showToast === 'function') window.showToast(error.message || 'Could not sign out. Please try again.', 'error');
             });
     };
 

@@ -10,18 +10,47 @@
 require_once __DIR__ . '/cors.php';
 cors_json();
 
+if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
+    http_response_code(405);
+    header('Allow: GET');
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode(['success' => false, 'error' => 'method_not_allowed', 'message' => 'Only GET is supported.']);
+    exit;
+}
+
 if (empty($_GET) && !empty($_SERVER['QUERY_STRING'])) {
     parse_str($_SERVER['QUERY_STRING'], $_GET);
 }
 
-$mode = isset($_GET['mode']) ? trim($_GET['mode']) : 'zip'; // 'zip' or 'json'
+$rawMode = $_GET['mode'] ?? 'zip';
+$rawId = $_GET['id'] ?? null;
+$rawSku = $_GET['sku'] ?? null;
+if (!is_string($rawMode) || !in_array($rawMode, ['zip', 'json'], true)
+    || ($rawId !== null && !((is_int($rawId) && $rawId >= 0) || (is_string($rawId) && preg_match('/^[0-9]{1,10}$/', $rawId))))
+    || ($rawSku !== null && (!is_string($rawSku) || strlen($rawSku) > 128))) {
+    http_response_code(400);
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode(['success' => false, 'error' => 'invalid_query', 'message' => 'Mode, product ID, or SKU has an invalid format.']);
+    exit;
+}
+$mode = $rawMode;
+$tmpFile = null;
+$zip = null;
 
 try {
     require_once __DIR__ . '/../src/Database.php';
     require_once __DIR__ . '/../src/ProductCatalog.php';
+    require_once __DIR__ . '/../src/Auth.php';
+    require_once __DIR__ . '/_guard.php';
 
-    $id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
-    $sku = isset($_GET['sku']) ? trim($_GET['sku']) : '';
+    \DTBrand\Auth::initSession();
+    $downloadUser = \DTBrand\Auth::getCurrentUser();
+    $downloadIsAdmin = dt_api_is_admin();
+    $downloadRole = $downloadIsAdmin ? 'admin' : dt_api_resolve_customer_role($downloadUser);
+    if ($downloadRole === 'retail') $downloadRole = 'customer';
+
+    $id = $rawId !== null ? (int)$rawId : 0;
+    $sku = $rawSku !== null ? trim($rawSku) : '';
 
     $product = null;
     if ($id > 0) {
@@ -40,6 +69,30 @@ try {
         http_response_code(404);
         die('Product not found.');
     }
+    if (!$downloadIsAdmin && !\DTBrand\ProductCatalog::isPublicProduct($product)) {
+        http_response_code(404);
+        if ($mode === 'json') {
+            header('Content-Type: application/json; charset=utf-8');
+            echo json_encode(['success' => false, 'message' => 'Product not found']);
+        } else {
+            die('Product not found.');
+        }
+        exit;
+    }
+    $downloadPrice = \DTBrand\ProductCatalog::getPriceDisplay($product, $downloadRole);
+    if (empty($downloadPrice['is_purchasable'])) {
+        http_response_code(403);
+        if ($mode === 'json') {
+            header('Content-Type: application/json; charset=utf-8');
+            echo json_encode(['success' => false, 'message' => 'This product is restricted to verified trade accounts.']);
+        } else {
+            die('This product is restricted to verified trade accounts.');
+        }
+        exit;
+    }
+    $product['price'] = $downloadPrice['effective_price'];
+    $product['old_price'] = $downloadPrice['base_price'];
+    $product['effective_price'] = $downloadPrice['effective_price'];
 
     // ── Collect all photos & videos ──
     $name = (string)($product['name'] ?? 'Product');
@@ -65,6 +118,8 @@ try {
             $images[] = $img;
         }
     }
+    $omittedMedia = max(0, count($images) - 40);
+    $images = array_slice($images, 0, 40);
 
     // Raw videos
     $rawVideos = array_merge(
@@ -81,6 +136,9 @@ try {
             $videos[] = $vid;
         }
     }
+    $availableMediaCount = count($images) + count($videos);
+    $omittedMedia += max(0, count($videos) - 20);
+    $videos = array_slice($videos, 0, 20);
 
     // Build text details content
     $price = (float)($product['price'] ?? 0);
@@ -146,7 +204,8 @@ try {
             'slug' => $slug,
             'images' => $images,
             'videos' => $videos,
-            'total_media' => count($images) + count($videos),
+            'total_media' => $availableMediaCount,
+            'truncated' => $omittedMedia > 0,
             'details_text' => $txt
         ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
         exit;
@@ -158,65 +217,138 @@ try {
 
     if (class_exists('ZipArchive')) {
         $zip = new \ZipArchive();
-        $tmpFile = tempnam(sys_get_temp_dir(), 'dt_media_');
+        $tempDirectory = getenv('TMPDIR') ?: sys_get_temp_dir();
+        $tmpFile = tempnam($tempDirectory, 'dt_media_');
+        $zipOpened = false;
+        if ($tmpFile !== false && @chmod($tmpFile, 0600) && ((@fileperms($tmpFile) & 0777) === 0600)) {
+            $zipOpened = $zip->open($tmpFile, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) === true;
+        }
 
-        if ($zip->open($tmpFile, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) === true) {
+        if ($tmpFile !== false && $zipOpened) {
             // Add product details text
-            $zip->addFromString('Product-Details.txt', $txt);
+            if (!$zip->addFromString('Product-Details.txt', $txt)) {
+                $zip->close();
+                @unlink($tmpFile);
+                $tmpFile = null;
+                http_response_code(503);
+                header('Content-Type: application/json; charset=utf-8');
+                echo json_encode(['success' => false, 'message' => 'Product details could not be added to the media archive.']);
+                exit;
+            }
 
             // Helper to resolve and add media
-            $addMediaFile = function($url, $suggestedName) use ($zip, $rootDir) {
-                $cleanUrl = strtok($url, '?');
-                $ext = strtolower(pathinfo($cleanUrl, PATHINFO_EXTENSION));
-                if (!$ext) $ext = 'jpg';
+            $zipBytes = 0;
+            $addedMedia = 0;
+            $failedMedia = $omittedMedia;
+            $maxZipBytes = 64 * 1024 * 1024;
+            $maxItemBytes = 12 * 1024 * 1024;
+            $addMediaFile = function($url, $suggestedName, $kind) use ($zip, $rootDir, &$zipBytes, &$addedMedia, $maxZipBytes, $maxItemBytes) {
+                $url = trim((string)$url);
+                $cleanUrl = strtok($url, '?#');
+                $ext = strtolower(pathinfo((string)$cleanUrl, PATHINFO_EXTENSION));
+                $allowedExtensions = $kind === 'video'
+                    ? ['mp4', 'webm', 'mov', 'm4v']
+                    : ['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif'];
+                if (!in_array($ext, $allowedExtensions, true)) $ext = $kind === 'video' ? 'mp4' : 'jpg';
+                $entryName = preg_replace('/[^a-zA-Z0-9_-]/', '-', (string)$suggestedName) . '.' . $ext;
 
-                $entryName = $suggestedName . '.' . $ext;
-
-                // Try local file path first
-                $localPath = null;
-                if (substr($url, 0, 1) === '/') {
-                    $candidate = $rootDir . $cleanUrl;
-                    if (file_exists($candidate) && is_readable($candidate)) {
-                        $localPath = $candidate;
+                // Local media may only come from the public image tree. Resolve
+                // symlinks first so ../ paths and symlink escapes are rejected.
+                if ($cleanUrl !== '' && !preg_match('#^https?://#i', $cleanUrl)) {
+                    $relative = ltrim((string)$cleanUrl, '/');
+                    if (strpos($relative, 'assets/images/') === 0) {
+                        $imageRoot = realpath($rootDir . '/assets/images');
+                        $localPath = realpath($rootDir . '/' . $relative);
+                        if ($imageRoot && $localPath && strpos($localPath, $imageRoot . DIRECTORY_SEPARATOR) === 0 && is_file($localPath) && is_readable($localPath)) {
+                            $size = filesize($localPath);
+                            if ($size !== false && $size > 0 && $size <= $maxItemBytes && $zipBytes + $size <= $maxZipBytes && $zip->addFile($localPath, $entryName)) {
+                                $zipBytes += $size;
+                                $addedMedia++;
+                                return true;
+                            }
+                        }
                     }
-                } elseif (substr($url, 0, 7) !== 'http://' && substr($url, 0, 8) !== 'https://') {
-                    $candidate = $rootDir . '/' . ltrim($cleanUrl, '/');
-                    if (file_exists($candidate) && is_readable($candidate)) {
-                        $localPath = $candidate;
-                    }
+                    return false;
                 }
 
-                if ($localPath) {
-                    $zip->addFile($localPath, $entryName);
-                    return true;
-                }
-
-                // Fetch via HTTP if remote
-                if (substr($url, 0, 7) === 'http://' || substr($url, 0, 8) === 'https://') {
-                    $ctx = stream_context_create([
-                        'http' => ['timeout' => 5, 'ignore_errors' => true],
-                        'ssl' => ['verify_peer' => false, 'verify_peer_name' => false]
-                    ]);
-                    $content = @file_get_contents($url, false, $ctx);
-                    if ($content !== false && strlen($content) > 0) {
-                        $zip->addFromString($entryName, $content);
-                        return true;
+                // Remote ZIP fetches are HTTPS-only, pinned to a resolved public
+                // IPv4 address, never follow redirects, verify TLS, and cap bytes.
+                if (!function_exists('curl_init')) return false;
+                $parts = parse_url($url);
+                if (!is_array($parts) || strtolower((string)($parts['scheme'] ?? '')) !== 'https'
+                    || empty($parts['host']) || isset($parts['user']) || isset($parts['pass'])
+                    || (isset($parts['port']) && (int)$parts['port'] !== 443)) return false;
+                $host = strtolower((string)$parts['host']);
+                $resolvedIps = filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) ? [$host] : (gethostbynamel($host) ?: []);
+                $publicIp = '';
+                foreach ($resolvedIps as $resolvedIp) {
+                    if (filter_var($resolvedIp, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
+                        $publicIp = $resolvedIp;
+                        break;
                     }
                 }
-                return false;
+                if ($publicIp === '') return false;
+                $content = '';
+                $curl = curl_init($url);
+                curl_setopt_array($curl, [
+                    CURLOPT_RETURNTRANSFER => false,
+                    CURLOPT_FOLLOWLOCATION => false,
+                    CURLOPT_MAXREDIRS => 0,
+                    CURLOPT_CONNECTTIMEOUT => 4,
+                    CURLOPT_TIMEOUT => 12,
+                    CURLOPT_SSL_VERIFYPEER => true,
+                    CURLOPT_SSL_VERIFYHOST => 2,
+                    CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+                    CURLOPT_RESOLVE => [$host . ':443:' . $publicIp],
+                    CURLOPT_WRITEFUNCTION => static function($handle, $chunk) use (&$content, $maxItemBytes) {
+                        $length = strlen($chunk);
+                        if (strlen($content) + $length > $maxItemBytes) return 0;
+                        $content .= $chunk;
+                        return $length;
+                    },
+                ]);
+                $ok = curl_exec($curl);
+                $status = (int)curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
+                $contentType = strtolower((string)curl_getinfo($curl, CURLINFO_CONTENT_TYPE));
+                curl_close($curl);
+                $mimeAllowed = $kind === 'video'
+                    ? (strpos($contentType, 'video/') === 0 || strpos($contentType, 'application/octet-stream') === 0)
+                    : (strpos($contentType, 'image/') === 0 || strpos($contentType, 'application/octet-stream') === 0);
+                if ($ok !== true || $status < 200 || $status >= 300 || !$mimeAllowed || $content === ''
+                    || $zipBytes + strlen($content) > $maxZipBytes) return false;
+                if (!$zip->addFromString($entryName, $content)) return false;
+                $zipBytes += strlen($content);
+                $addedMedia++;
+                return true;
             };
 
             // Add photos
             foreach ($images as $idx => $imgUrl) {
-                $addMediaFile($imgUrl, $slug . '-' . ($idx + 1));
+                if (!$addMediaFile($imgUrl, $slug . '-' . ($idx + 1), 'image')) $failedMedia++;
             }
 
             // Add videos
             foreach ($videos as $idx => $vidUrl) {
-                $addMediaFile($vidUrl, $slug . '-video-' . ($idx + 1));
+                if (!$addMediaFile($vidUrl, $slug . '-video-' . ($idx + 1), 'video')) $failedMedia++;
             }
 
-            $zip->close();
+            $closed = $zip->close();
+
+            // Never label a partial archive as a complete catalog download.
+            if ($failedMedia > 0 || !$closed) {
+                @unlink($tmpFile);
+                $tmpFile = null;
+                http_response_code(503);
+                header('Content-Type: application/json; charset=utf-8');
+                echo json_encode([
+                    'success' => false,
+                    'message' => 'The complete media archive could not be prepared. Some files were unavailable or exceeded the download limits.',
+                    'expected_media' => count($images) + count($videos) + $omittedMedia,
+                    'included_media' => $addedMedia,
+                    'failed_media' => $failedMedia,
+                ], JSON_UNESCAPED_SLASHES);
+                exit;
+            }
 
             if (file_exists($tmpFile) && filesize($tmpFile) > 0) {
                 header('Content-Type: application/zip');
@@ -227,41 +359,38 @@ try {
                 header('Expires: 0');
                 readfile($tmpFile);
                 @unlink($tmpFile);
+                $tmpFile = null;
                 exit;
             }
+            @unlink($tmpFile);
+            $tmpFile = null;
+        } elseif ($tmpFile !== false) {
+            @unlink($tmpFile);
+            $tmpFile = null;
         }
     }
 
-    // Fallback: If only 1 image, redirect to it
-    if (count($images) === 1 && empty($videos)) {
-        $targetImg = $images[0];
-        if (substr($targetImg, 0, 1) === '/') {
-            $proto = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on') ? 'https' : 'http';
-            $targetImg = $proto . '://' . $_SERVER['HTTP_HOST'] . $targetImg;
-        }
-        header('Location: ' . $targetImg);
-        exit;
-    }
-
-    // Output JSON list of media if ZIP couldn't be generated
+    // Do not return a successful-looking metadata response to a ZIP request.
+    http_response_code(503);
     header('Content-Type: application/json; charset=utf-8');
     echo json_encode([
-        'success' => true,
-        'id' => (int)$product['id'],
-        'name' => $name,
-        'slug' => $slug,
-        'images' => $images,
-        'videos' => $videos,
-        'details_text' => $txt
-    ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+        'success' => false,
+        'message' => 'A ZIP archive could not be generated on this server. Use mode=json to retrieve the media list.',
+    ], JSON_UNESCAPED_SLASHES);
 
 } catch (\Throwable $e) {
+    if ($zip instanceof \ZipArchive) {
+        try { @$zip->close(); } catch (\Throwable $closeError) {}
+    }
+    if (is_string($tmpFile) && $tmpFile !== '' && is_file($tmpFile)) {
+        @unlink($tmpFile);
+    }
     if ($mode === 'json') {
         header('Content-Type: application/json; charset=utf-8');
         http_response_code(500);
         echo json_encode([
             'success' => false,
-            'message' => 'Internal server error: ' . $e->getMessage()
+            'message' => 'Media download could not be completed. Please try again shortly.'
         ], JSON_PRETTY_PRINT);
         exit;
     }

@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
-/* DT admin access guard (auto-inserted) */ $__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php'; if (is_file($__dtg)) require_once $__dtg;
+/* Require the admin guard before displaying protected admin content. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
+if (!is_file($__dtg)) {
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
+}
+require_once $__dtg;
 
 /**
  * admin/components/index.php — Admin UI Component Library & Interactive Showcase
@@ -91,10 +97,10 @@ $sampleVariants = [
 ];
 
 $sampleTimeline = [
-    ['title' => 'Wholesale Order Created', 'time' => '10 mins ago', 'desc' => 'Retailer selected 120 pcs Silk Jacquard Saree (ORD-9021)', 'type' => 'success'],
-    ['title' => 'Direct UPI Payment Captured', 'time' => '8 mins ago', 'desc' => 'UTR 425983719402 verified via NPCI Gateway. Stock locked.', 'type' => 'success'],
-    ['title' => 'Inventory Decrement Executed', 'time' => '7 mins ago', 'desc' => '120 units safely decremented from Surat Master Warehouse.', 'type' => 'info'],
-    ['title' => 'WhatsApp B2B Confirmation Sent', 'time' => '6 mins ago', 'desc' => 'Luxury itemized digital receipt dispatched to +91 98251 00000.', 'type' => 'info']
+    ['title' => 'Example Order Created', 'time' => '10 mins ago', 'desc' => 'Preview record ORD-9021 with 120 pcs Silk Jacquard Saree.', 'type' => 'success'],
+    ['title' => 'Example UPI Payment Event', 'time' => '8 mins ago', 'desc' => 'Preview only. A live payment requires provider verification and a saved transaction ledger entry.', 'type' => 'success'],
+    ['title' => 'Example Inventory Update', 'time' => '7 mins ago', 'desc' => 'Preview record for a stock adjustment; no inventory was changed.', 'type' => 'info'],
+    ['title' => 'Example WhatsApp Confirmation', 'time' => '6 mins ago', 'desc' => 'Preview message only; no WhatsApp message was sent.', 'type' => 'info']
 ];
 
 $sampleActivity = [
@@ -294,6 +300,10 @@ $sampleApiResponse = [
                             </span>
                         </div>
                     </div>
+                </div>
+
+                <div role="note" style="margin:14px 0;padding:12px 16px;border:1px solid #FDE68A;border-radius:8px;background:#FFFBEB;color:#713F12;font-size:.82rem;font-weight:600;">
+                    Demo preview: all orders, customers, amounts, activity entries, and API values on this page are sample data. They do not represent live transactions or actions.
                 </div>
 
                 <!-- KPI Metric Ribbon -->

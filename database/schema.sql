@@ -38,6 +38,23 @@ CREATE TABLE IF NOT EXISTS `subcategories` (
     FOREIGN KEY (`category_id`) REFERENCES `categories`(`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- ── Product brands / house labels ──
+CREATE TABLE IF NOT EXISTS `product_brands` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `name` VARCHAR(150) NOT NULL,
+    `slug` VARCHAR(150) NOT NULL UNIQUE,
+    `description` TEXT NULL,
+    `logo_url` VARCHAR(255) NULL,
+    `seo_title` VARCHAR(255) NULL,
+    `seo_description` VARCHAR(500) NULL,
+    `tier` VARCHAR(50) NULL,
+    `status` ENUM('active','inactive') NOT NULL DEFAULT 'active',
+    `created_at` DATETIME DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX `idx_brand_slug` (`slug`),
+    INDEX `idx_brand_status` (`status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- ── 3. PRODUCTS TABLE ──
 CREATE TABLE IF NOT EXISTS `products` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
@@ -45,6 +62,7 @@ CREATE TABLE IF NOT EXISTS `products` (
     `title` VARCHAR(255) NOT NULL,
     `slug` VARCHAR(255) NOT NULL UNIQUE,
     `category_id` INT DEFAULT 1,
+    `brand_id` INT UNSIGNED DEFAULT NULL,
     `category_name` VARCHAR(100) NOT NULL,
     `subcategory_id` INT DEFAULT NULL,
     `subcategory` VARCHAR(100) DEFAULT NULL,
@@ -77,6 +95,19 @@ CREATE TABLE IF NOT EXISTS `products` (
     INDEX `idx_products_sku` (`sku`),
     INDEX `idx_products_slug` (`slug`),
     INDEX `idx_products_status` (`status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ── Product attributes / selectable taxonomy terms ──
+CREATE TABLE IF NOT EXISTS `product_attributes` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `name` VARCHAR(150) NOT NULL,
+    `slug` VARCHAR(150) NOT NULL UNIQUE,
+    `type` ENUM('text','select','color','size','swatch') NOT NULL DEFAULT 'text',
+    `values_json` TEXT NULL,
+    `status` ENUM('active','inactive') NOT NULL DEFAULT 'active',
+    `created_at` DATETIME DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX `idx_attr_slug` (`slug`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ── 4. PRODUCT MEDIA TABLE ──
@@ -136,6 +167,7 @@ CREATE TABLE IF NOT EXISTS `product_variants` (
 CREATE TABLE IF NOT EXISTS `customers` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
     `name` VARCHAR(150) NOT NULL,
+    `business_name` VARCHAR(150) DEFAULT NULL,
     `phone` VARCHAR(20) NOT NULL UNIQUE,
     `email` VARCHAR(150),
     `password_hash` VARCHAR(255) DEFAULT NULL,
@@ -148,6 +180,7 @@ CREATE TABLE IF NOT EXISTS `customers` (
     `total_orders` INT DEFAULT 0,
     `lifetime_spend` DECIMAL(12,2) DEFAULT 0.00,
     `gstin` VARCHAR(20) DEFAULT NULL,
+    `gst_verified` TINYINT(1) NOT NULL DEFAULT 0,
     `pan` VARCHAR(20) DEFAULT NULL,
     `kyc_status` ENUM('unverified', 'pending', 'verified', 'rejected') DEFAULT 'unverified',
     `commission_rate` DECIMAL(5,2) DEFAULT 0.00,
@@ -187,10 +220,41 @@ CREATE TABLE IF NOT EXISTS `addresses` (
     `city` VARCHAR(100) NOT NULL,
     `state` VARCHAR(100) NOT NULL,
     `pincode` VARCHAR(10) NOT NULL,
-    `address_type` ENUM('home', 'work', 'warehouse') DEFAULT 'home',
+    `address_type` VARCHAR(32) NOT NULL DEFAULT 'home',
     `is_default` TINYINT(1) DEFAULT 0,
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     INDEX `idx_addr_customer` (`customer_id`),
+    FOREIGN KEY (`customer_id`) REFERENCES `customers`(`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ── B2B WALLET & REQUEST LEDGER ──
+CREATE TABLE IF NOT EXISTS `wallets` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `customer_id` INT NOT NULL UNIQUE,
+    `balance` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    `pending_payout` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    `lifetime_earned` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX `idx_wallet_customer` (`customer_id`),
+    FOREIGN KEY (`customer_id`) REFERENCES `customers`(`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `wallet_transactions` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `wallet_id` INT NOT NULL,
+    `customer_id` INT NOT NULL,
+    `order_id` INT DEFAULT NULL,
+    `transaction_type` ENUM('credit', 'debit', 'payout', 'adjustment') NOT NULL,
+    `amount` DECIMAL(10,2) NOT NULL,
+    `balance_after` DECIMAL(12,2) NOT NULL,
+    `reference_note` VARCHAR(255) DEFAULT NULL,
+    `status` ENUM('completed', 'pending', 'cancelled') NOT NULL DEFAULT 'completed',
+    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX `idx_wtx_customer` (`customer_id`),
+    INDEX `idx_wtx_order` (`order_id`),
+    INDEX `idx_wtx_status_type` (`status`, `transaction_type`),
+    FOREIGN KEY (`wallet_id`) REFERENCES `wallets`(`id`) ON DELETE CASCADE,
     FOREIGN KEY (`customer_id`) REFERENCES `customers`(`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -239,14 +303,21 @@ CREATE TABLE IF NOT EXISTS `orders` (
     `gst_rate` DECIMAL(4,2) DEFAULT 5.00,
     `gst_amount` DECIMAL(10,2) DEFAULT 0.00,
     `shipping_fee` DECIMAL(10,2) DEFAULT 0.00,
+    `payment_fee` DECIMAL(10,2) NOT NULL DEFAULT 0.00,
     `total_amount` DECIMAL(12,2) NOT NULL,
     `payment_method` ENUM('cod', 'razorpay', 'bank_transfer', 'wallet', 'credit') DEFAULT 'razorpay',
-    `payment_status` ENUM('pending', 'paid', 'failed', 'refunded') DEFAULT 'pending',
-    `order_status` ENUM('new', 'processing', 'packed', 'shipped', 'delivered', 'cancelled', 'returned') DEFAULT 'new',
+    `payment_status` ENUM('pending', 'paid', 'failed', 'partially_refunded', 'refunded') DEFAULT 'pending',
+    `order_status` ENUM('new', 'pending', 'confirmed', 'unfulfilled', 'processing', 'packed', 'dispatched', 'shipped', 'out_for_delivery', 'delivered', 'cancelled', 'return_initiated', 'returned', 'refunded') DEFAULT 'new',
     `shipping_address` TEXT NOT NULL,
     `shipping_city` VARCHAR(100) DEFAULT NULL,
     `shipping_state` VARCHAR(100) DEFAULT NULL,
     `shipping_pincode` VARCHAR(10) DEFAULT NULL,
+    `billing_name` VARCHAR(150) DEFAULT NULL,
+    `billing_gstin` VARCHAR(20) DEFAULT NULL,
+    `billing_address` TEXT DEFAULT NULL,
+    `billing_city` VARCHAR(100) DEFAULT NULL,
+    `billing_state` VARCHAR(100) DEFAULT NULL,
+    `billing_pincode` VARCHAR(10) DEFAULT NULL,
     `awb_number` VARCHAR(50) DEFAULT NULL,
     `courier_partner` VARCHAR(50) DEFAULT NULL,
     `tracking_url` VARCHAR(255) DEFAULT NULL,
@@ -283,13 +354,14 @@ CREATE TABLE IF NOT EXISTS `coupons` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
     `code` VARCHAR(50) NOT NULL UNIQUE,
     `title` VARCHAR(150) NOT NULL,
-    `discount_type` ENUM('percentage', 'fixed') NOT NULL DEFAULT 'percentage',
+    `discount_type` ENUM('percentage', 'flat', 'fixed') NOT NULL DEFAULT 'percentage',
     `discount_value` DECIMAL(10,2) NOT NULL,
+    `min_order_value` DECIMAL(10,2) DEFAULT 0.00,
     `min_order_amount` DECIMAL(10,2) DEFAULT 0.00,
     `max_discount` DECIMAL(10,2) DEFAULT NULL,
     `usage_limit` INT DEFAULT 1000,
     `used_count` INT DEFAULT 0,
-    `channel` ENUM('all', 'retail', 'wholesale', 'reseller', 'retailer') DEFAULT 'all',
+    `channel` VARCHAR(50) NOT NULL DEFAULT 'all',
     `status` ENUM('active', 'inactive', 'expired') DEFAULT 'active',
     `starts_at` DATETIME DEFAULT CURRENT_TIMESTAMP,
     `expires_at` DATETIME DEFAULT NULL,
@@ -298,20 +370,36 @@ CREATE TABLE IF NOT EXISTS `coupons` (
     INDEX `idx_coupon_status` (`status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- ── 16. WEBHOOK EVENTS TABLE ──
+-- ── 16. WEBHOOK EVENTS TABLE (legacy + developer ledger compatible) ──
 CREATE TABLE IF NOT EXISTS `webhook_events` (
-    `id` INT AUTO_INCREMENT PRIMARY KEY,
-    `provider` VARCHAR(50) NOT NULL,
+    `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    `provider` VARCHAR(50) NULL DEFAULT NULL,
     `event_id` VARCHAR(150) NOT NULL UNIQUE,
-    `payload` JSON NOT NULL,
+    `event_type` VARCHAR(64) NOT NULL DEFAULT 'system.event',
+    `direction` ENUM('inbound', 'outbound') NOT NULL DEFAULT 'inbound',
+    `source_gateway` VARCHAR(50) NOT NULL DEFAULT 'system',
+    `target_url` VARCHAR(255) NULL,
+    `payload` JSON NULL,
+    `payload_json` LONGTEXT NULL,
+    `headers_json` TEXT NULL,
+    `signature` VARCHAR(255) NULL,
     `signature_valid` TINYINT(1) DEFAULT 1,
-    `status` ENUM('received', 'processing', 'processed', 'failed') DEFAULT 'received',
-    `attempts` INT DEFAULT 1,
+    `status` ENUM('received', 'processing', 'processed', 'pending', 'delivered', 'failed') NOT NULL DEFAULT 'received',
+    `http_status` INT NULL,
+    `response_body` TEXT NULL,
+    `attempts` INT NOT NULL DEFAULT 1,
+    `max_attempts` INT NOT NULL DEFAULT 5,
+    `next_retry_at` DATETIME NULL,
     `error` TEXT DEFAULT NULL,
     `received_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     `processed_at` TIMESTAMP NULL DEFAULT NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX `idx_webhook_provider` (`provider`),
-    INDEX `idx_webhook_status` (`status`)
+    INDEX `idx_webhook_status` (`status`),
+    INDEX `idx_wh_type` (`event_type`),
+    INDEX `idx_wh_gateway` (`source_gateway`),
+    INDEX `idx_wh_created` (`created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ── 17. NOTIFICATIONS TABLE ──
@@ -396,7 +484,7 @@ CREATE TABLE IF NOT EXISTS `cron_jobs` (
     `name` VARCHAR(128) NOT NULL,
     `description` VARCHAR(255) NULL,
     `schedule` VARCHAR(64) NOT NULL DEFAULT '0 * * * *',
-    `is_active` TINYINT(1) NOT NULL DEFAULT 1,
+    `is_active` TINYINT(1) NOT NULL DEFAULT 0,
     `last_run_at` DATETIME NULL,
     `next_run_at` DATETIME NULL,
     `last_status` ENUM('idle', 'running', 'success', 'error') NOT NULL DEFAULT 'idle',
@@ -411,6 +499,14 @@ CREATE TABLE IF NOT EXISTS `cron_jobs` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ── 22. STRUCTURED SYSTEM LOGS TABLE ──
+CREATE TABLE IF NOT EXISTS `settings` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `key_name` VARCHAR(100) NOT NULL UNIQUE,
+    `value` TEXT NULL,
+    `updated_at` DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX `idx_settings_key_name` (`key_name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS `system_logs` (
     `id` BIGINT AUTO_INCREMENT PRIMARY KEY,
     `channel` VARCHAR(32) NOT NULL DEFAULT 'system',

@@ -52,6 +52,7 @@ class IntegrationsAdminTest
         $this->testSafeFivePointDiagnostics();
         $this->testIntegrationLogs();
         $this->testIntegrationStats();
+        $this->testIntegrationReadSourceStatus();
         $this->testDualRelativeAdminguardAcrossAllPages();
         $this->testZeroEmojisAndRealVectorSVGStandard();
         $this->testRestApiEndpoints();
@@ -137,16 +138,16 @@ class IntegrationsAdminTest
     {
         echo "\n--- 5. Toggle Status Management ---\n";
         $resDisable = $this->manager->toggleStatus('cashfree', false);
-        $this->assert($resDisable === true, 'Disable cashfree succeeded');
+        $this->assert($resDisable === false, 'Demo mode refuses to report a non-persistent gateway toggle as saved');
         $cfDisabled = $this->manager->getBySlug('cashfree');
-        $this->assert((int)$cfDisabled['is_enabled'] === 0, 'Cashfree is_enabled is 0');
-        $this->assert($cfDisabled['status'] === 'inactive', 'Cashfree status is inactive');
+        $this->assert((int)$cfDisabled['is_enabled'] === 1, 'Cashfree mock state remains unchanged after rejected toggle');
+        $this->assert($cfDisabled['status'] === 'active', 'Cashfree mock status remains active after rejected toggle');
 
         $resEnable = $this->manager->toggleStatus('cashfree', true);
-        $this->assert($resEnable === true, 'Re-enable cashfree succeeded');
+        $this->assert($resEnable === false, 'Demo mode refuses to report a non-persistent gateway toggle as saved');
         $cfEnabled = $this->manager->getBySlug('cashfree');
         $this->assert((int)$cfEnabled['is_enabled'] === 1, 'Cashfree is_enabled is 1');
-        $this->assert($cfEnabled['status'] === 'active', 'Cashfree status is active');
+        $this->assert($cfEnabled['status'] === 'active', 'Cashfree mock status remains active');
     }
 
     private function testSaveConfigPreservesMaskedSecrets(): void
@@ -161,10 +162,10 @@ class IntegrationsAdminTest
         ];
 
         $saved = $this->manager->saveConfig('razorpay', $updatePayload);
-        $this->assert($saved === true, 'Save config with masked bullets succeeded');
+        $this->assert($saved === false, 'Demo mode refuses to report a non-persistent config save as successful');
 
         $updatedRaw = $this->manager->getRawConfig('razorpay');
-        $this->assert($updatedRaw['mode'] === 'production_hardened', 'New setting was updated');
+        $this->assert($updatedRaw['mode'] !== 'production_hardened', 'Rejected demo config update leaves the mock config unchanged');
         $this->assert(!empty($updatedRaw['api_key']), 'Original secret was preserved and not blanked');
     }
 
@@ -175,10 +176,10 @@ class IntegrationsAdminTest
 
         foreach ($gateways as $slug) {
             $res = $this->manager->testConnection($slug);
-            $this->assert($res['success'] === true, "Connection test for {$slug} succeeded");
-            $this->assert($res['http_status'] === 200, "HTTP 200 returned for {$slug}");
-            $this->assert($res['latency_ms'] > 0 && $res['latency_ms'] < 500, "Valid latency ({$res['latency_ms']} ms) for {$slug}");
-            $this->assert(!empty($res['diagnosis']), "Diagnosis present for {$slug}");
+            $this->assert($res['success'] === false, "Connection test for {$slug} does not claim an unperformed probe succeeded");
+            $this->assert($res['status'] === 'unavailable' && $res['http_status'] === null, "No fabricated HTTP response is returned for {$slug}");
+            $this->assert($res['latency_ms'] === null, "No fabricated latency is returned for {$slug}");
+            $this->assert(str_contains($res['diagnosis'], 'not implemented'), "Unavailable connector is explained for {$slug}");
         }
     }
 
@@ -186,28 +187,36 @@ class IntegrationsAdminTest
     {
         echo "\n--- 8. Safe 5-Point Diagnostic Suite ---\n";
         $diag = $this->manager->runDiagnostics('whatsapp');
-        $this->assert($diag['success'] === true, 'Safe diagnostics ran successfully for whatsapp');
-        $this->assert($diag['all_passed'] === true, 'All 5 diagnostic checks passed');
-        $this->assert(count($diag['checks']) === 5, 'Exactly 5 diagnostic checks returned');
-
-        $checkNames = array_column($diag['checks'], 'name');
-        $this->assert(in_array('Gateway Host Reachability', $checkNames, true), 'Check 1: DNS Host Reachability present');
-        $this->assert(in_array('TLS 1.3 / SSL Handshake', $checkNames, true), 'Check 2: TLS 1.3 Handshake present');
-        $this->assert(in_array('API Credentials & Authentication', $checkNames, true), 'Check 3: API Credentials check present');
-        $this->assert(in_array('Webhook Delivery & HMAC Signature', $checkNames, true), 'Check 4: Webhook Signature check present');
-        $this->assert(in_array('API Rate Limit & Quota Headroom', $checkNames, true), 'Check 5: Rate limit quota check present');
+        $this->assert($diag['success'] === false, 'Diagnostics do not claim unavailable probes passed');
+        $this->assert($diag['all_passed'] === false && $diag['status'] === 'unavailable', 'Unavailable diagnostics are explicitly marked');
+        $this->assert(count($diag['checks']) === 0, 'No synthetic diagnostic checks are returned');
     }
 
     private function testIntegrationLogs(): void
     {
         echo "\n--- 9. Integration Request Logging ---\n";
         $logged = $this->manager->logRequest('delhivery', 'tracking_sync', 'success', 200, 75, 'https://track.delhivery.com/api', '{"awb":"12891"}', '{"status":"Delivered"}', '127.0.0.1');
-        $this->assert($logged === true, 'logRequest returned true');
+        $this->assert($logged === false, 'Demo-only in-memory log writes are not reported as persisted');
 
         $logs = $this->manager->getLogs('delhivery', 'success', 5);
         $this->assert(!empty($logs), 'getLogs retrieved logged records');
         $this->assert($logs[0]['integration_slug'] === 'delhivery', 'Most recent log is for delhivery');
         $this->assert($logs[0]['action'] === 'tracking_sync', 'Action matches tracking_sync');
+        $this->assert($this->manager->getLogsReadStatus() === 'demo', 'Mock request log source is explicitly identified as demo');
+
+        $this->manager->logRequest('email', 'redaction_test', 'success', 200, 1, null, '{"api_key":"must-not-leak","safe":"visible"}');
+        $redacted = $this->manager->getLogs('email', 'success', 5);
+        $this->assert(!empty($redacted) && strpos((string)$redacted[0]['payload_summary'], 'must-not-leak') === false && strpos((string)$redacted[0]['payload_summary'], '••••') !== false, 'Credential-like fields are masked in integration logs');
+
+        if (in_array('sqlite', PDO::getAvailableDrivers(), true)) {
+            $emptyLogPdo = new PDO('sqlite::memory:');
+            $emptyLogPdo->exec('CREATE TABLE integration_logs (id INTEGER PRIMARY KEY, integration_slug TEXT, status TEXT)');
+            $dbLogManager = new IntegrationManager($emptyLogPdo);
+            $this->assert($dbLogManager->getLogs() === [] && $dbLogManager->getLogsReadStatus() === 'database', 'A successful empty database result is not replaced by demo rows');
+
+            $brokenLogManager = new IntegrationManager(new PDO('sqlite::memory:'));
+            $this->assert($brokenLogManager->getLogs() === [] && $brokenLogManager->getLogsReadStatus() === 'query_error', 'A failed log query is reported without demo fallback');
+        }
     }
 
     private function testIntegrationStats(): void
@@ -216,14 +225,46 @@ class IntegrationsAdminTest
         $stats = $this->manager->getStats();
         $this->assert($stats['total_integrations'] >= 8, 'Total integrations >= 8');
         $this->assert($stats['active_integrations'] >= 8, 'Active integrations >= 8');
-        $this->assert($stats['connected_gateways'] >= 7, 'Connected gateways >= 7');
-        $this->assert($stats['average_latency_ms'] > 0, 'Average latency calculated > 0 ms');
-        $this->assert($stats['webhook_health_score'] >= 90, 'Webhook health score >= 90%');
+        $this->assert($stats['connected_gateways'] === 0, 'No seeded gateway is counted as live-tested without an actual connector probe');
+        $this->assert($stats['average_latency_ms'] === null, 'Average latency stays unavailable until real probes run');
+        $this->assert($stats['webhook_health_score'] === null, 'Webhook delivery health stays unavailable without a delivery probe');
+    }
+
+    private function testIntegrationReadSourceStatus(): void
+    {
+        echo "\n--- 11. Integration Storage Source Status ---\n";
+        $this->manager->getAll();
+        $this->assert($this->manager->getIntegrationsReadStatus() === 'demo', 'Sample integration records identify their demo source');
+
+        if (in_array('sqlite', PDO::getAvailableDrivers(), true)) {
+            $emptyPdo = new PDO('sqlite::memory:');
+            $emptyPdo->exec('CREATE TABLE integrations (id INTEGER PRIMARY KEY, slug TEXT, category TEXT, config_json TEXT)');
+            $emptyManager = new IntegrationManager($emptyPdo);
+            $this->assert($emptyManager->getAll() === [] && $emptyManager->getIntegrationsReadStatus() === 'database', 'A reachable empty integrations table is distinguished from demo data');
+
+            $brokenManager = new IntegrationManager(new PDO('sqlite::memory:'));
+            $this->assert($brokenManager->getAll() === [] && $brokenManager->getIntegrationsReadStatus() === 'query_error', 'A missing integrations table is reported as a storage query error');
+            $this->assert(!$brokenManager->saveConfig('razorpay', ['mode' => 'live']), 'Configuration writes fail closed when stored config cannot be read');
+
+            $writePdo = new PDO('sqlite::memory:');
+            $writePdo->sqliteCreateFunction('NOW', static fn(): string => date('Y-m-d H:i:s'));
+            $writePdo->exec('CREATE TABLE integrations (id INTEGER PRIMARY KEY, slug TEXT UNIQUE, name TEXT, category TEXT, status TEXT, is_enabled INTEGER, config_json TEXT, updated_at TEXT)');
+            $writePdo->exec('CREATE TABLE integration_logs (id INTEGER PRIMARY KEY, integration_slug TEXT, action TEXT, status TEXT, http_status INTEGER, latency_ms INTEGER, endpoint TEXT, payload_summary TEXT, response_summary TEXT, ip_address TEXT, created_at TEXT)');
+            $writePdo->exec("INSERT INTO integrations (slug, name, category, status, is_enabled, config_json) VALUES ('razorpay', 'Razorpay', 'payment', 'inactive', 0, '{\"api_secret\":\"keep-this-secret\",\"mode\":\"test\"}')");
+            $writeManager = new IntegrationManager($writePdo);
+            $this->assert($writeManager->toggleStatus('razorpay', false), 'An already-applied integration toggle returns success idempotently');
+            $this->assert($writeManager->toggleStatus('razorpay', true), 'A real saved integration toggle succeeds');
+            $this->assert($writeManager->saveConfig('razorpay', ['api_secret' => '••••••••', 'mode' => 'live']), 'A valid stored integration config saves');
+            $savedConfig = $writeManager->getRawConfig('razorpay');
+            $this->assert(($savedConfig['api_secret'] ?? '') === 'keep-this-secret' && ($savedConfig['mode'] ?? '') === 'live', 'Saving masked config preserves the stored secret and updates ordinary settings');
+            $this->assert(!$writeManager->saveConfig('razorpay', ['mode' => ['nested' => 'invalid']]), 'Nested config values are rejected');
+            $this->assert(!$writeManager->saveConfig('missing-provider', ['mode' => 'live']), 'Unknown integration config cannot report a successful save');
+        }
     }
 
     private function testDualRelativeAdminguardAcrossAllPages(): void
     {
-        echo "\n--- 11. Dual Relative Adminguard Fallback Verification ---\n";
+        echo "\n--- 11. Fail-Closed Adminguard Verification ---\n";
         $files = [
             'admin/integrations/index.php',
             'admin/integrations/payment.php',
@@ -238,9 +279,26 @@ class IntegrationsAdminTest
             $path = __DIR__ . '/../' . $f;
             $this->assert(is_file($path), "File exists: {$f}");
             $content = file_get_contents($path);
-            $hasGuard = strpos($content, "adminguard.php") !== false && strpos($content, "DOCUMENT_ROOT") !== false;
-            $this->assert($hasGuard, "Dual relative adminguard check present in {$f}");
+            $hasGuard = strpos($content, "__DIR__ . '/../includes/adminguard.php'") !== false
+                && strpos($content, 'if (!is_file($__dtg))') !== false
+                && strpos($content, 'require_once $__dtg;') !== false;
+            $this->assert($hasGuard, "Fail-closed adminguard check present in {$f}");
         }
+
+        foreach ($files as $f) {
+            $content = (string)file_get_contents(__DIR__ . '/../' . $f);
+            $this->assert(
+                str_contains($content, "require_once __DIR__ . '/../../src/Database.php';")
+                    && str_contains($content, '\\DTBrand\\Database::getConnection()'),
+                "Integration page uses the shared database connection: {$f}"
+            );
+        }
+
+        $integrationJs = (string)file_get_contents(__DIR__ . '/../admin/integrations/integrations.js');
+        $this->assert(substr_count($integrationJs, "(window.dtAdminFetch || fetch)('/api/integrations.php'") >= 3, 'Integration POST actions use the admin CSRF fetch helper');
+        $this->assert(str_contains($integrationJs, 'control.checked = !isChecked') && str_contains($integrationJs, 'finally(() => { if (control) control.disabled = false; })'), 'Failed toggles restore switch state and release the control');
+        $logPage = (string)file_get_contents(__DIR__ . '/../admin/integrations/logs.php');
+        $this->assert(str_contains($logPage, 'getLogsReadStatus') && str_contains($logPage, 'Demo integration log examples'), 'Integration log page identifies demo and unavailable sources');
     }
 
     private function testZeroEmojisAndRealVectorSVGStandard(): void
@@ -274,24 +332,25 @@ class IntegrationsAdminTest
         $harness = __DIR__ . '/run_api_action.php';
 
         $actions = [
-            ['method' => 'GET', 'url' => 'api/integrations.php?action=stats', 'expected' => 'total_integrations'],
-            ['method' => 'GET', 'url' => 'api/integrations.php?action=list&category=payment', 'expected' => 'razorpay'],
-            ['method' => 'GET', 'url' => 'api/integrations.php?action=detail&slug=delhivery', 'expected' => 'Delhivery Express Logistics'],
-            ['method' => 'GET', 'url' => 'api/integrations.php?action=diagnostics&slug=whatsapp', 'expected' => 'Gateway Host Reachability'],
-            ['method' => 'POST', 'url' => 'api/integrations.php', 'post' => ['action' => 'test_connection', 'slug' => 'bluedart'], 'expected' => 'BlueDart Express Air Cargo'],
-            ['method' => 'POST', 'url' => 'api/integrations.php', 'post' => ['action' => 'toggle', 'slug' => 'tci', 'is_enabled' => 1], 'expected' => 'active']
+            ['method' => 'GET', 'url' => 'api/integrations.php?action=stats'],
+            ['method' => 'GET', 'url' => 'api/integrations.php?action=list&category=payment'],
+            ['method' => 'GET', 'url' => 'api/integrations.php?action=detail&slug=delhivery'],
+            ['method' => 'GET', 'url' => 'api/integrations.php?action=logs'],
+            ['method' => 'GET', 'url' => 'api/integrations.php?action=diagnostics&slug=whatsapp'],
+            ['method' => 'POST', 'url' => 'api/integrations.php', 'post' => ['action' => 'test_connection', 'slug' => 'bluedart']],
+            ['method' => 'POST', 'url' => 'api/integrations.php', 'post' => ['action' => 'save_config', 'slug' => 'razorpay', 'config' => ['mode' => 'test']]],
+            ['method' => 'POST', 'url' => 'api/integrations.php', 'post' => ['action' => 'toggle', 'slug' => 'tci', 'is_enabled' => 1]]
         ];
 
         foreach ($actions as $act) {
             $postArg = isset($act['post']) ? escapeshellarg(base64_encode(json_encode($act['post']))) : '""';
             $method = $act['method'];
             $url = $act['url'];
-            $cmd = 'php "' . $harness . '" ' . $method . ' ' . escapeshellarg($url) . ' ' . $postArg;
+            $cmd = 'php "' . $harness . '" ' . $method . ' ' . escapeshellarg($url) . ' ' . $postArg . ' none';
             $output = shell_exec($cmd);
             $this->assert(!empty($output), "API action {$url} executed");
             $json = json_decode((string)$output, true);
-            $this->assert(is_array($json) && !empty($json['success']), "API action {$url} returned success: true");
-            $this->assert(strpos((string)$output, $act['expected']) !== false, "API action {$url} contains expected '{$act['expected']}'");
+            $this->assert(is_array($json) && ($json['success'] ?? null) === false && ($json['error'] ?? '') === 'unauthorized', "API action {$url} fails closed without persisted admin authentication");
         }
     }
 }

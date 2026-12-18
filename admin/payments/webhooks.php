@@ -1,13 +1,11 @@
 <?php
-/* DT admin access guard (auto-inserted with dual relative fallback) */
-$__dtg = $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/adminguard.php';
+/* Require the admin guard before handling payment records. */
+$__dtg = __DIR__ . '/../includes/adminguard.php';
 if (!is_file($__dtg)) {
-    $__dtg = __DIR__ . '/../includes/adminguard.php';
-    if (!is_file($__dtg)) {
-        $__dtg = dirname(__DIR__, 2) . '/admin/includes/adminguard.php';
-    }
+    http_response_code(503);
+    exit('Admin access guard is unavailable.');
 }
-if (is_file($__dtg)) require_once $__dtg;
+require_once $__dtg;
 
 /**
  * webhooks.php — Webhook Events & Replay Deduplication Auditor
@@ -31,6 +29,7 @@ $totalEvents = 0;
 $processedCount = 0;
 $replayIgnoredCount = 0;
 $failedCount = 0;
+$webhookDataAvailable = $pdo !== null && !Database::isMockMode();
 
 $filterGateway = trim((string)($_GET['gateway'] ?? ''));
 $filterStatus = trim((string)($_GET['status'] ?? ''));
@@ -74,9 +73,11 @@ if ($pdo !== null && !Database::isMockMode()) {
         $stmt = $pdo->prepare("SELECT * FROM `payment_webhooks` {$whereClause} ORDER BY `id` DESC LIMIT 100");
         $stmt->execute($params);
         $webhooks = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $webhookDataAvailable = true;
 
     } catch (\Throwable $e) {
         error_log("Webhook auditor query error: " . $e->getMessage());
+        $webhookDataAvailable = false;
     }
 }
 
@@ -162,7 +163,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title">
                         <span>Webhook Events &amp; Replay Auditor</span>
-                        <span class="adm-badge gold"><?= $totalEvents ?> Events Logged</span>
+                        <span class="adm-badge <?= $webhookDataAvailable ? 'gold' : 'amber' ?>"><?= $webhookDataAvailable ? $totalEvents . ' Events Logged' : 'DATA UNAVAILABLE' ?></span>
                     </h1>
                     <p class="adm-page-subtitle">Server-to-server webhook telemetry, HMAC verification checks, and automated duplicate replay prevention.</p>
                 </div>
@@ -178,6 +179,12 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                 </div>
             </div>
 
+            <?php if (!$webhookDataAvailable): ?>
+                <div role="status" style="margin:0 0 16px; padding:14px 16px; border:1px solid #F59E0B; border-radius:10px; background:#FFFBEB; color:#78350F;">
+                    <strong>Webhook event data unavailable.</strong> The live payment database could not be read. No webhook counts or event results are verified.
+                </div>
+            <?php endif; ?>
+
             <!-- KPI Metric Ribbon -->
             <div class="adm-kpi-grid">
                 <div class="adm-kpi-card">
@@ -187,7 +194,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val"><?= $totalEvents ?></div>
+                    <div class="adm-kpi-val"><?= $webhookDataAvailable ? $totalEvents : '—' ?></div>
                     <div class="adm-kpi-bottom">
                         <span class="adm-kpi-delta up">All Incoming Payloads</span>
                     </div>
@@ -200,7 +207,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="2.2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val" style="color:#15803D;"><?= $processedCount ?></div>
+                    <div class="adm-kpi-val" style="color:#15803D;"><?= $webhookDataAvailable ? $processedCount : '—' ?></div>
                     <div class="adm-kpi-bottom">
                         <span class="adm-kpi-delta up">Single Stock Decrement Confirmed</span>
                     </div>
@@ -213,7 +220,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1D4ED8" stroke-width="2.2"><polyline points="1 4 1 10 7 10"></polyline><polyline points="23 20 23 14 17 14"></polyline><path d="M20.49 9A9 9 0 0 0 5.64 5.64L1 10m22 4l-4.64 4.36A9 9 0 0 1 3.51 15"></path></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val" style="color:#1D4ED8;"><?= $replayIgnoredCount ?></div>
+                    <div class="adm-kpi-val" style="color:#1D4ED8;"><?= $webhookDataAvailable ? $replayIgnoredCount : '—' ?></div>
                     <div class="adm-kpi-bottom">
                         <span class="adm-kpi-delta up">Duplicate Retries Skipped Safely</span>
                     </div>
@@ -226,7 +233,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#DC2626" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val" style="color:<?= $failedCount > 0 ? '#DC2626' : '#15803D' ?>;"><?= $failedCount ?></div>
+                    <div class="adm-kpi-val" style="color:<?= !$webhookDataAvailable || $failedCount > 0 ? '#DC2626' : '#15803D' ?>;"><?= $webhookDataAvailable ? $failedCount : '—' ?></div>
                     <div class="adm-kpi-bottom">
                         <span class="adm-kpi-delta down">Signature or Tamper Blocked</span>
                     </div>
@@ -298,7 +305,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                                         </td>
                                         <td style="font-size:0.75rem; color:#64748B;"><?= date('d M Y, h:i:s A', strtotime($wh['processed_at'])) ?></td>
                                         <td>
-                                            <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="display:inline-flex; align-items:center; gap:4px; padding:3px 8px; font-size:0.72rem;" onclick="viewPayloadModal(<?= htmlspecialchars(json_encode($wh), ENT_QUOTES, 'UTF-8') ?>)">
+                                            <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="display:inline-flex; align-items:center; gap:4px; padding:3px 8px; font-size:0.72rem;" onclick="viewPayloadModal(<?= htmlspecialchars(json_encode($wh, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>)">
                                                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
                                                 <span>Payload</span>
                                             </button>
@@ -307,7 +314,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                                 <?php endforeach; ?>
                             <?php else: ?>
                                 <tr>
-                                    <td colspan="8" style="text-align:center; padding:35px; color:#64748B;">No webhook events recorded matching filters.</td>
+                                    <td colspan="8" style="text-align:center; padding:35px; color:#64748B;"><?= $webhookDataAvailable ? 'No webhook events recorded matching filters.' : 'Webhook results are unavailable until the live payment database can be read.' ?></td>
                                 </tr>
                             <?php endif; ?>
                         </tbody>

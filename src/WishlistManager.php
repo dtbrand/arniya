@@ -134,9 +134,11 @@ class WishlistManager
                 continue;
             }
 
-            $isActive = strtolower((string)($p['status'] ?? 'active')) === 'active';
+            $rawStatus = strtolower((string)($p['status'] ?? 'in_stock'));
+            $isActive = in_array($rawStatus, ['active', 'in_stock', 'low_stock'], true);
             $stockQty = (int)($p['stock_qty'] ?? ($p['stock_quantity'] ?? 0));
             $isAvailable = ($isActive && $stockQty > 0);
+            $stockStatus = $isAvailable ? 'in_stock' : ($rawStatus === 'draft' ? 'discontinued' : 'out_of_stock');
 
             // Authoritative Price Resolution
             $priceDisplay = ProductCatalog::getPriceDisplay($p, $userRole);
@@ -148,7 +150,7 @@ class WishlistManager
             $p['effective_price'] = $priceDisplay['effective_price'];
             $p['is_purchasable'] = $priceDisplay['is_purchasable'] && $isAvailable;
             $p['is_available'] = $isAvailable;
-            $p['stock_status'] = $isAvailable ? 'in_stock' : ($isActive ? 'out_of_stock' : 'discontinued');
+            $p['stock_status'] = $stockStatus;
 
             // Apply Strict Role Price Masking (Sections 12 & 32: Zero Role-Price Leakage)
             ProductCatalog::maskRolePrices($p, $userRole, ($userRole === 'admin'));

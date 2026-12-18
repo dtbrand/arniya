@@ -114,6 +114,7 @@
     function buildRow(v) {
         var tr = document.createElement('tr');
         tr.setAttribute('data-vrow', '1');
+        if (v.id != null && Number(v.id) > 0) { tr.setAttribute('data-variant-id', String(Number(v.id))); }
         tr.setAttribute('data-vcolour', v.colour || '');
         tr.setAttribute('data-vsize', v.size || '');
         tr.setAttribute('data-vhex', v.hex || '');
@@ -126,7 +127,7 @@
         tr.innerHTML =
             '<td style="padding:6px 8px; border-bottom:1px solid #e5e5e5;">'
               + '<span data-vthumb>' + thumb + '</span>'
-              + '<input type="file" accept="image/*" data-vfile style="display:none;">'
+              + '<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" data-vfile style="display:none;">'
               + '<button type="button" data-vupload style="display:block; margin-top:3px; font-size:9.5px;'
               + ' border:1px solid #c3c4c7; background:#f6f7f7; border-radius:3px; cursor:pointer;'
               + ' padding:1px 4px;">Photo</button></td>'
@@ -165,6 +166,7 @@
             var colour = r.getAttribute('data-vcolour') || '';
             var size = r.getAttribute('data-vsize') || '';
             out[rowKey(colour, size)] = {
+                id: r.getAttribute('data-variant-id') || '',
                 colour: colour,
                 size: size,
                 hex: r.getAttribute('data-vhex') || '',
@@ -209,7 +211,7 @@
         pairs.forEach(function (p) {
             var prev = keep[rowKey(p.colour, p.size)] || {};
             body.appendChild(buildRow({
-                colour: p.colour, size: p.size, hex: p.hex || prev.hex || '',
+                id: prev.id || '', colour: p.colour, size: p.size, hex: p.hex || prev.hex || '',
                 image: prev.image || '', sku: prev.sku || '',
                 stock_qty: prev.stock_qty || 0
             }));
@@ -219,7 +221,7 @@
     function addColour() {
         var nameEl = el('varColorName');
         var hexEl = el('varColorHex');
-        var hex = (hexEl && /^#[0-9a-fA-F]{3,6}$/.test(hexEl.value.trim())) ? hexEl.value.trim() : '#8A681F';
+        var hex = (hexEl && /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(hexEl.value.trim())) ? hexEl.value.trim() : '#8A681F';
         var name = nameEl ? nameEl.value.trim() : '';
         if (!name) {
             // No silent invention: an unnamed swatch gets the closest palette
@@ -270,6 +272,7 @@
                 thumb.innerHTML = '<img src="' + esc(url) + '" alt="" style="width:38px; height:38px;'
                     + ' object-fit:cover; border-radius:4px; border:1px solid #c3c4c7;">';
             }
+            if (typeof window.dtCleanupDiscardedMedia === 'function') window.dtCleanupDiscardedMedia();
         }).catch(function (err) {
             row.removeAttribute('data-uploading');
             row.removeAttribute('data-vimage');
@@ -287,6 +290,7 @@
             var size = r.getAttribute('data-vsize') || '';
             if (colour === '' && size === '') { continue; }
             out.push({
+                id: parseInt(r.getAttribute('data-variant-id') || '', 10) || null,
                 color: colour,
                 hex: r.getAttribute('data-vhex') || '',
                 size: size,
@@ -324,7 +328,7 @@
             }
             if (size && sizes.indexOf(size) === -1) { sizes.push(size); }
             body.appendChild(buildRow({
-                colour: colour, size: size, hex: closestHexFor(colour),
+                id: v.id || v.variant_id || null, colour: colour, size: size, hex: closestHexFor(colour),
                 image: v.image || '', sku: v.sku || '',
                 price: (v.price === null || v.price === undefined || v.price === '') ? '' : v.price,
                 stock_qty: v.stock_qty == null ? 0 : v.stock_qty
@@ -556,6 +560,7 @@
                 var row = drop.closest('tr[data-vrow]');
                 if (row) { row.remove(); }
                 refreshEmptyNote();
+                if (typeof window.dtCleanupDiscardedMedia === 'function') window.dtCleanupDiscardedMedia();
                 return;
             }
             var up = t.closest('[data-vupload]');
