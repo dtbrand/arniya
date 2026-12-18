@@ -174,6 +174,7 @@ class PaymentManagerTest extends TestCase
     {
         $public = PaymentManager::getPublicConfig();
         $this->assertIsArray($public);
+        $this->assertSame([], $public, 'Mock/offline gateway defaults must never be sent as public checkout configuration.');
 
         foreach ($public as $key => $data) {
             $this->assertArrayHasKey('gateway_key', $data);
@@ -186,6 +187,47 @@ class PaymentManagerTest extends TestCase
             $this->assertArrayNotHasKey('api_secret', $cfg, "API secret leaked in public config for '{$key}'");
             $this->assertArrayNotHasKey('password', $cfg, "Password leaked in public config for '{$key}'");
         }
+    }
+
+    public function testConfiguredPublicGatewaysComeOnlyFromSavedActiveRows(): void
+    {
+        $pdo = $this->createSqliteDatabase();
+        $pdo->exec("INSERT INTO payment_gateways (gateway_key, name, description, is_active, is_test_mode, is_recommended, config_json, sort_order)
+            VALUES ('razorpay', 'Razorpay Test', 'Saved test gateway', 1, 1, 0,
+            '{\"key_id\":\"rzp_test_public\",\"key_secret\":\"private-secret\",\"webhook_secret\":\"private-hook\"}', 1)");
+        $pdo->exec("INSERT INTO payment_gateways (gateway_key, name, description, is_active, is_test_mode, is_recommended, config_json, sort_order)
+            VALUES ('cashfree', 'Cashfree Disabled', 'Disabled gateway', 0, 1, 0,
+            '{\"app_id\":\"disabled-app\",\"secret_key\":\"private-secret\"}', 2)");
+
+        $public = PaymentManager::getPublicConfig();
+
+        $this->assertSame(['razorpay'], array_keys($public), 'Only saved active gateways should be exposed to checkout.');
+        $this->assertSame('rzp_test_public', $public['razorpay']['config']['key_id']);
+        $this->assertArrayNotHasKey('key_secret', $public['razorpay']['config']);
+        $this->assertArrayNotHasKey('webhook_secret', $public['razorpay']['config']);
+    }
+
+    public function testConnectedEmptyGatewayTableDoesNotRestoreStaticDefaults(): void
+    {
+        $this->createSqliteDatabase();
+
+        $this->assertSame([], PaymentManager::getAllGateways(true));
+        $this->assertSame([], PaymentManager::getPublicConfig());
+    }
+
+    public function testMockGatewayDefaultsDoNotMarkUnconfiguredProcessorsActive(): void
+    {
+        Database::setPdo(null, true);
+
+        $active = PaymentManager::getAllGateways(true);
+        $all = PaymentManager::getAllGateways(false);
+
+        $this->assertArrayNotHasKey('razorpay', $active);
+        $this->assertArrayNotHasKey('cashfree', $active);
+        $this->assertFalse($all['razorpay']['is_active']);
+        $this->assertFalse($all['cashfree']['is_active']);
+        $this->assertTrue($all['razorpay']['is_test_mode']);
+        $this->assertTrue($all['cashfree']['is_test_mode']);
     }
 
     public function testGenerateUpiPayloadStructure(): void

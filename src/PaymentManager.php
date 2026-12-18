@@ -14,7 +14,9 @@ class PaymentManager
     private static ?array $cachedGateways = null;
 
     /**
-     * Get all configured gateways from DB with default fallbacks
+     * Get configured gateways from storage. Static defaults are used only by
+     * explicit mock/offline callers; a connected but unconfigured database
+     * must not silently advertise payment methods that have not been saved.
      */
     public static function getAllGateways(bool $onlyActive = false): array
     {
@@ -29,7 +31,7 @@ class PaymentManager
             $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
             if (empty($rows)) {
-                return self::getDefaultGateways($onlyActive);
+                return [];
             }
 
             $gateways = [];
@@ -51,7 +53,7 @@ class PaymentManager
             return $gateways;
         } catch (\Throwable $e) {
             error_log("PaymentManager::getAllGateways error: " . $e->getMessage());
-            return self::getDefaultGateways($onlyActive);
+            return [];
         }
     }
 
@@ -78,6 +80,11 @@ class PaymentManager
      */
     public static function getPublicConfig(): array
     {
+        $db = Database::getConnection();
+        if ($db === null || Database::isMockMode()) {
+            return [];
+        }
+
         $gateways = self::getAllGateways(true);
         $publicList = [];
 
@@ -1111,8 +1118,8 @@ class PaymentManager
                 'gateway_key'    => 'razorpay',
                 'name'           => 'Razorpay Online Payments',
                 'description'    => 'Cards, Net Banking (50+ Banks), UPI, Wallets, PayLater & EMI',
-                'is_active'      => true,
-                'is_test_mode'   => false,
+                'is_active'      => false,
+                'is_test_mode'   => true,
                 'is_recommended' => false,
                 'sort_order'     => 2,
                 'config'         => [
@@ -1127,8 +1134,8 @@ class PaymentManager
                 'gateway_key'    => 'cashfree',
                 'name'           => 'Cashfree Payment Gateway',
                 'description'    => 'Fast checkout via Cashfree PG, Instant UPI Intent & Netbanking',
-                'is_active'      => true,
-                'is_test_mode'   => false,
+                'is_active'      => false,
+                'is_test_mode'   => true,
                 'is_recommended' => false,
                 'sort_order'     => 3,
                 'config'         => [
@@ -1170,7 +1177,11 @@ class PaymentManager
             ]
         ];
 
-        return $list;
+        if (!$onlyActive) {
+            return $list;
+        }
+
+        return array_filter($list, static fn(array $gateway): bool => !empty($gateway['is_active']));
     }
 
     private static array $mockWebhooks = [];

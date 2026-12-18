@@ -33,5 +33,15 @@ $pdo->exec("INSERT INTO notification_templates (id, template_key, channel, title
     (1, 'wa_order', 'whatsapp', 'Order Confirmation', 'Utility', 'Order {{order_no}} confirmed', '[]', 1),
     (2, 'wa_dispatch', 'whatsapp', 'Dispatch Notice', 'Utility', 'Order {{order_no}} dispatched', '[]', 1),
     (3, 'wa_quote', 'whatsapp', 'Wholesale Quote', 'Marketing', 'Quote for {{merchant_name}}', '[]', 1)");
-\DTBrand\Database::setPdo($pdo, false);
+$databaseMode = (string)($input['database_mode'] ?? 'connected');
+if ($databaseMode === 'offline') {
+    \DTBrand\Database::setPdo(null, false);
+} else {
+    if ($databaseMode === 'missing_templates') {
+        $pdo->exec('DROP TABLE notification_templates');
+    } elseif ($databaseMode === 'missing_customers') {
+        $pdo->exec('DROP TABLE customers');
+    }
+    \DTBrand\Database::setPdo($pdo, $databaseMode === 'demo');
+}
 require __DIR__ . '/../api/whatsapp.php';

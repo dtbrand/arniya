@@ -1288,6 +1288,9 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? [], JSON
                         </div>
 
                     </div>
+                    <div id="coPaymentUnavailable" role="status" hidden style="margin-top:10px;padding:10px 12px;border:1px solid #B45309;border-radius:8px;background:#FFFBEB;color:#78350F;font-size:0.8rem;font-weight:600;line-height:1.45;">
+                        Payment options are temporarily unavailable. Please try again later or contact the store.
+                    </div>
                 </div>
 
             </div>
@@ -1812,6 +1815,12 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? [], JSON
     };
 
     window.selectPaymentMethod = function(method) {
+        var selectedOption = null;
+        document.querySelectorAll('.co-pay-option[data-method]').forEach(function(option) {
+            if (option.dataset.method === method) selectedOption = option;
+        });
+        if (!selectedOption || selectedOption.style.display === 'none') return false;
+
         activePaymentMethod = method;
         document.querySelectorAll('.co-pay-option').forEach(function(opt) {
             opt.classList.toggle('selected', opt.dataset.method === method);
@@ -1832,6 +1841,7 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? [], JSON
             }
         }
         if (typeof window.renderCheckoutItems === 'function') window.renderCheckoutItems();
+        return true;
     };
 
     /* Render Cart Items */
@@ -2686,6 +2696,15 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? [], JSON
                 if (isRecommended && recommendedMethod === '') recommendedMethod = option.dataset.method;
             }
         });
+        var paymentUnavailable = document.getElementById('coPaymentUnavailable');
+        var placeOrderButton = document.getElementById('coPlaceOrderBtn');
+        if (paymentUnavailable) paymentUnavailable.hidden = visibleMethods.length > 0;
+        if (placeOrderButton && visibleMethods.length === 0) {
+            placeOrderButton.disabled = true;
+            placeOrderButton.setAttribute('aria-disabled', 'true');
+            var placeOrderLabel = placeOrderButton.querySelector('span');
+            if (placeOrderLabel) placeOrderLabel.textContent = 'Payment temporarily unavailable';
+        }
         if (recommendedMethod && visibleMethods.indexOf(recommendedMethod) !== -1) {
             window.selectPaymentMethod(recommendedMethod);
         } else if (visibleMethods.length && visibleMethods.indexOf(activePaymentMethod) === -1) {

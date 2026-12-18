@@ -433,9 +433,9 @@ $runner->run('OrderManager - Get By Phone (Mock)', function() use ($runner) {
     $runner->assertEquals(0, count($results));
 });
 
-$runner->run('OrderManager - Update Status (Mock)', function() use ($runner) {
+$runner->run('OrderManager - Update Status Fails Closed (Offline)', function() use ($runner) {
     $result = OrderManager::updateStatus('DT-ORD-TEST', 'dispatched');
-    $runner->assertTrue($result);
+    $runner->assertFalse($result, 'Order status must not report success when no saved order database is available.');
 });
 
 $runner->run('OrderManager - Delete Order (Mock)', function() use ($runner) {
