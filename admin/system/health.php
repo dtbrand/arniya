@@ -17,6 +17,10 @@ use DTBrand\SystemManager;
 
 $sm        = SystemManager::getInstance();
 $health    = $sm->runHealthChecks();
+$sm->recordHealthSnapshot($health);
+$healthHistory = $sm->getHealthHistory(20);
+$healthHistoryReadStatus = $sm->getHealthHistoryReadStatus();
+$healthHistoryWriteStatus = $sm->getHealthHistoryWriteStatus();
 $pillars   = $health['pillars']    ?? [];
 $overall   = $health['overall']    ?? 'unknown';
 $checkedAt = $health['checked_at'] ?? date('Y-m-d H:i:s');
@@ -75,7 +79,7 @@ $iconMap = [
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
                         System Health Monitor
                     </h1>
-                    <p class="adm-page-subtitle" style="margin:4px 0 0;color:#64748B;font-size:.82rem;">Infrastructure status snapshot. Only the database check reports measured response time.</p>
+                    <p class="adm-page-subtitle" style="margin:4px 0 0;color:#64748B;font-size:.82rem;">Infrastructure status snapshot. Only the database check reports measured response time; saved history contains statuses and measured latency only.</p>
                 </div>
                 <div style="display:flex;gap:8px;">
                     <button class="sys-btn-gold" onclick="window.location.reload()">
@@ -173,13 +177,54 @@ $iconMap = [
                 <?php endif; ?>
             </div>
 
-            <!-- History status -->
+            <!-- Persisted history -->
             <div class="sys-card">
                 <div class="sys-card-head">
                     <h3 class="sys-card-title">Health History Tracking</h3>
                 </div>
-                <div class="sys-card-body" style="padding:28px;text-align:center;color:#94A3B8;font-size:12.5px;">
-                    Health history and sparklines are not implemented. This page only displays the current request snapshot.
+                <div class="sys-card-body" style="padding:16px;">
+                    <?php if ($healthHistoryReadStatus === 'database' && $healthHistoryWriteStatus === 'saved'): ?>
+                        <?php if ($healthHistory !== []): ?>
+                        <div style="overflow-x:auto;">
+                            <table class="sys-table" style="width:100%;min-width:520px;">
+                                <thead><tr><th>Checked at</th><th>Overall</th><th>Pillars</th><th>Database latency</th></tr></thead>
+                                <tbody>
+                                <?php foreach ($healthHistory as $historyRow):
+                                    $historyStatuses = ['pass' => 0, 'warn' => 0, 'fail' => 0, 'unknown' => 0];
+                                    $historyDatabaseLatency = null;
+                                    foreach (($historyRow['pillars'] ?? []) as $historyPillar) {
+                                        if (!is_array($historyPillar)) continue;
+                                        $historyStatus = strtolower((string)($historyPillar['status'] ?? 'unknown'));
+                                        if (isset($historyStatuses[$historyStatus])) $historyStatuses[$historyStatus]++;
+                                        if (($historyPillar['name'] ?? '') === 'database' && is_numeric($historyPillar['latency'] ?? null)) {
+                                            $historyDatabaseLatency = (float)$historyPillar['latency'];
+                                        }
+                                    }
+                                    $historyOverall = in_array($historyRow['overall_status'] ?? '', ['pass', 'warn', 'fail', 'unknown'], true)
+                                        ? $historyRow['overall_status']
+                                        : 'unknown';
+                                ?>
+                                    <tr>
+                                        <td><?= htmlspecialchars((string)($historyRow['checked_at'] ?? ''), ENT_QUOTES, 'UTF-8') ?></td>
+                                        <td><span class="sys-health-badge <?= htmlspecialchars($historyOverall, ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars(strtoupper($historyOverall), ENT_QUOTES, 'UTF-8') ?></span></td>
+                                        <td><?= (int)$historyStatuses['pass'] ?> pass · <?= (int)$historyStatuses['warn'] ?> warn · <?= (int)$historyStatuses['fail'] ?> fail · <?= (int)$historyStatuses['unknown'] ?> unknown</td>
+                                        <td><?= $historyDatabaseLatency === null ? '—' : htmlspecialchars(number_format($historyDatabaseLatency, 1), ENT_QUOTES, 'UTF-8') . ' ms' ?></td>
+                                    </tr>
+                                <?php endforeach; ?>
+                                </tbody>
+                            </table>
+                        </div>
+                        <p style="margin:10px 0 0;color:#64748B;font-size:11px;">Showing up to 20 recent checks. Snapshots older than 90 days are removed during the next saved check.</p>
+                        <?php else: ?>
+                        <p role="status" style="margin:0;color:#64748B;font-size:12.5px;">No health snapshots have been stored yet.</p>
+                        <?php endif; ?>
+                    <?php elseif ($healthHistoryReadStatus === 'demo'): ?>
+                        <p role="status" style="margin:0;color:#64748B;font-size:12.5px;">Health history is not saved in demo mode. Connect persistent database storage to record checks.</p>
+                    <?php elseif ($healthHistoryReadStatus === 'query_error' || $healthHistoryWriteStatus === 'query_error'): ?>
+                        <p role="alert" style="margin:0;color:#991B1B;font-size:12.5px;">Health history could not be stored or read. Apply the system health history migration and verify database permissions.</p>
+                    <?php else: ?>
+                        <p role="status" style="margin:0;color:#64748B;font-size:12.5px;">Health history storage is unavailable; the current request snapshot is shown above and was not saved.</p>
+                    <?php endif; ?>
                 </div>
             </div>
 

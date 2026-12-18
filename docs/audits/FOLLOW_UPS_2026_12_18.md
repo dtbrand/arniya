@@ -35,3 +35,9 @@
 - The integrations dashboard rendered zero “Successful connector probes” even though connector health probes are not implemented. That number suggested a measured failure count instead of unavailable evidence.
 - The stats API now returns `null` for unmeasured live connectivity, and the dashboard renders an em dash with an explicit unavailable-probe label. A regression assertion covers both the service value and UI rendering.
 - Validation: integrations admin suite (151/151), PHP lint for the changed source, page, and test files, Prettier for the audit note, and `git diff --check` passed. The dashboard now matches the null semantics already used for probe latency and webhook health.
+
+## 340. Persist privacy-bounded system health history
+
+- The system health admin page showed only its current request snapshot and explicitly reported that history was not implemented. Added a migration-backed history table and a 20-row admin history view, with best-effort 90-day retention.
+- Stored snapshots are allowlisted to pillar names, status labels, and measured latency. Runtime values, error text, server details, request metadata, IP addresses, and credentials are not persisted. Demo mode and missing/unavailable schema are reported distinctly in the page.
+- Validation: focused history and migration tests (8 tests, 245 assertions), full PHPUnit suite (152 tests, 962 assertions), PHP lint for all changed PHP files, and `git diff --check` passed. PHPStan reported 31 existing findings in other repository files; it reported none in the changed health manager or admin page. GitHub CI is pending. The migration has not been applied to production.

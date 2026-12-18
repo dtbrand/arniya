@@ -40,6 +40,7 @@ class MigrationRunnerTest extends TestCase
         $this->assertContains('2026_08_30_000001_add_brands_and_admin_tables.sql', $migrations);
         $this->assertContains('2026_08_31_000001_seed_ethnic_pillars_and_subcategories.sql', $migrations);
         $this->assertContains('2026_09_02_000001_create_payment_gateways_and_webhooks.sql', $migrations);
+        $this->assertContains('2026_12_19_000001_create_system_health_history.sql', $migrations);
 
         // Verify sorted ordering
         $sorted = $migrations;

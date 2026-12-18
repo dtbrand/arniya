@@ -31,6 +31,8 @@ class SystemManager
     private static ?self $instance = null;
     private ?\PDO $pdo = null;
     private ?bool $databaseReachable = null;
+    private string $healthHistoryReadStatus = 'not_checked';
+    private string $healthHistoryWriteStatus = 'not_attempted';
 
     private function __construct(?\PDO $pdo = null)
     {
@@ -2456,6 +2458,114 @@ HTML;
             'pillars' => $pillars,
             'checked_at' => date('Y-m-d H:i:s')
         ];
+    }
+
+    /**
+     * Persist a privacy-bounded health snapshot for the admin history view.
+     * Values, error strings, server details, IPs, and credentials are omitted.
+     */
+    public function recordHealthSnapshot(array $health): bool
+    {
+        $this->healthHistoryWriteStatus = 'unavailable';
+        if (!$this->databaseAvailable()) {
+            $this->healthHistoryWriteStatus = Database::isMockMode() ? 'demo' : 'unavailable';
+            return false;
+        }
+
+        $allowedNames = ['database', 'php', 'disk', 'memory', 'ssl', 'cache', 'queue', 'web'];
+        $allowedStatuses = ['pass', 'warn', 'fail', 'unknown'];
+        $pillars = [];
+        foreach (($health['pillars'] ?? []) as $pillar) {
+            if (!is_array($pillar)) continue;
+            $name = strtolower((string)($pillar['name'] ?? ''));
+            $status = strtolower((string)($pillar['status'] ?? 'unknown'));
+            if (!in_array($name, $allowedNames, true) || !in_array($status, $allowedStatuses, true)) continue;
+
+            $latency = $pillar['latency'] ?? null;
+            $pillars[] = [
+                'name' => $name,
+                'status' => $status,
+                'latency' => is_numeric($latency) && is_finite((float)$latency) && (float)$latency >= 0
+                    ? round((float)$latency, 1)
+                    : null,
+            ];
+        }
+        if ($pillars === []) {
+            $this->healthHistoryWriteStatus = 'invalid_snapshot';
+            return false;
+        }
+
+        $overall = strtolower((string)($health['overall'] ?? 'unknown'));
+        if (!in_array($overall, ['pass', 'warn', 'fail'], true)) $overall = 'unknown';
+        $pillarsJson = json_encode($pillars, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        if (!is_string($pillarsJson)) {
+            $this->healthHistoryWriteStatus = 'invalid_snapshot';
+            return false;
+        }
+
+        try {
+            $checkedAt = date('Y-m-d H:i:s');
+            $stmt = $this->pdo->prepare(
+                'INSERT INTO `system_health_history` (`overall_status`, `pillars_json`, `checked_at`) VALUES (?, ?, ?)'
+            );
+            $stmt->execute([$overall, $pillarsJson, $checkedAt]);
+            $this->healthHistoryWriteStatus = 'saved';
+
+            // Keep a bounded 90-day window without affecting a successful insert
+            // if the cleanup query is unavailable on a legacy deployment.
+            try {
+                $cutoff = (new \DateTimeImmutable())->modify('-90 days')->format('Y-m-d H:i:s');
+                $cleanup = $this->pdo->prepare('DELETE FROM `system_health_history` WHERE `checked_at` < ?');
+                $cleanup->execute([$cutoff]);
+            } catch (\Throwable $cleanupError) {
+                error_log('SystemManager health history retention cleanup failed: ' . $cleanupError->getMessage());
+            }
+            return true;
+        } catch (\Throwable $e) {
+            $this->healthHistoryWriteStatus = 'query_error';
+            error_log('SystemManager health snapshot write failed: ' . $e->getMessage());
+            return false;
+        }
+    }
+
+    /** Return the most recent persisted snapshots; limit is clamped before SQL. */
+    public function getHealthHistory(int $limit = 20): array
+    {
+        $this->healthHistoryReadStatus = 'unavailable';
+        if (!$this->databaseAvailable()) {
+            $this->healthHistoryReadStatus = Database::isMockMode() ? 'demo' : 'unavailable';
+            return [];
+        }
+
+        $limit = max(1, min(100, $limit));
+        try {
+            $stmt = $this->pdo->query(
+                'SELECT `id`, `overall_status`, `pillars_json`, `checked_at` FROM `system_health_history` ORDER BY `checked_at` DESC, `id` DESC LIMIT ' . $limit
+            );
+            $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+            foreach ($rows as &$row) {
+                $decoded = json_decode((string)($row['pillars_json'] ?? ''), true);
+                $row['pillars'] = is_array($decoded) ? $decoded : [];
+                unset($row['pillars_json']);
+            }
+            unset($row);
+            $this->healthHistoryReadStatus = 'database';
+            return $rows;
+        } catch (\Throwable $e) {
+            $this->healthHistoryReadStatus = 'query_error';
+            error_log('SystemManager health history read failed: ' . $e->getMessage());
+            return [];
+        }
+    }
+
+    public function getHealthHistoryReadStatus(): string
+    {
+        return $this->healthHistoryReadStatus;
+    }
+
+    public function getHealthHistoryWriteStatus(): string
+    {
+        return $this->healthHistoryWriteStatus;
     }
 
     /**
