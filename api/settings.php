@@ -8,9 +8,9 @@
  * that only raised toasts. The `settings` key-value table ships with the
  * 2026_08_30 migration — this endpoint makes it usable.
  *
- * Reads and writes require the system settings permission. Writes are also
- * limited to keys exposed by the store, company, shipping, and CMS editors;
- * arbitrary system/security settings must use their dedicated controls.
+ * Reads require system log-view access. Business settings writes require the
+ * system settings permission; public CMS writes require marketing edit and
+ * publish permissions. Each write remains limited to its editor's fields.
  *
  * Actions (POST): save ({settings: {key: value}})   Action (GET): list
  */
@@ -38,9 +38,16 @@ require_once __DIR__ . '/_guard.php';
 
 use DTBrand\Database;
 
-dt_api_require_admin('read or change store settings');
-if ($method === 'POST') {
-    dt_api_require_csrf();
+if ($method === 'GET') {
+    dt_api_require_admin('read store settings');
+} elseif (!dt_api_is_admin()) {
+    http_response_code(401);
+    echo json_encode([
+        'success' => false,
+        'error' => 'unauthorized',
+        'message' => 'Admin sign-in required to change settings. Please sign in at /admin/login.php and try again.'
+    ]);
+    exit;
 }
 
 $pdo = Database::getConnection();
@@ -69,17 +76,85 @@ $mockDefaults = [
 // The settings table also contains system controls (for example maintenance
 // mode and access policy); a generic admin form must never be able to mutate
 // those by submitting an arbitrary key.
+$cmsSettingsEditorKeys = [
+    'contact_showroom_address', 'contact_whatsapp_hotline', 'contact_wholesale_line',
+    'contact_support_email', 'contact_wholesale_email', 'contact_business_hours',
+    'contact_gstin', 'about_headline', 'about_narrative', 'about_looms_stat',
+    'about_wholesale_stat', 'about_meta_desc'
+];
 $settingsEditorKeys = [
     'site_name', 'store_title', 'store_tagline', 'support_phone', 'support_email',
     'whatsapp_number', 'company_legal_name', 'company_gstin', 'company_pan',
     'company_address', 'company_state', 'company_pincode', 'order_prefix',
     'warehouse_address', 'warehouse_city', 'warehouse_state', 'warehouse_pincode',
     'free_shipping_threshold', 'flat_shipping_retail', 'flat_shipping_trade',
-    'default_courier', 'contact_showroom_address', 'contact_whatsapp_hotline',
-    'contact_wholesale_line', 'contact_support_email', 'contact_wholesale_email',
-    'contact_business_hours', 'contact_gstin', 'about_headline', 'about_narrative',
-    'about_looms_stat', 'about_wholesale_stat', 'about_meta_desc'
+    'default_courier', ...$cmsSettingsEditorKeys
 ];
+
+if ($method === 'POST') {
+    $decodedPayload = json_decode((string)file_get_contents('php://input'), true);
+    $payload = is_array($decodedPayload) && $decodedPayload !== [] ? $decodedPayload : $_POST;
+    $kv = $payload['settings'] ?? null;
+    if (!is_array($kv) || $kv === []) {
+        if (array_key_exists('key_name', $payload)) {
+            $keyName = $payload['key_name'];
+            $kv = is_string($keyName) ? [$keyName => ($payload['value'] ?? '')] : null;
+        } elseif (is_array($payload)) {
+            $candidate = [];
+            foreach ($payload as $k => $v) {
+                if (!in_array($k, ['action', 'csrf_token', 'save_settings'], true) && is_string($k) && strlen($k) <= 100) {
+                    $candidate[$k] = $v;
+                }
+            }
+            if ($candidate !== []) {
+                $kv = $candidate;
+            }
+        }
+    }
+
+    if (!is_array($kv) || $kv === []) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'message' => 'No settings supplied. Send settings: { key: value, … }.']);
+        exit;
+    }
+
+    $normalizedSettings = [];
+    $containsCmsSettings = false;
+    $containsBusinessSettings = false;
+    foreach ($kv as $key => $value) {
+        $key = is_string($key) ? trim($key) : '';
+        if ($key === '' || !in_array($key, $settingsEditorKeys, true) || !is_scalar($value)) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'One or more settings fields are unsupported.']);
+            exit;
+        }
+        $value = (string)$value;
+        if (strlen($value) > 65535) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'A settings value is too long.']);
+            exit;
+        }
+        if (in_array($key, $cmsSettingsEditorKeys, true)) {
+            $containsCmsSettings = true;
+        } else {
+            $containsBusinessSettings = true;
+        }
+        $normalizedSettings[$key] = $value;
+    }
+
+    if ($containsCmsSettings && $containsBusinessSettings) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => 'mixed_settings_permissions', 'message' => 'Save business settings and public CMS content in separate requests.']);
+        exit;
+    }
+    if ($containsCmsSettings) {
+        dt_api_require_admin('edit public CMS contact and about content', 'marketing');
+        dt_api_require_admin('publish public CMS contact and about content', 'marketing');
+    } else {
+        dt_api_require_admin('change store settings', 'system');
+    }
+    dt_api_require_csrf();
+}
 
 if ($pdo === null || Database::isMockMode()) {
     if ($method === 'POST') {
@@ -112,62 +187,33 @@ if ($pdo === null || Database::isMockMode()) {
 
 // Self-heal for installs predating the 2026_08_30 migration.
 try {
-    $pdo->exec("CREATE TABLE IF NOT EXISTS `settings` (
-        `id` INT AUTO_INCREMENT PRIMARY KEY,
-        `key_name` VARCHAR(100) NOT NULL UNIQUE,
-        `value` TEXT NULL,
-        `updated_at` DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+    if ($pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `settings` (
+            `id` INTEGER PRIMARY KEY AUTOINCREMENT,
+            `key_name` TEXT NOT NULL UNIQUE,
+            `value` TEXT NULL,
+            `updated_at` TEXT DEFAULT CURRENT_TIMESTAMP
+        )");
+    } else {
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `settings` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `key_name` VARCHAR(100) NOT NULL UNIQUE,
+            `value` TEXT NULL,
+            `updated_at` DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+    }
 } catch (\Throwable $e) {
 }
 
 if ($method === 'POST') {
-    $payload = json_decode((string)file_get_contents('php://input'), true) ?: $_POST;
-    $kv = $payload['settings'] ?? null;
-    if (!is_array($kv) || empty($kv)) {
-        if (isset($payload['key_name'])) {
-            $kv = [$payload['key_name'] => $payload['value'] ?? ''];
-        } elseif (is_array($payload)) {
-            $candidate = [];
-            foreach ($payload as $k => $v) {
-                if (!in_array($k, ['action', 'csrf_token', 'save_settings'], true) && is_string($k) && strlen($k) <= 100) {
-                    $candidate[$k] = $v;
-                }
-            }
-            if (!empty($candidate)) {
-                $kv = $candidate;
-            }
-        }
-    }
-
-    if (!is_array($kv) || empty($kv)) {
-        http_response_code(400);
-        echo json_encode(['success' => false, 'message' => 'No settings supplied. Send settings: { key: value, … }.']);
-        exit;
-    }
-
-    $normalizedSettings = [];
-    foreach ($kv as $key => $value) {
-        $key = is_string($key) ? trim($key) : '';
-        if ($key === '' || !in_array($key, $settingsEditorKeys, true) || !is_scalar($value)) {
-            http_response_code(400);
-            echo json_encode(['success' => false, 'message' => 'One or more settings fields are unsupported.']);
-            exit;
-        }
-        $value = (string)$value;
-        if (strlen($value) > 65535) {
-            http_response_code(400);
-            echo json_encode(['success' => false, 'message' => 'A settings value is too long.']);
-            exit;
-        }
-        $normalizedSettings[$key] = $value;
-    }
-
     try {
         $pdo->beginTransaction();
+        $settingsDriver = $pdo->getAttribute(\PDO::ATTR_DRIVER_NAME);
+        $upsertSql = $settingsDriver === 'sqlite'
+            ? 'INSERT INTO settings (key_name, `value`) VALUES (?, ?) ON CONFLICT(key_name) DO UPDATE SET `value` = excluded.`value`'
+            : 'INSERT INTO settings (key_name, `value`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)';
         $stmt = $pdo->prepare(
-            'INSERT INTO settings (key_name, `value`) VALUES (?, ?)
-             ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)'
+            $upsertSql
         );
         $saved = 0;
         foreach ($normalizedSettings as $key => $value) {
@@ -180,9 +226,17 @@ if ($method === 'POST') {
         if (file_exists(__DIR__ . '/../src/AuditManager.php')) {
             require_once __DIR__ . '/../src/AuditManager.php';
             try {
-                \DTBrand\AuditManager::getInstance()->log('settings', 'update', "Saved {$saved} store setting(s)", [
-                    'keys' => array_keys($normalizedSettings),
-                    'admin' => $_SESSION['admin_user']['email'] ?? 'admin'
+                $adminId = $_SESSION['admin_user']['id'] ?? $_SESSION['admin_user_id'] ?? null;
+                $settingsArea = $containsCmsSettings ? 'cms' : 'store';
+                \DTBrand\AuditManager::getInstance()->log([
+                    'action' => 'update',
+                    'entity_type' => 'settings',
+                    'entity_id' => $settingsArea,
+                    'user_id' => is_numeric($adminId) ? (int)$adminId : null,
+                    'user_name' => (string)($_SESSION['admin_user']['email'] ?? $_SESSION['admin_user_name'] ?? 'admin'),
+                    'actor_role' => (string)($_SESSION['admin_user']['role'] ?? $_SESSION['admin_role'] ?? 'admin'),
+                    'new_values' => ['keys' => array_keys($normalizedSettings), 'count' => $saved],
+                    'details' => "Saved {$saved} {$settingsArea} setting(s)."
                 ]);
             } catch (\Throwable $ae) {}
         }
