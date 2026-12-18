@@ -153,6 +153,9 @@ jobs:
       - name: Install Candidate Database Schema
         run: php database/migrate.php run
 
+      - name: Verify Legacy Order Item Total Backfill
+        run: php tests/integration/mysql_legacy_order_item_totals_migration.php
+
       - name: Seed Disposable Browser Fixtures
         run: php .github/scripts/seed-e2e-candidate.php
 
