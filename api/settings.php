@@ -122,13 +122,6 @@ try {
 }
 
 if ($method === 'POST') {
-    $sessionRole = strtolower((string)($_SESSION['admin_user']['role'] ?? ''));
-    if ($sessionRole !== 'super_admin' && $sessionRole !== 'admin') {
-        http_response_code(403);
-        echo json_encode(['success' => false, 'message' => 'Only an Admin may change store settings.']);
-        exit;
-    }
-
     $payload = json_decode((string)file_get_contents('php://input'), true) ?: $_POST;
     $kv = $payload['settings'] ?? null;
     if (!is_array($kv) || empty($kv)) {

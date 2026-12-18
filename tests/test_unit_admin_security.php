@@ -58,6 +58,7 @@ it("Super Admin has unrestricted bypass on reports:export", $manager->hasPermiss
 it("Admin role has permission products:create", $manager->hasPermission('admin', 'products', 'create') === true);
 it("Admin role has permission orders:refund", $manager->hasPermission('admin', 'orders', 'refund') === true);
 it("Admin role denied users:manage_users", $manager->hasPermission('admin', 'users', 'manage_users') === false);
+it("Admin role needs an explicit grant for system:manage_settings", $manager->hasPermission('admin', 'system', 'manage_settings') === false);
 it("Admin role may approve manually verified payments", $manager->hasPermission('admin', 'payments', 'approve') === true);
 it("Operations Manager has permission inventory:adjust_stock", $manager->hasPermission('manager', 'inventory', 'adjust_stock') === true);
 it("Operations Manager denied products:delete", $manager->hasPermission('manager', 'products', 'delete') === false);
@@ -80,6 +81,8 @@ if (in_array('sqlite', PDO::getAvailableDrivers(), true)) {
     it("Unsupported module grants are rejected", ($badMatrix['success'] ?? true) === false);
     $superMatrix = $permissionManager->saveRolePermissions('super_admin', []);
     it("The Super Admin permission matrix is immutable", ($superMatrix['success'] ?? true) === false && $permissionManager->hasPermission('super_admin', 'system', 'manage_settings'));
+    $settingsGrant = $permissionManager->saveRolePermissions('manager', ['system' => ['view_logs', 'manage_settings']]);
+    it("A custom settings grant is honored for a non-admin staff role", ($settingsGrant['success'] ?? false) === true && $permissionManager->hasPermission('manager', 'system', 'manage_settings'));
 }
 
 $adminPerms = $manager->getRolePermissions('admin');

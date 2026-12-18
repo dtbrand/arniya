@@ -140,7 +140,8 @@ if ($dbLive) {
 }
 $dashboardRole = strtolower((string)($_SESSION['admin_user']['role'] ?? ''));
 $dashboardCanCreateBackup = $dbLive && $dashboardRole === 'super_admin';
-$dashboardCanSaveStoreProfile = $admSettingsReadStatus === 'database' && in_array($dashboardRole, ['admin', 'super_admin'], true);
+$dashboardCanSaveStoreProfile = $admSettingsReadStatus === 'database'
+    && \DTBrand\AdminSecurityManager::checkCurrentPermission('system', 'manage_settings');
 
 /** Scalar aggregate. Returns $fallback when there is no database. */
 $dtNum = function (string $sql, float $fallback = 0.0) use ($db, $dbLive): float {
@@ -2561,7 +2562,7 @@ Offer: {Verified Offer}</textarea>
                             <?php if ($admSettingsReadStatus !== 'database'): ?>
                                 <p role="alert" style="margin:0;color:#92400E;font-size:0.8rem;">Saved settings could not be confirmed, so this form is read-only. Check the database before editing profile values.</p>
                             <?php elseif (!$dashboardCanSaveStoreProfile): ?>
-                                <p role="status" style="margin:0;color:#64748B;font-size:0.8rem;">Saving store settings requires an Admin or Super Admin account.</p>
+                                <p role="status" style="margin:0;color:#64748B;font-size:0.8rem;">Saving store settings requires the system settings permission.</p>
                             <?php endif; ?>
                             <div style="display:flex;gap:8px;flex-wrap:wrap;">
                             <button type="submit" id="admSaveStoreSettingsBtn" class="dt-btn dt-btn-gold" style="margin-top:10px; align-self:flex-start;" <?= $dashboardCanSaveStoreProfile ? '' : 'disabled aria-disabled="true" title="Saved settings and Admin permissions are required"' ?>>

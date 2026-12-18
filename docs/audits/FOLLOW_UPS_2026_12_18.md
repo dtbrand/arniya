@@ -89,3 +89,14 @@
 - The footer displayed a green Hostinger synchronization status, a fixed database version, and 14 active CRM WebSocket sessions without measuring any of them. The WhatsApp mobile dock also showed a permanent green live dot.
 - Replaced the claims with a direct link to the measured System Health Monitor and removed the unmeasured live indicator. The monitor runs its checks when opened.
 - Added regression coverage for the footer claims, health link, and removed live indicator. Validation: focused footer regression (2 tests, 8 assertions), full PHPUnit (172 tests, 1,103 assertions), Admin Comprehensive suite (181/181), PHP lint, Prettier for the audit log, and `git diff --check` passed. No hosting, database, or CRM state was changed.
+
+## 349. Make cron schedule edits explicit and report manual-run results
+
+- Added a Super Admin-only schedule editor with validated cron expressions and visible save/failure feedback. Failed toggles restore their prior state, and manual runs refresh the displayed schedule/run status.
+- Added schedule regression coverage and kept cron execution protected by the existing lock behavior. Validation: full PHPUnit (173 tests, 1,109 assertions), API security (303/303), Admin Comprehensive (181/181), cron schedule/lock checks, ESLint (0 errors), changed-file formatting, and the CI workflow checks passed. No production cron job was run.
+
+## 350. Align store settings editors with RBAC and correct the trade shipping label
+
+- The settings API enforces `system:manage_settings`, but shared settings pages used a Super Admin-only UI check, while the dashboard enabled Admin saves based on role alone. The forms and dashboard now use the same permission decision as the API; explicitly granted staff roles are honored, and default Admin stays read-only until granted that permission. The API no longer adds a conflicting hardcoded role gate. Its existing field allowlist, CSRF validation, and persistent-storage checks remain in place.
+- Renamed the trade shipping setting to state that it applies to both wholesale and retailer accounts, matching `CartManager` behavior.
+- Validation: settings regression (23/23), dashboard regression (130/130), Admin Security (1,274/1,274), full PHPUnit (173 tests, 1,109 assertions), PHP lint for all changed PHP files, and `git diff --check` passed. No production settings or shipping data were changed.
