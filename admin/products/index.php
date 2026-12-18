@@ -40,6 +40,29 @@ if ($requestedBrandId <= 0 && $requestedBrandName !== '') {
     }
 }
 
+// New Arrivals follows the saved storefront curation, including its order.
+// Do not label every catalogue product as a new arrival when the list is empty
+// or the curation table cannot be read.
+$newArrivalOrderByProduct = [];
+$newArrivalDataAvailable = false;
+if ($pdo !== null && !Database::isMockMode()) {
+    try {
+        $newArrivalStatement = $pdo->prepare(
+            "SELECT product_id, sort_order FROM curated_product_lists WHERE list_type = ? AND is_active = 1 ORDER BY sort_order ASC, id ASC"
+        );
+        $newArrivalStatement->execute(['new_arrival']);
+        foreach ($newArrivalStatement->fetchAll(PDO::FETCH_ASSOC) as $curatedRow) {
+            $productId = (int)($curatedRow['product_id'] ?? 0);
+            if ($productId > 0 && !isset($newArrivalOrderByProduct[$productId])) {
+                $newArrivalOrderByProduct[$productId] = (int)($curatedRow['sort_order'] ?? 0);
+            }
+        }
+        $newArrivalDataAvailable = true;
+    } catch (\Throwable $e) {
+        error_log('Product list new-arrival curation is unavailable: ' . $e->getMessage());
+    }
+}
+
 // The Best Sellers filter and cards use recorded order quantities, never review
 // volume or a hard-coded badge. Keep the filter unavailable when that source
 // cannot be read instead of presenting a false zero.
@@ -99,8 +122,10 @@ foreach ($productsList as $p) {
     if ($bestSellerDataAvailable && ($soldUnitsByProduct[(int)($p['id'] ?? 0)] ?? 0) > 0) {
         $bestSellerCount++;
     }
+    if ($newArrivalDataAvailable && isset($newArrivalOrderByProduct[(int)($p['id'] ?? 0)])) {
+        $newArrivalCount++;
+    }
 }
-$newArrivalCount = $totalProductsCount;
 
 $page_title = "Products";
 $active_nav = "products";
@@ -400,7 +425,7 @@ $active_subnav = "";
                 <li><a href="javascript:void(0)" onclick="filterWpProducts('Out of Stock', this)">Out of stock <span class="count">(<?php echo $outOfStockCount; ?>)</span></a> <span class="sep">|</span></li>
                 <li><a href="javascript:void(0)" onclick="filterWpProducts('Featured', this)">Featured <span class="count">(<?php echo $featuredCount; ?>)</span></a> <span class="sep">|</span></li>
                 <li><a href="javascript:void(0)" id="filterBestSellers" aria-disabled="<?= $bestSellerDataAvailable ? 'false' : 'true' ?>" title="<?= $bestSellerDataAvailable ? 'Ranked from recorded order quantities' : 'Recorded order data is unavailable' ?>" onclick="filterWpProducts('Best Seller', this)">Best Sellers <span class="count"><?= $bestSellerDataAvailable ? '(' . $bestSellerCount . ')' : '(—)' ?></span></a> <span class="sep">|</span></li>
-                <li><a href="javascript:void(0)" onclick="filterWpProducts('New Arrival', this)">New Arrivals <span class="count">(<?php echo $newArrivalCount; ?>)</span></a></li>
+                <li><a href="javascript:void(0)" id="filterNewArrivals" aria-disabled="<?= $newArrivalDataAvailable ? 'false' : 'true' ?>" title="<?= $newArrivalDataAvailable ? 'Uses the saved storefront New Arrivals list' : 'Saved New Arrivals data is unavailable' ?>" onclick="filterWpProducts('New Arrival', this)">New Arrivals <span class="count"><?= $newArrivalDataAvailable ? '(' . $newArrivalCount . ')' : '(—)' ?></span></a></li>
             </ul>
 
             <!-- 4. Top Toolbar: Bulk Actions, Filter Dropdowns & Rule-Compliant Search Input -->
@@ -462,7 +487,7 @@ $active_subnav = "";
             <!-- ======================================================== -->
             <div id="productTableView" class="wp-table-card" style="background:#fff; border:1px solid #c3c4c7; border-radius:6px; overflow:hidden; box-shadow:0 1px 3px rgba(0,0,0,0.05);">
                 <div class="wp-table-responsive" style="width:100%; overflow-x:auto; -webkit-overflow-scrolling:touch;">
-                    <table class="wp-list-table" id="wpProductsTable" data-best-seller-data-available="<?= $bestSellerDataAvailable ? '1' : '0' ?>" style="width:100%; min-width:780px; border-collapse:collapse;">
+                    <table class="wp-list-table" id="wpProductsTable" data-best-seller-data-available="<?= $bestSellerDataAvailable ? '1' : '0' ?>" data-new-arrival-data-available="<?= $newArrivalDataAvailable ? '1' : '0' ?>" style="width:100%; min-width:780px; border-collapse:collapse;">
                         <thead>
                             <tr style="background:#f6f7f7; border-bottom:1px solid #c3c4c7;">
                                 <th style="width: 32px; text-align: center; padding:8px 6px;">
@@ -502,6 +527,8 @@ $active_subnav = "";
                                 ][$statusKey] ?? 'Unknown';
                                 $isFeatured = !empty($p['is_featured']);
                                 $isBestSeller = $bestSellerDataAvailable && ($soldUnitsByProduct[$productId] ?? 0) > 0;
+                                $isNewArrival = $newArrivalDataAvailable && isset($newArrivalOrderByProduct[$productId]);
+                                $newArrivalOrder = $isNewArrival ? $newArrivalOrderByProduct[$productId] : 0;
                                 $createdAt = (string)($p['created_at'] ?? '');
                                 $catName = $p['category'] ?? 'Silk Sarees';
                                 $sku = $p['sku'] ?? ('DT-SKU-' . $p['id']);
@@ -511,7 +538,7 @@ $active_subnav = "";
                                 $revCount = (int)($p['reviews_count'] ?? 0);
                                 $brandName = !empty($p['brand']) ? $p['brand'] : "DT Brand's";
                                 ?>
-                                <tr id="<?= htmlspecialchars($rowId, ENT_QUOTES, 'UTF-8') ?>" data-product-id="<?= $productId ?>" data-created-at="<?= htmlspecialchars($createdAt, ENT_QUOTES, 'UTF-8') ?>" data-cat="<?= htmlspecialchars((string)$catName, ENT_QUOTES, 'UTF-8') ?>" data-brand-id="<?= (int)($p['brand_id'] ?? 0) ?>" data-brand="<?= htmlspecialchars((string)$brandName, ENT_QUOTES, 'UTF-8') ?>" data-stock="<?= $isOut ? 'Out of stock' : ($isLow ? 'Low stock' : 'In stock') ?>" data-status="<?= htmlspecialchars($statusKey, ENT_QUOTES, 'UTF-8') ?>" data-featured="<?= $isFeatured ? '1' : '0' ?>" data-best-seller="<?= $isBestSeller ? '1' : '0' ?>" style="border-bottom:1px solid #f0f0f1; transition:background 0.15s;" onmouseover="this.style.background='#FDFBF7'" onmouseout="this.style.background='transparent'">
+                                <tr id="<?= htmlspecialchars($rowId, ENT_QUOTES, 'UTF-8') ?>" data-product-id="<?= $productId ?>" data-created-at="<?= htmlspecialchars($createdAt, ENT_QUOTES, 'UTF-8') ?>" data-new-arrival="<?= $isNewArrival ? '1' : '0' ?>" data-new-arrival-order="<?= $newArrivalOrder ?>" data-cat="<?= htmlspecialchars((string)$catName, ENT_QUOTES, 'UTF-8') ?>" data-brand-id="<?= (int)($p['brand_id'] ?? 0) ?>" data-brand="<?= htmlspecialchars((string)$brandName, ENT_QUOTES, 'UTF-8') ?>" data-stock="<?= $isOut ? 'Out of stock' : ($isLow ? 'Low stock' : 'In stock') ?>" data-status="<?= htmlspecialchars($statusKey, ENT_QUOTES, 'UTF-8') ?>" data-featured="<?= $isFeatured ? '1' : '0' ?>" data-best-seller="<?= $isBestSeller ? '1' : '0' ?>" style="border-bottom:1px solid #f0f0f1; transition:background 0.15s;" onmouseover="this.style.background='#FDFBF7'" onmouseout="this.style.background='transparent'">
                                     <td style="text-align: center; padding:8px 6px;">
                                         <input type="checkbox" class="wp-row-check" value="<?= $p['id'] ?>" style="cursor:pointer; width:14px; height:14px;">
                                     </td>
@@ -605,13 +632,15 @@ $active_subnav = "";
                     $marginDiffLabel = ($marginDiff >= 0 ? '+₹' : '−₹') . number_format(abs($marginDiff));
                     $cardMoq = max(0, (int)($p['moq'] ?? 0));
                     $cardIsBestSeller = $bestSellerDataAvailable && ($soldUnitsByProduct[$cardProductId] ?? 0) > 0;
+                    $cardIsNewArrival = $newArrivalDataAvailable && isset($newArrivalOrderByProduct[$cardProductId]);
+                    $cardNewArrivalOrder = $cardIsNewArrival ? $newArrivalOrderByProduct[$cardProductId] : 0;
                     $cardStatusKey = strtolower(trim((string)($p['status'] ?? 'draft')));
                     $cardQty = (int)($p['stock_qty'] ?? 0);
                     $cardStock = $cardQty <= 0 ? 'out of stock' : ($cardQty < 20 ? 'low stock' : 'in stock');
                     $cardIsFeatured = !empty($p['is_featured']);
                     $cardCreatedAt = (string)($p['created_at'] ?? '');
                     ?>
-                    <div class="dt-ws-card" id="<?= htmlspecialchars($cardId, ENT_QUOTES, 'UTF-8') ?>" data-product-id="<?= $cardProductId ?>" data-created-at="<?= htmlspecialchars($cardCreatedAt, ENT_QUOTES, 'UTF-8') ?>" data-status="<?= htmlspecialchars($cardStatusKey, ENT_QUOTES, 'UTF-8') ?>" data-stock="<?= $cardStock ?>" data-featured="<?= $cardIsFeatured ? '1' : '0' ?>" data-best-seller="<?= $cardIsBestSeller ? '1' : '0' ?>">
+                    <div class="dt-ws-card" id="<?= htmlspecialchars($cardId, ENT_QUOTES, 'UTF-8') ?>" data-product-id="<?= $cardProductId ?>" data-created-at="<?= htmlspecialchars($cardCreatedAt, ENT_QUOTES, 'UTF-8') ?>" data-new-arrival="<?= $cardIsNewArrival ? '1' : '0' ?>" data-new-arrival-order="<?= $cardNewArrivalOrder ?>" data-status="<?= htmlspecialchars($cardStatusKey, ENT_QUOTES, 'UTF-8') ?>" data-stock="<?= $cardStock ?>" data-featured="<?= $cardIsFeatured ? '1' : '0' ?>" data-best-seller="<?= $cardIsBestSeller ? '1' : '0' ?>">
                         <div style="position:relative;">
                             <img src="<?= htmlspecialchars($img, ENT_QUOTES, 'UTF-8') ?>" onerror="this.onerror=null;this.src='/assets/images/no-image.svg';" class="dt-ws-card-img" alt="<?= htmlspecialchars((string)$p['title'], ENT_QUOTES, 'UTF-8') ?>">
                             <?php if ($cardIsBestSeller): ?><span class="adm-badge" style="position:absolute; top:8px; left:8px; background:#8A681F; color:#fff; font-weight:700; font-size:10px;">Best Seller</span><?php endif; ?>
@@ -815,6 +844,12 @@ function filterWpProducts(status, linkElem) {
         }
         return;
     }
+    if (filterKey === 'new arrival' && table?.dataset.newArrivalDataAvailable !== '1') {
+        if (typeof window.showToast === 'function') {
+            window.showToast('Saved New Arrivals data is unavailable; the list cannot be filtered.', 'error');
+        }
+        return;
+    }
 
     const links = document.querySelectorAll('.wp-subsubsub a');
     links.forEach(l => l.classList.remove('current'));
@@ -825,13 +860,9 @@ function filterWpProducts(status, linkElem) {
     const rowBody = document.getElementById('wpProductsTableBody');
     const grid = document.getElementById('productGridView');
     if (filterKey === 'new arrival') {
-        const newestFirst = (a, b) => {
-            const dateA = Date.parse(a.dataset.createdAt || '') || 0;
-            const dateB = Date.parse(b.dataset.createdAt || '') || 0;
-            return dateB - dateA || (Number(b.dataset.productId) - Number(a.dataset.productId));
-        };
-        if (rowBody) Array.from(rowBody.querySelectorAll('tr')).sort(newestFirst).forEach(row => rowBody.appendChild(row));
-        if (grid) Array.from(grid.querySelectorAll('.dt-ws-card')).sort(newestFirst).forEach(card => grid.appendChild(card));
+        const curationOrder = (a, b) => Number(a.dataset.newArrivalOrder || 0) - Number(b.dataset.newArrivalOrder || 0);
+        if (rowBody) Array.from(rowBody.querySelectorAll('tr')).sort(curationOrder).forEach(row => rowBody.appendChild(row));
+        if (grid) Array.from(grid.querySelectorAll('.dt-ws-card')).sort(curationOrder).forEach(card => grid.appendChild(card));
     }
 
     const rows = document.querySelectorAll('#wpProductsTableBody tr');
@@ -846,6 +877,7 @@ function filterWpProducts(status, linkElem) {
             const dataStock = (r.getAttribute('data-stock') || '').toLowerCase();
             const isFeatured = r.getAttribute('data-featured') === '1';
             const isBestSeller = r.getAttribute('data-best-seller') === '1';
+            const isNewArrival = r.getAttribute('data-new-arrival') === '1';
 
             let match = false;
             if (filterKey === 'featured') {
@@ -857,7 +889,7 @@ function filterWpProducts(status, linkElem) {
             } else if (filterKey === 'draft') {
                 match = dataStatus === 'draft';
             } else if (filterKey === 'new arrival') {
-                match = true;
+                match = isNewArrival;
             } else {
                 match = txt.includes(filterKey) || dataStatus.includes(filterKey) || dataStock.includes(filterKey);
             }
@@ -878,7 +910,7 @@ function filterWpProducts(status, linkElem) {
             else if (filterKey === 'best seller') match = c.dataset.bestSeller === '1';
             else if (filterKey === 'published') match = ['in_stock', 'low_stock', 'out_of_stock', 'published'].includes(cardStatus);
             else if (filterKey === 'draft') match = cardStatus === 'draft';
-            else if (filterKey === 'new arrival') match = true;
+            else if (filterKey === 'new arrival') match = c.dataset.newArrival === '1';
             else match = txt.includes(filterKey) || cardStatus.includes(filterKey) || cardStock.includes(filterKey);
             c.style.display = match ? 'flex' : 'none';
         }
