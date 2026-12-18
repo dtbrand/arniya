@@ -703,8 +703,8 @@ class OrderManagerTest extends TestCase
 
         // Reseller customer
         $pdo->exec("
-            INSERT INTO customers (id, name, phone, email, type, status, created_at)
-            VALUES (1201, 'Vandana Reseller', '9898989898', 'vandana@reseller.in', 'reseller', 'active', datetime('now'))
+            INSERT INTO customers (id, name, phone, email, type, status, kyc_status, created_at)
+            VALUES (1201, 'Vandana Reseller', '9898989898', 'vandana@reseller.in', 'reseller', 'active', 'verified', datetime('now'))
         ");
 
         $pdo->exec("
