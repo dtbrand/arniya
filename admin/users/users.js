@@ -11,6 +11,51 @@ function dtSecurityFetch(url, options) {
     return fetch(url, options);
 }
 
+var dtSecurityActionsPending = Object.create(null);
+
+function dtRunConfirmedSecurityAction(message, action, fields, failureMessage) {
+    if (typeof window.dtShowConfirmModal !== 'function') {
+        dtShowToast('Secure confirmation is unavailable. No security action was taken.', 'error');
+        return;
+    }
+
+    window.dtShowConfirmModal(message, function() {
+        var data = new FormData();
+        data.append('action', action);
+        Object.keys(fields || {}).forEach(function(key) { data.append(key, fields[key]); });
+        var requestKey = action + ':' + JSON.stringify(fields || {});
+        if (dtSecurityActionsPending[requestKey]) {
+            dtShowToast('This security action is already being processed.', 'info');
+            return;
+        }
+        dtSecurityActionsPending[requestKey] = true;
+        var actionSaved = false;
+
+        dtSecurityFetch('/api/admin_security.php', { method: 'POST', body: data })
+        .then(function(response) {
+            return response.json().then(function(result) {
+                return { response: response, result: result };
+            });
+        })
+        .then(function(payload) {
+            var result = payload.result;
+            if (payload.response.ok && result && result.success === true) {
+                actionSaved = true;
+                dtShowToast(result.message || 'Security action completed.', 'success');
+                setTimeout(function() { location.reload(); }, 600);
+            } else {
+                dtShowToast((result && result.message) || failureMessage, 'error');
+            }
+        })
+        .catch(function(error) {
+            dtShowToast('Network error: ' + (error.message || 'Security action failed.'), 'error');
+        })
+        .finally(function() {
+            if (!actionSaved) delete dtSecurityActionsPending[requestKey];
+        });
+    });
+}
+
 function dtOpenModal(id) {
     var modal = document.getElementById(id);
     if (modal) {
@@ -137,27 +182,12 @@ function dtSubmitEditUser(event) {
 }
 
 function dtToggleUserStatus(id) {
-    if (!confirm('Are you sure you want to toggle the active status of this account?')) return;
-    var data = new FormData();
-    data.append('action', 'toggle_user_status');
-    data.append('id', id);
-
-    dtSecurityFetch('/api/admin_security.php', {
-        method: 'POST',
-        body: data
-    })
-    .then(function(res) { return res.json(); })
-    .then(function(res) {
-        if (res.success) {
-            dtShowToast(res.message, 'success');
-            setTimeout(function() { location.reload(); }, 600);
-        } else {
-            dtShowToast(res.message || 'Failed to toggle status', 'error');
-        }
-    })
-    .catch(function(err) {
-        dtShowToast('Network error: ' + err.message, 'error');
-    });
+    dtRunConfirmedSecurityAction(
+        'Change the active status of staff account #' + Number(id) + '? This may prevent the account from signing in.',
+        'toggle_user_status',
+        { id: id },
+        'Failed to toggle status.'
+    );
 }
 
 function dtOpenResetPassword(id, name) {
@@ -201,75 +231,31 @@ function dtSubmitResetPassword(event) {
 }
 
 function dtDeleteUser(id, name) {
-    if (!confirm('CAUTION: Are you sure you want to permanently remove administrator account "' + name + '"?')) return;
-    var data = new FormData();
-    data.append('action', 'delete_user');
-    data.append('id', id);
-
-    dtSecurityFetch('/api/admin_security.php', {
-        method: 'POST',
-        body: data
-    })
-    .then(function(res) { return res.json(); })
-    .then(function(res) {
-        if (res.success) {
-            dtShowToast(res.message, 'success');
-            setTimeout(function() { location.reload(); }, 600);
-        } else {
-            dtShowToast(res.message || 'Failed to delete account', 'error');
-        }
-    })
-    .catch(function(err) {
-        dtShowToast('Network error: ' + err.message, 'error');
-    });
+    dtRunConfirmedSecurityAction(
+        'Permanently remove administrator account "' + String(name || '') + '"? This cannot be undone.',
+        'delete_user',
+        { id: id },
+        'Failed to delete account.'
+    );
 }
 
 // ── ACTIVE SESSIONS ──
 function dtRevokeSession(sessionRecordId) {
-    if (!confirm('Are you sure you want to terminate this administrative session? The user will be immediately logged out.')) return;
-    var data = new FormData();
-    data.append('action', 'revoke_session');
-    data.append('session_record_id', sessionRecordId);
-
-    dtSecurityFetch('/api/admin_security.php', {
-        method: 'POST',
-        body: data
-    })
-    .then(function(res) { return res.json(); })
-    .then(function(res) {
-        if (res.success) {
-            dtShowToast(res.message, 'success');
-            setTimeout(function() { location.reload(); }, 600);
-        } else {
-            dtShowToast(res.message || 'Failed to revoke session', 'error');
-        }
-    })
-    .catch(function(err) {
-        dtShowToast('Network error: ' + err.message, 'error');
-    });
+    dtRunConfirmedSecurityAction(
+        'Terminate administrative session record #' + Number(sessionRecordId) + '? The signed-in user will be logged out.',
+        'revoke_session',
+        { session_record_id: sessionRecordId },
+        'Failed to revoke session.'
+    );
 }
 
 function dtRevokeAllOtherSessions() {
-    if (!confirm('Are you sure you want to terminate all other active admin sessions except your current one?')) return;
-    var data = new FormData();
-    data.append('action', 'revoke_all_other_sessions');
-
-    dtSecurityFetch('/api/admin_security.php', {
-        method: 'POST',
-        body: data
-    })
-    .then(function(res) { return res.json(); })
-    .then(function(res) {
-        if (res.success) {
-            dtShowToast(res.message, 'success');
-            setTimeout(function() { location.reload(); }, 600);
-        } else {
-            dtShowToast(res.message || 'Failed to revoke sessions', 'error');
-        }
-    })
-    .catch(function(err) {
-        dtShowToast('Network error: ' + err.message, 'error');
-    });
+    dtRunConfirmedSecurityAction(
+        'Terminate every other active admin session. Your current session will remain active.',
+        'revoke_all_other_sessions',
+        {},
+        'Failed to revoke sessions.'
+    );
 }
 
 // ── PERMISSIONS MATRIX ──
