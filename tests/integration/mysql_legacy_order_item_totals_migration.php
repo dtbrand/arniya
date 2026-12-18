@@ -56,13 +56,17 @@ try {
         (3, 0.00, 0.00)");
 
     $executeMigrationForTable($pdo, $legacyTable, $migrationSql);
-    $rows = $pdo->query("SELECT `id`, `total_price` FROM `{$legacyTable}` ORDER BY `id`")->fetchAll(PDO::FETCH_KEY_PAIR);
+    $rowsStatement = $pdo->query("SELECT `id`, `total_price` FROM `{$legacyTable}` ORDER BY `id`");
+    $rows = $rowsStatement->fetchAll(PDO::FETCH_KEY_PAIR);
+    $rowsStatement->closeCursor();
     if ((float)($rows[1] ?? -1) !== 120.0 || (float)($rows[2] ?? -1) !== 77.0 || (float)($rows[3] ?? -1) !== 0.0) {
         throw new RuntimeException('Legacy backfill must copy missing totals and preserve existing values.');
     }
 
     $executeMigrationForTable($pdo, $legacyTable, $migrationSql);
-    $rerunTotal = (float)$pdo->query("SELECT `total_price` FROM `{$legacyTable}` WHERE `id` = 1")->fetchColumn();
+    $rerunStatement = $pdo->query("SELECT `total_price` FROM `{$legacyTable}` WHERE `id` = 1");
+    $rerunTotal = (float)$rerunStatement->fetchColumn();
+    $rerunStatement->closeCursor();
     if ($rerunTotal !== 120.0) {
         throw new RuntimeException('Legacy backfill must be safe to rerun.');
     }
@@ -73,7 +77,9 @@ try {
     ) ENGINE=InnoDB");
     $pdo->exec("INSERT INTO `{$canonicalTable}` (`id`, `total_price`) VALUES (1, 42.00)");
     $executeMigrationForTable($pdo, $canonicalTable, $migrationSql);
-    $canonicalTotal = (float)$pdo->query("SELECT `total_price` FROM `{$canonicalTable}` WHERE `id` = 1")->fetchColumn();
+    $canonicalStatement = $pdo->query("SELECT `total_price` FROM `{$canonicalTable}` WHERE `id` = 1");
+    $canonicalTotal = (float)$canonicalStatement->fetchColumn();
+    $canonicalStatement->closeCursor();
     if ($canonicalTotal !== 42.0) {
         throw new RuntimeException('Canonical schemas without subtotal must safely skip the backfill.');
     }
