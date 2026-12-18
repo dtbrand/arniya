@@ -123,7 +123,8 @@ if ($pdo !== null && !\DTBrand\Database::isMockMode()) {
             SELECT oi.quantity, oi.product_title, oi.sku, o.order_number, o.created_at, o.courier_name
             FROM order_items oi
             JOIN orders o ON oi.order_id = o.id
-            WHERE o.fulfillment_status != 'cancelled'
+            WHERE LOWER(COALESCE(o.order_status, '')) <> 'cancelled'
+              AND LOWER(COALESCE(o.fulfillment_status, '')) <> 'cancelled'
             ORDER BY oi.id DESC
             LIMIT 15
         ");

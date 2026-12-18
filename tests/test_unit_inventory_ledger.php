@@ -271,9 +271,11 @@ assert_test(
 $ledgerPage = (string)file_get_contents(__DIR__ . '/../admin/inventory/ledger.php');
 assert_test(
     str_contains($stockOutPage, 'Recent Order Items')
+        && str_contains($stockOutPage, "LOWER(COALESCE(o.order_status, '')) <> 'cancelled'")
+        && str_contains($stockOutPage, "LOWER(COALESCE(o.fulfillment_status, '')) <> 'cancelled'")
         && !str_contains($stockOutPage, 'Surat Dispatch Lead')
         && !str_contains($stockOutPage, 'Placed orders will automatically log stock deductions here'),
-    "Stock-out page labels order records accurately and does not invent an operator"
+    "Stock-out page excludes cancellations recorded in either order state and does not invent an operator"
 );
 assert_test(
     str_contains($ledgerPage, 'isLedgerAvailable()')
