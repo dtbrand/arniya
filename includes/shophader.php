@@ -1933,6 +1933,21 @@ if (typeof window.closeWishlistDrawer !== 'function') {
         });
     }
 
+    function safeSearchProductUrl(product) {
+        var id = Number(product && product.id);
+        return Number.isSafeInteger(id) && id > 0 ? '/product.php?id=' + id : '/shop.php';
+    }
+
+    function safeSearchImage(value) {
+        try {
+            var url = new URL(String(value || ''), window.location.origin);
+            if ((url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password) return url.href;
+        } catch {
+            return '/assets/images/no-image.svg';
+        }
+        return '/assets/images/no-image.svg';
+    }
+
     function highlightKeywords(text, q) {
         text = escapeSearchHtml(text);
         if (!q || !text) return text;
@@ -1988,8 +2003,8 @@ if (typeof window.closeWishlistDrawer !== 'function') {
                 data.products.forEach(function (p) {
                     var pTitle = p.title || p.name;
                     var highlightedTitle = highlightKeywords(pTitle, q);
-                    html += '<a href="' + escapeSearchHtml(p.url) + '" class="mobile-sugg-product-card">' +
-                            '<img src="' + escapeSearchHtml(p.image) + '" class="mobile-sugg-thumb" alt="' + escapeSearchHtml(pTitle) + '" loading="lazy" onerror="this.src=\'/assets/images/no-image.svg\';" />' +
+                    html += '<a href="' + escapeSearchHtml(safeSearchProductUrl(p)) + '" class="mobile-sugg-product-card">' +
+                            '<img src="' + escapeSearchHtml(safeSearchImage(p.image)) + '" class="mobile-sugg-thumb" alt="' + escapeSearchHtml(pTitle) + '" loading="lazy" onerror="this.src=\'/assets/images/no-image.svg\';" />' +
                             '<div class="mobile-sugg-details">' +
                             '<div class="mobile-sugg-title">' + highlightedTitle + '</div>' +
                             '<div style="display:flex;gap:4px;margin-top:3px;align-items:center;">' +
@@ -2009,8 +2024,8 @@ if (typeof window.closeWishlistDrawer !== 'function') {
                 data.products.forEach(function (p) {
                     var pTitle = p.title || p.name;
                     var highlightedTitle = highlightKeywords(pTitle, q);
-                    html += '<a href="' + escapeSearchHtml(p.url) + '" class="dt-sugg-product-item">' +
-                            '<img src="' + escapeSearchHtml(p.image) + '" class="dt-sugg-thumb" alt="' + escapeSearchHtml(pTitle) + '" loading="lazy" onerror="this.src=\'/assets/images/no-image.svg\';" />' +
+                    html += '<a href="' + escapeSearchHtml(safeSearchProductUrl(p)) + '" class="dt-sugg-product-item">' +
+                            '<img src="' + escapeSearchHtml(safeSearchImage(p.image)) + '" class="dt-sugg-thumb" alt="' + escapeSearchHtml(pTitle) + '" loading="lazy" onerror="this.src=\'/assets/images/no-image.svg\';" />' +
                             '<div class="dt-sugg-info">' +
                             '<div class="dt-sugg-title">' + highlightedTitle + '</div>' +
                             '<div class="dt-sugg-meta">' +
@@ -2061,7 +2076,11 @@ if (typeof window.closeWishlistDrawer !== 'function') {
                 var currentQuery = currentInput ? String(currentInput.value || '').trim().slice(0, 120) : requestQuery;
                 var currentCategory = isMobile ? currentMobileCat : (searchCat ? String(searchCat.value || 'All') : 'All');
                 if (requestId !== searchSuggestionSequences[source] || currentQuery !== requestQuery || currentCategory !== requestCategory) return;
-                var data = (res.data || res.results || {});
+                var data = res && (res.data || res.results);
+                if (!data || typeof data !== 'object') data = {};
+                data.products = Array.isArray(data.products) ? data.products.filter(function (item) { return item && typeof item === 'object' && !Array.isArray(item); }) : [];
+                data.categories = Array.isArray(data.categories) ? data.categories.filter(function (item) { return item && typeof item === 'object' && !Array.isArray(item); }) : [];
+                data.trending = Array.isArray(data.trending) ? data.trending.filter(function (item) { return typeof item === 'string' || typeof item === 'number'; }) : [];
                 var html = renderSuggestionsHTML(data, query, isMobile);
                 targetContainer.innerHTML = html;
                 if (!isMobile && suggDropdown) {
