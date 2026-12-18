@@ -56,6 +56,60 @@ test.describe('DT Brand\'s Core E-Commerce & Admin Flows', () => {
     await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('dtbrands_cart') || '[]').length)).toBe(1);
   });
 
+  test('Checkout cart clear failure survives reload without restoring the stale server bag', async ({ page }) => {
+    const postActions = [];
+    let viewRequests = 0;
+    await page.addInitScript(() => localStorage.removeItem('dtbrands_cart'));
+    await page.route('**/api/cart.php', async (route) => {
+      if (route.request().method() !== 'POST') {
+        viewRequests += 1;
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            success: true,
+            items: viewRequests === 1 ? [] : [{ product_id: 9902, name: 'Stale server item', qty: 1, unit_price: 300 }],
+          }),
+        });
+        return;
+      }
+
+      const payload = route.request().postDataJSON();
+      postActions.push(payload.action);
+      if (payload.action === 'clear') {
+        await route.fulfill({
+          status: 503,
+          contentType: 'application/json',
+          body: JSON.stringify({ success: false, error: 'cart_storage_unavailable' }),
+        });
+        return;
+      }
+
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: true, items: [] }),
+      });
+    });
+
+    await page.goto('/shop.php', { waitUntil: 'domcontentloaded' });
+    await expect.poll(() => page.evaluate(() => typeof window.dtClearCartServer)).toBe('function');
+    await page.evaluate(() => {
+      localStorage.setItem('dtbrands_cart', '[]');
+      return window.dtClearCartServer();
+    });
+
+    const syncNotice = page.locator('#dtCartSyncNotice');
+    await expect(syncNotice).toContainText('saved cart could not be cleared');
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('dtbrands_cart_clear_pending'))).toBe('1');
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect.poll(() => postActions.includes('sync')).toBe(true);
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('dtbrands_cart_clear_pending'))).toBeNull();
+    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('dtbrands_cart') || '[]').length)).toBe(0);
+    expect(viewRequests).toBe(1);
+  });
+
   test('Single product page renders details and action buttons', async ({ page }) => {
     const response = await page.goto('/product.php', { waitUntil: 'domcontentloaded' });
     expect(response?.status()).toBe(200);

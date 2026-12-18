@@ -372,6 +372,7 @@ $checkoutSource = (string)file_get_contents(__DIR__ . '/../Shared/checkout.php')
 $checkoutManagerSource = (string)file_get_contents(__DIR__ . '/../src/CheckoutManager.php');
 $orderManagerSource = (string)file_get_contents(__DIR__ . '/../src/OrderManager.php');
 $ordersApiSource = (string)file_get_contents(__DIR__ . '/../api/orders.php');
+$cartSyncSource = (string)file_get_contents(__DIR__ . '/../assets/js/dt-cart-sync.js');
 assertTest(
     str_contains($checkoutSource, "sessionStorage.getItem('dt_checkout_pending_order_number')")
         && str_contains($checkoutSource, "sessionStorage.setItem('dt_checkout_pending_order_number'")
@@ -381,8 +382,11 @@ assertTest(
 );
 assertTest(
     !str_contains($checkoutManagerSource, 'CartManager::clearCart(')
-        && str_contains($checkoutSource, "action: 'clear'"),
-    'Persisted cart is kept until checkout reaches its order confirmation step'
+        && str_contains($checkoutSource, 'window.dtClearCartServer()')
+        && str_contains($cartSyncSource, 'CART_CLEAR_PENDING_KEY')
+        && str_contains($cartSyncSource, 'Saved cart clear was not confirmed.')
+        && str_contains($cartSyncSource, 'if (hasPendingCartClear())'),
+    'Checkout clears the persisted bag at order confirmation and retries safely without rehydrating stale cart data'
 );
 assertTest(
     str_contains($ordersApiSource, "'idempotency_conflict'")

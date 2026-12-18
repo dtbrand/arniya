@@ -2649,16 +2649,30 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? [], JSON
         // Clear cart and sync all storefront widgets + SQL backend immediately without reload
         localStorage.removeItem('dtbrands_cart');
         window.cartState = [];
-        try {
-            var csrfMeta = document.querySelector('meta[name="csrf-token"]');
-            var csrfTok = (csrfMeta && csrfMeta.getAttribute('content')) || window.DT_CSRF_TOKEN || '';
-            fetch('/api/cart.php', {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfTok },
-                body: JSON.stringify({ action: 'clear', csrf_token: csrfTok })
-            }).catch(function() {});
-        } catch (e) {}
+        if (typeof window.dtClearCartServer === 'function') {
+            window.dtClearCartServer();
+        } else {
+            try {
+                var csrfMeta = document.querySelector('meta[name="csrf-token"]');
+                var csrfTok = (csrfMeta && csrfMeta.getAttribute('content')) || window.DT_CSRF_TOKEN || '';
+                fetch('/api/cart.php', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfTok },
+                    body: JSON.stringify({ action: 'clear', csrf_token: csrfTok })
+                }).then(function(response) {
+                    return response.json().catch(function() { return null; }).then(function(result) {
+                        if (!response.ok || !result || result.success !== true) {
+                            throw new Error('Saved cart clear was not confirmed.');
+                        }
+                    });
+                }).catch(function() {
+                    showCoNotice('Order is confirmed, but the saved cart could not be cleared. Refresh your cart before starting another order.', false);
+                });
+            } catch (e) {
+                showCoNotice('Order is confirmed, but the saved cart could not be cleared. Refresh your cart before starting another order.', false);
+            }
+        }
         if (typeof window.dtSyncBadges === 'function') window.dtSyncBadges();
         if (typeof window.updateGlobalBadges === 'function') window.updateGlobalBadges();
         if (typeof window.renderCart === 'function') window.renderCart();
