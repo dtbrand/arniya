@@ -1778,7 +1778,7 @@ class ReportManager
 
             case 'products':
                 $prods = $productsExport ?? self::getProductsPerformanceReport(0);
-                fputcsv($out, ['Product ID', 'SKU', 'Title', 'Category', 'Listed Unit Price (INR)', 'Cost Price (INR)', 'Margin (%)', 'Stock', 'Lifetime Units Sold', 'Recorded Order Item Subtotal (INR)', 'Lifetime Volume Band']);
+                fputcsv($out, ['Product ID', 'SKU', 'Title', 'Category', 'Listed Unit Price (INR)', 'Cost Price (INR)', 'Margin (%)', 'Stock', 'Lifetime Units Sold', 'Recorded Order Item Total (INR)', 'Lifetime Volume Band']);
                 foreach ($prods['products'] as $p) {
                     fputcsv($out, [
                         $p['id'],
@@ -1798,7 +1798,7 @@ class ReportManager
 
             case 'categories':
                 $cats = $categoriesExport ?? self::getCategoriesReport();
-                fputcsv($out, ['Category Name', 'Products', 'Units Sold', 'Recorded Order Item Subtotal (INR)', 'Average Listed Price (INR)', 'Subtotal Share (%)']);
+                fputcsv($out, ['Category Name', 'Products', 'Units Sold', 'Recorded Order Item Total (INR)', 'Average Listed Price (INR)', 'Item Total Share (%)']);
                 foreach ($cats['categories'] as $c) {
                     fputcsv($out, [
                         self::sanitizeCsvValue($c['name']),

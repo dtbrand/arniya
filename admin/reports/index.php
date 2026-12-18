@@ -237,7 +237,7 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                 </div>
                                 <div>
                                     <div class="dt-report-nav-title">Product Sales Performance</div>
-                                    <div class="dt-report-nav-desc">Lifetime units and recorded order item subtotals with current listed price and stock.</div>
+                                    <div class="dt-report-nav-desc">Lifetime units and recorded order item totals with current listed price and stock.</div>
                                 </div>
                             </div>
                             <div class="dt-report-nav-bottom">

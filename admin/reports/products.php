@@ -59,7 +59,7 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                         <span>Product Sales Performance</span>
                         <span class="dt-badge gold">Catalog Intelligence</span>
                     </h1>
-                    <p class="adm-page-subtitle">Lifetime units sold and order item subtotals are shown alongside current listed price and stock. Product cost and margin are unavailable until recorded.</p>
+                    <p class="adm-page-subtitle">Lifetime units sold and recorded order item totals are shown alongside current listed price and stock. Product cost and margin are unavailable until recorded.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:10px; align-items:center;">
                     <a href="/admin/reports/" class="dt-btn dt-btn-pale">
@@ -96,7 +96,7 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                 <div class="dt-report-table-header">
                     <div class="dt-report-table-title">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>
-                        <span>Product Rankings (By Recorded Order Item Subtotal)</span>
+                        <span>Product Rankings (By Recorded Order Item Total)</span>
                     </div>
                     <span class="dt-badge gold"><?= $reportUnavailable ? 'N/A' : count($products) ?> SKUs Listed</span>
                 </div>
@@ -111,7 +111,7 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                 <th style="text-align:center;">Margin</th>
                                 <th style="text-align:center;">Live Stock</th>
                                 <th style="text-align:center;">Units Sold</th>
-                                <th style="text-align:right;">Order Item Subtotal</th>
+                                <th style="text-align:right;">Recorded Order Item Total</th>
                                 <th style="text-align:center;">Lifetime Volume Band</th>
                             </tr>
                         </thead>
