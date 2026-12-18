@@ -63,14 +63,20 @@ if ($pdo !== null && !Database::isMockMode()) {
     }
 }
 
-// The Best Sellers filter and cards use recorded order quantities, never review
-// volume or a hard-coded badge. Keep the filter unavailable when that source
-// cannot be read instead of presenting a false zero.
+// Best Sellers counts all-time units from paid/completed/credit orders and
+// excludes cancelled or returned orders. Keep the filter unavailable when its
+// source cannot be read instead of presenting a false zero.
 $soldUnitsByProduct = [];
 $bestSellerDataAvailable = false;
 if ($pdo !== null && !Database::isMockMode()) {
     try {
-        $salesStatement = $pdo->query('SELECT product_id, COALESCE(SUM(quantity), 0) AS units_sold FROM order_items GROUP BY product_id');
+        $salesStatement = $pdo->query("SELECT oi.product_id, COALESCE(SUM(oi.quantity), 0) AS units_sold
+            FROM order_items oi
+            INNER JOIN orders o ON o.id = oi.order_id
+            WHERE LOWER(COALESCE(o.payment_status, '')) IN ('paid', 'completed', 'credit')
+              AND LOWER(COALESCE(o.order_status, '')) NOT IN ('cancelled', 'return_initiated', 'returned', 'refunded')
+              AND LOWER(COALESCE(o.fulfillment_status, '')) NOT IN ('cancelled', 'return_initiated', 'returned', 'refunded')
+            GROUP BY oi.product_id");
         foreach ($salesStatement->fetchAll(PDO::FETCH_ASSOC) as $salesRow) {
             $productId = (int)($salesRow['product_id'] ?? 0);
             $unitsSold = (int)($salesRow['units_sold'] ?? 0);
@@ -424,7 +430,7 @@ $active_subnav = "";
                 <li><a href="javascript:void(0)" onclick="filterWpProducts('Low Stock', this)">Low stock <span class="count">(<?php echo $lowStockCount; ?>)</span></a> <span class="sep">|</span></li>
                 <li><a href="javascript:void(0)" onclick="filterWpProducts('Out of Stock', this)">Out of stock <span class="count">(<?php echo $outOfStockCount; ?>)</span></a> <span class="sep">|</span></li>
                 <li><a href="javascript:void(0)" onclick="filterWpProducts('Featured', this)">Featured <span class="count">(<?php echo $featuredCount; ?>)</span></a> <span class="sep">|</span></li>
-                <li><a href="javascript:void(0)" id="filterBestSellers" aria-disabled="<?= $bestSellerDataAvailable ? 'false' : 'true' ?>" title="<?= $bestSellerDataAvailable ? 'Ranked from recorded order quantities' : 'Recorded order data is unavailable' ?>" onclick="filterWpProducts('Best Seller', this)">Best Sellers <span class="count"><?= $bestSellerDataAvailable ? '(' . $bestSellerCount . ')' : '(—)' ?></span></a> <span class="sep">|</span></li>
+                <li><a href="javascript:void(0)" id="filterBestSellers" aria-disabled="<?= $bestSellerDataAvailable ? 'false' : 'true' ?>" title="<?= $bestSellerDataAvailable ? 'All-time units in paid, completed, or credit orders; cancelled and returned orders excluded' : 'Eligible order data is unavailable' ?>" onclick="filterWpProducts('Best Seller', this)">Best Sellers <span class="count"><?= $bestSellerDataAvailable ? '(' . $bestSellerCount . ')' : '(—)' ?></span></a> <span class="sep">|</span></li>
                 <li><a href="javascript:void(0)" id="filterNewArrivals" aria-disabled="<?= $newArrivalDataAvailable ? 'false' : 'true' ?>" title="<?= $newArrivalDataAvailable ? 'Uses the saved storefront New Arrivals list' : 'Saved New Arrivals data is unavailable' ?>" onclick="filterWpProducts('New Arrival', this)">New Arrivals <span class="count"><?= $newArrivalDataAvailable ? '(' . $newArrivalCount . ')' : '(—)' ?></span></a></li>
             </ul>
 
@@ -840,7 +846,7 @@ function filterWpProducts(status, linkElem) {
     const table = document.getElementById('wpProductsTable');
     if (filterKey === 'best seller' && table?.dataset.bestSellerDataAvailable !== '1') {
         if (typeof window.showToast === 'function') {
-            window.showToast('Recorded order data is unavailable; best sellers cannot be ranked.', 'error');
+            window.showToast('Eligible paid or credit order data is unavailable; best sellers cannot be ranked.', 'error');
         }
         return;
     }

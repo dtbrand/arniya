@@ -32,12 +32,18 @@ use DTBrand\ProductCatalog;
 
 $allProducts = ProductCatalog::getAll(true);
 
-/* Units actually sold per product, so "best sellers" means what it says. */
+/* All-time eligible units sold; exclude unpaid, cancelled, and returned orders. */
 $soldByProduct = [];
 $dbCur = Database::getConnection();
 if ($dbCur !== null && !Database::isMockMode()) {
     try {
-        $stCur = $dbCur->query("SELECT product_id, COALESCE(SUM(quantity), 0) AS n FROM order_items GROUP BY product_id");
+        $stCur = $dbCur->query("SELECT oi.product_id, COALESCE(SUM(oi.quantity), 0) AS n
+            FROM order_items oi
+            INNER JOIN orders o ON o.id = oi.order_id
+            WHERE LOWER(COALESCE(o.payment_status, '')) IN ('paid', 'completed', 'credit')
+              AND LOWER(COALESCE(o.order_status, '')) NOT IN ('cancelled', 'return_initiated', 'returned', 'refunded')
+              AND LOWER(COALESCE(o.fulfillment_status, '')) NOT IN ('cancelled', 'return_initiated', 'returned', 'refunded')
+            GROUP BY oi.product_id");
         foreach ($stCur->fetchAll(\PDO::FETCH_ASSOC) as $rCur) {
             $soldByProduct[(int)$rCur['product_id']] = (int)$rCur['n'];
         }
@@ -52,7 +58,7 @@ if ($active_subnav === 'best-sellers') {
     usort($rows, static function ($a, $b) use ($soldByProduct) {
         return ($soldByProduct[(int)$b['id']] ?? 0) <=> ($soldByProduct[(int)$a['id']] ?? 0);
     });
-    $collectionNote = 'Ranked by units actually sold, counted from order_items. A product with no sales yet is not listed.';
+    $collectionNote = 'Ranked by all-time units in paid, completed, or credit orders; cancelled and returned orders are excluded.';
 } elseif ($active_subnav === 'new-arrivals') {
     $rows = $allProducts;
     usort($rows, static function ($a, $b) { return (int)$b['id'] <=> (int)$a['id']; });

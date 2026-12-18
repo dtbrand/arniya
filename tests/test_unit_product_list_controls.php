@@ -3,6 +3,12 @@ declare(strict_types=1);
 
 $view = file_get_contents(__DIR__ . '/../admin/products/index.php');
 $script = file_get_contents(__DIR__ . '/../admin/products/products.js');
+$salesViews = [
+    $view,
+    file_get_contents(__DIR__ . '/../admin/products/best-sellers/index.php'),
+    file_get_contents(__DIR__ . '/../admin/products/featured/index.php'),
+    file_get_contents(__DIR__ . '/../admin/products/new-arrivals/index.php'),
+];
 $checks = [];
 
 $checks['featured filter membership comes from the saved product flag'] =
@@ -15,10 +21,16 @@ $checks['featured control starts in the saved state'] =
     && str_contains($view, 'aria-pressed="<?= $isFeatured ? \'true\' : \'false\' ?>"');
 
 $checks['best seller filter and card badge use recorded order quantities'] =
-    str_contains($view, 'SUM(quantity), 0) AS units_sold')
+    str_contains($view, 'SUM(oi.quantity), 0) AS units_sold')
     && str_contains($view, '$bestSellerDataAvailable && ($soldUnitsByProduct[$productId] ?? 0) > 0')
     && str_contains($view, '<?php if ($cardIsBestSeller): ?>')
     && str_contains($view, 'data-best-seller="<?= $cardIsBestSeller ? \'1\' : \'0\' ?>"');
+
+$checks['sales counts exclude unpaid, cancelled, and returned orders across product hubs'] =
+    array_reduce($salesViews, static fn(bool $ok, string $source): bool => $ok
+        && str_contains($source, 'INNER JOIN orders o ON o.id = oi.order_id')
+        && str_contains($source, "IN ('paid', 'completed', 'credit')")
+        && str_contains($source, "NOT IN ('cancelled', 'return_initiated', 'returned', 'refunded')"), true);
 
 $checks['new arrival filter uses saved curated membership and ordering'] =
     str_contains($view, "WHERE list_type = ? AND is_active = 1 ORDER BY sort_order ASC, id ASC")
