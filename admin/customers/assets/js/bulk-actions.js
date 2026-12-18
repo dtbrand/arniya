@@ -151,7 +151,16 @@
         })).then(function (results) {
             setBusy(false);
             var done = results.filter(Boolean).length;
-            toast(plural(done, 'customer') + ' deleted permanently.');
+            var failed = results.length - done;
+            if (done === 0) {
+                toast('No customers were deleted. The selected records could not be removed; selection is unchanged.');
+                return;
+            }
+            if (failed > 0) {
+                toast(plural(done, 'customer') + ' deleted permanently; ' + failed + ' failed. Reload to review the saved state.');
+            } else {
+                toast(plural(done, 'customer') + ' deleted permanently.');
+            }
             setTimeout(function () { window.location.reload(); }, 600);
         });
     };

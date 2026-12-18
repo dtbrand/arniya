@@ -145,6 +145,13 @@
     transform: translateY(-1px);
 }
 
+.wa-btn-pale:disabled {
+    opacity: 0.72;
+    cursor: not-allowed;
+    transform: none;
+    box-shadow: none;
+}
+
 /* ── Phone Chat Mockup Frame ── */
 .wa-phone-container {
     background: #111827;

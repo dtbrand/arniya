@@ -60,10 +60,10 @@ $isDemoData = Database::isMockMode();
                     <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Saved WhatsApp templates and delivery records. Meta approval and message dispatch require a configured provider.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:8px;">
-                    <button type="button" class="wa-btn-pale" onclick="DTWhatsApp.pingGateway('tplLatencyBadge', this)">
+                    <button type="button" class="wa-btn-pale" disabled aria-disabled="true" title="Provider health checks are unavailable until a real WhatsApp health client is configured">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
-                        <span>Ping Gateway</span>
-                        <small id="tplLatencyBadge" style="color:#64748B; font-weight:700;">Not checked</small>
+                        <span>Health check unavailable</span>
+                        <small id="tplLatencyBadge" style="color:#64748B; font-weight:700;">Not configured</small>
                     </button>
                     <a href="/admin/whatsapp/" class="wa-btn-pale" style="text-decoration:none;">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
@@ -231,8 +231,8 @@ $isDemoData = Database::isMockMode();
                     </div>
                     <div style="display:flex; align-items:center; gap:12px;">
                         <span class="adm-badge gold" style="font-weight:700;">Dispatch unavailable</span>
-                        <span style="font-size:0.78rem; color:#64748B;">Health: <strong id="gtwLatencyVal" style="color:#B45309;">Not checked</strong></span>
-                        <button type="button" class="wa-btn-pale" style="padding:5px 10px; font-size:11px;" onclick="DTWhatsApp.pingGateway('gtwLatencyVal', this)">Ping Meta Cloud</button>
+                        <span style="font-size:0.78rem; color:#64748B;">Health: <strong id="gtwLatencyVal" style="color:#B45309;">Not configured</strong></span>
+                        <button type="button" class="wa-btn-pale" style="padding:5px 10px; font-size:11px;" disabled aria-disabled="true" title="Provider health checks are unavailable until a real WhatsApp health client is configured">Health check unavailable</button>
                     </div>
                 </div>
             </div>
