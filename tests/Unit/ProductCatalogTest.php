@@ -717,6 +717,58 @@ class ProductCatalogTest extends TestCase
         $this->assertCount(2, $created['variants']);
     }
 
+    public function testCreateRollsBackProductWhenGalleryInsertFails(): void
+    {
+        $pdo = $this->createSqliteCatalog();
+        $this->seedCatalog($pdo);
+        $pdo->exec("CREATE TRIGGER reject_product_media_insert
+            BEFORE INSERT ON product_media
+            WHEN NEW.image_url LIKE '%reject-gallery-write%'
+            BEGIN SELECT RAISE(ABORT, 'gallery write rejected'); END;");
+        Database::setPdo($pdo, false);
+
+        $result = ProductCatalog::create([
+            'title' => 'Gallery rollback test saree',
+            'retail_price' => 5000,
+            'primary_image' => '/assets/images/gallery-primary.jpg',
+            'gallery' => [
+                '/assets/images/gallery-primary.jpg',
+                '/assets/images/reject-gallery-write.jpg'
+            ]
+        ]);
+
+        $this->assertFalse($result['success']);
+        $this->assertSame(0, (int)$pdo->query("SELECT COUNT(*) FROM products WHERE title = 'Gallery rollback test saree'")->fetchColumn());
+        $this->assertSame(3, (int)$pdo->query('SELECT COUNT(*) FROM product_media WHERE product_id = 1')->fetchColumn());
+    }
+
+    public function testUpdateRestoresProductAndGalleryWhenReplacementInsertFails(): void
+    {
+        $pdo = $this->createSqliteCatalog();
+        $this->seedCatalog($pdo);
+        $pdo->exec("CREATE TRIGGER reject_product_media_insert
+            BEFORE INSERT ON product_media
+            WHEN NEW.image_url LIKE '%reject-gallery-write%'
+            BEGIN SELECT RAISE(ABORT, 'gallery write rejected'); END;");
+        Database::setPdo($pdo, false);
+
+        $result = ProductCatalog::update(1, [
+            'title' => 'This title must roll back with the gallery',
+            'gallery' => [
+                '/assets/images/replacement-gallery.jpg',
+                '/assets/images/reject-gallery-write.jpg'
+            ]
+        ]);
+
+        $this->assertFalse($result['success']);
+        $this->assertSame('Kanjivaram Pure Zari Bridal Saree', $pdo->query('SELECT title FROM products WHERE id = 1')->fetchColumn());
+        $this->assertSame([
+            '/assets/images/kanji-primary.jpg',
+            '/assets/images/kanji-pallu.jpg',
+            'https://www.youtube.com/watch?v=saree12345'
+        ], $pdo->query('SELECT image_url FROM product_media WHERE product_id = 1 ORDER BY sort_order')->fetchAll(PDO::FETCH_COLUMN));
+    }
+
     public function testUpdateProductPreservesExistingMediaWhenOmitted(): void
     {
         $pdo = $this->createSqliteCatalog();

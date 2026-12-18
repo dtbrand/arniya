@@ -9,6 +9,8 @@
     var CART_KEY = 'dtbrands_cart';
     var WISH_KEY = 'dtbrands_wishlist';
     var _cartSyncTimer = null;
+    var _cartSyncQueue = Promise.resolve();
+    var _cartSyncVersion = 0;
 
     function getCsrfToken() {
         var meta = document.querySelector('meta[name="csrf-token"]');
@@ -213,35 +215,85 @@
         };
     }
 
+    function setCartSyncNotice(isVisible, message, isRetrying) {
+        var notice = document.getElementById('dtCartSyncNotice');
+        if (!notice && isVisible) {
+            notice = document.createElement('div');
+            notice.id = 'dtCartSyncNotice';
+            notice.setAttribute('role', 'status');
+            notice.setAttribute('aria-live', 'polite');
+            notice.style.cssText = 'position:fixed;left:16px;right:16px;bottom:16px;z-index:99998;max-width:560px;margin-left:auto;padding:12px 14px;display:flex;align-items:center;justify-content:space-between;gap:12px;background:#fff;border:1px solid #D4AF37;border-radius:10px;box-shadow:0 8px 28px rgba(17,24,39,.22);font:600 13px/1.45 Inter, sans-serif;color:#1F2937;';
+
+            var text = document.createElement('span');
+            text.setAttribute('data-cart-sync-message', '');
+            text.style.cssText = 'flex:1;min-width:0;';
+
+            var retry = document.createElement('button');
+            retry.type = 'button';
+            retry.setAttribute('data-cart-sync-retry', '');
+            retry.textContent = 'Retry sync';
+            retry.style.cssText = 'flex-shrink:0;min-height:38px;padding:0 14px;border:1px solid #8A681F;border-radius:7px;background:linear-gradient(135deg,#B8860B 0%,#D4AF37 50%,#E6CA65 100%);color:#111827;font:800 12px Inter,sans-serif;cursor:pointer;';
+            retry.addEventListener('click', function() {
+                retry.disabled = true;
+                window.dtRetryCartSync();
+            });
+
+            notice.appendChild(text);
+            notice.appendChild(retry);
+            document.body.appendChild(notice);
+        }
+        if (!notice) return;
+
+        if (!isVisible) {
+            notice.remove();
+            return;
+        }
+
+        var messageNode = notice.querySelector('[data-cart-sync-message]');
+        var retryButton = notice.querySelector('[data-cart-sync-retry]');
+        if (messageNode) messageNode.textContent = message;
+        if (retryButton) {
+            retryButton.disabled = !!isRetrying;
+            retryButton.textContent = isRetrying ? 'Retrying…' : 'Retry sync';
+        }
+    }
+
     function syncCartWithServer(cartItems) {
         clearTimeout(_cartSyncTimer);
+        var syncVersion = ++_cartSyncVersion;
+        var payloadItems = (cartItems || []).map(function(x) {
+            return {
+                id: parseInt(x.product_id || x.id, 10),
+                variant_id: x.variant_id ? parseInt(x.variant_id, 10) : null,
+                qty: parseInt(x.qty || x.quantity, 10) || 1,
+                size: x.size || '',
+                color: x.color || '',
+                lot_type: (x.selling_type === 'full_set' || x.product_type === 'full_set') ? 'full_set' : 'single'
+            };
+        }).filter(function(x) { return x.id > 0; });
+
         _cartSyncTimer = setTimeout(function() {
             var csrfTok = getCsrfToken();
-            var payloadItems = (cartItems || []).map(function(x) {
-                return {
-                    id: parseInt(x.product_id || x.id, 10),
-                    variant_id: x.variant_id ? parseInt(x.variant_id, 10) : null,
-                    qty: parseInt(x.qty || x.quantity, 10) || 1,
-                    size: x.size || '',
-                    color: x.color || '',
-                    lot_type: (x.selling_type === 'full_set' || x.product_type === 'full_set') ? 'full_set' : 'single'
-                };
-            }).filter(function(x) { return x.id > 0; });
-
-            fetch('/api/cart.php', {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfTok },
-                body: JSON.stringify({ action: 'sync', items: payloadItems, csrf_token: csrfTok })
-            })
-            .then(function(r) { return r.json(); })
-            .then(function(res) {
-                if (!res || typeof res !== 'object') return;
+            _cartSyncQueue = _cartSyncQueue.catch(function() {}).then(function() {
+                return fetch('/api/cart.php', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfTok },
+                    body: JSON.stringify({ action: 'sync', items: payloadItems, csrf_token: csrfTok })
+                }).then(function(response) {
+                    return response.json().catch(function() { return null; }).then(function(res) {
+                        if (!response.ok || !res || res.success !== true) {
+                            throw new Error('Cart synchronization was not confirmed.');
+                        }
+                        return res;
+                    });
+                });
+            }).then(function(res) {
+                if (syncVersion !== _cartSyncVersion) return;
                 window.DT_CART_SERVER_VALIDATION = res;
-                if (payloadItems.length === 0) {
-                    return;
-                }
-                if (res.success && Array.isArray(res.items) && res.items.length > 0) {
+                setCartSyncNotice(false);
+                if (payloadItems.length === 0) return;
+                if (Array.isArray(res.items) && res.items.length > 0) {
                     var current = readJsonList(CART_KEY);
                     var changed = false;
                     res.items.forEach(function(srv) {
@@ -260,10 +312,18 @@
                         dtSyncBadges();
                     }
                 }
-            })
-            .catch(function() {});
+            }).catch(function() {
+                if (syncVersion === _cartSyncVersion) {
+                    setCartSyncNotice(true, 'Your bag is saved on this device, but account sync failed. Retry to save it securely.', false);
+                }
+            });
         }, 120);
     }
+
+    window.dtRetryCartSync = function() {
+        setCartSyncNotice(true, 'Retrying saved-cart sync…', true);
+        syncCartWithServer(readJsonList(CART_KEY));
+    };
 
     function syncWishlistWithServer(action, productId, variantId) {
         var csrfTok = getCsrfToken();
