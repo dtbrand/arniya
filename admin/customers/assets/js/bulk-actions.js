@@ -131,37 +131,36 @@
             toast('Select at least one customer first.');
             return;
         }
-        if (!confirm('Are you sure you want to permanently delete ' + plural(ids.length, 'selected customer') + ' from the database? This action cannot be undone.')) {
-            return;
-        }
-        setBusy(true);
-        toast('Deleting ' + plural(ids.length, 'customer') + '…');
+        window.dtRunConfirmedAdminAction('Are you sure you want to permanently delete ' + plural(ids.length, 'selected customer') + ' from the database? This action cannot be undone.', function () {
+            setBusy(true);
+            toast('Deleting ' + plural(ids.length, 'customer') + '…');
 
-        Promise.all(ids.map(function (id) {
-            var params = new URLSearchParams();
-            params.append('action', 'delete');
-            params.append('id', String(id));
-            return window.dtAdminFetch('/api/customers.php', {
-                method: 'POST',
-                body: params,
-                headers: { 'X-Requested-With': 'XMLHttpRequest' }
-            }).then(function (res) { return res.json().catch(function () { return null; }); })
-              .then(function (json) { return !!(json && json.success); })
-              .catch(function () { return false; });
-        })).then(function (results) {
-            setBusy(false);
-            var done = results.filter(Boolean).length;
-            var failed = results.length - done;
-            if (done === 0) {
-                toast('No customers were deleted. The selected records could not be removed; selection is unchanged.');
-                return;
-            }
-            if (failed > 0) {
-                toast(plural(done, 'customer') + ' deleted permanently; ' + failed + ' failed. Reload to review the saved state.');
-            } else {
-                toast(plural(done, 'customer') + ' deleted permanently.');
-            }
-            setTimeout(function () { window.location.reload(); }, 600);
+            Promise.all(ids.map(function (id) {
+                var params = new URLSearchParams();
+                params.append('action', 'delete');
+                params.append('id', String(id));
+                return window.dtAdminFetch('/api/customers.php', {
+                    method: 'POST',
+                    body: params,
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                }).then(function (res) { return res.json().catch(function () { return null; }); })
+                  .then(function (json) { return !!(json && json.success); })
+                  .catch(function () { return false; });
+            })).then(function (results) {
+                setBusy(false);
+                var done = results.filter(Boolean).length;
+                var failed = results.length - done;
+                if (done === 0) {
+                    toast('No customers were deleted. The selected records could not be removed; selection is unchanged.');
+                    return;
+                }
+                if (failed > 0) {
+                    toast(plural(done, 'customer') + ' deleted permanently; ' + failed + ' failed. Reload to review the saved state.');
+                } else {
+                    toast(plural(done, 'customer') + ' deleted permanently.');
+                }
+                setTimeout(function () { window.location.reload(); }, 600);
+            });
         });
     };
 

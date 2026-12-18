@@ -210,26 +210,27 @@ function dtCouponToast(message, type) {
 }
 
 function reactivateCoupon(id, code) {
-    if (!confirm(`Reactivate coupon "${code}" by extending it by 30 days and adding 500 quota?`)) return;
-    const params = new URLSearchParams();
-    params.append('action', 'extend');
-    params.append('id', id);
-    params.append('days', 30);
-    params.append('add_limit', 500);
+    window.dtRunConfirmedAdminAction(`Reactivate coupon "${code}" by extending it by 30 days and adding 500 quota?`, function () {
+        const params = new URLSearchParams();
+        params.append('action', 'extend');
+        params.append('id', id);
+        params.append('days', 30);
+        params.append('add_limit', 500);
 
-    window.dtAdminFetch('/api/coupons.php', { method: 'POST', body: params })
-        .then(res => res.json())
-        .then(data => {
-            if (data && data.success) {
-                dtCouponToast(data.message || `Coupon "${code}" reactivated!`);
-                setTimeout(() => { window.location.href = '/admin/marketing/coupons.php'; }, 600);
-            } else {
-                dtCouponToast((data && data.message) || 'Failed to reactivate coupon.');
-            }
-        })
-        .catch(() => {
-            dtCouponToast('Network error while reactivating coupon.');
-        });
+        window.dtAdminFetch('/api/coupons.php', { method: 'POST', body: params })
+            .then(res => res.json())
+            .then(data => {
+                if (data && data.success) {
+                    dtCouponToast(data.message || `Coupon "${code}" reactivated!`);
+                    setTimeout(() => { window.location.href = '/admin/marketing/coupons.php'; }, 600);
+                } else {
+                    dtCouponToast((data && data.message) || 'Failed to reactivate coupon.');
+                }
+            })
+            .catch(() => {
+                dtCouponToast('Network error while reactivating coupon.');
+            });
+    });
 }
 </script>
 <script src="/admin/assets/js/admin.js?v=<?php echo time(); ?>"></script>

@@ -336,37 +336,37 @@
 
     window.deleteCustomerAddress = function (addrId, customerId) {
         if (!addrId || !customerId) return;
-        if (!confirm('Are you sure you want to remove this saved address?')) return;
-
-        window.dtAdminFetch('/api/customer_addresses.php', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-            credentials: 'same-origin',
-            body: JSON.stringify({
-                action: 'delete',
-                id: addrId,
-                customer_id: customerId
+        window.dtRunConfirmedAdminAction('Are you sure you want to remove this saved address?', function () {
+            window.dtAdminFetch('/api/customer_addresses.php', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                credentials: 'same-origin',
+                body: JSON.stringify({
+                    action: 'delete',
+                    id: addrId,
+                    customer_id: customerId
+                })
             })
-        })
-            .then(function (r) { return r.json(); })
-            .then(function (res) {
-                if (!res || !res.success) {
-                    toast(res && res.message ? res.message : 'Could not delete address.', 'danger');
-                    return;
-                }
-                toast('Address removed successfully.', 'success');
-                var card = document.getElementById('dtAdminAddrCard-' + addrId);
-                if (card) {
-                    card.style.opacity = '0';
-                    card.style.transform = 'scale(0.9)';
-                    setTimeout(function () { card.remove(); }, 300);
-                } else {
-                    setTimeout(function () { window.location.reload(); }, 600);
-                }
-            })
-            .catch(function () {
-                toast('Could not connect to server.', 'danger');
-            });
+                .then(function (r) { return r.json(); })
+                .then(function (res) {
+                    if (!res || !res.success) {
+                        toast(res && res.message ? res.message : 'Could not delete address.', 'danger');
+                        return;
+                    }
+                    toast('Address removed successfully.', 'success');
+                    var card = document.getElementById('dtAdminAddrCard-' + addrId);
+                    if (card) {
+                        card.style.opacity = '0';
+                        card.style.transform = 'scale(0.9)';
+                        setTimeout(function () { card.remove(); }, 300);
+                    } else {
+                        setTimeout(function () { window.location.reload(); }, 600);
+                    }
+                })
+                .catch(function () {
+                    toast('Could not connect to server.', 'danger');
+                });
+        });
     };
 
     // Auto switch tab from URL hash or query param if present

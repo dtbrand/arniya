@@ -209,47 +209,48 @@ function dtReviewTradeKyc(id, status, name) {
         return;
     }
     var label = status === 'verified' ? 'mark ' + name + ' as KYC verified' : 'reject ' + name + '\'s KYC';
-    if (!confirm('Please confirm you reviewed the submitted business identity and ' + label + '?')) return;
-    var params = new URLSearchParams();
-    params.append('action', 'update_kyc_status');
-    params.append('id', id);
-    params.append('kyc_status', status);
-    params.append('review_note', reviewNote);
-    window.dtAdminFetch('/api/customers.php', { method: 'POST', body: params })
-        .then(function (res) { return res.json().then(function (data) { return { ok: res.ok, data: data }; }); })
-        .then(function (result) {
-            if (!result.ok || !result.data || !result.data.success) {
-                dtApprovalToast((result.data && result.data.message) || 'Could not save KYC review.');
-                return;
-            }
-            var badge = document.getElementById('pendingKycBadge_' + id);
-            if (badge) {
-                badge.textContent = status.toUpperCase();
-                badge.className = 'dt-status-pill-clean ' + (status === 'verified' ? 'emerald' : 'crimson');
-            }
-            var cell = document.getElementById('pendingKycCell_' + id);
-            if (cell) {
-                var actions = cell.querySelectorAll('button');
-                actions.forEach(function (button) { button.remove(); });
-                var noteField = document.getElementById('kycReviewNote_' + id);
-                if (noteField) noteField.remove();
-                if (status !== 'verified') {
-                    var note = document.createElement('div');
-                    note.style.cssText = 'font-size:10px;color:#b32d2e;margin-top:5px;font-weight:700';
-                    note.textContent = 'KYC rejected — account cannot be approved.';
-                    cell.appendChild(note);
+    window.dtRunConfirmedAdminAction('Please confirm you reviewed the submitted business identity and ' + label + '?', function () {
+        var params = new URLSearchParams();
+        params.append('action', 'update_kyc_status');
+        params.append('id', id);
+        params.append('kyc_status', status);
+        params.append('review_note', reviewNote);
+        window.dtAdminFetch('/api/customers.php', { method: 'POST', body: params })
+            .then(function (res) { return res.json().then(function (data) { return { ok: res.ok, data: data }; }); })
+            .then(function (result) {
+                if (!result.ok || !result.data || !result.data.success) {
+                    dtApprovalToast((result.data && result.data.message) || 'Could not save KYC review.');
+                    return;
                 }
-            }
-            var approve = document.getElementById('approveTrade_' + id);
-            if (approve && status === 'verified') {
-                approve.disabled = false;
-                approve.removeAttribute('title');
-                approve.style.opacity = '1';
-                approve.style.cursor = 'pointer';
-            }
-            dtApprovalToast(status === 'verified' ? 'KYC marked verified. You may now approve this account.' : 'KYC rejected.');
-        })
-        .catch(function () { dtApprovalToast('Network error — KYC review was not saved.'); });
+                var badge = document.getElementById('pendingKycBadge_' + id);
+                if (badge) {
+                    badge.textContent = status.toUpperCase();
+                    badge.className = 'dt-status-pill-clean ' + (status === 'verified' ? 'emerald' : 'crimson');
+                }
+                var cell = document.getElementById('pendingKycCell_' + id);
+                if (cell) {
+                    var actions = cell.querySelectorAll('button');
+                    actions.forEach(function (button) { button.remove(); });
+                    var noteField = document.getElementById('kycReviewNote_' + id);
+                    if (noteField) noteField.remove();
+                    if (status !== 'verified') {
+                        var note = document.createElement('div');
+                        note.style.cssText = 'font-size:10px;color:#b32d2e;margin-top:5px;font-weight:700';
+                        note.textContent = 'KYC rejected — account cannot be approved.';
+                        cell.appendChild(note);
+                    }
+                }
+                var approve = document.getElementById('approveTrade_' + id);
+                if (approve && status === 'verified') {
+                    approve.disabled = false;
+                    approve.removeAttribute('title');
+                    approve.style.opacity = '1';
+                    approve.style.cursor = 'pointer';
+                }
+                dtApprovalToast(status === 'verified' ? 'KYC marked verified. You may now approve this account.' : 'KYC rejected.');
+            })
+            .catch(function () { dtApprovalToast('Network error — KYC review was not saved.'); });
+    });
 }
 
 function dtDecideTradeAccount(id, newStatus, name, tierLabel) {
@@ -257,30 +258,30 @@ function dtDecideTradeAccount(id, newStatus, name, tierLabel) {
     var question = approving
         ? 'Approve ' + name + ' for ' + tierLabel + ' pricing? They will be able to sign in and buy at ' + tierLabel.toLowerCase() + ' rates.'
         : 'Reject ' + name + '\'s ' + tierLabel + ' application? The account will be suspended and cannot sign in.';
-    if (!confirm(question)) return;
+    window.dtRunConfirmedAdminAction(question, function () {
+        var params = new URLSearchParams();
+        params.append('action', 'update_status');
+        params.append('id', id);
+        params.append('status', newStatus);
 
-    var params = new URLSearchParams();
-    params.append('action', 'update_status');
-    params.append('id', id);
-    params.append('status', newStatus);
-
-    window.dtAdminFetch('/api/customers.php', { method: 'POST', body: params })
-        .then(function (res) { return res.json(); })
-        .then(function (data) {
-            if (data && data.success) {
-                var row = document.getElementById('pendingRow_' + id);
-                if (row) row.remove();
-                dtApprovalToast(approving
-                    ? name + ' approved for ' + tierLabel + ' pricing.'
-                    : name + '\'s application was rejected.');
-                dtRefreshPendingCount();
-            } else {
-                dtApprovalToast((data && data.message) || 'Could not update this application.');
-            }
-        })
-        .catch(function () {
-            dtApprovalToast('Network error — nothing was changed. Please try again.');
-        });
+        window.dtAdminFetch('/api/customers.php', { method: 'POST', body: params })
+            .then(function (res) { return res.json(); })
+            .then(function (data) {
+                if (data && data.success) {
+                    var row = document.getElementById('pendingRow_' + id);
+                    if (row) row.remove();
+                    dtApprovalToast(approving
+                        ? name + ' approved for ' + tierLabel + ' pricing.'
+                        : name + '\'s application was rejected.');
+                    dtRefreshPendingCount();
+                } else {
+                    dtApprovalToast((data && data.message) || 'Could not update this application.');
+                }
+            })
+            .catch(function () {
+                dtApprovalToast('Network error — nothing was changed. Please try again.');
+            });
+    });
 }
 
 function dtApprovalToast(message, type) {

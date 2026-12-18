@@ -534,25 +534,26 @@ function toggleCouponStatus(id, newStatus) {
 }
 
 function deleteCoupon(id, code) {
-    if (!confirm(`Are you sure you want to permanently delete coupon "${code}"?`)) return;
-    const params = new URLSearchParams();
-    params.append('action', 'delete');
-    params.append('id', id);
+    window.dtRunConfirmedAdminAction(`Are you sure you want to permanently delete coupon "${code}"?`, function () {
+        const params = new URLSearchParams();
+        params.append('action', 'delete');
+        params.append('id', id);
 
-    window.dtAdminFetch('/api/coupons.php', { method: 'POST', body: params })
-        .then(res => res.json())
-        .then(data => {
-            if (data && data.success) {
-                const r = document.getElementById('couponRow_' + id);
-                if (r) r.remove();
-                dtCouponToast(data.message || `Coupon "${code}" deleted from database.`);
-            } else {
-                dtCouponToast((data && data.message) || `Could not delete coupon "${code}".`);
-            }
-        })
-        .catch(() => {
-            dtCouponToast(`Network error — coupon "${code}" was NOT deleted.`);
-        });
+        window.dtAdminFetch('/api/coupons.php', { method: 'POST', body: params })
+            .then(res => res.json())
+            .then(data => {
+                if (data && data.success) {
+                    const r = document.getElementById('couponRow_' + id);
+                    if (r) r.remove();
+                    dtCouponToast(data.message || `Coupon "${code}" deleted from database.`);
+                } else {
+                    dtCouponToast((data && data.message) || `Could not delete coupon "${code}".`);
+                }
+            })
+            .catch(() => {
+                dtCouponToast(`Network error — coupon "${code}" was NOT deleted.`);
+            });
+    });
 }
 </script>
 <script src="/admin/assets/js/admin.js?v=<?php echo time(); ?>"></script>

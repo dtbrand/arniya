@@ -325,7 +325,7 @@ $activeCollections = count(array_filter($collections, fn($c) => ($c['status'] ??
                                                 <input type="hidden" name="current_status" value="<?php echo $cStatus; ?>">
                                                 <button type="submit" class="dt-btn-pale" style="font-size:11px;"><?php echo $cStatus === 'active' ? 'Disable' : 'Enable'; ?></button>
                                             </form>
-                                            <form method="POST" style="margin:0;" onsubmit="return confirm('Delete this collection?');">
+                                            <form method="POST" style="margin:0;" onsubmit="return !!(window.dtConfirmAdminForm && window.dtConfirmAdminForm(this, event, 'Delete this collection?'))">
             <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                                                 <input type="hidden" name="action" value="delete_collection">
                                                 <input type="hidden" name="id" value="<?php echo $cId; ?>">

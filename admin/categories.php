@@ -184,7 +184,7 @@ $categories = ProductCatalog::getCategoriesWithDetails();
                             <td><code><?= htmlspecialchars($c['slug']) ?></code></td>
                             <td><?= (int)($c['products_count'] ?? 0) ?> SKUs</td>
                             <td>
-                                <form method="POST" style="display:inline;" onsubmit="return confirm('Are you sure you want to delete this category?');">
+                                <form method="POST" style="display:inline;" onsubmit="return !!(window.dtConfirmAdminForm && window.dtConfirmAdminForm(this, event, 'Are you sure you want to delete this category?'))">
             <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                                     <input type="hidden" name="action" value="delete" />
                                     <input type="hidden" name="id" value="<?= $c['id'] ?>" />
@@ -200,5 +200,6 @@ $categories = ProductCatalog::getCategoriesWithDetails();
 
     </main>
 
+<script src="/admin/assets/js/admin-confirm.js?v=<?= @filemtime(__DIR__ . '/assets/js/admin-confirm.js') ?: '1' ?>"></script>
 </body>
 </html>
