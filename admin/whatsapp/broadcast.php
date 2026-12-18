@@ -14,21 +14,30 @@ require_once $__dtg;
 require_once __DIR__ . '/../../src/Database.php';
 
 use DTBrand\Database;
-$isDemoData = Database::isMockMode();
+$isDemoData = Database::isDemoMode();
 
 $page_title = "WhatsApp Broadcast Studio";
 $active_nav = "whatsapp";
 $current_subnav = "broadcast";
 
 $audiences = [];
+$audienceReadStatus = 'unavailable';
 $pdoWa = Database::getConnection();
-if ($pdoWa !== null && !Database::isMockMode()) {
+if ($isDemoData) {
+    $audiences = [
+        ['type' => 'wholesale', 'label' => 'Wholesale VIP Partners', 'count' => 18],
+        ['type' => 'reseller', 'label' => 'Reseller Network', 'count' => 34],
+        ['type' => 'retailer', 'label' => 'Retailer & Boutique Owners', 'count' => 12],
+        ['type' => 'retail', 'label' => 'Direct Retail Shoppers', 'count' => 28]
+    ];
+    $audienceReadStatus = 'demo';
+} elseif ($pdoWa !== null && Database::getConnectionStatus() === 'connected') {
     try {
-        $rows = Database::query(
+        $rows = $pdoWa->query(
             "SELECT type, COUNT(*) AS c FROM customers
              WHERE status = 'active' AND phone != ''
              GROUP BY type"
-        );
+        )->fetchAll(PDO::FETCH_ASSOC);
         $labels = [
             'wholesale' => 'Wholesale VIP Partners',
             'reseller'  => 'Reseller Network',
@@ -40,19 +49,14 @@ if ($pdoWa !== null && !Database::isMockMode()) {
             if (!isset($labels[$type])) continue;
             $audiences[] = ['type' => $type, 'label' => $labels[$type], 'count' => (int)$r['c']];
         }
+        $audienceReadStatus = 'database';
     } catch (\Throwable $e) {
         $audiences = [];
+        $audienceReadStatus = 'query_error';
+        error_log('WhatsApp broadcast audience counts could not be loaded: ' . $e->getMessage());
     }
 }
-
-if (empty($audiences) && Database::isMockMode()) {
-    $audiences = [
-        ['type' => 'wholesale', 'label' => 'Wholesale VIP Partners', 'count' => 18],
-        ['type' => 'reseller', 'label' => 'Reseller Network', 'count' => 34],
-        ['type' => 'retailer', 'label' => 'Retailer & Boutique Owners', 'count' => 12],
-        ['type' => 'retail', 'label' => 'Direct Retail Shoppers', 'count' => 28]
-    ];
-}
+$canBuildLinks = $audienceReadStatus === 'database' && $audiences !== [];
 
 ?>
 <!DOCTYPE html>
@@ -94,8 +98,14 @@ if (empty($audiences) && Database::isMockMode()) {
                 </div>
             </div>
 
-            <?php if ($isDemoData): ?>
-                <div role="status" style="background:#FFFBEB;border:1px solid #FDE68A;color:#78350F;border-radius:8px;padding:10px 12px;margin-bottom:14px;">Demo audience counts are shown because the live database is unavailable. Campaign dispatch and wa.me links are disabled for demo contacts.</div>
+            <?php if ($audienceReadStatus === 'demo'): ?>
+                <div role="status" style="background:#FFFBEB;border:1px solid #FDE68A;color:#78350F;border-radius:8px;padding:10px 12px;margin-bottom:14px;">Demo audience counts are examples. Campaign dispatch and WhatsApp contact links are disabled for demo data.</div>
+            <?php elseif ($audienceReadStatus === 'query_error'): ?>
+                <div role="alert" style="background:#FEF2F2;border:1px solid #FECACA;color:#991B1B;border-radius:8px;padding:10px 12px;margin-bottom:14px;">Customer audience counts could not be read. Link generation is disabled until the customer query is available.</div>
+            <?php elseif ($audienceReadStatus === 'unavailable'): ?>
+                <div role="alert" style="background:#FEF2F2;border:1px solid #FECACA;color:#991B1B;border-radius:8px;padding:10px 12px;margin-bottom:14px;">Customer audience data is unavailable because the database connection is not ready. No sample counts are shown.</div>
+            <?php elseif ($audiences === []): ?>
+                <div role="status" style="background:#FFFBEB;border:1px solid #FDE68A;color:#78350F;border-radius:8px;padding:10px 12px;margin-bottom:14px;">The customer database is connected, but there are no active contacts with phone numbers for outreach.</div>
             <?php endif; ?>
 
             <!-- Unified WhatsApp Tabs -->
@@ -142,7 +152,7 @@ if (empty($audiences) && Database::isMockMode()) {
                             <?php foreach ($audiences as $a): ?>
                                 <option value="<?= htmlspecialchars($a['type']) ?>"><?= htmlspecialchars($a['label']) ?> (<?= (int)$a['count'] ?> contacts)</option>
                             <?php endforeach; ?>
-                            <option value="all">Entire Combined Network (All Trade Tiers)</option>
+                            <?php if ($canBuildLinks): ?><option value="all">Entire Combined Network (All Trade Tiers)</option><?php else: ?><option value="" selected disabled><?= $audienceReadStatus === 'demo' ? 'Demo audience: link generation disabled' : 'Audience unavailable' ?></option><?php endif; ?>
                         </select>
                     </div>
 
@@ -170,9 +180,9 @@ if (empty($audiences) && Database::isMockMode()) {
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#111827" stroke-width="2.5"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>
                             <span>Cloud broadcast unavailable</span>
                         </button>
-                        <button type="button" class="wa-btn-pale" style="height:38px;" <?= $isDemoData ? 'disabled title="Demo contacts cannot be messaged"' : 'onclick="buildBroadcastLinks()"' ?>>
+                        <button type="button" class="wa-btn-pale" style="height:38px;" <?= !$canBuildLinks ? 'disabled title="Saved customer audience data is required to generate contact links"' : 'onclick="buildBroadcastLinks()"' ?>>
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
-                            <span><?= $isDemoData ? 'Links unavailable for demo data' : 'Generate wa.me Links' ?></span>
+                            <span><?= $canBuildLinks ? 'Generate wa.me Links' : ($audienceReadStatus === 'demo' ? 'Links unavailable for demo data' : 'Audience links unavailable') ?></span>
                         </button>
                     </div>
 

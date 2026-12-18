@@ -18,15 +18,16 @@ use DTBrand\CustomerManager;
 use DTBrand\Database;
 
 $allCustomers = CustomerManager::getAll();
-$wholesalers = CustomerManager::getByType('wholesale');
-$resellers = CustomerManager::getByType('reseller');
-$retailers = CustomerManager::getByType('retail');
+$crmReadStatus = CustomerManager::getReadStatus();
+$wholesalers = array_filter($allCustomers, static fn($customer) => ($customer['type'] ?? '') === 'wholesale');
+$resellers = array_filter($allCustomers, static fn($customer) => ($customer['type'] ?? '') === 'reseller');
+$retailers = array_filter($allCustomers, static fn($customer) => in_array(($customer['type'] ?? ''), ['retail', 'retailer'], true));
 
 $totalLeads = count($allCustomers);
 $totalWholesale = count($wholesalers);
 $totalReseller = count($resellers);
 $totalRetail = count($retailers);
-$isDemoData = Database::isMockMode();
+$isDemoData = Database::isDemoMode();
 
 $page_title = "WhatsApp CRM & Broadcast Studio";
 $active_nav = "whatsapp";
@@ -76,8 +77,14 @@ $current_subnav = "chat";
                 </div>
             </div>
 
-            <?php if ($isDemoData): ?>
-                <div role="status" style="background:#FFFBEB;border:1px solid #FDE68A;color:#78350F;border-radius:8px;padding:10px 12px;margin-bottom:14px;">Demo CRM contacts are shown because the live database is unavailable. No WhatsApp messages can be sent from this console.</div>
+            <?php if ($crmReadStatus === 'query_error'): ?>
+                <div role="alert" style="background:#FEF2F2;border:1px solid #FECACA;color:#991B1B;border-radius:8px;padding:10px 12px;margin-bottom:14px;">Customer records could not be read. CRM counts and contact actions are unavailable until the database query is fixed.</div>
+            <?php elseif ($crmReadStatus === 'unavailable' && $isDemoData): ?>
+                <div role="status" style="background:#FFFBEB;border:1px solid #FDE68A;color:#78350F;border-radius:8px;padding:10px 12px;margin-bottom:14px;">Customer records are not part of the demo dataset. Connect persistent customer storage to load the CRM and enable contact actions.</div>
+            <?php elseif ($crmReadStatus === 'unavailable'): ?>
+                <div role="alert" style="background:#FEF2F2;border:1px solid #FECACA;color:#991B1B;border-radius:8px;padding:10px 12px;margin-bottom:14px;">Customer records are unavailable because the database connection is unavailable. No live CRM counts are being reported.</div>
+            <?php elseif ($crmReadStatus === 'database' && $allCustomers === []): ?>
+                <div role="status" style="background:#FFFBEB;border:1px solid #FDE68A;color:#78350F;border-radius:8px;padding:10px 12px;margin-bottom:14px;">The customer database is connected and contains no CRM records.</div>
             <?php endif; ?>
 
             <!-- Unified WhatsApp CRM Top Tab Navigation -->
@@ -113,9 +120,9 @@ $current_subnav = "chat";
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val" style="font-size:1.5rem; font-weight:800; color:#111827; margin:6px 0;"><?= number_format($totalLeads) ?></div>
+                    <div class="adm-kpi-val" style="font-size:1.5rem; font-weight:800; color:#111827; margin:6px 0;"><?= $crmReadStatus === 'database' ? number_format($totalLeads) : '—' ?></div>
                     <div class="adm-kpi-bottom">
-                        <span class="adm-kpi-delta" style="color:#64748B; font-size:11px; font-weight:700;"><?= $isDemoData ? 'Demo contacts only' : 'WhatsApp message sending unavailable' ?></span>
+                        <span class="adm-kpi-delta" style="color:#64748B; font-size:11px; font-weight:700;"><?= $crmReadStatus === 'database' ? 'Saved CRM contacts' : 'Live contact data unavailable' ?></span>
                     </div>
                 </div>
                 
@@ -126,7 +133,7 @@ $current_subnav = "chat";
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="2.2"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val" style="font-size:1.5rem; font-weight:800; color:#111827; margin:6px 0;"><?= number_format($totalWholesale) ?></div>
+                    <div class="adm-kpi-val" style="font-size:1.5rem; font-weight:800; color:#111827; margin:6px 0;"><?= $crmReadStatus === 'database' ? number_format($totalWholesale) : '—' ?></div>
                     <div class="adm-kpi-bottom">
                         <span class="adm-kpi-delta up" style="color:#15803D; font-size:11px; font-weight:700;">VIP Depot Accounts</span>
                     </div>
@@ -139,7 +146,7 @@ $current_subnav = "chat";
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#1D4ED8" stroke-width="2.2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val" style="font-size:1.5rem; font-weight:800; color:#111827; margin:6px 0;"><?= number_format($totalReseller) ?></div>
+                    <div class="adm-kpi-val" style="font-size:1.5rem; font-weight:800; color:#111827; margin:6px 0;"><?= $crmReadStatus === 'database' ? number_format($totalReseller) : '—' ?></div>
                     <div class="adm-kpi-bottom">
                         <span class="adm-kpi-delta up" style="color:#1D4ED8; font-size:11px; font-weight:700;">Active Catalogs</span>
                     </div>
@@ -190,7 +197,7 @@ $current_subnav = "chat";
                             </div>
                             <div style="display:flex; align-items:center; gap:6px;">
                                 <span class="adm-badge gold" style="background:#FAF5E8; color:#8A681F; border:1px solid #D4AF37; padding:2px 6px; border-radius:4px; font-size:10.5px; font-weight:700;"><?= $cType ?></span>
-                                <?php if ($isDemoData || $cPhone === ''): ?>
+                                <?php if ($crmReadStatus !== 'database' || $isDemoData || $cPhone === ''): ?>
                                     <button type="button" class="wa-btn-pale" style="padding:4px 9px; font-size:11px;" disabled title="Demo contacts or records without phone numbers cannot be messaged">Chat unavailable</button>
                                 <?php else: ?>
                                     <a href="https://wa.me/<?= htmlspecialchars($cPhone) ?>?text=<?= $waText ?>" target="_blank" rel="noopener" class="wa-btn-emerald" style="padding:4px 9px; font-size:11px;" title="Open WhatsApp chat">
@@ -217,10 +224,10 @@ $current_subnav = "chat";
                     <div class="adm-form-group" style="margin-bottom:12px;">
                         <label class="adm-form-label" style="display:block; font-size:12px; font-weight:700; color:#334155; margin-bottom:4px;">Target Audience</label>
                         <select id="waTargetAudience" class="adm-form-select wa-select" style="width:100%; height:38px; border:1px solid #CBD5E1; border-radius:6px; font-size:13px; padding:0 10px; box-sizing:border-box;">
-                            <option value="wholesale">All Wholesalers &amp; B2B Partners (<?= $totalWholesale ?> VIP Accounts)</option>
-                            <option value="reseller">All Registered Resellers (<?= $totalReseller ?> Active)</option>
-                            <option value="retail">All Retail Customers (<?= $totalRetail ?> Direct)</option>
-                            <option value="all">Entire Combined Network (<?= $totalLeads ?> Contacts)</option>
+                            <option value="wholesale">All Wholesalers &amp; B2B Partners (<?= $crmReadStatus === 'database' ? $totalWholesale : '—' ?> VIP Accounts)</option>
+                            <option value="reseller">All Registered Resellers (<?= $crmReadStatus === 'database' ? $totalReseller : '—' ?> Active)</option>
+                            <option value="retail">All Retail Customers (<?= $crmReadStatus === 'database' ? $totalRetail : '—' ?> Direct)</option>
+                            <option value="all">Entire Combined Network (<?= $crmReadStatus === 'database' ? $totalLeads : '—' ?> Contacts)</option>
                         </select>
                     </div>
 

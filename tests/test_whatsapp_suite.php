@@ -55,6 +55,41 @@ foreach ($waFiles as $f) {
     assertWaTest("File exists: {$f}", file_exists(__DIR__ . '/../' . $f));
 }
 
+$waHubAdminSource = file_get_contents(__DIR__ . '/../admin/whatsapp/index.php');
+$waBroadcastAdminSource = file_get_contents(__DIR__ . '/../admin/whatsapp/broadcast.php');
+$waLeadsAdminSource = file_get_contents(__DIR__ . '/../admin/whatsapp/leads.php');
+$waTemplatesAdminSource = file_get_contents(__DIR__ . '/../admin/whatsapp/templates.php');
+assertWaTest(
+    'WhatsApp CRM derives counts from one confirmed customer read and labels unavailable storage',
+    str_contains($waHubAdminSource, 'CustomerManager::getReadStatus()')
+        && str_contains($waHubAdminSource, "'Live contact data unavailable'")
+        && str_contains($waHubAdminSource, "'—'")
+        && str_contains($waHubAdminSource, '$crmReadStatus !== \'database\'')
+);
+assertWaTest(
+    'WhatsApp lead examples are allowed only in explicit demo mode',
+    str_contains($waLeadsAdminSource, '$isDemoData = Database::isDemoMode()')
+        && !str_contains($waLeadsAdminSource, 'Database::isMockMode()')
+        && str_contains($waLeadsAdminSource, 'No sample leads are shown.')
+);
+assertWaTest(
+    'Broadcast counts and link generation fail closed when saved audience data is unavailable',
+    str_contains($waBroadcastAdminSource, '$isDemoData = Database::isDemoMode()')
+        && !str_contains($waBroadcastAdminSource, 'Database::isMockMode()')
+        && str_contains($waBroadcastAdminSource, '$canBuildLinks = $audienceReadStatus === \'database\' && $audiences !== []')
+        && str_contains($waBroadcastAdminSource, 'No sample counts are shown.')
+);
+assertWaTest(
+    'WhatsApp templates report storage source and do not invent approval or provider receipts',
+    str_contains($waTemplatesAdminSource, 'NotificationManager::getLastTemplatesDataStatus()')
+        && str_contains($waTemplatesAdminSource, 'NotificationManager::getLastLogsDataStatus()')
+        && !str_contains($waTemplatesAdminSource, 'Database::isMockMode()')
+        && str_contains($waTemplatesAdminSource, 'Meta status unverified')
+        && str_contains($waTemplatesAdminSource, 'No provider reference')
+        && !str_contains($waTemplatesAdminSource, 'wamid-ref')
+        && !str_contains($waTemplatesAdminSource, '>Approved</span>')
+);
+
 // 2. Test api/whatsapp.php - Helper function to execute action in subprocess
 function callWaApi(array $params, string $method = 'GET'): array {
     $descriptor = [
