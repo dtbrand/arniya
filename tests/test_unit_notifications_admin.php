@@ -30,6 +30,7 @@ echo "  SECTION 31: NOTIFICATION ADMIN & MULTI-CHANNEL ENGINE TESTS\n";
 echo "============================================================\n\n";
 
 // 1. NotificationManager In-Memory Mock Initialization
+Database::setPdo(null, true); // Tests opt into fixtures explicitly; production outages are not demo mode.
 NotificationManager::resetMockData();
 $stats = NotificationManager::getNotificationStats();
 assertCondition(!empty($stats['total_dispatched']), "NotificationManager initializes with realistic mock data");
@@ -264,6 +265,7 @@ assertCondition(str_contains($smsPageSource, 'No provider reference recorded') &
 assertCondition(str_contains($whatsappPageSource, 'WhatsApp delivery and provider health checks are not implemented') && str_contains($whatsappPageSource, 'Live WhatsApp delivery is not implemented') && !str_contains($whatsappPageSource, '1029384756') && !str_contains($whatsappPageSource, '9876543210'), "WhatsApp console disables unsupported live delivery and removes unverified provider IDs");
 assertCondition(!str_contains($whatsappPageSource, 'Message verified via Meta Cloud API') && !str_contains($whatsappPageSource, "?: 'wamid-ref'") && str_contains($whatsappPageSource, 'Saved log record') && str_contains($whatsappPageSource, 'Demo: '), "WhatsApp log avoids fake provider verification and marks demo statuses and missing references");
 assertCondition(str_contains($templatePageSource, 'Provider approval and message delivery are not verified here') && str_contains($templatePageSource, 'Send unavailable') && str_contains($templatePageSource, 'disabled title="Provider dispatch is not implemented"'), "Template screen labels approval IDs as unverified and disables unsupported production test sends");
+assertCondition(str_contains($templatePageSource, '$templatePersistenceAvailable') && str_contains($templatePageSource, 'Template persistence requires an available database') && str_contains($templatePageSource, 'disabled title="Persistent database storage is unavailable"'), "Template screen disables edits when database persistence is unavailable");
 assertCondition(str_contains($templatePageSource, 'value="in_app"') && str_contains($templatePageSource, 'maxlength="80"') && str_contains($templatePageSource, 'maxlength="150"'), "Template editor exposes every stored channel and matches key/title database limits");
 assertCondition(str_contains($whatsappAdminPageSource, 'disabled aria-disabled="true"') && str_contains($whatsappAdminTemplatesSource, 'disabled aria-disabled="true"') && str_contains($whatsappAdminTemplatesSource, 'Not configured') && !str_contains($whatsappAdminJsSource, "fetch('/api/whatsapp.php?action=test_ping')") && str_contains($whatsappAdminJsSource, 'health checks are unavailable'), "WhatsApp admin does not offer a ping action that always fails without a provider health client");
 
@@ -288,6 +290,40 @@ assertCondition($unavailableNotificationLogs === [] && NotificationManager::getL
 assertCondition($unavailableNotificationTemplates === [] && NotificationManager::getLastTemplatesDataStatus() === 'query_error', "Notification template reader distinguishes a failed query from a real empty result");
 assertCondition($unavailableNotificationProviders === [] && NotificationManager::getLastProvidersDataStatus() === 'query_error', "Notification provider reader distinguishes a failed query from a real empty result");
 Database::reset();
+
+// An actual unavailable DB uses the legacy mock guard, but it must not reveal
+// demo data or simulate provider actions. Model the failed-connection state
+// without depending on network access or configured developer credentials.
+Database::setPdo(null, false);
+$mockFlag = new ReflectionProperty(Database::class, 'isMockMode');
+$mockFlag->setValue(null, true);
+NotificationManager::resetMockData();
+assertCondition(Database::isMockMode() && !Database::isDemoMode(), "Unavailable database is a write-guard mock state, not explicit demo mode");
+$outageTemplates = NotificationManager::getTemplates();
+$outageLogs = NotificationManager::getLogs();
+$outageProviders = NotificationManager::getProviders();
+$outageStats = NotificationManager::getNotificationStats();
+assertCondition($outageTemplates === [] && NotificationManager::getLastTemplatesDataStatus() === 'unavailable', "Database outage hides sample templates and reports unavailable status");
+assertCondition(NotificationManager::getTemplateByKey('dt_order_placed_wa') === null, "Database outage cannot resolve a sample template by key");
+assertCondition($outageLogs === [] && NotificationManager::getLastLogsDataStatus() === 'unavailable', "Database outage hides sample delivery logs");
+assertCondition($outageProviders === [] && NotificationManager::getLastProvidersDataStatus() === 'unavailable', "Database outage hides sample provider configuration");
+assertCondition(($outageStats['data_status'] ?? '') === 'unavailable' && ($outageStats['total_dispatched'] ?? -1) === 0, "Database outage does not return sample notification metrics");
+assertCondition(NotificationManager::saveTemplate([
+    'template_key' => 'dt_outage_write',
+    'channel' => 'email',
+    'title' => 'Outage write test',
+    'content' => 'This must not be stored in memory.'
+]) === false && NotificationManager::deleteTemplate(1) === false, "Database outage rejects template mutations without demo persistence");
+$outageDispatch = NotificationManager::sendNotification('email', 'buyer@example.test', 'dt_order_placed_wa');
+$outageRetry = NotificationManager::retryMessage(1);
+$outageBatchRetry = NotificationManager::batchRetry([1]);
+$outageProviderTest = NotificationManager::testProvider('whatsapp_cloud');
+assertCondition(($outageDispatch['status'] ?? '') === 'unavailable' && empty($outageDispatch['demo']) && empty($outageDispatch['message_id']), "Database outage does not simulate notification delivery");
+assertCondition(($outageRetry['status'] ?? '') === 'unavailable' && empty($outageRetry['demo']), "Database outage does not simulate a message retry");
+assertCondition(($outageBatchRetry['success'] ?? true) === false && empty($outageBatchRetry['demo']), "Database outage does not simulate batch retries");
+assertCondition(($outageProviderTest['status'] ?? '') === 'unavailable' && empty($outageProviderTest['demo']) && array_key_exists('latency_ms', $outageProviderTest) && $outageProviderTest['latency_ms'] === null, "Database outage does not simulate provider health or latency");
+Database::reset();
+Database::setPdo(null, true);
 NotificationManager::resetMockData();
 
 // 15. REST API contract checks. Authentication/permission behavior is exercised
@@ -297,7 +333,8 @@ assertCondition(str_contains($notificationApiSource, "dt_api_require_admin('view
 assertCondition(str_contains($notificationApiSource, "dt_api_require_admin('delete notification records')"), "Notification template and record deletes require delete permission");
 assertCondition(str_contains($notificationApiSource, "'method_not_allowed'"), "Notification mutations reject GET requests");
 assertCondition(str_contains($notificationApiSource, 'dt_api_require_csrf();'), "Notification API validates CSRF before writes");
-assertCondition(str_contains($notificationApiSource, 'Template changes are unavailable while the database is in demo mode.'), "Notification template writes fail clearly when persistence is unavailable");
+assertCondition(str_contains($notificationApiSource, 'Persistent database storage is required to change templates.'), "Notification template writes fail clearly when persistence is unavailable");
+assertCondition(str_contains($notificationApiSource, "'demo' => Database::isDemoMode()") && str_contains($notificationApiSource, "'data_status' => Database::getConnectionStatus()"), "Notification API identifies explicit demo data separately from database outages");
 assertCondition(str_contains($notificationApiSource, "'Notification record not found'") && str_contains($notificationApiSource, "'A positive notification ID is required.'"), "Notification delete API rejects invalid IDs and reports missing records instead of false success");
 
 echo "\n============================================================\n";

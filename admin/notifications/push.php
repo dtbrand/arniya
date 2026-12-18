@@ -22,9 +22,10 @@ use DTBrand\NotificationManager;
 $page_title = "Instant Push Notification Dispatcher";
 $active_nav = "notifications";
 $active_subnav = "push";
-$pushDemoMode = Database::isMockMode();
+$pushDemoMode = Database::isDemoMode();
 
 $pushLogs = NotificationManager::getLogs(['channel' => 'push', 'limit' => 15]);
+$pushLogsStatus = NotificationManager::getLastLogsDataStatus();
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -59,6 +60,9 @@ $pushLogs = NotificationManager::getLogs(['channel' => 'push', 'limit' => 15]);
         <main class="adm-content">
             <?php if ($pushDemoMode): ?>
             <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">Demo mode: sample notification records are shown. Provider checks and delivery actions do not contact providers, and template changes are unavailable until the database is connected.</div>
+            <?php elseif (in_array($pushLogsStatus, ['unavailable', 'query_error'], true)): ?>
+            <div role="alert" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #FECACA;border-radius:10px;background:#FEF2F2;color:#991B1B;font-weight:600;">Push notification data could not be read. The database is unavailable, so no saved logs can be confirmed.</div>
+            <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #FDE68A;border-radius:10px;background:#FFFBEB;color:#713F12;font-weight:600;">FCM delivery and provider health checks are not implemented. Live broadcasts are disabled.</div>
             <?php else: ?>
             <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #FDE68A;border-radius:10px;background:#FFFBEB;color:#713F12;font-weight:600;">FCM delivery and provider health checks are not implemented. Live broadcasts are disabled; saved notification records remain available for review.</div>
             <?php endif; ?>
@@ -194,7 +198,7 @@ $pushLogs = NotificationManager::getLogs(['channel' => 'push', 'limit' => 15]);
                         </thead>
                         <tbody>
                             <?php if (empty($pushLogs)): ?>
-                                <tr><td colspan="5" style="text-align:center; padding:20px; color:#64748B;">No push logs recorded yet.</td></tr>
+                                <tr><td colspan="5" style="text-align:center; padding:20px; color:#64748B;"><?= in_array($pushLogsStatus, ['unavailable', 'query_error'], true) ? 'Push log data unavailable.' : 'No push logs recorded yet.' ?></td></tr>
                             <?php else: ?>
                                 <?php foreach ($pushLogs as $l): ?>
                                     <tr>

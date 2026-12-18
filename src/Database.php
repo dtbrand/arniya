@@ -151,6 +151,19 @@ class Database
     }
 
     /**
+     * True only for an explicitly injected demo fixture. A missing or failed
+     * production connection may set mock mode for legacy write guards, but it
+     * must never authorize sample records or simulated provider effects.
+     */
+    public static function isDemoMode(): bool
+    {
+        if (self::$pdo === null && !self::$attempted) {
+            self::getConnection();
+        }
+        return self::$connectionState === 'demo';
+    }
+
+    /**
      * Force the next call to re-dial. Only useful after credentials or the
      * server state have changed inside one request (migrations, health checks).
      */

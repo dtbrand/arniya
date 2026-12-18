@@ -22,7 +22,7 @@ use DTBrand\NotificationManager;
 $page_title = "SMS Notification Console";
 $active_nav = "notifications";
 $active_subnav = "sms";
-$notificationDemoMode = Database::isMockMode();
+$notificationDemoMode = Database::isDemoMode();
 
 $smsTemplates = NotificationManager::getTemplates(['channel' => 'sms']);
 $smsTemplatesStatus = NotificationManager::getLastTemplatesDataStatus();
@@ -47,7 +47,7 @@ $smsLogsStatus = NotificationManager::getLastLogsDataStatus();
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
-            <?php if (\DTBrand\Database::isMockMode()): ?>
+            <?php if (\DTBrand\Database::isDemoMode()): ?>
             <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">Demo mode: sample notification records are shown. Provider checks and delivery actions do not contact providers, and template changes are unavailable until the database is connected.</div>
             <?php else: ?>
             <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #FDE68A;border-radius:10px;background:#FFFBEB;color:#713F12;font-weight:600;">SMS delivery and provider health checks are not implemented. Live sends are disabled.</div>

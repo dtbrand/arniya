@@ -22,7 +22,7 @@ use DTBrand\NotificationManager;
 $page_title = "Notification Templates Studio";
 $active_nav = "notifications";
 $active_subnav = "templates";
-$notificationDemoMode = Database::isMockMode();
+$notificationDemoMode = Database::isDemoMode();
 
 $channelFilter = $_GET['channel'] ?? 'all';
 $categoryFilter = $_GET['category'] ?? 'all';
@@ -34,6 +34,7 @@ $templates = NotificationManager::getTemplates([
     'search' => $search
 ]);
 $templatesDataStatus = NotificationManager::getLastTemplatesDataStatus();
+$templatePersistenceAvailable = Database::getConnection() !== null && !Database::isMockMode();
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -53,11 +54,14 @@ $templatesDataStatus = NotificationManager::getLastTemplatesDataStatus();
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
-            <?php if (\DTBrand\Database::isMockMode()): ?>
+            <?php if (\DTBrand\Database::isDemoMode()): ?>
             <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">Demo mode: sample notification records are shown. Provider checks and delivery actions do not contact providers, and template changes are unavailable until the database is connected.</div>
             <?php endif; ?>
             <?php if (in_array($templatesDataStatus, ['unavailable', 'query_error'], true)): ?>
             <div role="alert" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #FECACA;border-radius:10px;background:#FEF2F2;color:#991B1B;font-weight:600;">Template data could not be read. No templates can be confirmed until the database is available.</div>
+            <?php endif; ?>
+            <?php if (!$templatePersistenceAvailable && !in_array($templatesDataStatus, ['unavailable', 'query_error'], true)): ?>
+            <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #FDE68A;border-radius:10px;background:#FFFBEB;color:#713F12;font-weight:600;">Template persistence requires an available database. Changes are disabled until storage is connected.</div>
             <?php endif; ?>
 
             <!-- Page Header -->
@@ -76,7 +80,7 @@ $templatesDataStatus = NotificationManager::getLastTemplatesDataStatus();
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
                         <span>Notifications Hub</span>
                     </a>
-                    <button type="button" class="dt-btn dt-btn-gold" style="height:34px; font-size:12px; font-weight:800; display:inline-flex; align-items:center; gap:6px;" onclick="openTemplateModal()">
+                    <button type="button" class="dt-btn dt-btn-gold" style="height:34px; font-size:12px; font-weight:800; display:inline-flex; align-items:center; gap:6px;" onclick="openTemplateModal()" <?= $templatePersistenceAvailable ? '' : 'disabled title="Persistent database storage is unavailable"' ?>>
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#111827" stroke-width="2.8"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
                         <span>+ Create Template</span>
                     </button>
@@ -193,9 +197,9 @@ $templatesDataStatus = NotificationManager::getLastTemplatesDataStatus();
                             <div style="display:flex; justify-content:space-between; align-items:center; border-top:1px solid #EAE5D9; padding-top:10px; margin-top:8px;">
                                 <span style="font-size:0.72rem; color:#64748B;">Category: <strong><?= htmlspecialchars($t['category']) ?></strong></span>
                                 <div style="display:flex; gap:6px;">
-                                    <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" onclick='editTemplate(<?= htmlspecialchars(json_encode($t, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, "UTF-8") ?>)'>Edit</button>
+                                    <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" <?= $templatePersistenceAvailable ? '' : 'disabled title="Persistent database storage is unavailable"' ?> onclick='editTemplate(<?= htmlspecialchars(json_encode($t, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, "UTF-8") ?>)'>Edit</button>
                                     <button type="button" class="dt-btn <?= $notificationDemoMode ? 'dt-btn-pale' : 'dt-btn-gold' ?> dt-btn-sm" <?= $notificationDemoMode ? '' : 'disabled title="Provider dispatch is not implemented"' ?> onclick='testTemplateSend(<?= htmlspecialchars(json_encode($t, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, "UTF-8") ?>)'><?= $notificationDemoMode ? 'Preview Demo Send' : 'Send unavailable' ?></button>
-                                    <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="color:#DC2626; border-color:#FECACA;" onclick='deleteTemplateConfirm(<?= (int)$t['id'] ?>, <?= htmlspecialchars(json_encode((string)$t['title'], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, "UTF-8") ?>)'>Delete</button>
+                                    <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="color:#DC2626; border-color:#FECACA;" <?= $templatePersistenceAvailable ? '' : 'disabled title="Persistent database storage is unavailable"' ?> onclick='deleteTemplateConfirm(<?= (int)$t['id'] ?>, <?= htmlspecialchars(json_encode((string)$t['title'], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, "UTF-8") ?>)'>Delete</button>
                                 </div>
                             </div>
                         </div>
@@ -284,7 +288,7 @@ $templatesDataStatus = NotificationManager::getLastTemplatesDataStatus();
 
             <div style="margin-top:20px; display:flex; justify-content:flex-end; gap:8px;">
                 <button type="button" class="dt-btn dt-btn-pale" onclick="closeTemplateModal()">Cancel</button>
-                <button type="submit" id="btnSaveTpl" class="dt-btn dt-btn-gold">Save Template</button>
+                <button type="submit" id="btnSaveTpl" class="dt-btn dt-btn-gold" <?= $templatePersistenceAvailable ? '' : 'disabled title="Persistent database storage is unavailable"' ?>>Save Template</button>
             </div>
         </form>
     </div>
