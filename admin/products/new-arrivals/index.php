@@ -32,12 +32,18 @@ use DTBrand\ProductCatalog;
 
 $allProducts = ProductCatalog::getAll(true);
 
-/* Units actually sold per product, so "best sellers" means what it says. */
+/* All-time eligible units sold; exclude unpaid, cancelled, and returned orders. */
 $soldByProduct = [];
 $dbCur = Database::getConnection();
 if ($dbCur !== null && !Database::isMockMode()) {
     try {
-        $stCur = $dbCur->query("SELECT product_id, COALESCE(SUM(quantity), 0) AS n FROM order_items GROUP BY product_id");
+        $stCur = $dbCur->query("SELECT oi.product_id, COALESCE(SUM(oi.quantity), 0) AS n
+            FROM order_items oi
+            INNER JOIN orders o ON o.id = oi.order_id
+            WHERE LOWER(COALESCE(o.payment_status, '')) IN ('paid', 'completed', 'credit')
+              AND LOWER(COALESCE(o.order_status, '')) NOT IN ('cancelled', 'return_initiated', 'returned', 'refunded')
+              AND LOWER(COALESCE(o.fulfillment_status, '')) NOT IN ('cancelled', 'return_initiated', 'returned', 'refunded')
+            GROUP BY oi.product_id");
         foreach ($stCur->fetchAll(\PDO::FETCH_ASSOC) as $rCur) {
             $soldByProduct[(int)$rCur['product_id']] = (int)$rCur['n'];
         }
