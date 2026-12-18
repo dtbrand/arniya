@@ -2251,3 +2251,27 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - Social channel create/update now validate field types, bounds, order/status values, and public HTTP(S) URLs. URL values with script schemes or embedded credentials are rejected, unsafe legacy URLs are suppressed from the returned link, and the admin shows no preview for invalid saved URLs. The delete flow now uses an accessible styled dialog rather than a browser prompt.
 - Also added `rel="noopener noreferrer"` to the remaining audited new-tab links and constrained Developer Route Map preview targets to safe local paths.
 - Validation: Marketing/CMS suite (139/139), API Security suite (296/296), Payment Admin suite (157/157), Admin Comprehensive suite (181/181), migration runner safety (37/37), PHP lint, `git diff --check`, and a source scan finding zero unisolated `_blank` links. SQLite fixtures exercised create/update/status and unsafe-URL handling. Migration was not run on production; no production content or order records were changed.
+
+## 334. Follow-up — align sales analytics with canonical order-item totals
+
+- Product performance and category reports summed `order_items.subtotal`, although the canonical production schema and order writer persist `order_items.total_price`. The product detail dossier also counted line items without checking the parent order's payment and cancellation/return state.
+- Sales analytics now sum `total_price` and include only paid, completed, or credit orders that are not cancelled, return-initiated, returned, or refunded in either order status field. The product detail sales totals use the same rules.
+- Validation: Reports & Analytics suite (264/264), product-list controls (8/8), full PHPUnit suite (148 tests, 931 assertions), changed-file PHP lint, and `git diff --check` pass. GitHub candidate quality, security, desktop/mobile E2E, and release workflows passed for commit `2fec383`. No production order data was changed.
+
+## 335. Follow-up — preserve legacy order-item totals during schema upgrades
+
+- A legacy schema stores order-item amounts in `subtotal`; the later schema migration adds `total_price` with a zero default but did not copy existing amounts. Reports using the canonical column could therefore show zero for old line items after an upgrade.
+- Added an idempotent forward migration that copies `subtotal` only when both columns exist and the canonical `total_price` is zero, preserving non-zero canonical amounts. A MySQL CI regression exercises the legacy and canonical schema variants, preservation, idempotency, and the no-op path. The no-op uses a prepared `SET` so it produces no stray result set.
+- Validation: migration runner safety (38/38), full PHPUnit (148 tests, 935 assertions), PHP lint, and `git diff --check` pass. The isolated MySQL regression, full PHP/API checks, desktop/mobile Playwright suite, and artifact job passed on GitHub. The migration was not run against production; no order data was changed.
+
+## 336. Follow-up — exclude orders cancelled in either status from stock-out history
+
+- The inventory stock-out page filtered cancelled orders using only `fulfillment_status`, even though cancellation can be recorded in `order_status` independently. A cancelled order could remain in the recent stock-out history when the two fields diverged.
+- The log now excludes an order when either saved status is cancelled, using case-insensitive comparisons. Pending orders remain visible because order creation reserves stock before payment capture.
+- Validation: inventory ledger suite (44/44), full PHPUnit (148 tests, 935 assertions), PHP lint, and `git diff --check` pass. No inventory or order data was changed.
+
+## 337. Deployment audit — Cloudflare static config is not a PHP deployment
+
+- The latest `wrangler.toml` points static asset hosting at `public/`, whose entrypoints are PHP files that include the PHP application. This configuration does not provide a PHP runtime or MySQL connection. Cloudflare currently has no Pages project for this app; the `arniya` Worker script has no deployments, and `arniya.dt-brands.workers.dev` returns HTTP 404. The Cloudflare account also has no `jaihanumantex.in` zone, so the production hostname is not available for a custom-domain binding from this account.
+- The existing public site `https://jaihanumantex.in/` still responds HTTP 200. No Cloudflare deployment, DNS update, or origin change was made. A valid Cloudflare path needs either a Cloudflare-managed zone plus an origin route to the existing PHP host, or a deliberate application replatform; the static asset config alone must not be reported as a live deployment.
+- Validation: read-only Cloudflare API checks for Pages projects, Worker deployments, and zones; public HEAD checks for the Worker URL (404) and current site (200). No production data or DNS was changed.
