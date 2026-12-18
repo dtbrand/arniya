@@ -88,4 +88,4 @@
 
 - The footer displayed a green Hostinger synchronization status, a fixed database version, and 14 active CRM WebSocket sessions without measuring any of them. The WhatsApp mobile dock also showed a permanent green live dot.
 - Replaced the claims with a direct link to the measured System Health Monitor and removed the unmeasured live indicator. The monitor runs its checks when opened.
-- Added regression coverage for the footer claims, health link, and live indicator removal. Validation: focused footer regression (2 tests, 9 assertions), full PHPUnit (172 tests, 1,104 assertions), Admin Comprehensive suite (181/181), PHP lint, Stylelint for the admin stylesheet, Prettier for the audit log, and `git diff --check` passed. No hosting, database, or CRM state was changed.
+- Added regression coverage for the footer claims, health link, and removed live indicator. Validation: focused footer regression (2 tests, 8 assertions), full PHPUnit (172 tests, 1,103 assertions), Admin Comprehensive suite (181/181), PHP lint, Prettier for the audit log, and `git diff --check` passed. No hosting, database, or CRM state was changed.
