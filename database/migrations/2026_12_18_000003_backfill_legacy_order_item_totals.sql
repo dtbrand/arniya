@@ -18,7 +18,7 @@ SET @has_order_item_total_price = (
 SET @order_item_total_backfill_sql = IF(
     @has_order_item_subtotal > 0 AND @has_order_item_total_price > 0,
     'UPDATE `order_items` SET `total_price` = `subtotal` WHERE `total_price` = 0.00 AND `subtotal` > 0.00',
-    'SELECT 1'
+    'SET @order_item_total_backfill_skipped = 1'
 );
 PREPARE _order_item_total_backfill FROM @order_item_total_backfill_sql;
 EXECUTE _order_item_total_backfill;
