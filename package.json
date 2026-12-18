@@ -5,6 +5,7 @@
   "description": "DT Brand's & Jai Hanuman Tex Commerce & WhatsApp CRM Platform",
   "private": true,
   "scripts": {
+    "deploy": "wrangler deploy --assets=public",
     "lint:js": "eslint \"assets/js/**/*.js\" \"Shared/**/*.js\" \"admin/**/*.js\" --no-error-on-unmatched-pattern",
     "lint:css": "stylelint \"assets/css/**/*.css\" \"Shared/**/*.css\" \"admin/**/*.css\" --allow-empty-input",
     "format:check": "prettier --check \"**/*.{js,json,css,md,yml,yaml}\"",
