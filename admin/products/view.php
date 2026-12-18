@@ -63,7 +63,13 @@ $updatedAt = '';
 $db = Database::getConnection();
 if ($db !== null && !Database::isMockMode()) {
     try {
-        $stmt = $db->prepare("SELECT COALESCE(SUM(quantity), 0) AS total_sold, COALESCE(SUM(total_price), 0) AS total_revenue FROM order_items WHERE product_id = ?");
+        $stmt = $db->prepare("SELECT COALESCE(SUM(oi.quantity), 0) AS total_sold, COALESCE(SUM(oi.total_price), 0) AS total_revenue
+            FROM order_items oi
+            INNER JOIN orders o ON o.id = oi.order_id
+            WHERE oi.product_id = ?
+              AND LOWER(COALESCE(o.payment_status, '')) IN ('paid', 'completed', 'credit')
+              AND LOWER(COALESCE(o.order_status, '')) NOT IN ('cancelled', 'return_initiated', 'returned', 'refunded')
+              AND LOWER(COALESCE(o.fulfillment_status, '')) NOT IN ('cancelled', 'return_initiated', 'returned', 'refunded')");
         $stmt->execute([$p['id']]);
         $res = $stmt->fetch(\PDO::FETCH_ASSOC);
         if ($res) {

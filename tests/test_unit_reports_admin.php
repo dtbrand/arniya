@@ -104,7 +104,7 @@ $emptySummaryPdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
 $emptySummaryPdo->exec("CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER, total_amount REAL, gst_amount REAL, order_status TEXT, fulfillment_status TEXT, payment_status TEXT, payment_method TEXT, channel TEXT, courier_partner TEXT, shipping_fee REAL, created_at TEXT);");
 $emptySummaryPdo->exec("CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, email TEXT, phone TEXT, business_name TEXT, type TEXT, tier TEXT, city TEXT, state TEXT);");
 $emptySummaryPdo->exec("CREATE TABLE products (id INTEGER PRIMARY KEY, title TEXT, sku TEXT, category_name TEXT, retail_price REAL, stock_qty INTEGER);");
-$emptySummaryPdo->exec("CREATE TABLE order_items (id INTEGER PRIMARY KEY, order_id INTEGER, product_id INTEGER, quantity INTEGER, subtotal REAL);");
+$emptySummaryPdo->exec("CREATE TABLE order_items (id INTEGER PRIMARY KEY, order_id INTEGER, product_id INTEGER, quantity INTEGER, total_price REAL);");
 $emptySummaryPdo->exec("CREATE TABLE order_returns (id INTEGER PRIMARY KEY, order_id INTEGER, refund_amount REAL, created_at TEXT);");
 $emptySummaryPdo->exec("CREATE TABLE coupons (id INTEGER PRIMARY KEY, code TEXT, title TEXT, discount_type TEXT, discount_value REAL, used_count INTEGER, status TEXT);");
 $emptySummaryPdo->exec("CREATE TABLE coupon_usages (id INTEGER PRIMARY KEY, coupon_code TEXT, discount_amount REAL, order_subtotal REAL);");
@@ -141,12 +141,18 @@ $limitedProducts = ReportManager::getProductsPerformanceReport(1);
 $allProducts = ReportManager::getProductsPerformanceReport(0);
 assertTest(count($limitedProducts['products'] ?? []) === 1 && count($allProducts['products'] ?? []) === 3, "Product report limit is optional so exports can include every product");
 $emptySummaryPdo->beginTransaction();
-$emptySummaryPdo->exec("INSERT INTO orders (id, total_amount, created_at, order_status, fulfillment_status) VALUES (9101, 100, datetime('now'), 'processing', 'processing'), (9102, 1000, datetime('now'), 'cancelled', 'cancelled')");
-$emptySummaryPdo->exec("INSERT INTO order_items (order_id, product_id, quantity, subtotal) VALUES (9101, 1, 2, 100), (9102, 1, 10, 1000)");
+$emptySummaryPdo->exec("INSERT INTO orders (id, total_amount, created_at, order_status, fulfillment_status, payment_status) VALUES
+    (9101, 100, datetime('now'), 'processing', 'processing', 'paid'),
+    (9102, 1000, datetime('now'), 'cancelled', 'cancelled', 'paid'),
+    (9103, 500, datetime('now'), 'processing', 'processing', 'pending'),
+    (9104, 400, datetime('now'), 'processing', 'processing', 'refunded'),
+    (9105, 300, datetime('now'), 'returned', 'returned', 'paid')");
+$emptySummaryPdo->exec("INSERT INTO order_items (order_id, product_id, quantity, total_price) VALUES
+    (9101, 1, 2, 100), (9102, 1, 10, 1000), (9103, 1, 5, 500), (9104, 1, 4, 400), (9105, 1, 3, 300)");
 $nonCancelledProductSales = ReportManager::getProductsPerformanceReport(0);
 $nonCancelledCategorySales = ReportManager::getCategoriesReport();
 $productOneSales = array_values(array_filter($nonCancelledProductSales['products'], static fn(array $product): bool => $product['id'] === 1))[0] ?? [];
-assertTest(($productOneSales['units_sold'] ?? 0) === 2 && ($productOneSales['total_gmv'] ?? 0) === 100.0 && ($nonCancelledCategorySales['total_gmv'] ?? 0) === 100.0, "Product and category sales aggregates exclude items from cancelled orders");
+assertTest(($productOneSales['units_sold'] ?? 0) === 2 && ($productOneSales['total_gmv'] ?? 0) === 100.0 && ($nonCancelledCategorySales['total_gmv'] ?? 0) === 100.0, "Product and category sales use canonical total_price and exclude pending, cancelled, refunded, and returned orders");
 $emptySummaryPdo->rollBack();
 $unsoldCategories = ReportManager::getCategoriesReport();
 assertTest(count($unsoldCategories['categories'] ?? []) === 1 && $unsoldCategories['categories'][0]['share_pct'] === null, "Category subtotal share is unavailable when categories have no recorded sales");
