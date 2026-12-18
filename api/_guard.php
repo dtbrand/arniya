@@ -310,6 +310,18 @@ if (!function_exists('dt_api_resolve_customer_role')) {
     }
 }
 
+if (!function_exists('dt_api_customer_can_access_account')) {
+    /** Return whether a saved customer row is eligible for authenticated access. */
+    function dt_api_customer_can_access_account(array $customer): bool
+    {
+        if (strtolower(trim((string)($customer['status'] ?? ''))) !== 'active') return false;
+        $type = strtolower(trim((string)($customer['type'] ?? '')));
+        $requiresVerifiedKyc = in_array($type, ['wholesale', 'retailer', 'reseller'], true);
+        return !$requiresVerifiedKyc
+            || strtolower(trim((string)($customer['kyc_status'] ?? 'unverified'))) === 'verified';
+    }
+}
+
 if (!function_exists('dt_api_get_active_customer')) {
     /** Return refreshed identity only for a live active customer; null fails closed. */
     function dt_api_get_active_customer(?array $user): ?array
@@ -323,9 +335,7 @@ if (!function_exists('dt_api_get_active_customer')) {
             $stmt = $pdo->prepare("SELECT id, type, status, kyc_status, phone FROM customers WHERE id = ? LIMIT 1");
             $stmt->execute([$userId]);
             $row = $stmt->fetch(\PDO::FETCH_ASSOC);
-            if (!$row || strtolower(trim((string)($row['status'] ?? ''))) !== 'active') return null;
-            if (in_array(strtolower(trim((string)($row['type'] ?? ''))), ['wholesale', 'retailer', 'reseller'], true)
-                && strtolower(trim((string)($row['kyc_status'] ?? 'unverified'))) !== 'verified') return null;
+            if (!$row || !dt_api_customer_can_access_account($row)) return null;
             return array_merge($user, $row);
         } catch (\Throwable $e) {
             error_log('Active customer session check failed: ' . $e->getMessage());

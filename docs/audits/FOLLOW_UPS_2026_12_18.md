@@ -107,3 +107,10 @@
 - Successful saves now record audit fields using `AuditManager`'s associative event shape, including the correct `cms` or `store` area. This prevents array-to-string warnings from corrupting the JSON response and keeps the audit record useful.
 - Added API coverage for a successful CMS save, default Admin denial of store settings, system-only denial of CMS edits, missing publish grant denial, and mixed payload rejection without writes. No production CMS or business settings were changed.
 - Validation: API security suite (304/304), marketing admin suite (139/139), settings schema suite (23/23), Admin Security suite (1,274/1,274), full PHPUnit (173 tests, 1,109 assertions), PHP lint for all changed PHP files, and `git diff --check` passed.
+
+## 352. Apply the trade KYC gate to the primary auth session endpoint
+
+- `/api/auth/index.php` refreshed customer sessions through the shared active-customer resolver, which requires verified KYC for wholesale, retailer, and reseller accounts. `/api/auth.php?action=session` used a separate active-status-only query, so the primary storefront endpoint could still report an active but unverified trade account as authenticated.
+- Added a shared saved-row eligibility check and applied it to both the resolver and the primary session refresh. Pending, missing, inactive, or unverified trade records clear the customer session; verified trade records remain accessible. Admin session reporting remains available independently.
+- Added API regression coverage for all three trade roles through both auth routes, plus a verified wholesale control case. No customer account or production session was changed.
+- Validation: API security suite (305/305), B2B API authorization suite (all checks passed), auth phone identity suite (7 checks), auth/CSRF/IDOR suite (22/22), full PHPUnit (173 tests, 1,109 assertions), PHP lint for changed files, and `git diff --check` passed.

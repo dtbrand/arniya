@@ -2154,6 +2154,34 @@ run_test("Sec55.4x4b2: Auth aliases expose session reads and reject unknown acti
         && ($unknown['json']['error'] ?? '') === 'invalid_action';
 });
 
+run_test("Sec55.4x4b3: Primary and legacy auth session routes both revoke unverified trade sessions", function() {
+    $staleTradeSession = ['user' => ['id' => 1, 'name' => 'Stale Trade User', 'type' => 'retail']];
+    $setup = [
+        'ALTER TABLE customers ADD COLUMN email TEXT',
+        'ALTER TABLE customers ADD COLUMN tier TEXT',
+        'ALTER TABLE customers ADD COLUMN city TEXT',
+        'ALTER TABLE customers ADD COLUMN state TEXT',
+        'ALTER TABLE customers ADD COLUMN credit_limit NUMERIC'
+    ];
+    foreach (['wholesale', 'retailer', 'reseller'] as $tradeRole) {
+        $roleSetup = array_merge($setup, ["UPDATE customers SET type = '{$tradeRole}', status = 'active', kyc_status = 'pending' WHERE id = 1"]);
+        foreach (['api/auth.php', 'api/auth/index.php'] as $route) {
+            $response = invoke_endpoint($route, $staleTradeSession, ['action' => 'session'], [], [], $roleSetup);
+            if ($response['status'] !== 200
+                || ($response['json']['authenticated'] ?? true) !== false
+                || ($response['json']['user'] ?? null) !== null) {
+                return false;
+            }
+        }
+    }
+    $verifiedSetup = array_merge($setup, ["UPDATE customers SET type = 'wholesale', status = 'active', kyc_status = 'verified' WHERE id = 1"]);
+    $verified = invoke_endpoint('api/auth.php', $staleTradeSession, ['action' => 'session'], [], [], $verifiedSetup);
+    return $verified['status'] === 200
+        && ($verified['json']['authenticated'] ?? false) === true
+        && ($verified['json']['user']['type'] ?? '') === 'wholesale'
+        && ($verified['json']['user']['kyc_status'] ?? '') === 'verified';
+});
+
 run_test("Sec55.4x4c: Legacy auth route rejects malformed actions and token fields", function() {
     $badAction = invoke_endpoint('api/auth/index.php', null, ['action' => ['reset_password']]);
     $badToken = invoke_endpoint('api/auth/index.php', ['csrf_token' => 'test-csrf'], [], [
