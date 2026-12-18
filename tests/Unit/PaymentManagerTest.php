@@ -92,6 +92,8 @@ class PaymentManagerTest extends TestCase
                 payment_status TEXT DEFAULT 'pending',
                 payment_gateway TEXT DEFAULT NULL,
                 gateway_payment_id TEXT DEFAULT NULL,
+                notes TEXT DEFAULT NULL,
+                stock_decremented INTEGER DEFAULT 0,
                 updated_at TEXT
             );
 
@@ -104,8 +106,24 @@ class PaymentManagerTest extends TestCase
 
             CREATE TABLE products (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                sku TEXT,
                 title TEXT NOT NULL,
                 stock_qty INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE TABLE inventory_ledger (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                product_id INTEGER NOT NULL,
+                variant_id INTEGER DEFAULT NULL,
+                sku TEXT DEFAULT NULL,
+                movement_type TEXT NOT NULL,
+                previous_qty INTEGER NOT NULL DEFAULT 0,
+                adjustment_qty INTEGER NOT NULL DEFAULT 0,
+                new_qty INTEGER NOT NULL DEFAULT 0,
+                reason TEXT DEFAULT NULL,
+                reference_id TEXT DEFAULT NULL,
+                operator TEXT DEFAULT 'System/PaymentManager',
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
             );
         ");
 

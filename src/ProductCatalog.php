@@ -917,7 +917,7 @@ class ProductCatalog
             // Price filters must measure the same effective price the caller
             // sees, including role pricing, sale rules, and full-set pricing.
             // Admin catalog filtering follows the retailer matrix by default.
-            $priceRole = $role === 'admin' ? 'retailer' : ($role !== '' ? $role : 'guest');
+            $priceRole = in_array($role, ['', 'admin'], true) ? 'retailer' : $role;
             $displayPrice = self::getPriceDisplay($product, $priceRole);
             $filterPrice = (float)$displayPrice['effective_price'];
             if (!empty($criteria['max_price']) && $filterPrice > (float)$criteria['max_price']) {

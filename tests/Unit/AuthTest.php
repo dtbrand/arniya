@@ -68,6 +68,7 @@ class AuthTest extends TestCase
                 gst_verified INTEGER DEFAULT 0,
                 kyc_status TEXT DEFAULT 'unverified',
                 pan TEXT DEFAULT NULL,
+                commission_rate REAL DEFAULT 0,
                 credit_limit REAL DEFAULT 0,
                 outstanding_balance REAL DEFAULT 0,
                 status TEXT DEFAULT 'active',
@@ -336,8 +337,8 @@ class AuthTest extends TestCase
         // Seed an active customer
         $hash = password_hash('Passcode@999', PASSWORD_BCRYPT);
         $pdo->prepare("
-            INSERT INTO customers (name, phone, email, password_hash, type, tier, city, state, status)
-            VALUES ('Boutique Queen', '9898989898', 'queen@boutique.in', ?, 'reseller', 'Gold VIP', 'Jaipur', 'Rajasthan', 'active')
+            INSERT INTO customers (name, phone, email, password_hash, type, tier, city, state, status, kyc_status)
+            VALUES ('Boutique Queen', '9898989898', 'queen@boutique.in', ?, 'reseller', 'Gold VIP', 'Jaipur', 'Rajasthan', 'active', 'verified')
         ")->execute([$hash]);
 
         // 1. Successful login by phone
@@ -449,7 +450,7 @@ class AuthTest extends TestCase
 
         // 4. Verify login with new password succeeds
         Auth::logout();
-        $loginNew = Auth::login('9000012345', 'NewPass@456');
+        $loginNew = Auth::login('9123456789', 'NewPass@456');
         $this->assertTrue($loginNew['success']);
     }
 }

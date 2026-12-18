@@ -79,17 +79,21 @@ class OrderManager
             return in_array($requested, $allowed, true) ? $requested : 'retail';
         }
 
-        $customerId = (int)($_SESSION['user']['id'] ?? ($orderData['customer_id'] ?? 0));
+        // A request body cannot prove customer ownership. Resolve trade pricing
+        // only from the authenticated session; guests cannot borrow a verified
+        // business customer's numeric ID to receive wholesale prices.
+        $customerId = (int)($_SESSION['user']['id'] ?? 0);
         if ($customerId > 0) {
             $db = Database::getConnection();
             if ($db !== null && !Database::isMockMode()) {
                 try {
-                    $stmt = $db->prepare("SELECT type, status FROM customers WHERE id = ? LIMIT 1");
+                    $stmt = $db->prepare("SELECT type, status, kyc_status FROM customers WHERE id = ? LIMIT 1");
                     $stmt->execute([$customerId]);
                     $row = $stmt->fetch(\PDO::FETCH_ASSOC);
                     if ($row && ($row['status'] ?? '') === 'active') {
                         $verified = strtolower((string)($row['type'] ?? ''));
-                        if (in_array($verified, ['wholesale', 'reseller', 'retailer'], true)) {
+                        $kycVerified = strtolower(trim((string)($row['kyc_status'] ?? ''))) === 'verified';
+                        if ($kycVerified && in_array($verified, ['wholesale', 'reseller', 'retailer'], true)) {
                             return $verified;
                         }
                     }
@@ -448,7 +452,12 @@ class OrderManager
         // amount. It is honoured only when a live, active coupon justifies it
         // for this subtotal. Offline/mock mode cannot verify against the DB, so
         $couponCode = (string)($orderData['coupon_code'] ?? '');
-        $customerId = (int)($orderData['customer_id'] ?? 0);
+        // Customer ownership and customer-specific coupon eligibility must be
+        // derived from the active session. Only a verified admin may select a
+        // customer on behalf of the account; guests are matched by phone below.
+        $customerId = !empty($_SESSION['admin_logged_in'])
+            ? (int)($orderData['customer_id'] ?? 0)
+            : (int)($_SESSION['user']['id'] ?? 0);
         $customerName = trim($orderData['customer_name'] ?? 'Direct Customer');
         $customerPhone = trim($orderData['customer_phone'] ?? '');
 
