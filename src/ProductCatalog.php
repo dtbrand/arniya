@@ -1559,7 +1559,9 @@ class ProductCatalog
         if ($pid <= 0) {
             return;
         }
-        Database::execute("DELETE FROM product_media WHERE product_id = ?", [$pid]);
+        if (!Database::execute("DELETE FROM product_media WHERE product_id = ?", [$pid])) {
+            throw new \RuntimeException('Product gallery could not be cleared.');
+        }
 
         $ordered = [];
         if ($primary !== '' && !self::isVideo($primary) && !self::isEmbed($primary)) {
@@ -1577,10 +1579,12 @@ class ProductCatalog
             // A video or an embed carrying the flag would make the product card
             // try to render a clip inside an <img> tag.
             $isPrimary = ($sort === 0 && !self::isVideo($u) && !self::isEmbed($u)) ? 1 : 0;
-            Database::execute(
+            if (!Database::execute(
                 "INSERT INTO product_media (product_id, image_url, is_primary, sort_order) VALUES (?, ?, ?, ?)",
                 [$pid, $u, $isPrimary, $sort]
-            );
+            )) {
+                throw new \RuntimeException('Product gallery could not be saved.');
+            }
             $sort++;
         }
     }
@@ -2005,7 +2009,11 @@ class ProductCatalog
             $cols['brand_id'] = $brandId;
         }
 
+        $ownsTransaction = !$pdo->inTransaction();
         try {
+            if ($ownsTransaction && !$pdo->beginTransaction()) {
+                throw new \RuntimeException('The product transaction could not be started.');
+            }
             $colNames = array_keys($cols);
             $placeholders = array_fill(0, count($colNames), '?');
             $sql = "INSERT INTO products (" . implode(', ', $colNames) . ", created_at) VALUES (" . implode(', ', $placeholders) . ", NOW())";
@@ -2013,12 +2021,15 @@ class ProductCatalog
             $stmt->execute(array_values($cols));
             $newId = (int)$pdo->lastInsertId();
             if ($newId <= 0) {
-                return ['success' => false, 'message' => 'The product row was not written. Nothing was created.'];
+                throw new \RuntimeException('The product row was not written.');
             }
 
             self::syncMedia($newId, $primary, $media['images'], $media['videos'], $media['embeds']);
             $variants = self::readVariantsPayload($data);
             $variantCount = $variants === null ? 0 : self::syncVariants($newId, $variants, $sku);
+            if ($ownsTransaction) {
+                $pdo->commit();
+            }
             self::invalidateCache();
 
             $parts = [];
@@ -2047,7 +2058,10 @@ class ProductCatalog
                 'message' => 'Product #' . $newId . ' saved'
                     . ($parts ? ' with ' . implode(', ', $parts) . '.' : '. No photo was attached, so the catalogue will show a "no photo" placeholder.')
             ];
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
+            if ($ownsTransaction && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
             return ['success' => false, 'message' => 'Database error: ' . $e->getMessage()];
         }
     }
