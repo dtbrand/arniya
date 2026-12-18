@@ -225,9 +225,11 @@ class IntegrationsAdminTest
         $stats = $this->manager->getStats();
         $this->assert($stats['total_integrations'] >= 8, 'Total integrations >= 8');
         $this->assert($stats['active_integrations'] >= 8, 'Active integrations >= 8');
-        $this->assert($stats['connected_gateways'] === 0, 'No seeded gateway is counted as live-tested without an actual connector probe');
+        $this->assert($stats['connected_gateways'] === null, 'Live connectivity remains unknown until a real connector probe runs');
         $this->assert($stats['average_latency_ms'] === null, 'Average latency stays unavailable until real probes run');
         $this->assert($stats['webhook_health_score'] === null, 'Webhook delivery health stays unavailable without a delivery probe');
+        $dashboard = (string)file_get_contents(__DIR__ . '/../admin/integrations/index.php');
+        $this->assert(str_contains($dashboard, "\$stats['connected_gateways'] === null ? '—'") && str_contains($dashboard, 'Live connector probes unavailable'), 'Integrations dashboard shows an unknown value and explains the unavailable probe');
     }
 
     private function testIntegrationReadSourceStatus(): void
