@@ -127,7 +127,7 @@ $excludeFiles = [
     'commitlint.config.js',
     'release-please-config.json',
     'renovate.json',
-    'lighthouserc.js',
+    'lighthouserc.cjs',
     '.release-please-manifest.json',
     '.hadolint.yaml',
     '.browserslistrc',

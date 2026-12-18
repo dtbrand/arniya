@@ -11,6 +11,7 @@ require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/Auth.php';
 require_once __DIR__ . '/../../src/RateLimiter.php';
 require_once __DIR__ . '/../_guard.php';
+require_once __DIR__ . '/../auth_action.php';
 
 use DTBrand\Auth;
 
@@ -18,14 +19,21 @@ $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
 Auth::initSession();
 $rawInput = file_get_contents('php://input');
 $decodedData = json_decode($rawInput, true);
+$jsonData = is_array($decodedData) ? $decodedData : [];
 $data = is_array($decodedData) ? $decodedData : $_POST;
-$rawAction = $data['action'] ?? ($_POST['action'] ?? ($_GET['action'] ?? ''));
-if (!is_string($rawAction)) {
+$actionResult = dt_auth_resolve_action($_GET, $_POST, $jsonData);
+if ($actionResult['error'] !== null) {
     http_response_code(400);
-    echo json_encode(['success' => false, 'error' => 'invalid_action', 'message' => 'Action must be plain text.']);
+    echo json_encode([
+        'success' => false,
+        'error' => $actionResult['error'],
+        'message' => $actionResult['error'] === 'conflicting_action'
+            ? 'Authentication action selectors must match.'
+            : 'Action must be bounded non-empty plain text.'
+    ]);
     exit;
 }
-$action = trim($rawAction);
+$action = $actionResult['action'];
 $textFieldsByAction = [
     'register' => ['name', 'phone', 'email', 'password', 'type', 'city', 'state', 'business_name', 'company_name', 'gstin', 'pan'],
     'login' => ['identity', 'phone', 'email', 'password'],
@@ -43,6 +51,7 @@ foreach (array_merge(['csrf_token', '_csrf'], $textFieldsByAction[$action] ?? []
     }
 }
 $writeActions = ['register', 'login', 'admin_login', 'logout', 'admin_logout', 'update_profile', 'change_password', 'forgot_password', 'reset_password'];
+$readActions = ['session', 'me'];
 if (in_array($action, $writeActions, true)) {
     if ($method !== 'POST') {
         http_response_code(405);
@@ -51,9 +60,18 @@ if (in_array($action, $writeActions, true)) {
         exit;
     }
     dt_api_require_csrf($data['csrf_token'] ?? null, $data);
+} elseif (in_array($action, $readActions, true) && $method !== 'GET') {
+    http_response_code(405);
+    header('Allow: GET');
+    echo json_encode(['success' => false, 'error' => 'method_not_allowed', 'message' => 'Use GET to read authentication state.']);
+    exit;
+} elseif (!in_array($action, array_merge($writeActions, $readActions), true)) {
+    http_response_code(400);
+    echo json_encode(['success' => false, 'error' => 'invalid_action', 'message' => 'Unknown authentication action.']);
+    exit;
 } elseif ($method !== 'GET') {
     http_response_code(405);
-    header('Allow: GET, POST');
+    header('Allow: GET');
     echo json_encode(['success' => false, 'error' => 'method_not_allowed', 'message' => 'Use GET to read authentication state.']);
     exit;
 }
@@ -76,6 +94,22 @@ if (in_array($action, ['login', 'register', 'forgot_password', 'reset_password',
 }
 
 switch ($action) {
+    case 'session':
+        $user = Auth::getCurrentUser();
+        if ($user !== null) {
+            $user = dt_api_get_active_customer($user);
+            if ($user === null) Auth::logout();
+        }
+        $isAdmin = dt_api_is_admin();
+        echo json_encode([
+            'authenticated' => ($user !== null),
+            'user' => $user,
+            'admin_authenticated' => $isAdmin,
+            'admin' => $isAdmin ? ($_SESSION['admin_user'] ?? ($_SESSION['admin'] ?? null)) : null,
+            'csrf_token' => Auth::generateCsrfToken()
+        ]);
+        break;
+
     case 'register':
         $res = Auth::register($data);
         if (!$res['success']) {

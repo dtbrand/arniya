@@ -40,64 +40,46 @@ if (!in_array($type, $allowed, true)) {
 
 $customers = [];
 $pdo = Database::getConnection();
-if ($pdo !== null && !Database::isMockMode()) {
-    try {
-        $customers = $type === 'all'
-            ? Database::query(
-                "SELECT name, phone FROM customers
-                 WHERE status = 'active' AND phone != ''
-                 ORDER BY lifetime_spend DESC, id ASC
-                 LIMIT 500"
-            )
-            : Database::query(
-                "SELECT name, phone FROM customers
-                 WHERE type = ? AND status = 'active' AND phone != ''
-                 ORDER BY lifetime_spend DESC, id ASC
-                 LIMIT 500",
-                [$type]
-            );
-    } catch (\Throwable $e) {
-        http_response_code(503);
-        echo json_encode(['success' => false, 'message' => 'Customer audience could not be loaded.']);
-        exit;
-    }
-} elseif (!Database::isMockMode()) {
+if ($pdo === null || Database::isMockMode()) {
     http_response_code(503);
-    echo json_encode(['success' => false, 'message' => 'Customer database is unavailable.']);
+    echo json_encode([
+        'success' => false,
+        'error' => 'audience_unavailable',
+        'message' => 'Customer audience is unavailable while the database is offline.'
+    ]);
     exit;
 }
 
-if (Database::isMockMode()) {
-    // Seeded realistic sample audience for offline / test resilience
-    $mockAudience = [
-        'wholesale' => [
-            ['name' => 'Rajesh Textiles (Surat Master Depot)', 'phone' => '919820112345'],
-            ['name' => 'Vandana Silk Sarees (Ahmedabad)', 'phone' => '919825123456'],
-            ['name' => 'Sri Balaji Handloom (Hyderabad)', 'phone' => '919848123456'],
-            ['name' => 'Kalyan Silks Trade Partner', 'phone' => '919847123456']
-        ],
-        'reseller' => [
-            ['name' => 'Meera Boutique (Pune Hub)', 'phone' => '919879198765'],
-            ['name' => 'Priya Fashion Reseller', 'phone' => '919723498765'],
-            ['name' => 'Radhika Ethnic World', 'phone' => '919876543210']
-        ],
-        'retailer' => [
-            ['name' => 'Surat Designer Studio', 'phone' => '919822114455'],
-            ['name' => 'Kashish Bridal Boutiques', 'phone' => '919833225566']
-        ],
-        'retail' => [
-            ['name' => 'Anjali Sharma', 'phone' => '919811223344'],
-            ['name' => 'Sunita Verma', 'phone' => '919899887766'],
-            ['name' => 'Pooja Agarwal', 'phone' => '919871122334']
-        ]
-    ];
-    $customers = $type === 'all' ? array_merge(...array_values($mockAudience)) : $mockAudience[$type];
+try {
+    if ($type === 'all') {
+        $stmt = $pdo->prepare(
+            "SELECT name, phone FROM customers
+             WHERE status = 'active' AND phone != ''
+             ORDER BY lifetime_spend DESC, id ASC
+             LIMIT 500"
+        );
+        $stmt->execute();
+    } else {
+        $stmt = $pdo->prepare(
+            "SELECT name, phone FROM customers
+             WHERE type = ? AND status = 'active' AND phone != ''
+             ORDER BY lifetime_spend DESC, id ASC
+             LIMIT 500"
+        );
+        $stmt->execute([$type]);
+    }
+    $customers = $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+} catch (\Throwable $e) {
+    error_log('WhatsApp broadcast audience query failed: ' . $e->getMessage());
+    http_response_code(503);
+    echo json_encode(['success' => false, 'error' => 'audience_unavailable', 'message' => 'Customer audience could not be loaded.']);
+    exit;
 }
 
 echo json_encode([
     'success' => true,
     'type' => $type,
     'count' => count($customers),
-    'demo' => Database::isMockMode(),
+    'demo' => false,
     'customers' => $customers
 ]);

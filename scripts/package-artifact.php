@@ -47,7 +47,7 @@ $excludeFiles = [
     '.env', 'composer.phar', 'phpstan.neon',
     'phpunit.xml', '.php-cs-fixer.cache',
     '.php-cs-fixer.php', 'commitlint.config.js', 'eslint.config.js',
-    'lighthouserc.js', 'playwright.config.js', '.prettierignore',
+    'lighthouserc.cjs', 'playwright.config.js', '.prettierignore',
     'renovate.json', 'release-please-config.json', '.release-please-manifest.json',
     '.prettierrc', '.stylelintrc.json', '.hadolint.yaml',
     '.hintrc', '.shellcheckrc', '.browserslistrc', '.editorconfig',

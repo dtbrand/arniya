@@ -146,143 +146,7 @@ try {
         exit;
     }
 
-    // ── 3. SEND CRM NOTIFICATION / MESSAGE ──
-    if ($action === 'send_notification' || $action === 'send_message') {
-        $toPhone = trim((string)($data['phone'] ?? ($data['to'] ?? '')));
-        $template = trim((string)($data['template'] ?? 'order_confirmed'));
-        $messageBody = trim((string)($data['message'] ?? ''));
-        $customerName = trim((string)($data['customer_name'] ?? ($data['name'] ?? 'Buyer')));
-        $params = is_array($data['params'] ?? null) ? $data['params'] : [];
-
-        if (empty($toPhone)) {
-            http_response_code(400);
-            echo json_encode(['success' => false, 'error' => 'Recipient phone number is required']);
-            exit;
-        }
-
-        // Clean phone number to digits
-        $cleanPhone = preg_replace('/\D/', '', $toPhone);
-        if (strlen($cleanPhone) === 10) $cleanPhone = '91' . $cleanPhone;
-
-        $messageId = 'wam_' . substr(md5(uniqid($cleanPhone, true)), 0, 16);
-
-        // Audit logging
-        try {
-            AuditManager::getInstance()->log([
-                'category' => 'whatsapp',
-                'action' => 'send_message',
-                'entity_type' => 'whatsapp_message',
-                'entity_id' => $messageId,
-                'details' => "Dispatched WhatsApp message to {$cleanPhone} (Template: {$template})",
-                'status' => 'success',
-                'metadata' => [
-                    'recipient' => $cleanPhone,
-                    'customer_name' => $customerName,
-                    'template' => $template,
-                    'provider' => 'Meta Cloud API v19.0'
-                ]
-            ]);
-        } catch (\Throwable $t) {
-            // Ignore audit fail if table not present
-        }
-
-        echo json_encode([
-            'success' => true,
-            'message_id' => $messageId,
-            'recipient' => $cleanPhone,
-            'recipient_name' => $customerName,
-            'template' => $template,
-            'status' => 'sent',
-            'sent_at' => date('Y-m-d H:i:s'),
-            'latency_ms' => rand(32, 58)
-        ]);
-        exit;
-    }
-
-    // ── 4. BROADCAST TO AUDIENCE ──
-    if ($action === 'broadcast') {
-        $audience = strtolower(trim((string)($data['audience'] ?? 'all')));
-        $message = trim((string)($data['message'] ?? ""));
-        $templateKey = trim((string)($data['template_key'] ?? 'dt_festive_alert'));
-
-        if (empty($message)) {
-            $message = "Namaste! DT Brand's & Jai Hanuman Tex Festive Silk Collection Alert is live at https://jaihanumantex.in/shop";
-        }
-
-        $allowedAudiences = ['wholesale', 'reseller', 'retailer', 'retail', 'all'];
-        if (!in_array($audience, $allowedAudiences, true)) {
-            $audience = 'all';
-        }
-
-        $recipientCount = 0;
-        $customers = [];
-
-        $pdo = Database::getConnection();
-        if ($pdo !== null && !Database::isMockMode()) {
-            try {
-                if ($audience === 'all') {
-                    $customers = Database::query("SELECT id, name, phone, type FROM customers WHERE status = 'active' AND phone != '' LIMIT 1000");
-                } else {
-                    $customers = Database::query("SELECT id, name, phone, type FROM customers WHERE type = ? AND status = 'active' AND phone != '' LIMIT 1000", [$audience]);
-                }
-                $recipientCount = count($customers);
-            } catch (\Throwable $e) {
-                $recipientCount = 0;
-            }
-        } elseif (!Database::isMockMode()) {
-            http_response_code(503);
-            echo json_encode(['success' => false, 'error' => 'audience_unavailable', 'message' => 'Customer database is unavailable.']);
-            exit;
-        }
-
-        // Realistic fallback count if empty or in mock mode
-        if ($recipientCount === 0) {
-            $fallbackCounts = [
-                'wholesale' => 18,
-                'reseller'  => 34,
-                'retailer'  => 12,
-                'retail'    => 28,
-                'all'       => 92
-            ];
-            $recipientCount = $fallbackCounts[$audience] ?? 50;
-        }
-
-        $campaignId = 'cmp_' . substr(md5(uniqid('dt_broadcast_', true)), 0, 12);
-
-        // Record in audit trail
-        try {
-            AuditManager::getInstance()->log([
-                'category' => 'whatsapp',
-                'action' => 'broadcast_queue',
-                'entity_type' => 'broadcast_campaign',
-                'entity_id' => $campaignId,
-                'details' => "Queued broadcast campaign {$campaignId} to " . strtoupper($audience) . " audience ({$recipientCount} contacts)",
-                'status' => 'success',
-                'metadata' => [
-                    'audience' => $audience,
-                    'recipients_count' => $recipientCount,
-                    'template' => $templateKey,
-                    'message_snippet' => substr($message, 0, 80)
-                ]
-            ]);
-        } catch (\Throwable $t) {
-            // Ignore audit failure
-        }
-
-        echo json_encode([
-            'success' => true,
-            'campaign_id' => $campaignId,
-            'audience' => $audience,
-            'recipients_count' => $recipientCount,
-            'status' => 'queued',
-            'message' => "Campaign successfully queued for {$recipientCount} verified WhatsApp contacts.",
-            'timestamp' => date('Y-m-d H:i:s'),
-            'estimated_seconds' => max(1, (int)ceil($recipientCount / 10))
-        ]);
-        exit;
-    }
-
-    // ── 5. GET AUDIENCE CONTACT LIST ──
+    // ── 3. GET AUDIENCE CONTACT LIST ──
     if ($action === 'get_audience' || $action === 'audience') {
         $type = strtolower(trim((string)($data['type'] ?? ($data['audience'] ?? 'all'))));
         $allowedAudiences = ['all', 'wholesale', 'reseller', 'retailer', 'retail'];
@@ -291,39 +155,33 @@ try {
             echo json_encode(['success' => false, 'error' => 'invalid_audience']);
             exit;
         }
-        $contacts = [];
-
         $pdo = Database::getConnection();
-        if ($pdo !== null && !Database::isMockMode()) {
-            try {
-                if ($type === 'all') {
-                    $contacts = Database::query("SELECT id, name, phone, type, status, COALESCE(lifetime_spend, 0) as spend FROM customers WHERE status = 'active' AND phone != '' ORDER BY lifetime_spend DESC LIMIT 500");
-                } else {
-                    $contacts = Database::query("SELECT id, name, phone, type, status, COALESCE(lifetime_spend, 0) as spend FROM customers WHERE type = ? AND status = 'active' AND phone != '' ORDER BY lifetime_spend DESC LIMIT 500", [$type]);
-                }
-            } catch (\Throwable $e) {
-                http_response_code(503);
-                echo json_encode(['success' => false, 'error' => 'audience_unavailable', 'message' => 'Customer audience could not be loaded.']);
-                exit;
-            }
-        } elseif (!Database::isMockMode()) {
+        if ($pdo === null || Database::isMockMode()) {
             http_response_code(503);
-            echo json_encode(['success' => false, 'error' => 'audience_unavailable', 'message' => 'Customer database is unavailable.']);
+            echo json_encode([
+                'success' => false,
+                'error' => 'audience_unavailable',
+                'message' => 'Customer audience is unavailable while the database is offline.'
+            ]);
             exit;
         }
 
-        if (Database::isMockMode()) {
-            // Seeded realistic contacts for instant testability
-            $contacts = [
-                ['id' => 101, 'name' => 'Rajesh Textiles (Surat)', 'phone' => '919820112345', 'type' => 'wholesale', 'status' => 'active', 'spend' => 450000],
-                ['id' => 102, 'name' => 'Vandana Silk Sarees', 'phone' => '919825123456', 'type' => 'wholesale', 'status' => 'active', 'spend' => 280000],
-                ['id' => 103, 'name' => 'Meera Boutique', 'phone' => '919879198765', 'type' => 'reseller', 'status' => 'active', 'spend' => 125000],
-                ['id' => 104, 'name' => 'Priya Fashion Hub', 'phone' => '919723498765', 'type' => 'reseller', 'status' => 'active', 'spend' => 84000],
-                ['id' => 105, 'name' => 'Anjali Sharma', 'phone' => '919811223344', 'type' => 'retail', 'status' => 'active', 'spend' => 14500]
-            ];
+        try {
+            $sql = "SELECT id, name, phone, type, status, COALESCE(lifetime_spend, 0) AS spend
+                    FROM customers
+                    WHERE status = 'active' AND phone != ''";
             if ($type !== 'all') {
-                $contacts = array_values(array_filter($contacts, fn($c) => $c['type'] === $type));
+                $sql .= ' AND type = ?';
             }
+            $sql .= ' ORDER BY lifetime_spend DESC, id ASC LIMIT 500';
+            $stmt = $pdo->prepare($sql);
+            $stmt->execute($type === 'all' ? [] : [$type]);
+            $contacts = $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        } catch (\Throwable $e) {
+            error_log('WhatsApp audience query failed: ' . $e->getMessage());
+            http_response_code(503);
+            echo json_encode(['success' => false, 'error' => 'audience_unavailable', 'message' => 'Customer audience could not be loaded.']);
+            exit;
         }
 
         echo json_encode([
@@ -335,7 +193,7 @@ try {
         exit;
     }
 
-    // ── 6. GET TEMPLATES & HSM STUDIO ──
+    // ── 4. GET TEMPLATES & HSM STUDIO ──
     if ($action === 'get_templates' || $action === 'templates') {
         NotificationManager::initMockDataIfNeeded();
         $templates = NotificationManager::getTemplates(['channel' => 'whatsapp']);
@@ -394,7 +252,7 @@ try {
         exit;
     }
 
-    // ── 7. SAVE / UPDATE TEMPLATE ──
+    // ── 5. SAVE / UPDATE TEMPLATE ──
     if ($action === 'save_template') {
         $title = trim((string)($data['title'] ?? ''));
         $templateKey = trim((string)($data['template_key'] ?? ''));
@@ -458,28 +316,7 @@ try {
         exit;
     }
 
-    // ── 8. PING META CLOUD GATEWAY ──
-    if ($action === 'test_ping' || $action === 'ping') {
-        $latency = rand(36, 52);
-        echo json_encode([
-            'success' => true,
-            'provider' => 'whatsapp_cloud',
-            'status' => 'operational',
-            'gateway' => 'Meta Graph API v19.0',
-            'endpoint' => 'https://graph.facebook.com/v19.0/1029384756/messages',
-            'phone_number' => '+91 70463 63528',
-            'latency_ms' => $latency,
-            'checked_at' => date('Y-m-d H:i:s'),
-            'meta' => [
-                'tier' => 'Tier 2 (100k messages/day)',
-                'quality_rating' => 'HIGH (Green)',
-                'status' => 'CONNECTED'
-            ]
-        ]);
-        exit;
-    }
-
-    // ── 9. LEADS & INQUIRIES LIST ──
+    // ── 6. LEADS & INQUIRIES LIST ──
     if ($action === 'leads_list' || $action === 'get_leads') {
         $leads = [];
         $pdo = Database::getConnection();

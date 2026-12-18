@@ -10,6 +10,7 @@ class Database
 {
     private static ?\PDO $pdo = null;
     private static bool $isMockMode = false;
+    private static string $connectionState = 'unattempted';
 
     /**
      * True once a connection has been attempted, successfully or not.
@@ -82,6 +83,7 @@ class Database
         // instance stays unavailable instead of silently connecting elsewhere.
         if ($dbName === '' || $username === '') {
             self::$isMockMode = true;
+            self::$connectionState = 'unconfigured';
             self::$pdo = null;
             return null;
         }
@@ -108,6 +110,7 @@ class Database
                     }
                     self::$pdo = new \PDO($dsn, $userTarget, $password, $options);
                     self::$isMockMode = false;
+                    self::$connectionState = 'connected';
                     return self::$pdo;
                 } catch (\PDOException $e) {
                     // Try next candidate
@@ -117,8 +120,23 @@ class Database
 
         // Graceful fallback when MySQL server is offline / local development mode
         self::$isMockMode = true;
+        self::$connectionState = 'unavailable';
         self::$pdo = null;
         return self::$pdo;
+    }
+
+    /**
+     * Return an explicit connection state so callers can distinguish a real
+     * empty result from missing configuration, a failed connection, or a
+     * deliberately injected test/demo fixture.
+     */
+    public static function getConnectionStatus(): string
+    {
+        if (!self::$attempted) {
+            self::getConnection();
+        }
+
+        return self::$connectionState;
     }
 
     /**
@@ -140,6 +158,7 @@ class Database
     {
         self::$pdo = null;
         self::$isMockMode = false;
+        self::$connectionState = 'unattempted';
         self::$attempted = false;
     }
 
@@ -150,6 +169,7 @@ class Database
     {
         self::$pdo = $pdo;
         self::$isMockMode = $isMock;
+        self::$connectionState = $isMock ? 'demo' : ($pdo === null ? 'unavailable' : 'connected');
         self::$attempted = true;
     }
 

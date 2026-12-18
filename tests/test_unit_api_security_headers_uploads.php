@@ -15,6 +15,7 @@ require_once __DIR__ . '/../config/session.php';
 require_once __DIR__ . '/../src/Database.php';
 require_once __DIR__ . '/../src/Auth.php';
 require_once __DIR__ . '/../api/_guard.php';
+require_once __DIR__ . '/../api/auth_action.php';
 require_once __DIR__ . '/../api/cors.php';
 
 use DTBrand\Database;
@@ -47,7 +48,7 @@ function run_test(string $name, callable $fn): void {
  * Robust cross-platform subprocess invoker via proc_open stdin pipe.
  * Uses register_shutdown_function to capture http_response_code and output even after exit;.
  */
-function invoke_endpoint(string $scriptRelativePath, ?array $session = null, array $get = [], array $post = [], array $server = [], array $setupSql = [], ?string $inspectSql = null): array {
+function invoke_endpoint(string $scriptRelativePath, ?array $session = null, array $get = [], array $post = [], array $server = [], array $setupSql = [], ?string $inspectSql = null, bool $mockDatabase = false): array {
     $target = realpath(__DIR__ . '/../' . $scriptRelativePath);
     if (!$target || !file_exists($target)) {
         return ['status' => 404, 'body' => '', 'json' => null];
@@ -78,7 +79,7 @@ function invoke_endpoint(string $scriptRelativePath, ?array $session = null, arr
             $code .= "\$testPdo->exec(" . var_export($setupStatement, true) . ");\n";
         }
     }
-    $code .= "\\DTBrand\\Database::setPdo(\$testPdo, false);\n";
+    $code .= "\\DTBrand\\Database::setPdo(\$testPdo, " . ($mockDatabase ? 'true' : 'false') . ");\n";
     $code .= "\$inspectSql = " . var_export($inspectSql, true) . ";\n";
     $code .= "if (session_status() === PHP_SESSION_NONE) session_start();\n";
     if ($session !== null) {
@@ -414,6 +415,44 @@ run_test("Sec55.3e: WhatsApp customer data reads and status updates use customer
         && !empty($audience['json']['customers'])
         && $leadUpdate['status'] === 403
         && ($leadUpdate['json']['error'] ?? '') === 'forbidden';
+});
+
+run_test("Sec55.3e1: Unavailable WhatsApp customer storage fails closed without sample contacts", function() {
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin']];
+    $missingCustomerTable = ['DROP TABLE customers'];
+    $legacy = invoke_endpoint('api/whatsapp.php', $session, ['action' => 'get_audience', 'type' => 'all'], [], [], $missingCustomerTable);
+    $broadcast = invoke_endpoint('api/whatsapp/audience.php', $session, ['type' => 'all'], [], [], $missingCustomerTable);
+
+    foreach ([$legacy, $broadcast] as $response) {
+        if ($response['status'] !== 503
+            || ($response['json']['success'] ?? true) !== false
+            || ($response['json']['error'] ?? '') !== 'audience_unavailable'
+            || array_key_exists('customers', $response['json'] ?? [])
+            || array_key_exists('count', $response['json'] ?? [])) {
+            return false;
+        }
+    }
+
+    return !str_contains($legacy['body'], '919820112345')
+        && !str_contains($broadcast['body'], '919820112345');
+});
+
+run_test("Sec55.3e2: A real empty WhatsApp audience remains a successful empty result", function() {
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin']];
+    $emptyRows = ['DELETE FROM customers'];
+    $legacy = invoke_endpoint('api/whatsapp.php', $session, ['action' => 'get_audience', 'type' => 'all'], [], [], $emptyRows);
+    $broadcast = invoke_endpoint('api/whatsapp/audience.php', $session, ['type' => 'all'], [], [], $emptyRows);
+
+    foreach ([$legacy, $broadcast] as $response) {
+        if ($response['status'] !== 200
+            || ($response['json']['success'] ?? false) !== true
+            || ($response['json']['count'] ?? -1) !== 0
+            || ($response['json']['customers'] ?? null) !== []) {
+            return false;
+        }
+    }
+
+    return true;
 });
 
 run_test("Sec55.4: api/system.php Blocks Unauthenticated Access (401)", function() {
@@ -1972,6 +2011,33 @@ run_test("Sec55.4x4: Legacy auth endpoint enforces POST and CSRF", function() {
         && $loginWithoutToken['status'] === 403;
 });
 
+run_test("Sec55.4x4b1: Auth aliases resolve JSON actions and reject conflicting selectors", function() {
+    $jsonOnly = dt_auth_resolve_action([], [], ['action' => ' login ']);
+    $conflicting = dt_auth_resolve_action(['action' => 'logout'], [], ['action' => 'login']);
+    $malformed = dt_auth_resolve_action([], ['action' => ['login']], []);
+    $rootConflict = invoke_endpoint('api/auth.php', null, ['action' => 'logout'], ['action' => 'login']);
+    $nestedConflict = invoke_endpoint('api/auth/index.php', null, ['action' => 'logout'], ['action' => 'login']);
+    return $jsonOnly === ['action' => 'login', 'error' => null]
+        && ($conflicting['error'] ?? '') === 'conflicting_action'
+        && ($malformed['error'] ?? '') === 'invalid_action'
+        && $rootConflict['status'] === 400
+        && ($rootConflict['json']['error'] ?? '') === 'conflicting_action'
+        && $nestedConflict['status'] === 400
+        && ($nestedConflict['json']['error'] ?? '') === 'conflicting_action';
+});
+
+run_test("Sec55.4x4b2: Auth aliases expose session reads and reject unknown actions", function() {
+    $me = invoke_endpoint('api/auth.php', null, ['action' => 'me']);
+    $session = invoke_endpoint('api/auth/index.php', null);
+    $unknown = invoke_endpoint('api/auth/index.php', null, ['action' => 'profile']);
+    return $me['status'] === 401
+        && ($me['json']['error'] ?? '') === 'unauthenticated'
+        && $session['status'] === 200
+        && ($session['json']['authenticated'] ?? true) === false
+        && $unknown['status'] === 400
+        && ($unknown['json']['error'] ?? '') === 'invalid_action';
+});
+
 run_test("Sec55.4x4c: Legacy auth route rejects malformed actions and token fields", function() {
     $badAction = invoke_endpoint('api/auth/index.php', null, ['action' => ['reset_password']]);
     $badToken = invoke_endpoint('api/auth/index.php', ['csrf_token' => 'test-csrf'], [], [
@@ -3408,7 +3474,7 @@ run_test("Sec57.2: dt_api_error_response Returns Safe Generic Message in Product
 // ============================================================================
 echo "--- Section 58: Safe Public Diagnostics ---\n";
 
-run_test("Sec58.1: api/health.php Returns 200 with Subsystem Statuses", function() {
+run_test("Sec58.1: api/health.php Reports the connected candidate and subsystem statuses", function() {
     $res = invoke_endpoint('api/health.php', null);
     if ($res['status'] !== 200 || !is_array($res['json'])) {
         return false;
@@ -3416,8 +3482,19 @@ run_test("Sec58.1: api/health.php Returns 200 with Subsystem Statuses", function
 
     $json = $res['json'];
     return ($json['status'] ?? '') === 'healthy' 
+        && ($json['subsystems']['database_pdo'] ?? '') === 'CONNECTED'
+        && ($json['subsystems']['database_state'] ?? '') === 'connected'
         && isset($json['subsystems']['api_router'])
         && isset($json['subsystems']['cart_session']);
+});
+
+run_test("Sec58.1a: api/health.php reports database loss as degraded readiness", function() {
+    $res = invoke_endpoint('api/health.php', null, [], [], [], [], null, true);
+    return $res['status'] === 503
+        && ($res['json']['status'] ?? '') === 'degraded'
+        && ($res['json']['subsystems']['database_pdo'] ?? '') === 'UNAVAILABLE'
+        && ($res['json']['subsystems']['database_state'] ?? '') === 'demo'
+        && ($res['json']['subsystems']['order_processor'] ?? '') === 'DEGRADED';
 });
 
 run_test("Sec58.2: api/health.php Zero Credentials & Zero Hostname Leakage", function() {
