@@ -23,6 +23,33 @@ if (!function_exists('dt_b2b_is_valid_wallet_amount_input')) {
     }
 }
 
+if (!function_exists('dt_b2b_list_pending_wallet_requests')) {
+    /** Return one stable ID-ordered page of pending admin-review wallet requests with an exact count. */
+    function dt_b2b_list_pending_wallet_requests(\PDO $pdo, int $requestedPage): array
+    {
+        if ($requestedPage < 1 || $requestedPage > 1000000) {
+            throw new \InvalidArgumentException('Wallet request page is outside the supported range.');
+        }
+
+        $pageSize = 50;
+        $countStmt = $pdo->query("SELECT COUNT(*) FROM wallet_transactions wt INNER JOIN customers c ON c.id = wt.customer_id WHERE wt.status = 'pending' AND wt.transaction_type IN ('credit', 'payout')");
+        $totalRequests = (int)$countStmt->fetchColumn();
+        $totalPages = max(1, (int)ceil($totalRequests / $pageSize));
+        $page = min($requestedPage, $totalPages);
+        $offset = ($page - 1) * $pageSize;
+
+        $stmt = $pdo->prepare("SELECT wt.id, wt.customer_id, wt.transaction_type, wt.amount, wt.reference_note, wt.status, wt.created_at, c.name AS customer_name, c.business_name, c.phone FROM wallet_transactions wt INNER JOIN customers c ON c.id = wt.customer_id WHERE wt.status = 'pending' AND wt.transaction_type IN ('credit', 'payout') ORDER BY wt.id ASC LIMIT :page_size OFFSET :page_offset");
+        $stmt->bindValue(':page_size', $pageSize, \PDO::PARAM_INT);
+        $stmt->bindValue(':page_offset', $offset, \PDO::PARAM_INT);
+        $stmt->execute();
+
+        return [
+            'requests' => $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [],
+            'pagination' => ['page' => $page, 'page_size' => $pageSize, 'total' => $totalRequests, 'total_pages' => $totalPages],
+        ];
+    }
+}
+
 if (!function_exists('dt_b2b_get_wallet')) {
     /**
      * Fetch live wallet summary and recent ledger entries for a customer from DB.

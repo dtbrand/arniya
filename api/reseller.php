@@ -78,13 +78,25 @@ try {
             exit;
         }
         dt_api_require_module_permission('payments', 'view', 'view B2B wallet requests');
+        $rawPage = $_GET['page'] ?? '1';
+        if (!(is_int($rawPage) && $rawPage > 0) && !(is_string($rawPage) && preg_match('/^[1-9][0-9]{0,8}$/D', $rawPage))) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_page', 'message' => 'Wallet request page must be a positive integer.']);
+            exit;
+        }
+        $requestedPage = (int)$rawPage;
+        if ($requestedPage > 1000000) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_page', 'message' => 'Wallet request page is outside the supported range.']);
+            exit;
+        }
         if ($pdo === null || Database::isMockMode()) {
             http_response_code(503);
             echo json_encode(['success' => false, 'error' => 'Wallet storage is unavailable.']);
             exit;
         }
-        $stmt = $pdo->query("SELECT wt.id, wt.customer_id, wt.transaction_type, wt.amount, wt.reference_note, wt.status, wt.created_at, c.name AS customer_name, c.business_name, c.phone FROM wallet_transactions wt INNER JOIN customers c ON c.id = wt.customer_id WHERE wt.status = 'pending' AND wt.transaction_type IN ('credit', 'payout') ORDER BY wt.id ASC LIMIT 200");
-        echo json_encode(['success' => true, 'requests' => $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: []]);
+        $walletQueue = dt_b2b_list_pending_wallet_requests($pdo, $requestedPage);
+        echo json_encode(['success' => true] + $walletQueue);
         exit;
     }
 

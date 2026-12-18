@@ -13,6 +13,16 @@ final class WalletRequestAdminUiTest extends TestCase
         return (string) file_get_contents(__DIR__ . '/../../admin/payments/wallet-requests.php');
     }
 
+    private function apiSource(): string
+    {
+        return (string) file_get_contents(__DIR__ . '/../../api/reseller.php');
+    }
+
+    private function helperSource(): string
+    {
+        return (string) file_get_contents(__DIR__ . '/../../api/_b2b_helpers.php');
+    }
+
     public function testUnavailableStorageAndFailedReadsAreNotPresentedAsAnEmptyQueue(): void
     {
         $source = $this->source();
@@ -49,5 +59,31 @@ final class WalletRequestAdminUiTest extends TestCase
         $this->assertStringContainsString('if(!walletCanApprove||!request||walletSettlementBusy)return;', $source);
         $this->assertStringContainsString('submitButton.disabled=true', $source);
         $this->assertStringContainsString("checkCurrentPermission('payments', 'approve')", $source);
+    }
+
+    public function testPendingQueueCanPageThroughEveryRequestAndShowsAccurateCounts(): void
+    {
+        $source = $this->source();
+        $api = $this->apiSource();
+        $helpers = $this->helperSource();
+        $routeStart = strpos($api, "if (\$action === 'admin_wallet_requests')");
+        $routeEnd = strpos($api, "if (\$action === 'admin_settle_wallet_request')", $routeStart ?: 0);
+        $route = $routeStart === false || $routeEnd === false ? '' : substr($api, $routeStart, $routeEnd - $routeStart);
+
+        $this->assertNotSame('', $route, 'Wallet request listing API route exists.');
+        $this->assertStringContainsString("dt_api_require_module_permission('payments', 'view'", $route);
+        $this->assertStringContainsString("preg_match('/^[1-9][0-9]{0,8}$/D'", $route);
+        $this->assertStringContainsString('dt_b2b_list_pending_wallet_requests($pdo, $requestedPage)', $route);
+        $this->assertStringContainsString("SELECT COUNT(*) FROM wallet_transactions wt INNER JOIN customers c", $helpers);
+        $this->assertStringContainsString("LIMIT :page_size OFFSET :page_offset", $helpers);
+        $this->assertStringContainsString("'pagination' => ['page' => \$page, 'page_size' => \$pageSize, 'total' => \$totalRequests, 'total_pages' => \$totalPages]", $helpers);
+        $this->assertStringNotContainsString('LIMIT 200', $route);
+        $this->assertStringContainsString('<nav id="walletPagination"', $source);
+        $this->assertStringContainsString('aria-label="Wallet request pages"', $source);
+        $this->assertStringContainsString('.wallet-pagination[hidden]{display:none}', $source);
+        $this->assertStringContainsString('Showing ${first}–${last} of ${total} pending requests', $source);
+        $this->assertStringContainsString('loadWalletRequests({page:walletCurrentPage+1})', $source);
+        $this->assertStringContainsString('loadWalletRequests({page:walletCurrentPage-1})', $source);
+        $this->assertStringContainsString('$walletPageSize = 50;', $source);
     }
 }
