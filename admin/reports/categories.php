@@ -52,7 +52,7 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                         <span>Category Sales</span>
                         <span class="dt-badge gold">Product Mix</span>
                     </h1>
-                    <p class="adm-page-subtitle">Review product counts, recorded order item subtotals, and category share.</p>
+                    <p class="adm-page-subtitle">Review product counts, recorded order item totals, and category share.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:10px; align-items:center;">
                     <a href="/admin/reports/" class="dt-btn dt-btn-pale">
@@ -97,7 +97,7 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                     <?php $topCat = !empty($catData['categories']) ? $catData['categories'][0] : null; ?>
                     <div class="dt-report-kpi-val"><?= $categoryUnavailable ? 'N/A' : ($topCat ? htmlspecialchars($topCat['name']) : 'None recorded') ?></div>
                     <div class="dt-report-kpi-sub">
-                        <span class="dt-badge gold"><?= $categoryUnavailable || !$topCat || $topCat['share_pct'] === null ? 'Share unavailable' : $topCat['share_pct'] . '% of recorded subtotal' ?></span>
+                        <span class="dt-badge gold"><?= $categoryUnavailable || !$topCat || $topCat['share_pct'] === null ? 'Share unavailable' : $topCat['share_pct'] . '% of recorded item total' ?></span>
                     </div>
                 </div>
             </div>
@@ -118,8 +118,8 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                 <th style="text-align:center;">Products</th>
                                 <th style="text-align:center;">Units Sold</th>
                                 <th style="text-align:right;">Average Price Point</th>
-                                <th style="text-align:right;">Recorded Order Item Subtotal</th>
-                                <th style="text-align:center;">Subtotal Share</th>
+                                <th style="text-align:right;">Recorded Order Item Total</th>
+                                <th style="text-align:center;">Item Total Share</th>
                             </tr>
                         </thead>
                         <tbody>

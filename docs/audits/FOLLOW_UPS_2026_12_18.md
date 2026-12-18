@@ -53,3 +53,9 @@
 - The wallet review page showed “0 Pending” when persistent storage was missing or its query failed. Its refresh path also treated malformed request data as an empty queue, and native confirmation did not summarize who or what amount would be credited or debited.
 - The page now distinguishes a confirmed empty queue from unavailable/query-error states, rejects malformed API records without replacing the current list, and shows an accessible review dialog with the request, customer, amount, and the different top-up/payout effects before settlement. Settlement remains admin-permission and CSRF protected, blocks duplicate submissions, and reports a saved decision separately if the follow-up refresh fails.
 - Validation: wallet admin UI regression tests (3 tests, 20 assertions), full PHPUnit suite (158 tests, 999 assertions), wallet request and settlement tests (10/10), B2B API security suite, payment admin suite (157/157), admin security suite (1,272/1,272), PHP lint, and `git diff --check` passed. Repository-wide ESLint still reports 36 existing errors in unrelated files; no payment or production data was changed.
+
+## 343. Align product and category report labels with canonical item totals
+
+- Product and category analytics sum the canonical `order_items.total_price` field, but their pages, export catalog, and CSV headings still called the amounts “subtotals.” That conflicted with the earlier schema correction and could confuse users comparing reports to the database.
+- Updated product/category page descriptions, table columns, share labels, export descriptions, and CSV headers to say “recorded order item total.”
+- Validation: Reports & Analytics regression suite (266/266), full PHPUnit suite (158 tests, 999 assertions), PHP lint for changed PHP files, targeted Prettier check, and `git diff --check` passed. No order records were changed.
