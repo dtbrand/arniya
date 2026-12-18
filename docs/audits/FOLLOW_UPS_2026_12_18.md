@@ -29,3 +29,9 @@
 - Desktop and mobile search escaped API fields for HTML, but still used the escaped product URL as an `href`. Escaping alone does not block a `javascript:` destination. Malformed API response arrays could also throw during rendering.
 - Both autocomplete renderers now construct product links from positive numeric product IDs, accept only HTTP(S) image URLs without embedded credentials, use the no-image fallback for other schemes, and normalize/filter response arrays before rendering. A desktop/mobile Playwright regression supplies hostile link, image, and title fields.
 - Validation: API/security suite (303/303), PHP lint, Prettier, ESLint, and GitHub isolated-MySQL desktop/mobile Playwright, changed-file frontend, PHP/API, dependency, CodeQL, Trivy, OpenSSF, and deployable-artifact checks passed on `dbb0409`. The Android local Playwright binary cannot launch on this platform; CI executed the browser checks successfully. No production data was changed.
+
+## 339. Show connector probe status as unknown until measured
+
+- The integrations dashboard rendered zero “Successful connector probes” even though connector health probes are not implemented. That number suggested a measured failure count instead of unavailable evidence.
+- The stats API now returns `null` for unmeasured live connectivity, and the dashboard renders an em dash with an explicit unavailable-probe label. A regression assertion covers both the service value and UI rendering.
+- Validation: integrations admin suite (151/151), PHP lint for the changed source, page, and test files, Prettier for the audit note, and `git diff --check` passed. The dashboard now matches the null semantics already used for probe latency and webhook health.

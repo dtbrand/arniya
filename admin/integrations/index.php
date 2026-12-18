@@ -114,8 +114,8 @@ $canEditIntegrationRecords = $integrationStorageStatus === 'database';
 
                 <div class="itg-kpi-card">
                     <div>
-                        <div class="itg-kpi-val"><?php echo $stats['connected_gateways']; ?></div>
-                        <div class="itg-kpi-label">Successful connector probes</div>
+                        <div class="itg-kpi-val"><?php echo $stats['connected_gateways'] === null ? '—' : (int)$stats['connected_gateways']; ?></div>
+                        <div class="itg-kpi-label">Live connector probes unavailable</div>
                     </div>
                     <div class="itg-kpi-icon-wrap gold">
                         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">

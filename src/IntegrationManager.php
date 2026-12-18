@@ -798,7 +798,9 @@ class IntegrationManager
         $all = $this->getAll();
         $total = count($all);
         $active = 0;
-        $connected = 0;
+        // No connector probes are implemented, so live connection count is
+        // unknown rather than zero. Zero would imply probes actually ran.
+        $connected = null;
         $errors = 0;
         $totalLatency = 0;
 
