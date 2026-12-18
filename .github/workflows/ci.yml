@@ -75,6 +75,8 @@ jobs:
           for file in "${changed_files[@]}"; do
             [[ -f "$file" ]] || continue
             case "$file" in
+              # Release Please owns this generated file; Prettier would rewrite its release-note layout.
+              CHANGELOG.md) ;;
               *.json|*.css|*.md|*.yml|*.yaml) format_files+=("$file") ;;
             esac
             case "$file" in
