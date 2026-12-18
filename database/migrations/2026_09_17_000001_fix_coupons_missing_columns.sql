@@ -1,17 +1,97 @@
 -- Migration: Sync coupons table with Section 26 DiscountEngine & admin/api/coupons.php columns
 -- DT Brand's & Jai Hanuman Tex
 
-ALTER TABLE `coupons`
-    ADD COLUMN IF NOT EXISTS `title` VARCHAR(150) NULL DEFAULT NULL AFTER `code`,
-    ADD COLUMN IF NOT EXISTS `min_order_amount` DECIMAL(10,2) DEFAULT 0.00 AFTER `min_order_value`,
-    ADD COLUMN IF NOT EXISTS `usage_limit` INT DEFAULT 0 AFTER `max_discount`,
-    ADD COLUMN IF NOT EXISTS `used_count` INT DEFAULT 0 AFTER `usage_limit`,
-    ADD COLUMN IF NOT EXISTS `times_used` INT DEFAULT 0 AFTER `used_count`,
-    ADD COLUMN IF NOT EXISTS `per_user_limit` INT DEFAULT 0 AFTER `times_used`,
-    ADD COLUMN IF NOT EXISTS `channel` VARCHAR(50) NOT NULL DEFAULT 'all' AFTER `per_user_limit`,
-    ADD COLUMN IF NOT EXISTS `starts_at` DATETIME NULL DEFAULT NULL AFTER `channel`,
-    ADD COLUMN IF NOT EXISTS `expires_at` DATETIME NULL DEFAULT NULL AFTER `starts_at`,
-    ADD COLUMN IF NOT EXISTS `created_at` DATETIME DEFAULT CURRENT_TIMESTAMP AFTER `status`;
+-- MySQL 8 does not support ADD COLUMN IF NOT EXISTS. Check the active schema
+-- before each ALTER so this migration stays repeatable on MySQL and MariaDB.
+SET @coupon_column_exists = (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'coupons' AND COLUMN_NAME = 'title');
+SET @coupon_column_ddl = IF(@coupon_column_exists = 0,
+    'ALTER TABLE `coupons` ADD COLUMN `title` VARCHAR(150) NULL DEFAULT NULL AFTER `code`',
+    'SELECT 1');
+PREPARE coupon_column_stmt FROM @coupon_column_ddl;
+EXECUTE coupon_column_stmt;
+DEALLOCATE PREPARE coupon_column_stmt;
+
+SET @coupon_column_exists = (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'coupons' AND COLUMN_NAME = 'min_order_amount');
+SET @coupon_column_ddl = IF(@coupon_column_exists = 0,
+    'ALTER TABLE `coupons` ADD COLUMN `min_order_amount` DECIMAL(10,2) DEFAULT 0.00 AFTER `min_order_value`',
+    'SELECT 1');
+PREPARE coupon_column_stmt FROM @coupon_column_ddl;
+EXECUTE coupon_column_stmt;
+DEALLOCATE PREPARE coupon_column_stmt;
+
+SET @coupon_column_exists = (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'coupons' AND COLUMN_NAME = 'usage_limit');
+SET @coupon_column_ddl = IF(@coupon_column_exists = 0,
+    'ALTER TABLE `coupons` ADD COLUMN `usage_limit` INT DEFAULT 0 AFTER `max_discount`',
+    'SELECT 1');
+PREPARE coupon_column_stmt FROM @coupon_column_ddl;
+EXECUTE coupon_column_stmt;
+DEALLOCATE PREPARE coupon_column_stmt;
+
+SET @coupon_column_exists = (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'coupons' AND COLUMN_NAME = 'used_count');
+SET @coupon_column_ddl = IF(@coupon_column_exists = 0,
+    'ALTER TABLE `coupons` ADD COLUMN `used_count` INT DEFAULT 0 AFTER `usage_limit`',
+    'SELECT 1');
+PREPARE coupon_column_stmt FROM @coupon_column_ddl;
+EXECUTE coupon_column_stmt;
+DEALLOCATE PREPARE coupon_column_stmt;
+
+SET @coupon_column_exists = (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'coupons' AND COLUMN_NAME = 'times_used');
+SET @coupon_column_ddl = IF(@coupon_column_exists = 0,
+    'ALTER TABLE `coupons` ADD COLUMN `times_used` INT DEFAULT 0 AFTER `used_count`',
+    'SELECT 1');
+PREPARE coupon_column_stmt FROM @coupon_column_ddl;
+EXECUTE coupon_column_stmt;
+DEALLOCATE PREPARE coupon_column_stmt;
+
+SET @coupon_column_exists = (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'coupons' AND COLUMN_NAME = 'per_user_limit');
+SET @coupon_column_ddl = IF(@coupon_column_exists = 0,
+    'ALTER TABLE `coupons` ADD COLUMN `per_user_limit` INT DEFAULT 0 AFTER `times_used`',
+    'SELECT 1');
+PREPARE coupon_column_stmt FROM @coupon_column_ddl;
+EXECUTE coupon_column_stmt;
+DEALLOCATE PREPARE coupon_column_stmt;
+
+SET @coupon_column_exists = (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'coupons' AND COLUMN_NAME = 'channel');
+SET @coupon_column_ddl = IF(@coupon_column_exists = 0,
+    'ALTER TABLE `coupons` ADD COLUMN `channel` VARCHAR(50) NOT NULL DEFAULT ''all'' AFTER `per_user_limit`',
+    'SELECT 1');
+PREPARE coupon_column_stmt FROM @coupon_column_ddl;
+EXECUTE coupon_column_stmt;
+DEALLOCATE PREPARE coupon_column_stmt;
+
+SET @coupon_column_exists = (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'coupons' AND COLUMN_NAME = 'starts_at');
+SET @coupon_column_ddl = IF(@coupon_column_exists = 0,
+    'ALTER TABLE `coupons` ADD COLUMN `starts_at` DATETIME NULL DEFAULT NULL AFTER `channel`',
+    'SELECT 1');
+PREPARE coupon_column_stmt FROM @coupon_column_ddl;
+EXECUTE coupon_column_stmt;
+DEALLOCATE PREPARE coupon_column_stmt;
+
+SET @coupon_column_exists = (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'coupons' AND COLUMN_NAME = 'expires_at');
+SET @coupon_column_ddl = IF(@coupon_column_exists = 0,
+    'ALTER TABLE `coupons` ADD COLUMN `expires_at` DATETIME NULL DEFAULT NULL AFTER `starts_at`',
+    'SELECT 1');
+PREPARE coupon_column_stmt FROM @coupon_column_ddl;
+EXECUTE coupon_column_stmt;
+DEALLOCATE PREPARE coupon_column_stmt;
+
+SET @coupon_column_exists = (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'coupons' AND COLUMN_NAME = 'created_at');
+SET @coupon_column_ddl = IF(@coupon_column_exists = 0,
+    'ALTER TABLE `coupons` ADD COLUMN `created_at` DATETIME DEFAULT CURRENT_TIMESTAMP AFTER `status`',
+    'SELECT 1');
+PREPARE coupon_column_stmt FROM @coupon_column_ddl;
+EXECUTE coupon_column_stmt;
+DEALLOCATE PREPARE coupon_column_stmt;
 
 -- The API writes `flat`, while older schema snapshots only allowed `fixed`.
 -- Preserve both spellings so existing coupon rows stay valid during rollout.
