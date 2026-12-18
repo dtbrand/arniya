@@ -36,7 +36,7 @@ test('search autocomplete validates product links, image schemes, and hostile te
 
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto('/shop.php', { waitUntil: 'domcontentloaded' });
-    const desktopSearch = page.locator('#dtSearchInput');
+    const desktopSearch = page.locator('#searchInput');
     await expect(desktopSearch).toBeVisible();
     await desktopSearch.fill('Needle');
 
