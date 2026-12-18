@@ -36,7 +36,10 @@ $aboutLoomsStat = trim($aboutCfg['about_looms_stat'] ?? '');
 $aboutWholesaleStat = trim($aboutCfg['about_wholesale_stat'] ?? '');
 $aboutMetaDesc = trim($aboutCfg['about_meta_desc'] ?? '');
 $aboutContentSaved = $aboutContentReadStatus === 'database' && $aboutHeadline !== '' && $aboutNarrative !== '';
-$aboutCanEdit = $aboutContentReadStatus === 'database';
+$aboutStorageAvailable = $aboutContentReadStatus === 'database';
+$aboutCanEdit = $aboutStorageAvailable
+    && \DTBrand\AdminSecurityManager::checkCurrentPermission('marketing', 'edit')
+    && \DTBrand\AdminSecurityManager::checkCurrentPermission('marketing', 'publish');
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -134,6 +137,9 @@ $aboutCanEdit = $aboutContentReadStatus === 'database';
                             <span>Save &amp; Publish Changes</span>
                         </button>
                     </div>
+                    <?php if ($aboutStorageAvailable && !$aboutCanEdit): ?>
+                    <p role="status" style="margin:12px 0 0;color:#64748B;font-size:0.8rem;">Publishing the About page requires both Marketing edit and publish permissions.</p>
+                    <?php endif; ?>
                 </form>
             </div>
         </main>

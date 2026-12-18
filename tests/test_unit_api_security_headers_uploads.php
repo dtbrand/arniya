@@ -815,6 +815,44 @@ run_test("Sec55.4m2: Store settings rejects unsupported HTTP methods before read
         && str_contains((string)file_get_contents(__DIR__ . '/../api/settings.php'), "in_array(\$method, ['GET', 'POST'], true)");
 });
 
+run_test("Sec55.4m2a: Store and CMS setting writes require their own RBAC grants", function() {
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 2, 'role' => 'admin'], 'csrf_token' => 'test-csrf'];
+    $settingsSchema = [
+        'CREATE TABLE settings (id INTEGER PRIMARY KEY AUTOINCREMENT, key_name TEXT UNIQUE NOT NULL, value TEXT, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)'
+    ];
+    $cmsSave = invoke_endpoint('api/settings.php', $session, [], [
+        'settings' => ['about_headline' => 'Updated brand story'], 'csrf_token' => 'test-csrf'
+    ], [], $settingsSchema, "SELECT value FROM settings WHERE key_name = 'about_headline'");
+    $storeDenied = invoke_endpoint('api/settings.php', $session, [], [
+        'settings' => ['site_name' => 'Unauthorized store rename'], 'csrf_token' => 'test-csrf'
+    ], [], $settingsSchema);
+    $systemOnly = invoke_endpoint('api/settings.php', $session, [], [
+        'settings' => ['contact_showroom_address' => 'Unauthorized contact edit'], 'csrf_token' => 'test-csrf'
+    ], [], array_merge($settingsSchema, [
+        "INSERT INTO admin_role_permissions (role_slug,module,action) VALUES ('admin','system','manage_settings')"
+    ]));
+    $editOnly = invoke_endpoint('api/settings.php', $session, [], [
+        'settings' => ['about_headline' => 'Publish permission missing'], 'csrf_token' => 'test-csrf'
+    ], [], array_merge($settingsSchema, [
+        "INSERT INTO admin_role_permissions (role_slug,module,action) VALUES ('admin','marketing','edit')"
+    ]));
+    $mixed = invoke_endpoint('api/settings.php', [
+        'admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin'], 'csrf_token' => 'test-csrf'
+    ], [], [
+        'settings' => ['site_name' => 'Mixed', 'about_headline' => 'Mixed'], 'csrf_token' => 'test-csrf'
+    ], [], $settingsSchema, 'SELECT COUNT(*) AS total FROM settings');
+    return $cmsSave['status'] === 200
+        && ($cmsSave['json']['success'] ?? false) === true
+        && ($cmsSave['inspect'][0]['value'] ?? '') === 'Updated brand story'
+        && $storeDenied['status'] === 403
+        && ($storeDenied['json']['error'] ?? '') === 'forbidden'
+        && $systemOnly['status'] === 403
+        && $editOnly['status'] === 403
+        && $mixed['status'] === 400
+        && ($mixed['json']['error'] ?? '') === 'mixed_settings_permissions'
+        && (int)($mixed['inspect'][0]['total'] ?? -1) === 0;
+});
+
 run_test("Sec55.4m3: Database backup actions reject method mismatches before filesystem access", function() {
     $superAdmin = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin']];
     $downloadPost = invoke_endpoint('api/backup_download.php', $superAdmin, [], [], ['REQUEST_METHOD' => 'POST']);

@@ -64,6 +64,9 @@ assertTest(str_contains($aboutEditorSource, "trim(\$aboutCfg['about_headline'] ?
     && !str_contains($aboutEditorSource, '1994 (Surat, Gujarat)'),
     'About editor uses saved content, marks read availability, and has no fabricated default copy');
 assertTest(str_contains($aboutEditorSource, 'disabled aria-disabled="true"')
+    && str_contains($aboutEditorSource, "checkCurrentPermission('marketing', 'edit')")
+    && str_contains($aboutEditorSource, "checkCurrentPermission('marketing', 'publish')")
+    && str_contains($aboutEditorSource, 'Publishing the About page requires both Marketing edit and publish permissions.')
     && str_contains($aboutEditorSource, 'window.dtAdminFetch(\'/api/settings.php\'')
     && !str_contains($aboutEditorSource, 'Published Live')
     && !str_contains($aboutEditorSource, 'published live!'),
@@ -74,6 +77,9 @@ assertTest(str_contains($contactEditorSource, "getContactVal('contact_showroom_a
     && !str_contains($contactEditorSource, 'Ring Road Textile Market, Surat, Gujarat - 395002'),
     'Contact editor does not prefill unverified address, email, or GSTIN values');
 assertTest(str_contains($contactEditorSource, '$contactCanEdit')
+    && str_contains($contactEditorSource, "checkCurrentPermission('marketing', 'edit')")
+    && str_contains($contactEditorSource, "checkCurrentPermission('marketing', 'publish')")
+    && str_contains($contactEditorSource, 'Editing live contact details requires both Marketing edit and publish permissions.')
     && str_contains($contactEditorSource, 'Saved contact details could not be confirmed')
     && str_contains($contactEditorSource, 'window.dtAdminFetch(\'/api/settings.php\'')
     && !str_contains($contactEditorSource, "fetch('/api/settings.php'"),
@@ -628,7 +634,7 @@ assertTest(str_contains($homepageSource, '!empty($cd[\'image\'])')
     && str_contains($categoryMarkup, '<?php if (!empty($categoriesList)): ?>')
     && !str_contains($homepageSource, 'Verified Mill')
     && !str_contains($homepageSource, 'Direct Surat Wholesale')
-    && !str_contains($homepageSource, "'/assets/images/product' . (($idx % 8) + 1)")
+    && !str_contains($homepageSource, "'/assets/images/product' . ((\$idx % 8) + 1)")
     && !str_contains($homepageSource, 'Exclusive Collection'),
     'Homepage category cards use saved category photos and real links, with a neutral fallback instead of rotating unrelated product photos or invented mill claims');
 assertTest(str_contains($heroMarkup, 'FEATURED COLLECTION')

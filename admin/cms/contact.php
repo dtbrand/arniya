@@ -30,7 +30,10 @@ try {
 } catch (\Throwable $e) {
     $contactSettingsReadStatus = 'query_error';
 }
-$contactCanEdit = $contactSettingsReadStatus === 'database';
+$contactStorageAvailable = $contactSettingsReadStatus === 'database';
+$contactCanEdit = $contactStorageAvailable
+    && \DTBrand\AdminSecurityManager::checkCurrentPermission('marketing', 'edit')
+    && \DTBrand\AdminSecurityManager::checkCurrentPermission('marketing', 'publish');
 
 function getContactVal(string $k, string $def, array $settings): string {
     $v = trim((string)($settings[$k] ?? ''));
@@ -91,7 +94,7 @@ $gstin = getContactVal('contact_gstin', '', $contactSettings);
             <div class="adm-card" style="max-width:850px;">
                 <div class="adm-card-head" style="display:flex; justify-content:space-between; align-items:center;">
                     <h3 class="adm-card-title"><span style="display:inline-flex; align-items:center; gap:6px;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>Saved Contact Details</span></h3>
-                    <span class="adm-badge" style="background:<?= $contactCanEdit ? '#DCFCE7' : '#FEF3C7' ?>; color:<?= $contactCanEdit ? '#15803D' : '#92400E' ?>; font-weight:700; font-size:11.5px;"><?= $contactCanEdit ? 'Database available' : 'Storage unavailable' ?></span>
+                    <span class="adm-badge" style="background:<?= $contactCanEdit ? '#DCFCE7' : '#FEF3C7' ?>; color:<?= $contactCanEdit ? '#15803D' : '#92400E' ?>; font-weight:700; font-size:11.5px;"><?= !$contactStorageAvailable ? 'Storage unavailable' : ($contactCanEdit ? 'Editable' : 'Read-only') ?></span>
                 </div>
                 <form id="contactSettingsForm" onsubmit="saveContactSettings(event)" style="padding:18px 20px;">
                     <div class="dt-contact-grid">
@@ -131,8 +134,10 @@ $gstin = getContactVal('contact_gstin', '', $contactSettings);
                         </div>
                     </div>
 
-                    <?php if (!$contactCanEdit): ?>
+                    <?php if (!$contactStorageAvailable): ?>
                     <p role="alert" style="margin:0;color:#92400E;font-size:0.8rem;">Saved contact details could not be confirmed. The form is read-only until the database is available.</p>
+                    <?php elseif (!$contactCanEdit): ?>
+                    <p role="status" style="margin:0;color:#64748B;font-size:0.8rem;">Editing live contact details requires both Marketing edit and publish permissions.</p>
                     <?php endif; ?>
                     <div style="margin-top:20px; display:flex; justify-content:flex-end; gap:10px;">
                         <a href="/admin/cms/" class="dt-btn dt-btn-pale" style="text-decoration:none;">Cancel</a>

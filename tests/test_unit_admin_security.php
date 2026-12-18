@@ -264,7 +264,7 @@ $paymentSettingsSource = (string)file_get_contents(__DIR__ . '/../admin/settings
 it('Payment settings caller sends CSRF for the real save action and exposes no fake simulation action', substr_count($paymentSettingsSource, 'X-CSRF-Token') >= 1 && !str_contains($paymentSettingsSource, 'simulate_webhook'));
 
 $settingsApiSource = (string)file_get_contents(__DIR__ . '/../api/settings.php');
-it('Settings API validates CSRF for POST writes', str_contains($settingsApiSource, "dt_api_require_admin('read or change store settings');") && str_contains($settingsApiSource, 'dt_api_require_csrf();'));
+it('Settings API validates CSRF and applies field-specific store/CMS RBAC for POST writes', str_contains($settingsApiSource, "dt_api_require_admin('change store settings', 'system');") && str_contains($settingsApiSource, "dt_api_require_admin('publish public CMS contact and about content', 'marketing');") && str_contains($settingsApiSource, 'dt_api_require_csrf();'));
 $settingsSharedSource = (string)file_get_contents(__DIR__ . '/../admin/settings/_shared.php');
 it('Shared settings save helper attaches CSRF token', str_contains($settingsSharedSource, "window.dtAdminFetch('/api/settings.php'") && !str_contains($settingsSharedSource, "fetch('/api/settings.php'"));
 $contactSettingsCaller = (string)file_get_contents(__DIR__ . '/../admin/cms/contact.php');
