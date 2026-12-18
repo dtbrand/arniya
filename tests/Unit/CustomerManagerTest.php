@@ -391,6 +391,8 @@ class CustomerManagerTest extends TestCase
             'name' => 'Delete Target',
             'phone' => '9899999999',
             'address' => 'House 101, Textile Street',
+            'city' => 'Surat',
+            'state' => 'Gujarat',
             'pincode' => '395003'
         ]);
         $id = $c['id'];

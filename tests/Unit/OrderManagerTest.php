@@ -66,6 +66,7 @@ class OrderManagerTest extends TestCase
                 password_hash TEXT DEFAULT '',
                 type TEXT DEFAULT 'retail',
                 status TEXT DEFAULT 'active',
+                kyc_status TEXT DEFAULT 'unverified',
                 total_orders INTEGER DEFAULT 0,
                 lifetime_spend REAL DEFAULT 0.0,
                 created_at TEXT
@@ -264,7 +265,7 @@ class OrderManagerTest extends TestCase
         $this->assertEquals(0.0, $order['total_amount']);
     }
 
-    public function testOfflineCreateOrderWithCustomShippingAndGst(): void
+    public function testOfflineOrderUsesDefaultGstInsteadOfClientSuppliedRate(): void
     {
         $orderData = [
             'customer_name' => 'Priya Boutique',
@@ -274,7 +275,7 @@ class OrderManagerTest extends TestCase
             ],
             'discount' => 1000.00, // 9,000 taxable
             'shipping' => 250.00,
-            'gst_rate' => 12.0 // 12% GST = 1,080
+            'gst_rate' => 12.0 // Untrusted client rate is ignored; offline default is 5%
         ];
 
         $order = OrderManager::createOrder($orderData);
@@ -282,9 +283,9 @@ class OrderManagerTest extends TestCase
         $this->assertEquals(10000.00, $order['pricing']['subtotal']);
         $this->assertEquals(1000.00, $order['pricing']['discount']);
         $this->assertEquals(9000.00, $order['pricing']['taxable']);
-        $this->assertEquals(1080.00, $order['pricing']['gst']);
+        $this->assertEquals(450.00, $order['pricing']['gst']);
         $this->assertEquals(250.00, $order['pricing']['shipping']);
-        $this->assertEquals(10330.00, $order['pricing']['grand_total']);
+        $this->assertEquals(9700.00, $order['pricing']['grand_total']);
     }
 
     public function testInMemorySqliteOrderCreationAndStockDecrement(): void
@@ -362,6 +363,8 @@ class OrderManagerTest extends TestCase
             (301, 'Mustard Gold', 'Free Size', 'DT-SET-BANARAS-GLD', 10, 6500.00, datetime('now'))
         ");
 
+        $pdo->exec("INSERT INTO customers (id, name, phone, type, status, kyc_status) VALUES (501, 'Verified Wholesale Buyer', '9898000000', 'wholesale', 'active', 'verified')");
+
         // A. Retail/Guest channel attempt must fail authorization for full set
         $guestOrder = OrderManager::createOrder([
             'customer_name' => 'Guest Visitor',
@@ -371,8 +374,31 @@ class OrderManagerTest extends TestCase
         $this->assertFalse($guestOrder['success']);
         $this->assertStringContainsString('Full Set products are exclusively available to verified Retailers & Wholesalers', $guestOrder['message']);
 
+        // A guest must not get trade prices by posting another customer's ID.
+        $forgedTradeOrder = OrderManager::createOrder([
+            'customer_id' => 501,
+            'customer_name' => 'Guest Visitor',
+            'customer_phone' => '9898000000',
+            'channel' => 'wholesale',
+            'is_trade_order' => true,
+            'items' => [['id' => 301, 'quantity' => 1]]
+        ]);
+        $this->assertFalse($forgedTradeOrder['success']);
+
+        $_SESSION['user'] = ['id' => 501, 'type' => 'wholesale'];
+        $pdo->exec("UPDATE customers SET kyc_status = 'pending' WHERE id = 501");
+        $unverifiedTradeOrder = OrderManager::createOrder([
+            'customer_name' => 'Verified Wholesale Buyer',
+            'customer_phone' => '9898000000',
+            'channel' => 'wholesale',
+            'items' => [['id' => 301, 'quantity' => 1]]
+        ]);
+        $this->assertFalse($unverifiedTradeOrder['success']);
+        $pdo->exec("UPDATE customers SET kyc_status = 'verified' WHERE id = 501");
+
         // B. Verified trade channel order
         $tradeOrder = OrderManager::createOrder([
+            'customer_id' => 501,
             'customer_name' => 'Surat B2B Emporium',
             'customer_phone' => '9898000000',
             'channel' => 'wholesale',
@@ -535,14 +561,22 @@ class OrderManagerTest extends TestCase
         ]);
         $this->assertTrue($order1['success']);
 
-        // Query by pure 10 digits
-        $results = OrderManager::getByPhone('9988776655');
+        $customerLookup = $pdo->prepare('SELECT customer_id FROM orders WHERE order_number = ? LIMIT 1');
+        $customerLookup->execute([$order1['order_number']]);
+        $customerId = (int)$customerLookup->fetchColumn();
+        $this->assertGreaterThan(0, $customerId);
+
+        // A phone-only lookup cannot expose an order linked to a customer account.
+        $this->assertSame([], OrderManager::getByPhone('9988776655'));
+
+        // Authenticated customer lookup works with either phone format.
+        $results = OrderManager::getByCustomerOrPhone($customerId, '9988776655');
         $this->assertCount(1, $results);
         $this->assertEquals($order1['order_number'], $results[0]['order_number']);
         $this->assertEquals('/assets/images/patola.png', $results[0]['items'][0]['img']);
 
         // Query by formatted phone number
-        $formattedResults = OrderManager::getByPhone('+91 99887 76655');
+        $formattedResults = OrderManager::getByCustomerOrPhone($customerId, '+91 99887 76655');
         $this->assertCount(1, $formattedResults);
     }
 
