@@ -36,11 +36,20 @@ jobs:
       - name: Run PHPUnit Test Suite
         run: vendor/bin/phpunit --configuration phpunit.xml
 
+      - name: Run Comprehensive Application Regression Suite
+        run: php scripts/comprehensive-test.php
+
       - name: Run API Security Regression Suite
         run: php tests/test_unit_api_security_headers_uploads.php
 
       - name: Run WhatsApp Fail-Closed Suite
         run: php tests/test_whatsapp_suite.php
+
+      - name: Run WhatsApp API Behavior Tests
+        run: php tests/test_whatsapp_api.php
+
+      - name: Run Product List Control Regression Tests
+        run: php tests/test_unit_product_list_controls.php
 
   frontend-qa:
     name: Changed-File Frontend Quality

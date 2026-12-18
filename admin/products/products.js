@@ -230,25 +230,35 @@
             const prodId = rowId.replace('row-prod-', '');
             const isCurrentlyActive = btn.classList.contains('active');
             const newFeaturedVal = isCurrentlyActive ? 0 : 1;
-
-            btn.classList.toggle('active');
+            if (!/^\d+$/.test(prodId) || btn.disabled) return;
+            btn.disabled = true;
 
             DTProducts.adminFetch('/api/products.php', {
                 method: 'POST',
                 body: 'action=quick_edit&id=' + encodeURIComponent(prodId) + '&is_featured=' + newFeaturedVal
             })
-            .then(res => res.json())
-            .then(data => {
-                if (data.success) {
-                    const statusText = newFeaturedVal ? 'marked as Featured' : 'removed from Featured';
-                    DTProducts.showToast(`"${productName}" ${statusText}.`, 'success');
-                } else {
-                    btn.classList.toggle('active');
-                    DTProducts.showToast(data.message || 'Failed to update featured status.', 'error');
+            .then(async res => {
+                const data = await res.json().catch(() => null);
+                if (!res.ok || !data || data.success !== true) {
+                    throw new Error(data?.message || 'Failed to update featured status.');
                 }
+                if (typeof window.syncFeaturedProductState === 'function') {
+                    window.syncFeaturedProductState(prodId, newFeaturedVal === 1);
+                } else {
+                    const row = document.getElementById(rowId);
+                    const card = document.getElementById(`card-prod-${prodId}`);
+                    [row, card].filter(Boolean).forEach(item => { item.dataset.featured = newFeaturedVal ? '1' : '0'; });
+                    btn.classList.toggle('active', newFeaturedVal === 1);
+                    btn.setAttribute('aria-pressed', newFeaturedVal ? 'true' : 'false');
+                }
+                const statusText = newFeaturedVal ? 'marked as Featured' : 'removed from Featured';
+                DTProducts.showToast(`"${productName}" ${statusText}.`, 'success');
             })
-            .catch(() => {
-                DTProducts.showToast('Could not save featured status. Please retry.', 'error');
+            .catch(error => {
+                DTProducts.showToast(error.message || 'Could not verify featured status. Reload the list before retrying.', 'error');
+            })
+            .finally(() => {
+                btn.disabled = false;
             });
         },
 

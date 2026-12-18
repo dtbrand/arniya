@@ -6,7 +6,7 @@ $runner = __DIR__ . '/run_wa_action.php';
 $passed = 0;
 $failed = 0;
 
-$call = static function (array $params, string $method = 'GET') use ($runner): array {
+$call = static function (array $params, string $method = 'GET', string $databaseMode = 'connected') use ($runner): array {
     $process = proc_open(
         [PHP_BINARY, $runner],
         [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
@@ -14,7 +14,7 @@ $call = static function (array $params, string $method = 'GET') use ($runner): a
     );
     if (!is_resource($process)) return ['__harness_error' => 'Could not start the WhatsApp API harness.'];
 
-    fwrite($pipes[0], (string)json_encode(['method' => $method, 'params' => $params]));
+    fwrite($pipes[0], (string)json_encode(['method' => $method, 'params' => $params, 'database_mode' => $databaseMode]));
     fclose($pipes[0]);
     $stdout = stream_get_contents($pipes[1]);
     $stderr = stream_get_contents($pipes[2]);
@@ -52,10 +52,22 @@ $ping = $call(['action' => 'test_ping']);
 $assert('test_ping reports unavailable without claiming a provider request', ($ping['success'] ?? true) === false && ($ping['error'] ?? '') === 'whatsapp_provider_unavailable' && !isset($ping['latency_ms']), (string)($ping['__harness_error'] ?? ''));
 
 $templates = $call(['action' => 'get_templates']);
-$assert('get_templates returns available template records', ($templates['success'] ?? false) === true && count($templates['templates'] ?? []) >= 3, (string)($templates['__harness_error'] ?? ''));
+$assert('get_templates returns saved template records', ($templates['success'] ?? false) === true && count($templates['templates'] ?? []) >= 3 && ($templates['demo'] ?? true) === false, (string)($templates['__harness_error'] ?? ''));
 
 $leads = $call(['action' => 'leads_list']);
-$assert('leads_list queries the isolated synthetic customer fixture', ($leads['success'] ?? false) === true && count($leads['leads'] ?? []) === 1 && ($leads['leads'][0]['name'] ?? '') === 'Synthetic WhatsApp Test Contact', (string)($leads['__harness_error'] ?? ''));
+$assert('leads_list queries the isolated synthetic customer fixture', ($leads['success'] ?? false) === true && count($leads['leads'] ?? []) === 1 && ($leads['leads'][0]['name'] ?? '') === 'Synthetic WhatsApp Test Contact' && ($leads['demo'] ?? true) === false, (string)($leads['__harness_error'] ?? ''));
+
+$offlineLeads = $call(['action' => 'leads_list'], 'GET', 'offline');
+$assert('leads_list fails closed without exposing contacts when the database is unavailable', ($offlineLeads['success'] ?? true) === false && in_array($offlineLeads['error'] ?? '', ['unauthorized', 'leads_unavailable'], true) && empty($offlineLeads['leads']), (string)($offlineLeads['__harness_error'] ?? ''));
+
+$offlineTemplates = $call(['action' => 'get_templates'], 'GET', 'offline');
+$assert('get_templates fails closed without exposing fallback templates when the database is unavailable', ($offlineTemplates['success'] ?? true) === false && in_array($offlineTemplates['error'] ?? '', ['unauthorized', 'whatsapp_templates_unavailable'], true) && empty($offlineTemplates['templates']), (string)($offlineTemplates['__harness_error'] ?? ''));
+
+$brokenLeadStore = $call(['action' => 'leads_list'], 'GET', 'missing_customers');
+$assert('leads_list distinguishes a SQL failure from an empty CRM list', ($brokenLeadStore['success'] ?? true) === false && ($brokenLeadStore['error'] ?? '') === 'leads_unavailable' && empty($brokenLeadStore['leads']), (string)($brokenLeadStore['__harness_error'] ?? ''));
+
+$brokenTemplateStore = $call(['action' => 'get_templates'], 'GET', 'missing_templates');
+$assert('get_templates distinguishes a SQL failure from an empty template list', ($brokenTemplateStore['success'] ?? true) === false && ($brokenTemplateStore['error'] ?? '') === 'whatsapp_templates_unavailable' && empty($brokenTemplateStore['templates']), (string)($brokenTemplateStore['__harness_error'] ?? ''));
 
 echo "\nWhatsApp API tests: {$passed} passed, {$failed} failed.\n";
 exit($failed === 0 ? 0 : 1);

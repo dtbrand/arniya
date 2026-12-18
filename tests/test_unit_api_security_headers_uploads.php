@@ -988,8 +988,14 @@ run_test("Sec55.4q5: Product rating summary, histogram, and cards use only valid
 });
 
 run_test("Sec55.4q6: Public payment methods match configured checkout gateways and channel eligibility", function() {
-    $retail = invoke_endpoint('api/payments.php', null, ['action' => 'get_methods', 'channel' => 'retail']);
-    $trade = invoke_endpoint('api/payments.php', null, ['action' => 'get_methods', 'channel' => 'retailer']);
+    $paymentGatewayFixture = [
+        "CREATE TABLE payment_gateways (id INTEGER PRIMARY KEY, gateway_key TEXT, name TEXT, description TEXT, is_active INTEGER, is_test_mode INTEGER, is_recommended INTEGER, config_json TEXT, sort_order INTEGER, updated_at TEXT)",
+        "INSERT INTO payment_gateways VALUES (1, 'direct_upi', 'Direct UPI', 'Test configured UPI', 1, 0, 1, '{\"upi_vpa\":\"merchant@example.test\",\"upi_name\":\"Test Merchant\",\"mcc\":\"5691\"}', 1, '2026-12-18 00:00:00')",
+        "INSERT INTO payment_gateways VALUES (2, 'cod', 'Cash on Delivery', 'Test COD', 1, 0, 0, '{\"min_order\":299,\"max_order\":25000}', 2, '2026-12-18 00:00:00')",
+        "INSERT INTO payment_gateways VALUES (3, 'razorpay', 'Razorpay', 'Disabled test gateway', 0, 1, 0, '{\"key_id\":\"\"}', 3, '2026-12-18 00:00:00')",
+    ];
+    $retail = invoke_endpoint('api/payments.php', null, ['action' => 'get_methods', 'channel' => 'retail'], [], [], $paymentGatewayFixture);
+    $trade = invoke_endpoint('api/payments.php', null, ['action' => 'get_methods', 'channel' => 'retailer'], [], [], $paymentGatewayFixture);
     $retailMethods = $retail['json']['methods'] ?? [];
     $tradeMethods = $trade['json']['methods'] ?? [];
     $retailIds = array_column($retailMethods, 'id');

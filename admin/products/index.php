@@ -40,6 +40,27 @@ if ($requestedBrandId <= 0 && $requestedBrandName !== '') {
     }
 }
 
+// The Best Sellers filter and cards use recorded order quantities, never review
+// volume or a hard-coded badge. Keep the filter unavailable when that source
+// cannot be read instead of presenting a false zero.
+$soldUnitsByProduct = [];
+$bestSellerDataAvailable = false;
+if ($pdo !== null && !Database::isMockMode()) {
+    try {
+        $salesStatement = $pdo->query('SELECT product_id, COALESCE(SUM(quantity), 0) AS units_sold FROM order_items GROUP BY product_id');
+        foreach ($salesStatement->fetchAll(PDO::FETCH_ASSOC) as $salesRow) {
+            $productId = (int)($salesRow['product_id'] ?? 0);
+            $unitsSold = (int)($salesRow['units_sold'] ?? 0);
+            if ($productId > 0 && $unitsSold > 0) {
+                $soldUnitsByProduct[$productId] = $unitsSold;
+            }
+        }
+        $bestSellerDataAvailable = true;
+    } catch (\Throwable $e) {
+        error_log('Product list sales filter is unavailable: ' . $e->getMessage());
+    }
+}
+
 $totalCatalogValuation = 0;
 $totalUnitsInStock = 0;
 $lowStockCount = 0;
@@ -63,8 +84,8 @@ $newArrivalCount = 0;
 
 foreach ($productsList as $p) {
     $qty = isset($p['stock_qty']) ? (int)$p['stock_qty'] : 0;
-    $status = $p['status'] ?? 'in_stock';
-    if ($status === 'in_stock' || $status === 'published') {
+    $status = strtolower(trim((string)($p['status'] ?? 'draft')));
+    if (in_array($status, ['in_stock', 'low_stock', 'out_of_stock', 'published'], true)) {
         $publishedCount++;
     } elseif ($status === 'draft') {
         $draftCount++;
@@ -72,14 +93,14 @@ foreach ($productsList as $p) {
     if ($qty <= 0) {
         $outOfStockCount++;
     }
-    if (!empty($p['is_featured']) || ($p['rating'] ?? 0) >= 4.9) {
+    if (!empty($p['is_featured'])) {
         $featuredCount++;
     }
-    if (($p['reviews_count'] ?? 0) >= 50) {
+    if ($bestSellerDataAvailable && ($soldUnitsByProduct[(int)($p['id'] ?? 0)] ?? 0) > 0) {
         $bestSellerCount++;
     }
-    $newArrivalCount++;
 }
+$newArrivalCount = $totalProductsCount;
 
 $page_title = "Products";
 $active_nav = "products";
@@ -334,7 +355,7 @@ $active_subnav = "";
                         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
                     </div>
                     <div style="min-width:0;">
-                        <div style="font-size:9.5px; color:#646970; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">ACTIVE B2B DESIGNS</div>
+                        <div style="font-size:9.5px; color:#646970; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">TOTAL CATALOG PRODUCTS</div>
                         <div style="font-size:14px; font-weight:800; color:#181512; line-height:1.2;"><?php echo $totalProductsCount; ?> SKUs</div>
                     </div>
                 </div>
@@ -354,7 +375,7 @@ $active_subnav = "";
                         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
                     </div>
                     <div style="min-width:0;">
-                        <div style="font-size:9.5px; color:#646970; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">SURAT CENTRAL DEPOT</div>
+                        <div style="font-size:9.5px; color:#646970; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">TOTAL CATALOG STOCK</div>
                         <div style="font-size:14px; font-weight:800; color:#1D4ED8; line-height:1.2;"><?php echo number_format($totalUnitsInStock); ?> Units</div>
                     </div>
                 </div>
@@ -378,7 +399,7 @@ $active_subnav = "";
                 <li><a href="javascript:void(0)" onclick="filterWpProducts('Low Stock', this)">Low stock <span class="count">(<?php echo $lowStockCount; ?>)</span></a> <span class="sep">|</span></li>
                 <li><a href="javascript:void(0)" onclick="filterWpProducts('Out of Stock', this)">Out of stock <span class="count">(<?php echo $outOfStockCount; ?>)</span></a> <span class="sep">|</span></li>
                 <li><a href="javascript:void(0)" onclick="filterWpProducts('Featured', this)">Featured <span class="count">(<?php echo $featuredCount; ?>)</span></a> <span class="sep">|</span></li>
-                <li><a href="javascript:void(0)" onclick="filterWpProducts('Best Seller', this)">Best Sellers <span class="count">(<?php echo $bestSellerCount; ?>)</span></a> <span class="sep">|</span></li>
+                <li><a href="javascript:void(0)" id="filterBestSellers" aria-disabled="<?= $bestSellerDataAvailable ? 'false' : 'true' ?>" title="<?= $bestSellerDataAvailable ? 'Ranked from recorded order quantities' : 'Recorded order data is unavailable' ?>" onclick="filterWpProducts('Best Seller', this)">Best Sellers <span class="count"><?= $bestSellerDataAvailable ? '(' . $bestSellerCount . ')' : '(—)' ?></span></a> <span class="sep">|</span></li>
                 <li><a href="javascript:void(0)" onclick="filterWpProducts('New Arrival', this)">New Arrivals <span class="count">(<?php echo $newArrivalCount; ?>)</span></a></li>
             </ul>
 
@@ -441,7 +462,7 @@ $active_subnav = "";
             <!-- ======================================================== -->
             <div id="productTableView" class="wp-table-card" style="background:#fff; border:1px solid #c3c4c7; border-radius:6px; overflow:hidden; box-shadow:0 1px 3px rgba(0,0,0,0.05);">
                 <div class="wp-table-responsive" style="width:100%; overflow-x:auto; -webkit-overflow-scrolling:touch;">
-                    <table class="wp-list-table" id="wpProductsTable" style="width:100%; min-width:780px; border-collapse:collapse;">
+                    <table class="wp-list-table" id="wpProductsTable" data-best-seller-data-available="<?= $bestSellerDataAvailable ? '1' : '0' ?>" style="width:100%; min-width:780px; border-collapse:collapse;">
                         <thead>
                             <tr style="background:#f6f7f7; border-bottom:1px solid #c3c4c7;">
                                 <th style="width: 32px; text-align: center; padding:8px 6px;">
@@ -462,8 +483,9 @@ $active_subnav = "";
                                                 <tbody id="wpProductsTableBody">
                             <?php foreach ($productsList as $p): ?>
                                 <?php
-                                $rowId = "row-prod-" . $p['id'];
-                                $img = !empty($p['image']) ? $p['image'] : '/assets/images/product1.png';
+                                $productId = (int)($p['id'] ?? 0);
+                                $rowId = "row-prod-" . $productId;
+                                $img = !empty($p['image']) ? $p['image'] : ProductCatalog::NO_IMAGE;
                                 $qty = isset($p['stock_qty']) ? (int)$p['stock_qty'] : 0;
                                 $isLow = ($qty < 20 && $qty > 0);
                                 $isOut = ($qty <= 0);
@@ -471,21 +493,30 @@ $active_subnav = "";
                                 $stockColor = $isOut ? '#DC2626' : ($isLow ? '#B45309' : '#15803D');
                                 $stockDot = $isOut ? '#ef4444' : ($isLow ? '#d97706' : '#16a34a');
                                 $stockLabel = $isOut ? 'Out of stock' : ($isLow ? 'Low stock (' . $qty . ')' : 'In stock (' . $qty . ')');
-                                $statusText = ($p['status'] ?? 'in_stock') === 'in_stock' ? 'Published' : ucfirst($p['status'] ?? 'published');
+                                $statusKey = strtolower(trim((string)($p['status'] ?? 'draft')));
+                                $statusText = [
+                                    'in_stock' => 'Published',
+                                    'low_stock' => 'Low Stock',
+                                    'out_of_stock' => 'Out of Stock',
+                                    'draft' => 'Draft'
+                                ][$statusKey] ?? 'Unknown';
+                                $isFeatured = !empty($p['is_featured']);
+                                $isBestSeller = $bestSellerDataAvailable && ($soldUnitsByProduct[$productId] ?? 0) > 0;
+                                $createdAt = (string)($p['created_at'] ?? '');
                                 $catName = $p['category'] ?? 'Silk Sarees';
                                 $sku = $p['sku'] ?? ('DT-SKU-' . $p['id']);
                                 $rp = (float)($p['retail_price'] ?? 0);
                                 $wp = (float)($p['wholesale_price'] ?? 0);
-                                $rating = (float)($p['rating'] ?? 4.9);
-                                $revCount = (int)($p['reviews_count'] ?? 50);
+                                $rating = (float)($p['rating'] ?? 0);
+                                $revCount = (int)($p['reviews_count'] ?? 0);
                                 $brandName = !empty($p['brand']) ? $p['brand'] : "DT Brand's";
                                 ?>
-                                <tr id="<?= $rowId ?>" data-cat="<?= htmlspecialchars($catName) ?>" data-brand-id="<?= (int)($p['brand_id'] ?? 0) ?>" data-brand="<?= htmlspecialchars($brandName) ?>" data-stock="<?= $isOut ? 'Out of stock' : ($isLow ? 'Low stock' : 'In stock') ?>" data-status="Featured" data-featured="1" style="border-bottom:1px solid #f0f0f1; transition:background 0.15s;" onmouseover="this.style.background='#FDFBF7'" onmouseout="this.style.background='transparent'">
+                                <tr id="<?= htmlspecialchars($rowId, ENT_QUOTES, 'UTF-8') ?>" data-product-id="<?= $productId ?>" data-created-at="<?= htmlspecialchars($createdAt, ENT_QUOTES, 'UTF-8') ?>" data-cat="<?= htmlspecialchars((string)$catName, ENT_QUOTES, 'UTF-8') ?>" data-brand-id="<?= (int)($p['brand_id'] ?? 0) ?>" data-brand="<?= htmlspecialchars((string)$brandName, ENT_QUOTES, 'UTF-8') ?>" data-stock="<?= $isOut ? 'Out of stock' : ($isLow ? 'Low stock' : 'In stock') ?>" data-status="<?= htmlspecialchars($statusKey, ENT_QUOTES, 'UTF-8') ?>" data-featured="<?= $isFeatured ? '1' : '0' ?>" data-best-seller="<?= $isBestSeller ? '1' : '0' ?>" style="border-bottom:1px solid #f0f0f1; transition:background 0.15s;" onmouseover="this.style.background='#FDFBF7'" onmouseout="this.style.background='transparent'">
                                     <td style="text-align: center; padding:8px 6px;">
                                         <input type="checkbox" class="wp-row-check" value="<?= $p['id'] ?>" style="cursor:pointer; width:14px; height:14px;">
                                     </td>
                                     <td style="padding:8px 6px;">
-                                        <img src="<?= htmlspecialchars($img) ?>" onerror="this.src='/assets/images/product1.png';" class="wp-thumb-img" alt="<?= htmlspecialchars($p['title']) ?>" style="width:36px; height:36px; object-fit:cover; border-radius:4px; border:1px solid #e2e8f0; display:block;">
+                                        <img src="<?= htmlspecialchars($img, ENT_QUOTES, 'UTF-8') ?>" onerror="this.onerror=null;this.src='/assets/images/no-image.svg';" class="wp-thumb-img" alt="<?= htmlspecialchars((string)$p['title'], ENT_QUOTES, 'UTF-8') ?>" style="width:36px; height:36px; object-fit:cover; border-radius:4px; border:1px solid #e2e8f0; display:block;">
                                     </td>
                                     <td style="padding:8px 10px;">
                                         <a href="/admin/products/edit.php?id=<?= $p['id'] ?>" class="wp-row-title" style="font-weight:700; color:#181512; text-decoration:none; font-size:12.5px;"><?= htmlspecialchars($p['title']) ?></a>
@@ -543,7 +574,7 @@ $active_subnav = "";
                                     <td style="padding:8px 8px; font-size:11.5px;"><strong class="prod-brand-val"><?= htmlspecialchars($brandName) ?></strong></td>
                                     <td style="padding:8px 8px; font-size:11.5px;"><span style="color:#D4AF37; font-weight:700; display:inline-flex; align-items:center; gap:2px;"><span><?= number_format($rating, 1) ?></span><svg width="10" height="10" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></span> <span style="color:#646970; font-size:10.5px;">(<?= $revCount ?>)</span></td>
                                     <td style="text-align: center; padding:8px 6px;">
-                                        <button type="button" class="wp-star-btn active" title="Toggle Featured" onclick="toggleFeaturedProduct(this, <?= htmlspecialchars(json_encode((string)$rowId, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode((string)$p['title'], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>)" style="display:inline-flex; align-items:center; justify-content:center; padding:0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="#8A681F" stroke-width="1.2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></button>
+                                        <button type="button" class="wp-star-btn<?= $isFeatured ? ' active' : '' ?>" aria-pressed="<?= $isFeatured ? 'true' : 'false' ?>" title="Toggle Featured" onclick="toggleFeaturedProduct(this, <?= htmlspecialchars(json_encode((string)$rowId, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode((string)$p['title'], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>)" style="display:inline-flex; align-items:center; justify-content:center; padding:0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="#8A681F" stroke-width="1.2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></button>
                                     </td>
                                     <td style="padding:8px 10px; font-size:11px;">
                                         <span class="prod-status-text" style="color:<?= ($statusText === 'Draft') ? '#64748B' : '#15803D' ?>; font-weight:700;"><?= $statusText ?></span><br>
@@ -562,20 +593,29 @@ $active_subnav = "";
                         <div id="productGridView" class="dt-ws-grid" style="display:none;">
                 <?php foreach ($productsList as $p): ?>
                     <?php
-                    $cardId = "card-prod-" . $p['id'];
-                    $img = !empty($p['image']) ? $p['image'] : '/assets/images/product1.png';
+                    $cardProductId = (int)($p['id'] ?? 0);
+                    $cardId = "card-prod-" . $cardProductId;
+                    $img = !empty($p['image']) ? $p['image'] : ProductCatalog::NO_IMAGE;
                     $catName = $p['category'] ?? 'Silk Sarees';
                     $sku = $p['sku'] ?? ('DT-SKU-' . $p['id']);
                     $rp = (float)($p['retail_price'] ?? 0);
                     $wp = (float)($p['wholesale_price'] ?? 0);
-                    $margin = ($rp > 0 && $wp > 0) ? round((($rp - $wp) / $rp) * 100) : 35;
-                    $marginDiff = max(0, $rp - $wp);
+                    $margin = ($rp > 0 && $wp > 0) ? round((($rp - $wp) / $rp) * 100) : null;
+                    $marginDiff = $rp - $wp;
+                    $marginDiffLabel = ($marginDiff >= 0 ? '+₹' : '−₹') . number_format(abs($marginDiff));
+                    $cardMoq = max(0, (int)($p['moq'] ?? 0));
+                    $cardIsBestSeller = $bestSellerDataAvailable && ($soldUnitsByProduct[$cardProductId] ?? 0) > 0;
+                    $cardStatusKey = strtolower(trim((string)($p['status'] ?? 'draft')));
+                    $cardQty = (int)($p['stock_qty'] ?? 0);
+                    $cardStock = $cardQty <= 0 ? 'out of stock' : ($cardQty < 20 ? 'low stock' : 'in stock');
+                    $cardIsFeatured = !empty($p['is_featured']);
+                    $cardCreatedAt = (string)($p['created_at'] ?? '');
                     ?>
-                    <div class="dt-ws-card" id="<?= $cardId ?>">
+                    <div class="dt-ws-card" id="<?= htmlspecialchars($cardId, ENT_QUOTES, 'UTF-8') ?>" data-product-id="<?= $cardProductId ?>" data-created-at="<?= htmlspecialchars($cardCreatedAt, ENT_QUOTES, 'UTF-8') ?>" data-status="<?= htmlspecialchars($cardStatusKey, ENT_QUOTES, 'UTF-8') ?>" data-stock="<?= $cardStock ?>" data-featured="<?= $cardIsFeatured ? '1' : '0' ?>" data-best-seller="<?= $cardIsBestSeller ? '1' : '0' ?>">
                         <div style="position:relative;">
-                            <img src="<?= htmlspecialchars($img) ?>" onerror="this.src='/assets/images/product1.png';" class="dt-ws-card-img" alt="<?= htmlspecialchars($p['title']) ?>">
-                            <span class="adm-badge" style="position:absolute; top:8px; left:8px; background:#8A681F; color:#fff; font-weight:700; font-size:10px;">Best Seller</span>
-                            <span class="adm-badge" style="position:absolute; top:8px; right:8px; background:rgba(255,255,255,0.9); color:#15803D; font-weight:800; font-size:10.5px;">MOQ: <?= $p['moq'] ?? 6 ?> Pcs</span>
+                            <img src="<?= htmlspecialchars($img, ENT_QUOTES, 'UTF-8') ?>" onerror="this.onerror=null;this.src='/assets/images/no-image.svg';" class="dt-ws-card-img" alt="<?= htmlspecialchars((string)$p['title'], ENT_QUOTES, 'UTF-8') ?>">
+                            <?php if ($cardIsBestSeller): ?><span class="adm-badge" style="position:absolute; top:8px; left:8px; background:#8A681F; color:#fff; font-weight:700; font-size:10px;">Best Seller</span><?php endif; ?>
+                            <span class="adm-badge" style="position:absolute; top:8px; right:8px; background:rgba(255,255,255,0.9); color:#15803D; font-weight:800; font-size:10.5px;">MOQ: <?= $cardMoq > 0 ? number_format($cardMoq) . ' Pcs' : 'not set' ?></span>
                         </div>
                         <div style="padding:10px 12px; flex:1; display:flex; flex-direction:column;">
                             <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px;">
@@ -588,14 +628,18 @@ $active_subnav = "";
                                 <div style="display:flex; justify-content:space-between; align-items:baseline;">
                                     <div>
                                         <small style="color:#5A4210; font-size:9.5px; font-weight:700;">WHOLESALE RATE</small>
-                                        <div style="font-size:14.5px; font-weight:800; color:#181512;">₹<?= number_format($wp) ?> <small style="font-size:10.5px; font-weight:600; color:#646970;">/ pc</small></div>
+                                        <div style="font-size:14.5px; font-weight:800; color:#181512;"><?= $wp > 0 ? '₹' . number_format($wp) : 'not set' ?><?php if ($wp > 0): ?> <small style="font-size:10.5px; font-weight:600; color:#646970;">/ pc</small><?php endif; ?></div>
                                     </div>
                                     <div style="text-align:right;">
                                         <small style="color:#646970; font-size:9.5px;">Retail MRP</small>
-                                        <div style="font-size:12px; font-weight:600; color:#8c8f94; text-decoration:line-through;">₹<?= number_format($rp) ?></div>
+                                        <div style="font-size:12px; font-weight:600; color:#8c8f94;<?= $rp > 0 ? ' text-decoration:line-through;' : '' ?>"><?= $rp > 0 ? '₹' . number_format($rp) : 'not set' ?></div>
                                     </div>
                                 </div>
-                                <div style="margin-top:3px; font-size:10px; color:#15803D; font-weight:700;"><?= $margin ?>% Resale Margin (+₹<?= number_format($marginDiff) ?>/pc)</div>
+                                <?php if ($margin !== null): ?>
+                                    <div style="margin-top:3px; font-size:10px; color:<?= $marginDiff >= 0 ? '#15803D' : '#B91C1C' ?>; font-weight:700;"><?= $margin ?>% Resale Margin (<?= $marginDiffLabel ?>/pc)</div>
+                                <?php else: ?>
+                                    <div style="margin-top:3px; font-size:10px; color:#64748B; font-weight:600;">Resale margin unavailable: both prices must be saved.</div>
+                                <?php endif; ?>
                             </div>
 
                             <div style="margin-top:auto; display:flex; gap:6px;">
@@ -691,6 +735,20 @@ window.dtAdminFetch = async function(url, options = {}) {
     return fetch(url, { ...options, headers });
 };
 
+window.syncFeaturedProductState = function(productId, isFeatured) {
+    const featured = Boolean(isFeatured);
+    const row = document.getElementById(`row-prod-${productId}`);
+    const card = document.getElementById(`card-prod-${productId}`);
+    [row, card].filter(Boolean).forEach(item => {
+        item.dataset.featured = featured ? '1' : '0';
+    });
+    const button = row?.querySelector('.wp-star-btn');
+    if (button) {
+        button.classList.toggle('active', featured);
+        button.setAttribute('aria-pressed', featured ? 'true' : 'false');
+    }
+};
+
 function switchProductView(mode) {
     const table = document.getElementById('productTableView');
     const grid = document.getElementById('productGridView');
@@ -749,10 +807,31 @@ function searchWpProducts(q) {
 }
 
 function filterWpProducts(status, linkElem) {
+    const filterKey = (status || '').toLowerCase().trim();
+    const table = document.getElementById('wpProductsTable');
+    if (filterKey === 'best seller' && table?.dataset.bestSellerDataAvailable !== '1') {
+        if (typeof window.showToast === 'function') {
+            window.showToast('Recorded order data is unavailable; best sellers cannot be ranked.', 'error');
+        }
+        return;
+    }
+
     const links = document.querySelectorAll('.wp-subsubsub a');
     links.forEach(l => l.classList.remove('current'));
     if (linkElem) {
         linkElem.classList.add('current');
+    }
+
+    const rowBody = document.getElementById('wpProductsTableBody');
+    const grid = document.getElementById('productGridView');
+    if (filterKey === 'new arrival') {
+        const newestFirst = (a, b) => {
+            const dateA = Date.parse(a.dataset.createdAt || '') || 0;
+            const dateB = Date.parse(b.dataset.createdAt || '') || 0;
+            return dateB - dateA || (Number(b.dataset.productId) - Number(a.dataset.productId));
+        };
+        if (rowBody) Array.from(rowBody.querySelectorAll('tr')).sort(newestFirst).forEach(row => rowBody.appendChild(row));
+        if (grid) Array.from(grid.querySelectorAll('.dt-ws-card')).sort(newestFirst).forEach(card => grid.appendChild(card));
     }
 
     const rows = document.querySelectorAll('#wpProductsTableBody tr');
@@ -766,12 +845,21 @@ function filterWpProducts(status, linkElem) {
             const dataStatus = (r.getAttribute('data-status') || '').toLowerCase();
             const dataStock = (r.getAttribute('data-stock') || '').toLowerCase();
             const isFeatured = r.getAttribute('data-featured') === '1';
+            const isBestSeller = r.getAttribute('data-best-seller') === '1';
 
             let match = false;
-            if (status.toLowerCase() === 'featured') {
-                match = isFeatured || dataStatus.includes('featured');
+            if (filterKey === 'featured') {
+                match = isFeatured;
+            } else if (filterKey === 'best seller') {
+                match = isBestSeller;
+            } else if (filterKey === 'published') {
+                match = ['in_stock', 'low_stock', 'out_of_stock', 'published'].includes(dataStatus);
+            } else if (filterKey === 'draft') {
+                match = dataStatus === 'draft';
+            } else if (filterKey === 'new arrival') {
+                match = true;
             } else {
-                match = txt.includes(status.toLowerCase()) || dataStatus.includes(status.toLowerCase()) || dataStock.includes(status.toLowerCase());
+                match = txt.includes(filterKey) || dataStatus.includes(filterKey) || dataStock.includes(filterKey);
             }
 
             r.style.display = match ? '' : 'none';
@@ -783,7 +871,16 @@ function filterWpProducts(status, linkElem) {
             c.style.display = 'flex';
         } else {
             const txt = c.textContent.toLowerCase();
-            c.style.display = txt.includes(status.toLowerCase()) ? 'flex' : 'none';
+            const cardStatus = (c.dataset.status || '').toLowerCase();
+            const cardStock = (c.dataset.stock || '').toLowerCase();
+            let match = false;
+            if (filterKey === 'featured') match = c.dataset.featured === '1';
+            else if (filterKey === 'best seller') match = c.dataset.bestSeller === '1';
+            else if (filterKey === 'published') match = ['in_stock', 'low_stock', 'out_of_stock', 'published'].includes(cardStatus);
+            else if (filterKey === 'draft') match = cardStatus === 'draft';
+            else if (filterKey === 'new arrival') match = true;
+            else match = txt.includes(filterKey) || cardStatus.includes(filterKey) || cardStock.includes(filterKey);
+            c.style.display = match ? 'flex' : 'none';
         }
     });
 
@@ -954,26 +1051,10 @@ function saveProductQuickEdit(id) {
 
 /* ── INDIVIDUAL STAR TOGGLE FOR FEATURED (WITH DATABASE PERSISTENCE) ── */
 function toggleFeaturedProduct(btn, rowId, productName) {
-    const row = document.getElementById(rowId);
     const prodId = rowId.replace('row-prod-', '');
-    const isCurrentlyActive = btn.classList.contains('active');
-    const isFeatured = isCurrentlyActive ? 0 : 1;
-
-    if (isCurrentlyActive) {
-        btn.classList.remove('active');
-        btn.style.color = '#c3c4c7';
-        if (row) {
-            row.setAttribute('data-featured', '0');
-            row.setAttribute('data-status', 'Published');
-        }
-    } else {
-        btn.classList.add('active');
-        btn.style.color = '#D4AF37';
-        if (row) {
-            row.setAttribute('data-featured', '1');
-            row.setAttribute('data-status', 'Featured');
-        }
-    }
+    const isFeatured = btn.classList.contains('active') ? 0 : 1;
+    if (!prodId || !/^\d+$/.test(prodId) || btn.disabled) return;
+    btn.disabled = true;
 
     const params = new URLSearchParams();
     params.append('action', 'quick_edit');
@@ -985,16 +1066,23 @@ function toggleFeaturedProduct(btn, rowId, productName) {
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: params.toString()
     })
-    .then(res => res.json())
-    .then(data => {
+    .then(async res => {
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data || data.success !== true) {
+            throw new Error(data?.message || 'The featured status was not saved.');
+        }
+        window.syncFeaturedProductState?.(prodId, isFeatured === 1);
         if (typeof window.showToast === 'function') {
             window.showToast(isFeatured ? `"${productName}" marked as Featured in database!` : `"${productName}" removed from Featured`);
         }
     })
     .catch(err => {
         if (typeof window.showToast === 'function') {
-            window.showToast(isFeatured ? `"${productName}" marked as Featured!` : `"${productName}" removed from Featured`);
+            window.showToast(err.message || 'Could not verify the featured status. Reload the list before retrying.', 'error');
         }
+    })
+    .finally(() => {
+        btn.disabled = false;
     });
 }
 
@@ -1024,25 +1112,7 @@ function processBulkAction(action) {
         const makeFeatured = (action === 'featured');
         const ids = Array.from(selected).map(chk => chk.value);
 
-        selected.forEach(chk => {
-            const row = chk.closest('tr');
-            if (row) {
-                row.setAttribute('data-featured', makeFeatured ? '1' : '0');
-                row.setAttribute('data-status', makeFeatured ? 'Featured' : 'Published');
-                const starBtn = row.querySelector('.wp-star-btn');
-                if (starBtn) {
-                    if (makeFeatured) {
-                        starBtn.classList.add('active');
-                        starBtn.style.color = '#D4AF37';
-                    } else {
-                        starBtn.classList.remove('active');
-                        starBtn.style.color = '#c3c4c7';
-                    }
-                }
-            }
-        });
-
-        /* Persist to the live database — not just the row styling. */
+        /* Persist first; update both views only from the verified API result. */
         const params = new URLSearchParams();
         params.append('action', 'bulk_update');
         params.append('ids', ids.join(','));
@@ -1053,21 +1123,26 @@ function processBulkAction(action) {
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             body: params.toString()
         })
-        .then(res => res.json())
-        .then(data => {
-            if (typeof window.showToast === 'function') {
-                if (data && data.success) {
-                    window.showToast(makeFeatured
-                        ? `Marked ${ids.length} product(s) as Featured in database!`
-                        : `Removed ${ids.length} product(s) from Featured in database.`);
-                } else {
-                    window.showToast('Could not save featured status. Please retry.');
-                }
+        .then(async res => {
+            const data = await res.json().catch(() => null);
+            if (!res.ok || !data || data.success !== true) {
+                throw new Error(data?.message || 'Could not save featured status.');
             }
-        })
-        .catch(() => {
+            const affected = Number(data.affected_count);
+            if (affected === ids.length) {
+                ids.forEach(id => window.syncFeaturedProductState?.(id, makeFeatured));
+            }
             if (typeof window.showToast === 'function') {
-                window.showToast('Could not save featured status. Please retry.');
+                window.showToast(affected === ids.length
+                    ? (makeFeatured ? `Marked ${affected} product(s) as Featured.` : `Removed ${affected} product(s) from Featured.`)
+                    : `Saved ${affected} of ${ids.length} products; refreshing to reconcile the list.`,
+                    affected === ids.length ? 'success' : 'error');
+            }
+            if (affected !== ids.length) window.setTimeout(() => window.location.reload(), 600);
+        })
+        .catch(error => {
+            if (typeof window.showToast === 'function') {
+                window.showToast(error.message || 'Could not save featured status. Please retry.', 'error');
             }
         });
     }
