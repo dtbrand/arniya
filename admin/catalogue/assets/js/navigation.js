@@ -11,6 +11,7 @@ function dtNavigationEscapeHtml(value) {
 
 function dtNavigationSafeUrl(value) {
     const url = String(value == null ? '' : value).trim();
+    // eslint-disable-next-line no-control-regex -- Reject ASCII controls in untrusted navigation URLs.
     if (!url || /[\x00-\x20\x7F\\]/.test(url)) return '';
     if (url.startsWith('/') && !url.startsWith('//')) {
         try {

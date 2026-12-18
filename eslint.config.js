@@ -12,6 +12,7 @@ export default [
       "test-results/**",
       "**/*.min.js",
       "**/Asset/js/**",
+      "assets/js/lib/qrcode-generator.js",
     ],
   },
   js.configs.recommended,

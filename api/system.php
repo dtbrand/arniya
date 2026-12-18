@@ -464,10 +464,18 @@ if ($method === 'POST') {
                 $rejectInvalidTextPostField('schedule');
                 break;
             }
+            if (!\DTBrand\CronSchedule::isValid($schedule)) {
+                echo json_encode([
+                    'success' => false,
+                    'error' => 'invalid_schedule',
+                    'message' => 'Enter a valid five-field cron schedule: minute, hour, day of month, month, and day of week.',
+                ]);
+                break;
+            }
             $ok = $sm->saveCronSchedule($job, $schedule, $csrfToken, $adminId);
             echo json_encode([
                 'success' => $ok,
-                'message' => $ok ? 'Cron schedule saved.' : 'Save failed.',
+                'message' => $ok ? 'Cron schedule saved.' : 'The cron job was not found or its schedule could not be saved.',
             ]);
             break;
 

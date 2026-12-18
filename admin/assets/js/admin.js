@@ -72,6 +72,7 @@ window.dtDownloadCsv = window.dtDownloadCsv || function(url, fallbackName) {
 
     function safeSearchImage(value) {
         const image = searchText(value).trim();
+        // eslint-disable-next-line no-control-regex -- Reject ASCII controls and backslashes in untrusted image URLs.
         if (!image || /[\\\u0000-\u001f\u007f]/.test(image)) return '/assets/images/no-image.svg';
         if (/^(?:\/(?:assets|uploads|storage)\/|(?:assets|uploads|storage)\/)/i.test(image)) return image;
         if (/^https:\/\/[^\s"'<>]+$/i.test(image)) return image;
@@ -1679,6 +1680,7 @@ window.dtDownloadCsv = window.dtDownloadCsv || function(url, fallbackName) {
     // ════ EXPORT TO CSV ════
     const csvCell = function(value) {
         let text = String(value == null ? '' : value);
+        // eslint-disable-next-line no-control-regex -- Keep spreadsheet formula injection protection for control-prefixed cells.
         if (/^(?:[\t\r]|[\s\x00-\x1F]*[=+@-])/.test(text)) text = "'" + text;
         return '"' + text.replace(/"/g, '""') + '"';
     };

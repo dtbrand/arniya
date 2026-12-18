@@ -9,11 +9,12 @@
     function escapeHtml(value) {
         return String(value == null ? '' : value)
             .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-            .replace(/\"/g, '&quot;').replace(/'/g, '&#039;');
+            .replace(/"/g, '&quot;').replace(/'/g, '&#039;');
     }
 
     function escapeExcelHtml(value) {
         const text = String(value == null ? '' : value);
+        // eslint-disable-next-line no-control-regex -- Keep spreadsheet formula injection protection for control-prefixed cells.
         const safeText = /^(?:[\t\r]|[\s\x00-\x1F]*[=+@-])/.test(text) ? "'" + text : text;
         return escapeHtml(safeText);
     }
