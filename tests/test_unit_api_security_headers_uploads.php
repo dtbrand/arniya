@@ -48,7 +48,7 @@ function run_test(string $name, callable $fn): void {
  * Robust cross-platform subprocess invoker via proc_open stdin pipe.
  * Uses register_shutdown_function to capture http_response_code and output even after exit;.
  */
-function invoke_endpoint(string $scriptRelativePath, ?array $session = null, array $get = [], array $post = [], array $server = [], array $setupSql = [], ?string $inspectSql = null, bool $mockDatabase = false): array {
+function invoke_endpoint(string $scriptRelativePath, ?array $session = null, array $get = [], array $post = [], array $server = [], array $setupSql = [], ?string $inspectSql = null, bool $mockDatabase = false, bool $seedGuestCart = false): array {
     $target = realpath(__DIR__ . '/../' . $scriptRelativePath);
     if (!$target || !file_exists($target)) {
         return ['status' => 404, 'body' => '', 'json' => null];
@@ -65,7 +65,11 @@ function invoke_endpoint(string $scriptRelativePath, ?array $session = null, arr
     $code .= "});\n";
     $code .= "ob_start();\n";
     $code .= "require_once " . var_export(__DIR__ . '/../src/Database.php', true) . ";\n";
-    $code .= "\$testPdo = new PDO('sqlite::memory:');\n";
+    if ($seedGuestCart) {
+        $code .= "\$testPdo = class_exists('Pdo\\\\Sqlite') ? new \\Pdo\\Sqlite('sqlite::memory:') : new PDO('sqlite::memory:');\n";
+    } else {
+        $code .= "\$testPdo = new PDO('sqlite::memory:');\n";
+    }
     $code .= "\$testPdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);\n";
     $code .= "\$testPdo->exec(\"CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, email TEXT, phone TEXT, role TEXT, status TEXT)\");\n";
     $code .= "\$testPdo->exec(\"CREATE TABLE integrations (id INTEGER PRIMARY KEY, slug TEXT, category TEXT, config_json TEXT)\");\n";
@@ -86,6 +90,11 @@ function invoke_endpoint(string $scriptRelativePath, ?array $session = null, arr
         $code .= "\$_SESSION = " . var_export($session, true) . ";\n";
     } else {
         $code .= "\$_SESSION = [];\n";
+    }
+    if ($seedGuestCart) {
+        $code .= "if (method_exists(\$testPdo, 'createFunction')) { \$testPdo->createFunction('NOW', static fn() => gmdate('Y-m-d H:i:s')); } else { \$testPdo->sqliteCreateFunction('NOW', static fn() => gmdate('Y-m-d H:i:s')); }\n";
+        $code .= "\$testPdo->exec(\"CREATE TABLE cart_items (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NULL, session_id TEXT NOT NULL, product_id INTEGER NOT NULL, variant_id INTEGER NULL, color TEXT NULL, size TEXT NULL, lot_type TEXT NOT NULL DEFAULT 'single', quantity INTEGER NOT NULL DEFAULT 1, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)\");\n";
+        $code .= "\$testPdo->prepare(\"INSERT INTO cart_items (customer_id, session_id, product_id, variant_id, color, size, lot_type, quantity) VALUES (NULL, ?, 101, NULL, 'Navy', 'M', 'single', 2)\")->execute([session_id()]);\n";
     }
     $code .= "\$_GET = " . var_export($get, true) . ";\n";
     $code .= "\$_POST = " . var_export($post, true) . ";\n";
@@ -2070,6 +2079,55 @@ run_test("Sec55.4x4a: Legacy auth route dispatches invalid credentials and regis
     return $login['status'] === 401 && ($login['json']['success'] ?? true) === false
         && $adminLogin['status'] === 401 && ($adminLogin['json']['success'] ?? true) === false
         && $register['status'] === 400 && ($register['json']['success'] ?? true) === false;
+});
+
+run_test("Sec55.4x4h: Legacy auth alias merges persisted guest carts after successful login and registration", function() {
+    $password = 'CartMergePass@123';
+    $passwordHash = password_hash($password, PASSWORD_BCRYPT);
+    $quote = static fn(string $value): string => "'" . str_replace("'", "''", $value) . "'";
+    $setupSql = [
+        'ALTER TABLE customers ADD COLUMN email TEXT',
+        'ALTER TABLE customers ADD COLUMN password_hash TEXT',
+        'ALTER TABLE customers ADD COLUMN business_name TEXT',
+        'ALTER TABLE customers ADD COLUMN city TEXT',
+        'ALTER TABLE customers ADD COLUMN state TEXT',
+        'ALTER TABLE customers ADD COLUMN tier TEXT',
+        'ALTER TABLE customers ADD COLUMN credit_limit NUMERIC DEFAULT 0',
+        'ALTER TABLE customers ADD COLUMN outstanding_balance NUMERIC DEFAULT 0',
+        'ALTER TABLE customers ADD COLUMN gstin TEXT',
+        'ALTER TABLE customers ADD COLUMN pan TEXT',
+        'ALTER TABLE customers ADD COLUMN created_at TEXT',
+        'ALTER TABLE customers ADD COLUMN last_login TEXT',
+        "INSERT INTO customers (id, name, phone, type, status, kyc_status, email, password_hash, city, state, tier, credit_limit, outstanding_balance) VALUES (20, 'Cart Merge Customer', '919100000020', 'retail', 'active', 'unverified', 'cart-merge@example.test', " . $quote($passwordHash) . ", 'Surat', 'Gujarat', 'Standard', 0, 0)"
+    ];
+    $login = invoke_endpoint('api/auth/index.php', ['csrf_token' => 'test-csrf'], [], [
+        'action' => 'login', 'identity' => '919100000020', 'password' => $password, 'csrf_token' => 'test-csrf'
+    ], ['REMOTE_ADDR' => '198.51.100.' . random_int(1, 254)], $setupSql,
+        'SELECT customer_id, session_id, product_id, quantity FROM cart_items ORDER BY id', false, true);
+    $register = invoke_endpoint('api/auth/index.php', ['csrf_token' => 'test-csrf'], [], [
+        'action' => 'register', 'name' => 'New Cart Customer', 'phone' => '919100000021',
+        'email' => 'new-cart@example.test', 'password' => $password, 'type' => 'retail',
+        'city' => 'Surat', 'state' => 'Gujarat', 'csrf_token' => 'test-csrf'
+    ], ['REMOTE_ADDR' => '203.0.113.' . random_int(1, 254)], $setupSql,
+        'SELECT customer_id, session_id, product_id, quantity FROM cart_items ORDER BY id', false, true);
+    $hasMergedCart = static function (array $response): bool {
+        $rows = $response['inspect'] ?? [];
+        $customerId = (int)($response['json']['user']['id'] ?? 0);
+        return $customerId > 0 && count($rows) === 1
+            && (int)($rows[0]['customer_id'] ?? 0) === $customerId
+            && (int)($rows[0]['product_id'] ?? 0) === 101
+            && (int)($rows[0]['quantity'] ?? 0) === 2;
+    };
+    $legacyRoute = (string)file_get_contents(__DIR__ . '/../api/auth/index.php');
+    $registrationMerges = preg_match('/case \'register\':(?:(?!case ).)*CartManager::mergeGuestCartToCustomer/s', $legacyRoute) === 1;
+    $ok = $login['status'] === 200
+        && ($login['json']['success'] ?? false) === true
+        && $hasMergedCart($login)
+        && $register['status'] === 200
+        && ($register['json']['success'] ?? false) === true
+        && $hasMergedCart($register)
+        && $registrationMerges;
+    return $ok;
 });
 
 run_test("Sec55.4x4b: Legacy auth route protects profile changes and validates password reset", function() {

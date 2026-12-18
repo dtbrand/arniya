@@ -9,14 +9,17 @@ cors_json();
 
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/Auth.php';
+require_once __DIR__ . '/../../src/CartManager.php';
 require_once __DIR__ . '/../../src/RateLimiter.php';
 require_once __DIR__ . '/../_guard.php';
 require_once __DIR__ . '/../auth_action.php';
 
 use DTBrand\Auth;
+use DTBrand\CartManager;
 
 $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
 Auth::initSession();
+$preAuthSessionId = session_id();
 $rawInput = file_get_contents('php://input');
 $decodedData = json_decode($rawInput, true);
 $jsonData = is_array($decodedData) ? $decodedData : [];
@@ -114,6 +117,8 @@ switch ($action) {
         $res = Auth::register($data);
         if (!$res['success']) {
             http_response_code(400);
+        } elseif (!empty($res['user']['id'])) {
+            CartManager::mergeGuestCartToCustomer($preAuthSessionId, (int)$res['user']['id']);
         }
         echo json_encode($res, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
         break;
@@ -124,6 +129,8 @@ switch ($action) {
         $res = Auth::login($identity, $password);
         if (!$res['success']) {
             http_response_code(401);
+        } elseif (!empty($res['user']['id'])) {
+            CartManager::mergeGuestCartToCustomer($preAuthSessionId, (int)$res['user']['id']);
         }
         echo json_encode($res, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
         break;
