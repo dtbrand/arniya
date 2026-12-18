@@ -47,11 +47,11 @@ $integrationStorageStatus = $manager->getIntegrationsReadStatus();
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
             <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">Real connector diagnostics are not implemented. No DNS, TLS, credential, webhook, quota, or latency checks are being reported as successful.</div>
-            <?php if (\DTBrand\Database::isMockMode()): ?>
+            <?php if ($integrationStorageStatus === 'demo'): ?>
             <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">Demo integration records are sample data. No saved gateway configuration is being checked.</div>
             <?php elseif ($integrationStorageStatus === 'query_error'): ?>
             <div role="alert" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #B91C1C;border-radius:10px;background:#FEF2F2;color:#991B1B;font-weight:600;">Integration records could not be read. Check that the integration migration is applied and the database user can read the table.</div>
-            <?php elseif ($integrationStorageStatus === 'database' && $allIntegrations === []): ?>
+            <?php elseif ($integrationStorageStatus === 'unavailable'): ?><div role="alert" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #B91C1C;border-radius:10px;background:#FEF2F2;color:#991B1B;font-weight:600;">The integration database is unavailable. No saved gateway configurations can be confirmed.</div><?php elseif ($integrationStorageStatus === 'database' && $allIntegrations === []): ?>
             <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">The integrations table is reachable but contains no provider records.</div>
             <?php endif; ?>
             <div class="adm-page-head" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:24px;">

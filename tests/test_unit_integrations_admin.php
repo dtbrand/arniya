@@ -20,7 +20,7 @@ class IntegrationsAdminTest
     public function __construct()
     {
         // Standalone mock manager for clean unit testing
-        $this->manager = new IntegrationManager(null);
+        $this->manager = new IntegrationManager(null, true);
     }
 
     private function assert(bool $condition, string $testName, string $details = ''): void
@@ -238,6 +238,17 @@ class IntegrationsAdminTest
         $this->manager->getAll();
         $this->assert($this->manager->getIntegrationsReadStatus() === 'demo', 'Sample integration records identify their demo source');
 
+        $outageManager = new IntegrationManager(null, false);
+        $this->assert($outageManager->getAll() === [] && $outageManager->getIntegrationsReadStatus() === 'unavailable', 'An unavailable database never returns sample integration rows');
+        $this->assert($outageManager->getBySlug('razorpay') === null && $outageManager->getIntegrationsReadStatus() === 'unavailable', 'An unavailable database cannot resolve a sample gateway');
+        $outageStats = $outageManager->getStats();
+        $this->assert(($outageStats['total_integrations'] ?? -1) === 0 && ($outageStats['demo'] ?? true) === false, 'Unavailable integration stats do not count demo rows');
+        $this->assert($outageManager->getLogs() === [] && $outageManager->getLogsReadStatus() === 'unavailable', 'An unavailable database never returns sample integration logs');
+        $this->assert($outageManager->logRequest('razorpay', 'outage_probe') === false, 'An unavailable database does not append synthetic integration logs');
+        $this->assert(($outageManager->testConnection('razorpay')['demo'] ?? true) === false, 'An unavailable database is not labelled as demo by the connection API');
+        $outageDiagnostics = $outageManager->runDiagnostics('razorpay');
+        $this->assert(($outageDiagnostics['status'] ?? '') === 'unavailable' && ($outageDiagnostics['demo'] ?? true) === false, 'Unavailable integration storage does not look like a missing gateway or demo diagnostics');
+
         if (in_array('sqlite', PDO::getAvailableDrivers(), true)) {
             $emptyPdo = new PDO('sqlite::memory:');
             $emptyPdo->exec('CREATE TABLE integrations (id INTEGER PRIMARY KEY, slug TEXT, category TEXT, config_json TEXT)');
@@ -301,6 +312,10 @@ class IntegrationsAdminTest
         $this->assert(str_contains($integrationJs, 'control.checked = !isChecked') && str_contains($integrationJs, 'finally(() => { if (control) control.disabled = false; })'), 'Failed toggles restore switch state and release the control');
         $logPage = (string)file_get_contents(__DIR__ . '/../admin/integrations/logs.php');
         $this->assert(str_contains($logPage, 'getLogsReadStatus') && str_contains($logPage, 'Demo integration log examples'), 'Integration log page identifies demo and unavailable sources');
+        foreach (['index.php', 'payment.php', 'shipping.php', 'messaging.php', 'diagnostics.php', 'webhooks.php'] as $page) {
+            $source = (string)file_get_contents(__DIR__ . '/../admin/integrations/' . $page);
+            $this->assert(!str_contains($source, 'Database::isMockMode()') && str_contains($source, "'unavailable'"), "Integration page {$page} distinguishes outages from demo data");
+        }
     }
 
     private function testZeroEmojisAndRealVectorSVGStandard(): void

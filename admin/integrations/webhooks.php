@@ -26,7 +26,7 @@ $webhookRows = array_values(array_filter($integrations, static function ($row) {
 }));
 $recentLogs = $manager->getLogs(null, null, 10);
 $logsReadStatus = $manager->getLogsReadStatus();
-$demoMode = Database::isMockMode();
+$demoMode = $integrationReadStatus === 'demo';
 $page_title = 'Webhook Configuration';
 $active_nav = 'integrations';
 $active_subnav = 'webhooks';
@@ -70,7 +70,7 @@ $e = static function ($value): string {
             <div role="status" class="adm-alert" style="margin:0 0 16px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">Demo integration records are shown. Callback values and log rows below are examples, not live configuration or provider receipts.</div>
             <?php elseif ($integrationReadStatus === 'query_error'): ?>
             <div role="alert" class="adm-alert" style="margin:0 0 16px;padding:12px 16px;border:1px solid #FECACA;border-radius:10px;background:#FEF2F2;color:#991B1B;font-weight:600;">Integration records could not be read. Check that the integrations migration is applied and the database user can read the table.</div>
-            <?php elseif ($pdo === null): ?>
+            <?php elseif ($integrationReadStatus === 'unavailable'): ?>
             <div role="alert" class="adm-alert" style="margin:0 0 16px;padding:12px 16px;border:1px solid #FECACA;border-radius:10px;background:#FEF2F2;color:#991B1B;font-weight:600;">The integration database is unavailable. Live callback configuration cannot be displayed.</div>
             <?php endif; ?>
 
@@ -89,7 +89,7 @@ $e = static function ($value): string {
                         <tbody>
                         <?php if (!$webhookRows): ?>
                             <tr><td colspan="4" style="text-align:center;padding:24px;color:#64748B;">
-                                <?php if ($integrationReadStatus === 'query_error'): ?>Callback records are unavailable because the integration table could not be read.
+                                <?php if (in_array($integrationReadStatus, ['query_error', 'unavailable'], true)): ?>Callback records are unavailable because the integration table could not be read.
                                 <?php elseif ($integrationReadStatus === 'demo'): ?>Example callback records are not configured in live storage.
                                 <?php else: ?>No callback URLs are saved.
                                 <?php endif; ?>
@@ -125,7 +125,7 @@ $e = static function ($value): string {
                         <?php if (!$recentLogs): ?>
                             <tr><td colspan="5" style="text-align:center;padding:24px;color:#64748B;">
                                 <?php if ($logsReadStatus === 'demo'): ?>Example log rows are shown because live log storage is not connected.
-                                <?php elseif ($logsReadStatus === 'query_error'): ?>Integration logs could not be read from the database.
+                                <?php elseif (in_array($logsReadStatus, ['query_error', 'unavailable'], true)): ?>Integration logs could not be read from the database.
                                 <?php else: ?>No integration log records are saved.
                                 <?php endif; ?>
                             </td></tr>

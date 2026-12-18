@@ -53,10 +53,12 @@ $canEditIntegrationRecords = $integrationStorageStatus === 'database';
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
-            <?php if (\DTBrand\Database::isMockMode()): ?>
+            <?php if ($integrationStorageStatus === 'demo'): ?>
             <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">Demo mode: integration records are sample data. Connection tests and diagnostics are unavailable until real gateway connectors are implemented.</div>
             <?php elseif ($integrationStorageStatus === 'query_error'): ?>
             <div role="alert" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #B91C1C;border-radius:10px;background:#FEF2F2;color:#991B1B;font-weight:600;">Integration records could not be read. Check that the integrations migration is applied and the database user can read this table. Editing is disabled until storage is available.</div>
+            <?php elseif ($integrationStorageStatus === 'unavailable'): ?>
+            <div role="alert" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #B91C1C;border-radius:10px;background:#FEF2F2;color:#991B1B;font-weight:600;">The integration database is unavailable. No saved providers, status, or request metrics can be confirmed.</div>
             <?php elseif ($integrationStorageStatus === 'database' && $integrations === []): ?>
             <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">The integrations table is reachable but contains no records. Apply the integrations seed migration to populate the provider registry.</div>
             <?php endif; ?>

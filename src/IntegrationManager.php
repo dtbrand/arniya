@@ -36,11 +36,10 @@ class IntegrationManager
         'token'
     ];
 
-    /**
-     * In-memory mock storage fallback when DB is offline or in test environments.
-     */
+    /** In-memory fixtures returned only when demo mode is explicitly enabled. */
     private array $mockIntegrations = [];
     private array $mockLogs = [];
+    private bool $demoMode;
     private string $logsReadStatus = 'unknown';
     private string $integrationsReadStatus = 'unknown';
 
@@ -82,9 +81,11 @@ class IntegrationManager
         return function_exists('mb_substr') ? mb_substr($value, 0, 4000) : substr($value, 0, 4000);
     }
 
-    public function __construct(?PDO $db = null)
+    public function __construct(?PDO $db = null, ?bool $demoMode = null)
     {
         $this->db = $db;
+        $this->demoMode = $db === null
+            && ($demoMode ?? (class_exists(\DTBrand\Database::class) && \DTBrand\Database::isDemoMode()));
         $this->initMockData();
     }
 
@@ -457,7 +458,12 @@ class IntegrationManager
             }
         }
 
-        // Mock fallback
+        if (!$this->demoMode) {
+            $this->integrationsReadStatus = 'unavailable';
+            return [];
+        }
+
+        // Explicit demo fixture fallback.
         $this->integrationsReadStatus = 'demo';
         foreach ($this->mockIntegrations as $slug => $item) {
             if (empty($category) || $category === 'all' || $item['category'] === $category) {
@@ -482,18 +488,27 @@ class IntegrationManager
                 $stmt->execute([':slug' => $slug]);
                 $row = $stmt->fetch(PDO::FETCH_ASSOC);
                 if ($row) {
+                    $this->integrationsReadStatus = 'database';
                     $config = json_decode($row['config_json'] ?? '{}', true) ?: [];
                     $row['config'] = $this->maskConfig($config);
                     $row['config_json'] = json_encode($row['config']);
                     return $row;
                 }
+                $this->integrationsReadStatus = 'database';
                 return null;
             } catch (Exception $e) {
+                $this->integrationsReadStatus = 'query_error';
                 error_log('IntegrationManager::getBySlug failed: ' . $e->getMessage());
                 return null;
             }
         }
 
+        if (!$this->demoMode) {
+            $this->integrationsReadStatus = 'unavailable';
+            return null;
+        }
+
+        $this->integrationsReadStatus = 'demo';
         if (isset($this->mockIntegrations[$slug])) {
             $item = $this->mockIntegrations[$slug];
             $config = json_decode($item['config_json'] ?? '{}', true) ?: [];
@@ -525,7 +540,7 @@ class IntegrationManager
             }
         }
 
-        if (isset($this->mockIntegrations[$slug])) {
+        if ($this->demoMode && isset($this->mockIntegrations[$slug])) {
             return json_decode($this->mockIntegrations[$slug]['config_json'] ?? '{}', true) ?: [];
         }
 
@@ -649,7 +664,7 @@ class IntegrationManager
             'endpoint' => null,
             'diagnosis' => 'A real connector-backed health probe is not implemented. No connection was attempted.',
             'message' => 'Connection test unavailable: no real connector is configured.',
-            'demo' => !$this->db
+            'demo' => $this->demoMode
         ];
     }
 
@@ -661,6 +676,17 @@ class IntegrationManager
     {
         $integration = $this->getBySlug($slug);
         if (!$integration) {
+            if (in_array($this->integrationsReadStatus, ['unavailable', 'query_error'], true)) {
+                return [
+                    'success' => false,
+                    'slug' => $slug,
+                    'checks' => [],
+                    'all_passed' => false,
+                    'status' => 'unavailable',
+                    'message' => 'Integration records are unavailable. No diagnostics were run.',
+                    'demo' => $this->demoMode
+                ];
+            }
             return ['success' => false, 'message' => 'Integration not found'];
         }
         return [
@@ -672,7 +698,7 @@ class IntegrationManager
             'all_passed' => false,
             'status' => 'unavailable',
             'message' => 'Connector-backed DNS, TLS, authentication, webhook, and quota checks are not implemented. No checks were reported as passed.',
-            'demo' => !$this->db
+            'demo' => $this->demoMode
         ];
     }
 
@@ -713,6 +739,8 @@ class IntegrationManager
                 return false;
             }
         }
+
+        if (!$this->demoMode) return false;
 
         array_unshift($this->mockLogs, [
             'id' => count($this->mockLogs) + 1,
@@ -769,8 +797,13 @@ class IntegrationManager
             }
         }
 
+        if (!$this->demoMode) {
+            $this->logsReadStatus = 'unavailable';
+            return [];
+        }
+
         $this->logsReadStatus = 'demo';
-        // Explicitly marked demo fallback when no live database is connected.
+        // Explicit demo fixtures are never used for an unavailable live store.
         $res = [];
         foreach ($this->mockLogs as $log) {
             if (!empty($slug) && $slug !== 'all' && $log['integration_slug'] !== $slug) {
@@ -837,7 +870,7 @@ class IntegrationManager
             // delivery or signature validation. Until real probes exist, this
             // metric is deliberately unavailable.
             'webhook_health_score' => null,
-            'demo' => !$this->db,
+            'demo' => $this->demoMode,
             'categories' => $categories
         ];
     }

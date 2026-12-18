@@ -115,7 +115,7 @@ if ($method === 'POST') {
 
 if ($method === 'POST' && in_array($action, ['toggle', 'save_config'], true) && Database::isMockMode()) {
     http_response_code(503);
-    echo json_encode(['success' => false, 'status' => 'unavailable', 'error' => 'storage_unavailable', 'message' => 'Integration changes are unavailable while the database is in demo mode.']);
+    echo json_encode(['success' => false, 'status' => 'unavailable', 'error' => 'storage_unavailable', 'message' => 'Persistent database storage is required to change integrations.']);
     exit;
 }
 
@@ -124,7 +124,7 @@ try {
         case 'stats':
             $stats = $manager->getStats();
             $source = $manager->getIntegrationsReadStatus();
-            if ($source === 'query_error') {
+            if (in_array($source, ['query_error', 'unavailable'], true)) {
                 http_response_code(503);
                 echo json_encode(['success' => false, 'status' => 'storage_unavailable', 'error' => 'integrations_read_failed', 'message' => 'Integration records could not be read from storage.']);
                 break;
@@ -136,7 +136,7 @@ try {
             $category = $_GET['category'] ?? ($_POST['category'] ?? 'all');
             $items = $manager->getAll($category);
             $source = $manager->getIntegrationsReadStatus();
-            if ($source === 'query_error') {
+            if (in_array($source, ['query_error', 'unavailable'], true)) {
                 http_response_code(503);
                 echo json_encode(['success' => false, 'status' => 'storage_unavailable', 'error' => 'integrations_read_failed', 'message' => 'Integration records could not be read from storage.']);
                 break;
@@ -151,11 +151,18 @@ try {
                 break;
             }
             $item = $manager->getBySlug($slug);
+            $source = $manager->getIntegrationsReadStatus();
+            if (in_array($source, ['query_error', 'unavailable'], true)) {
+                http_response_code(503);
+                echo json_encode(['success' => false, 'status' => 'storage_unavailable', 'error' => 'integration_read_failed', 'message' => 'Integration records could not be read from storage.']);
+                break;
+            }
             if (!$item) {
+                http_response_code(404);
                 echo json_encode(['success' => false, 'message' => 'Integration not found']);
                 break;
             }
-            echo json_encode(['success' => true, 'integration' => $item]);
+            echo json_encode(['success' => true, 'demo' => $source === 'demo', 'source' => $source, 'integration' => $item]);
             break;
 
         case 'test_connection':
@@ -243,7 +250,7 @@ try {
             $status = $_GET['status'] ?? null;
             $logs = $manager->getLogs($slug, $status, $integrationLogLimit);
             $readStatus = $manager->getLogsReadStatus();
-            if ($readStatus === 'query_error') {
+            if (in_array($readStatus, ['query_error', 'unavailable'], true)) {
                 http_response_code(503);
                 echo json_encode(['success' => false, 'status' => 'storage_unavailable', 'message' => 'Integration logs could not be read from storage.']);
                 break;
