@@ -12,6 +12,7 @@ require_once __DIR__ . '/../src/Auth.php';
 require_once __DIR__ . '/../src/CartManager.php';
 require_once __DIR__ . '/../src/RateLimiter.php';
 require_once __DIR__ . '/_guard.php';
+require_once __DIR__ . '/auth_action.php';
 
 use DTBrand\Auth;
 use DTBrand\CartManager;
@@ -20,17 +21,24 @@ use DTBrand\Database;
 try {
     Auth::initSession();
     $preAuthSessionId = session_id();
-    $rawAction = $_GET['action'] ?? ($_POST['action'] ?? 'session');
     $rawInput = file_get_contents('php://input');
     $decodedData = json_decode($rawInput, true);
+    $jsonData = is_array($decodedData) ? $decodedData : [];
     $data = is_array($decodedData) ? $decodedData : $_POST;
     $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
-    if (!is_string($rawAction)) {
+    $actionResult = dt_auth_resolve_action($_GET, $_POST, $jsonData);
+    if ($actionResult['error'] !== null) {
         http_response_code(400);
-        echo json_encode(['success' => false, 'error' => 'invalid_action', 'message' => 'Action must be plain text.']);
+        echo json_encode([
+            'success' => false,
+            'error' => $actionResult['error'],
+            'message' => $actionResult['error'] === 'conflicting_action'
+                ? 'Authentication action selectors must match.'
+                : 'Action must be bounded non-empty plain text.'
+        ]);
         exit;
     }
-    $action = trim($rawAction);
+    $action = $actionResult['action'];
     $requireTextFields = static function (array $payload, array $fields): bool {
         foreach ($fields as $field) {
             if (array_key_exists($field, $payload) && !is_string($payload[$field])) return false;
@@ -49,7 +57,7 @@ try {
         $_SESSION['user'] = array_merge($_SESSION['user'], $activeCustomer);
         $_SESSION['user_type'] = (string)($activeCustomer['type'] ?? '');
     }
-    $readActions = ['session', 'get_addresses'];
+    $readActions = ['session', 'me', 'get_addresses'];
     $writeActions = [
         'login', 'register', 'logout', 'update_profile', 'save_address',
         'set_default_address', 'set_default_shipping', 'set_default',
@@ -395,6 +403,21 @@ try {
             http_response_code(401);
         }
         echo json_encode($res, JSON_PRETTY_PRINT);
+        exit;
+    }
+
+    if ($action === 'me') {
+        $user = Auth::getCurrentUser();
+        if ($user !== null) {
+            $user = dt_api_get_active_customer($user);
+            if ($user === null) Auth::logout();
+        }
+        if ($user === null) {
+            http_response_code(401);
+            echo json_encode(['success' => false, 'error' => 'unauthenticated', 'message' => 'Not authenticated.']);
+        } else {
+            echo json_encode(['success' => true, 'user' => $user], JSON_PRETTY_PRINT);
+        }
         exit;
     }
 

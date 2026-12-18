@@ -4,7 +4,7 @@ test.describe('DT Brand\'s Master Comprehensive E2E & Real-World UI Audit', () =
 
   test('1. Storefront: Search, Category Filtering, and Navigation', async ({ page }) => {
     await page.goto('/index.php', { waitUntil: 'domcontentloaded' });
-    expect(page.url()).toContain('jaihanumantex.in');
+    expect(new URL(page.url()).origin).toBe(new URL(process.env.BASE_URL || 'http://127.0.0.1:8080').origin);
 
     // Verify main header logo
     const logo = page.locator('.header-brand-link, .header-brand-real-logo, .dt-brand-logo, .brand-logo, a.dt-brand-link, .logo').first();
@@ -198,6 +198,10 @@ test.describe('DT Brand\'s Master Comprehensive E2E & Real-World UI Audit', () =
     expect(health.status()).toBe(200);
     const healthData = await health.json();
     expect(healthData).toBeDefined();
+    const expectedBuildSha = process.env.EXPECTED_BUILD_SHA || process.env.GITHUB_SHA;
+    if (expectedBuildSha) {
+      expect(healthData.build_sha).toBe(expectedBuildSha.toLowerCase());
+    }
 
     // Check products API
     const prods = await request.get('/api/products.php');

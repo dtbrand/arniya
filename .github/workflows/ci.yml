@@ -1,17 +1,17 @@
-name: DT Brand's Master Quality & Security CI
+name: DT Brand's Candidate Quality & Release Gates
 
 on:
   push:
-    branches: [ "main" ]
+    branches: ['main']
   pull_request:
-    branches: [ "main" ]
+    branches: ['main']
 
 permissions:
   contents: read
 
 jobs:
   php-qa:
-    name: PHP Quality, Static Analysis & Unit Tests
+    name: PHP Syntax, Unit, and API Security Tests
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
@@ -28,68 +28,171 @@ jobs:
         run: composer validate --strict
 
       - name: Install PHP Dependencies
-        run: composer install --prefer-dist --no-progress
+        run: composer install --prefer-dist --no-progress --no-interaction
 
-      - name: Verify PHP Syntax (0 Lint Errors)
+      - name: Verify PHP Syntax
         run: php scripts/lint-all.php
 
       - name: Run PHPUnit Test Suite
         run: vendor/bin/phpunit --configuration phpunit.xml
 
+      - name: Run API Security Regression Suite
+        run: php tests/test_unit_api_security_headers_uploads.php
+
+      - name: Run WhatsApp Fail-Closed Suite
+        run: php tests/test_whatsapp_suite.php
+
   frontend-qa:
-    name: Frontend Linters, Formatting & Playwright UI
+    name: Changed-File Frontend Quality
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js 22
         uses: actions/setup-node@1d0ff469b7ec7b3cb9d8673fde0c81c44821de2a # v4.2.0
         with:
-          node-version: 20
+          node-version: 22
           cache: 'npm'
 
       - name: Install NPM Dependencies
         run: npm ci
 
-      - name: Check Code Formatting (Prettier)
-        run: npm run format:check || true
+      - name: Check Changed Frontend Files
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          if ! git cat-file -e "${CI_BASE_SHA}^{commit}" 2>/dev/null; then
+            CI_BASE_SHA="$(git rev-parse HEAD^)"
+          fi
+          mapfile -d '' changed_files < <(git diff --name-only -z "${CI_BASE_SHA}...HEAD")
+          format_files=()
+          js_files=()
+          css_files=()
+          for file in "${changed_files[@]}"; do
+            [[ -f "$file" ]] || continue
+            case "$file" in
+              *.json|*.css|*.md|*.yml|*.yaml) format_files+=("$file") ;;
+            esac
+            case "$file" in
+              assets/js/*.js|Shared/*.js|admin/*.js) js_files+=("$file") ;;
+            esac
+            case "$file" in
+              assets/css/*.css|Shared/*.css|admin/*.css) css_files+=("$file") ;;
+            esac
+          done
+          if ((${#format_files[@]})); then
+            npx prettier --check "${format_files[@]}"
+          fi
+          if ((${#js_files[@]})); then
+            npx eslint "${js_files[@]}"
+          fi
+          if ((${#css_files[@]})); then
+            npx stylelint "${css_files[@]}"
+          fi
 
-      - name: Lint JavaScript (ESLint)
-        run: npm run lint:js || true
+      - name: Check Playwright Configuration Syntax
+        run: node --check playwright.config.js && node --check tests/e2e/comprehensive-audit.spec.js
 
-      - name: Lint CSS Stylesheets (Stylelint)
-        run: npm run lint:css || true
+  candidate-e2e:
+    name: Playwright Against Isolated MySQL Candidate
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: candidate-only-password
+          MYSQL_DATABASE: arniya_candidate
+          MYSQL_USER: arniya_ci
+          MYSQL_PASSWORD: candidate-only-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pcandidate-only-password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    env:
+      APP_ENV: testing
+      APP_BUILD_SHA: ${{ github.sha }}
+      EXPECTED_BUILD_SHA: ${{ github.sha }}
+      BASE_URL: http://127.0.0.1:8080
+      DB_HOST: 127.0.0.1
+      DB_PORT: '3306'
+      DB_NAME: arniya_candidate
+      DB_DATABASE: arniya_candidate
+      DB_USER: arniya_ci
+      DB_USERNAME: arniya_ci
+      DB_PASS: candidate-only-password
+      DB_PASSWORD: candidate-only-password
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - name: Install Playwright Browsers
+      - name: Setup PHP 8.2
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: mbstring, intl, pdo_mysql, curl, gd
+          coverage: none
+
+      - name: Install Candidate Database Schema
+        run: php database/migrate.php run
+
+      - name: Seed Disposable Browser Fixtures
+        run: php .github/scripts/seed-e2e-candidate.php
+
+      - name: Mark Candidate Checkout Installed
+        run: php -r 'file_put_contents(".installed", json_encode(["environment" => "ci-candidate", "build_sha" => getenv("APP_BUILD_SHA")]));'
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@1d0ff469b7ec7b3cb9d8673fde0c81c44821de2a # v4.2.0
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install NPM Dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
-      - name: Run Playwright E2E & Accessibility Tests
+      - name: Run Browser and Mobile E2E Checks
         run: npx playwright test
-        env:
-          BASE_URL: 'https://jaihanumantex.in'
 
   security-audit:
-    name: Supply-Chain & Dependency Security Audit
+    name: Dependency Security Audit
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - name: Setup PHP & Node
+      - name: Setup PHP 8.2
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.2'
 
+      - name: Setup Node.js 22
+        uses: actions/setup-node@1d0ff469b7ec7b3cb9d8673fde0c81c44821de2a # v4.2.0
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install NPM Dependencies
+        run: npm ci
+
       - name: Composer Security Audit
-        run: composer audit || true
+        run: composer audit --locked --no-interaction
 
       - name: NPM Security Audit Gate
-        run: npm audit --audit-level=high || true
+        run: npm audit --audit-level=high
 
   package-artifact:
     name: Build & Verify Deployable Artifact
-    needs: [php-qa, frontend-qa, security-audit]
+    needs: [php-qa, frontend-qa, candidate-e2e, security-audit]
     runs-on: ubuntu-latest
     permissions:
       contents: read
