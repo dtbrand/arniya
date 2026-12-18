@@ -13,12 +13,15 @@ require_once $__dtg;
  * DT Brand's & Jai Hanuman Tex — Section 36
  */
 require_once __DIR__ . '/../../src/SystemManager.php';
+require_once __DIR__ . '/../../src/HealthHistoryTrend.php';
 use DTBrand\SystemManager;
+use DTBrand\HealthHistoryTrend;
 
 $sm        = SystemManager::getInstance();
 $health    = $sm->runHealthChecks();
 $sm->recordHealthSnapshot($health);
 $healthHistory = $sm->getHealthHistory(20);
+$healthLatencyTrend = HealthHistoryTrend::databaseLatency($healthHistory);
 $healthHistoryReadStatus = $sm->getHealthHistoryReadStatus();
 $healthHistoryWriteStatus = $sm->getHealthHistoryWriteStatus();
 $pillars   = $health['pillars']    ?? [];
@@ -185,6 +188,31 @@ $iconMap = [
                 <div class="sys-card-body" style="padding:16px;">
                     <?php if ($healthHistoryReadStatus === 'database' && $healthHistoryWriteStatus === 'saved'): ?>
                         <?php if ($healthHistory !== []): ?>
+                        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px;padding:4px 0 16px;border-bottom:1px solid #E2E8F0;margin-bottom:12px;">
+                            <div>
+                                <div style="font-size:12px;font-weight:800;color:#1F2937;">Database latency trend</div>
+                                <?php if ($healthLatencyTrend['measured_count'] >= 2): ?>
+                                <p style="margin:3px 0 0;color:#64748B;font-size:11px;">
+                                    <?= (int)$healthLatencyTrend['measured_count'] ?> measured checks · <?= htmlspecialchars(number_format((float)$healthLatencyTrend['min_ms'], 1), ENT_QUOTES, 'UTF-8') ?>–<?= htmlspecialchars(number_format((float)$healthLatencyTrend['max_ms'], 1), ENT_QUOTES, 'UTF-8') ?> ms · lower is faster
+                                </p>
+                                <?php else: ?>
+                                <p role="status" style="margin:3px 0 0;color:#64748B;font-size:11px;">A trend appears after two measured database checks; unmeasured checks remain gaps.</p>
+                                <?php endif; ?>
+                            </div>
+                            <?php if ($healthLatencyTrend['measured_count'] >= 2): ?>
+                            <svg width="240" height="64" viewBox="0 0 100 32" role="img" aria-label="Database latency trend across <?= (int)$healthLatencyTrend['measured_count'] ?> measured checks. Values range from <?= htmlspecialchars(number_format((float)$healthLatencyTrend['min_ms'], 1), ENT_QUOTES, 'UTF-8') ?> to <?= htmlspecialchars(number_format((float)$healthLatencyTrend['max_ms'], 1), ENT_QUOTES, 'UTF-8') ?> milliseconds; lower is faster." style="max-width:100%;overflow:visible;">
+                                <title>Database latency trend</title>
+                                <desc>Recent measurements in chronological order. Missing measurements are shown as gaps.</desc>
+                                <line x1="5" y1="29" x2="95" y2="29" stroke="#E2E8F0" stroke-width="1" />
+                                <path d="<?= htmlspecialchars($healthLatencyTrend['path'], ENT_QUOTES, 'UTF-8') ?>" fill="none" stroke="#B8860B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                                <?php foreach ($healthLatencyTrend['dots'] as $trendDot): ?>
+                                <circle cx="<?= htmlspecialchars(number_format($trendDot['x'], 2, '.', ''), ENT_QUOTES, 'UTF-8') ?>" cy="<?= htmlspecialchars(number_format($trendDot['y'], 2, '.', ''), ENT_QUOTES, 'UTF-8') ?>" r="1.8" fill="#15803D">
+                                    <title><?= htmlspecialchars($trendDot['checked_at'], ENT_QUOTES, 'UTF-8') ?>: <?= htmlspecialchars(number_format($trendDot['latency'], 1), ENT_QUOTES, 'UTF-8') ?> ms</title>
+                                </circle>
+                                <?php endforeach; ?>
+                            </svg>
+                            <?php endif; ?>
+                        </div>
                         <div style="overflow-x:auto;">
                             <table class="sys-table" style="width:100%;min-width:520px;">
                                 <thead><tr><th>Checked at</th><th>Overall</th><th>Pillars</th><th>Database latency</th></tr></thead>
