@@ -103,6 +103,8 @@ test.describe('DT Brand\'s Core E-Commerce & Admin Flows', () => {
     await expect(syncNotice).toContainText('saved cart could not be cleared');
     await expect.poll(() => page.evaluate(() => localStorage.getItem('dtbrands_cart_clear_pending'))).toBe('1');
 
+    // Count only reload-time hydration; any view request now would return a stale server item.
+    viewRequests = 1;
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect.poll(() => postActions.includes('sync')).toBe(true);
     await expect.poll(() => page.evaluate(() => localStorage.getItem('dtbrands_cart_clear_pending'))).toBeNull();
