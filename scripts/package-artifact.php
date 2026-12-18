@@ -41,7 +41,7 @@ $excludeDirs = [
     '.git', '.github', '.uix', '.vscode', '.idea', '.antigravity',
     'node_modules', 'vendor', 'tests', 'scripts', 'backups', 'scratch',
     'dist', 'storage/logs', 'storage/cron-locks', 'DT Brand', 'DT Brand New', 'AI', 'docs',
-    '.phpunit.cache', 'build',
+    '.phpunit.cache', '.phpunit-cache', 'build',
 ];
 $excludeFiles = [
     '.env', 'composer.phar', 'phpstan.neon',
