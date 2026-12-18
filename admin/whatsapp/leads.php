@@ -22,8 +22,18 @@ $canEditLeadStatus = \DTBrand\AdminSecurityManager::checkCurrentPermission('cust
 
 $leads = [];
 $leadReadStatus = 'unavailable';
+$isDemoData = Database::isDemoMode();
 $pdoLead = Database::getConnection();
-if ($pdoLead !== null && !Database::isMockMode()) {
+if ($isDemoData) {
+    $leads = [
+        ['id' => 201, 'name' => 'Surat Weaves Mart (Master Depot)', 'phone' => '919820112345', 'type' => 'wholesale', 'status' => 'pending', 'credit_limit' => 1000000, 'lifetime_spend' => 0, 'created_at' => date('Y-m-d H:i:s', strtotime('-2 hours'))],
+        ['id' => 202, 'name' => 'Royal Heritage Silks', 'phone' => '919825123456', 'type' => 'wholesale', 'status' => 'active', 'credit_limit' => 500000, 'lifetime_spend' => 380000, 'created_at' => date('Y-m-d H:i:s', strtotime('-1 day'))],
+        ['id' => 203, 'name' => 'Ankita Fashion Boutique', 'phone' => '919879198765', 'type' => 'reseller', 'status' => 'pending', 'credit_limit' => 200000, 'lifetime_spend' => 0, 'created_at' => date('Y-m-d H:i:s', strtotime('-5 hours'))],
+        ['id' => 204, 'name' => 'Suhani Saree Kendra', 'phone' => '919723498765', 'type' => 'reseller', 'status' => 'active', 'credit_limit' => 150000, 'lifetime_spend' => 95000, 'created_at' => date('Y-m-d H:i:s', strtotime('-3 days'))],
+        ['id' => 205, 'name' => 'Kavita Gupta', 'phone' => '919811223344', 'type' => 'retail', 'status' => 'active', 'credit_limit' => 0, 'lifetime_spend' => 16500, 'created_at' => date('Y-m-d H:i:s', strtotime('-4 days'))]
+    ];
+    $leadReadStatus = 'demo';
+} elseif ($pdoLead !== null && Database::getConnectionStatus() === 'connected') {
     try {
         $leadStmt = $pdoLead->query(
             "SELECT id, name, phone, type, status,
@@ -44,18 +54,6 @@ if ($pdoLead !== null && !Database::isMockMode()) {
         error_log('WhatsApp CRM contact list failed to read customers: ' . $e->getMessage());
     }
 }
-
-if (empty($leads) && Database::isMockMode()) {
-    $leads = [
-        ['id' => 201, 'name' => 'Surat Weaves Mart (Master Depot)', 'phone' => '919820112345', 'type' => 'wholesale', 'status' => 'pending', 'credit_limit' => 1000000, 'lifetime_spend' => 0, 'created_at' => date('Y-m-d H:i:s', strtotime('-2 hours'))],
-        ['id' => 202, 'name' => 'Royal Heritage Silks', 'phone' => '919825123456', 'type' => 'wholesale', 'status' => 'active', 'credit_limit' => 500000, 'lifetime_spend' => 380000, 'created_at' => date('Y-m-d H:i:s', strtotime('-1 day'))],
-        ['id' => 203, 'name' => 'Ankita Fashion Boutique', 'phone' => '919879198765', 'type' => 'reseller', 'status' => 'pending', 'credit_limit' => 200000, 'lifetime_spend' => 0, 'created_at' => date('Y-m-d H:i:s', strtotime('-5 hours'))],
-        ['id' => 204, 'name' => 'Suhani Saree Kendra', 'phone' => '919723498765', 'type' => 'reseller', 'status' => 'active', 'credit_limit' => 150000, 'lifetime_spend' => 95000, 'created_at' => date('Y-m-d H:i:s', strtotime('-3 days'))],
-        ['id' => 205, 'name' => 'Kavita Gupta', 'phone' => '919811223344', 'type' => 'retail', 'status' => 'active', 'credit_limit' => 0, 'lifetime_spend' => 16500, 'created_at' => date('Y-m-d H:i:s', strtotime('-4 days'))]
-    ];
-}
-$isDemoData = Database::isMockMode();
-if ($isDemoData) $leadReadStatus = 'demo';
 
 $typeLabels = [
     'wholesale' => 'Wholesale VIP Partner',
@@ -108,10 +106,14 @@ $pendingCount = count(array_filter($leads, fn($l) => ($l['status'] ?? '') === 'p
                 </div>
             </div>
 
-            <?php if ($isDemoData): ?>
-                <div role="status" style="background:#FFFBEB;border:1px solid #FDE68A;color:#78350F;border-radius:8px;padding:10px 12px;margin-bottom:14px;">Demo leads are shown because the live database is unavailable. Changes are disabled while demo data is active.</div>
-            <?php elseif ($leadReadStatus !== 'database'): ?>
-                <div role="status" style="background:#FEF2F2;border:1px solid #FECACA;color:#991B1B;border-radius:8px;padding:10px 12px;margin-bottom:14px;">Customer contacts could not be loaded from the database. No live customer count is available.</div>
+            <?php if ($leadReadStatus === 'demo'): ?>
+                <div role="status" style="background:#FFFBEB;border:1px solid #FDE68A;color:#78350F;border-radius:8px;padding:10px 12px;margin-bottom:14px;">Demo lead examples are displayed. Status updates and WhatsApp contact links are disabled for these examples.</div>
+            <?php elseif ($leadReadStatus === 'query_error'): ?>
+                <div role="alert" style="background:#FEF2F2;border:1px solid #FECACA;color:#991B1B;border-radius:8px;padding:10px 12px;margin-bottom:14px;">Customer contacts could not be read. Fix the customer table or database permissions before using the lead pipeline.</div>
+            <?php elseif ($leadReadStatus === 'unavailable'): ?>
+                <div role="alert" style="background:#FEF2F2;border:1px solid #FECACA;color:#991B1B;border-radius:8px;padding:10px 12px;margin-bottom:14px;">Customer contacts are unavailable because the database connection is not ready. No sample leads are shown.</div>
+            <?php elseif ($leadReadStatus === 'database' && $leads === []): ?>
+                <div role="status" style="background:#FFFBEB;border:1px solid #FDE68A;color:#78350F;border-radius:8px;padding:10px 12px;margin-bottom:14px;">The customer database is connected, but no records with phone numbers were found.</div>
             <?php endif; ?>
 
             <!-- Unified WhatsApp Tabs -->

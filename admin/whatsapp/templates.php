@@ -25,8 +25,12 @@ $current_subnav = $activeTab === 'gateway' ? 'gateway' : 'templates';
 
 NotificationManager::initMockDataIfNeeded();
 $waTemplates = NotificationManager::getTemplates(['channel' => 'whatsapp']);
+$templateReadStatus = NotificationManager::getLastTemplatesDataStatus();
 $waLogs = NotificationManager::getLogs(['channel' => 'whatsapp', 'limit' => 20]);
-$isDemoData = Database::isMockMode();
+$logReadStatus = NotificationManager::getLastLogsDataStatus();
+$isDemoData = $templateReadStatus === 'demo' || $logReadStatus === 'demo';
+$storageReadError = in_array('query_error', [$templateReadStatus, $logReadStatus], true);
+$storageUnavailable = in_array('unavailable', [$templateReadStatus, $logReadStatus], true);
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -73,7 +77,11 @@ $isDemoData = Database::isMockMode();
             </div>
 
             <?php if ($isDemoData): ?>
-                <div role="status" style="background:#FFFBEB;border:1px solid #FDE68A;color:#78350F;border-radius:8px;padding:10px 12px;margin-bottom:14px;">Demo templates and delivery records are shown because the live database is unavailable. Meta approval status has not been checked.</div>
+                <div role="status" style="background:#FFFBEB;border:1px solid #FDE68A;color:#78350F;border-radius:8px;padding:10px 12px;margin-bottom:14px;">Demo template or log examples are shown. Meta approval status and message delivery have not been verified.</div>
+            <?php elseif ($storageReadError): ?>
+                <div role="alert" style="background:#FEF2F2;border:1px solid #FECACA;color:#991B1B;border-radius:8px;padding:10px 12px;margin-bottom:14px;">WhatsApp template or delivery-log storage returned a query error. Displayed data may be incomplete; check the database schema and permissions.</div>
+            <?php elseif ($storageUnavailable): ?>
+                <div role="alert" style="background:#FEF2F2;border:1px solid #FECACA;color:#991B1B;border-radius:8px;padding:10px 12px;margin-bottom:14px;">WhatsApp template or delivery-log storage is unavailable. No saved records can be confirmed.</div>
             <?php endif; ?>
 
             <!-- Unified WhatsApp Tabs -->
@@ -191,6 +199,11 @@ $isDemoData = Database::isMockMode();
                     <span class="adm-badge gold" style="font-size:11px;">Meta approval not synchronized</span>
                 </div>
                 <div class="wa-template-grid">
+                    <?php if ($waTemplates === []): ?>
+                        <div role="status" style="grid-column:1/-1;padding:18px;text-align:center;color:#64748B;">
+                            <?= $templateReadStatus === 'database' ? 'No saved WhatsApp templates were found.' : 'WhatsApp templates are unavailable from the current storage source.' ?>
+                        </div>
+                    <?php endif; ?>
                     <?php foreach ($waTemplates as $tpl): 
                         $cat = strtolower((string)($tpl['category'] ?? 'utility'));
                     ?>
@@ -201,14 +214,14 @@ $isDemoData = Database::isMockMode();
                                 <span class="wa-template-pill <?= $cat === 'marketing' ? 'marketing' : 'utility' ?>"><?= ucfirst($cat) ?></span>
                             </div>
                             <div style="font-size:11.5px; color:#64748B; margin-bottom:8px;">
-                                Key: <code><?= htmlspecialchars($tpl['template_key']) ?></code> &bull; Ref: <code><?= htmlspecialchars($tpl['meta_template_id'] ?: 'HSM-V1') ?></code>
+                                Key: <code><?= htmlspecialchars($tpl['template_key']) ?></code> &bull; Ref: <code><?= htmlspecialchars($tpl['meta_template_id'] ?: 'No Meta reference') ?></code>
                             </div>
                             <div style="background:#F8FAFC; border:1px solid #E2E8F0; border-radius:6px; padding:10px; font-size:12px; line-height:1.45; color:#1E293B; margin-bottom:10px;">
                                 <?= nl2br(htmlspecialchars($tpl['content'])) ?>
                             </div>
                         </div>
                         <div style="display:flex; justify-content:space-between; align-items:center; border-top:1px solid #F1F5F9; padding-top:8px;">
-                            <span style="font-size:11px; color:#15803D; font-weight:700;">Approved</span>
+                            <span style="font-size:11px; color:#64748B; font-weight:700;">Meta status unverified</span>
                             <button type="button" class="wa-btn-pale" style="padding:3px 8px; font-size:11px;" onclick="selectTemplateForTest(<?php echo htmlspecialchars(json_encode((string)($tpl['template_key'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">Use Template</button>
                         </div>
                     </div>
@@ -243,7 +256,7 @@ $isDemoData = Database::isMockMode();
                     <h3 class="adm-card-title" style="font-size:14px; font-weight:800; color:#111827; margin:0;">
                         <span>Meta WhatsApp Cloud API Delivery Logs</span>
                     </h3>
-                    <span style="font-size:0.78rem; color:#64748B;">Latest 20 WhatsApp transmissions</span>
+                    <span style="font-size:0.78rem; color:#64748B;">Latest 20 saved WhatsApp log records</span>
                 </div>
                 <div class="adm-table-responsive">
                     <table class="adm-table">
@@ -259,13 +272,23 @@ $isDemoData = Database::isMockMode();
                             </tr>
                         </thead>
                         <tbody>
-                            <?php foreach ($waLogs as $l): ?>
+                            <?php if ($waLogs === []): ?>
+                                <tr><td colspan="7" style="padding:18px;text-align:center;color:#64748B;">
+                                    <?= $logReadStatus === 'database' ? 'No saved WhatsApp log records were found.' : 'WhatsApp delivery logs are unavailable from the current storage source.' ?>
+                                </td></tr>
+                            <?php endif; ?>
+                            <?php foreach ($waLogs as $l):
+                                $logStatus = strtolower(trim((string)($l['status'] ?? 'unknown')));
+                                $logStatusBadge = in_array($logStatus, ['sent', 'success', 'delivered'], true)
+                                    ? 'success'
+                                    : (in_array($logStatus, ['failed', 'error'], true) ? 'danger' : 'gold');
+                            ?>
                             <tr>
                                 <td><strong style="color:#111827; font-size:13px;"><?= htmlspecialchars($l['recipient_name'] ?: 'Buyer') ?></strong></td>
                                 <td><code style="color:#15803D; font-size:12px;"><?= htmlspecialchars($l['recipient']) ?></code></td>
                                 <td style="font-size:12px; max-width:280px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"><?= htmlspecialchars($l['message']) ?></td>
-                                <td><code style="font-size:11px; background:#F1F5F9; padding:2px 6px; border-radius:4px;"><?= htmlspecialchars(substr($l['provider_msg_id'] ?: 'wamid-ref', 0, 16)) ?>…</code></td>
-                                <td><span class="adm-badge success"><?= htmlspecialchars($l['status']) ?></span></td>
+                                <td><code style="font-size:11px; background:#F1F5F9; padding:2px 6px; border-radius:4px;"><?= !empty($l['provider_msg_id']) ? htmlspecialchars(substr((string)$l['provider_msg_id'], 0, 16)) . '…' : 'No provider reference' ?></code></td>
+                                <td><span class="adm-badge <?= $logStatusBadge ?>"><?= htmlspecialchars($logStatus) ?></span></td>
                                 <td style="font-size:11.5px; color:#64748B;"><?= htmlspecialchars(date('d M H:i', strtotime($l['sent_at']))) ?></td>
                                 <td style="text-align:right;">
                                     <span style="font-size:11px;color:#64748B;">Stored log</span>
