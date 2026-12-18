@@ -59,3 +59,9 @@
 - Product and category analytics sum the canonical `order_items.total_price` field, but their pages, export catalog, and CSV headings still called the amounts “subtotals.” That conflicted with the earlier schema correction and could confuse users comparing reports to the database.
 - Updated product/category page descriptions, table columns, share labels, export descriptions, and CSV headers to say “recorded order item total.”
 - Validation: Reports & Analytics regression suite (266/266), full PHPUnit suite (158 tests, 999 assertions), PHP lint for changed PHP files, targeted Prettier check, and `git diff --check` passed. No order records were changed.
+
+## 344. Paginate the B2B wallet review queue without hiding older requests
+
+- The admin wallet queue and its API stopped at the first 200 requests without showing that older pending requests were omitted. Added stable 50-request pages, exact matching totals, accessible Previous/Next controls, and a visible range/count. The API keeps the payments-view permission check, validates the page input, binds integer SQL limits, and clamps out-of-range pages to the last page.
+- Added SQLite coverage for two-page ordering, excluded transaction/customer rows, empty queues, invalid input, and out-of-range pages. The pagination bar also explicitly honors the hidden state when its CSS layout rule is active.
+- Validation: full PHPUnit suite (163 tests, 1,026 assertions), B2B API security suite, wallet request and settlement suites (10/10), payment admin suite (157/157), PHP lint for changed PHP files, inline JavaScript syntax check, and `git diff --check` passed. No wallet or production data was changed.
