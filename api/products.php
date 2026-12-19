@@ -378,6 +378,9 @@ try {
                 exit;
             }
             $res = ProductCatalog::update($targetId, $data);
+            if (($res['error'] ?? '') === 'stale_stock_snapshot') {
+                http_response_code(409);
+            }
             echo json_encode($res, JSON_PRETTY_PRINT);
             exit;
         }

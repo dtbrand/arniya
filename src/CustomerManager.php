@@ -474,6 +474,16 @@ class CustomerManager
                 ['SELECT 1 FROM wallet_transactions WHERE customer_id = ? LIMIT 1', [$id]],
                 ['SELECT 1 FROM wallets WHERE customer_id = ? AND (COALESCE(balance, 0) <> 0 OR COALESCE(pending_payout, 0) <> 0 OR COALESCE(lifetime_earned, 0) <> 0) LIMIT 1', [$id]],
             ];
+            if ($driver === 'sqlite') {
+                $receiptTableCheck = $pdo->prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1");
+                $receiptTableCheck->execute(['customer_credit_receipts']);
+            } else {
+                $receiptTableCheck = $pdo->prepare('SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ? LIMIT 1');
+                $receiptTableCheck->execute(['customer_credit_receipts']);
+            }
+            if ($receiptTableCheck->fetchColumn()) {
+                $protectedHistoryChecks[] = ['SELECT 1 FROM customer_credit_receipts WHERE customer_id = ? LIMIT 1', [$id]];
+            }
             foreach ($protectedHistoryChecks as [$sql, $params]) {
                 $history = $pdo->prepare($sql);
                 $history->execute($params);

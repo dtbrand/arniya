@@ -1400,7 +1400,9 @@ class PaymentManager
                     'discrepancy_count'    => 0,
                     'matched_amount'       => 0.0,
                     'discrepancy_amount'   => 0.0,
-                    'unpaid_captured_count'=> 0
+                    'unpaid_captured_count'=> 0,
+                    'credit_receivable_count' => 0,
+                    'credit_receivable_amount' => 0.0
                 ],
                 'records' => []
             ];
@@ -1409,9 +1411,26 @@ class PaymentManager
         try {
             $limit = max(1, min(1000, (int)($filters['limit'] ?? 100)));
             $offset = max(0, (int)($filters['offset'] ?? 0));
-            $orderSql = "SELECT `id`, `order_number`, `total_amount`, `payment_status`, `payment_gateway`, `gateway_payment_id`, `notes`, `created_at`
+            $orderSql = "SELECT `id`, `order_number`, `customer_id`, `total_amount`, `payment_status`, `payment_gateway`, `gateway_payment_id`, `notes`, `created_at`
                          FROM `orders` ORDER BY `id` DESC LIMIT {$limit} OFFSET {$offset}";
             $orders = $db->query($orderSql)->fetchAll(PDO::FETCH_ASSOC);
+
+            $creditCustomerIds = [];
+            foreach ($orders as $order) {
+                if (strtolower((string)($order['payment_status'] ?? '')) !== 'credit'
+                    || strpos((string)($order['notes'] ?? ''), '[credit_receivable_reversed]') !== false) continue;
+                $customerId = (int)($order['customer_id'] ?? 0);
+                if ($customerId > 0) $creditCustomerIds[$customerId] = $customerId;
+            }
+            $creditCustomerBalances = [];
+            if ($creditCustomerIds !== []) {
+                $placeholders = implode(',', array_fill(0, count($creditCustomerIds), '?'));
+                $customerStmt = $db->prepare("SELECT `id`, `outstanding_balance` FROM `customers` WHERE `id` IN ({$placeholders})");
+                $customerStmt->execute(array_values($creditCustomerIds));
+                foreach ($customerStmt->fetchAll(PDO::FETCH_ASSOC) as $customerBalance) {
+                    $creditCustomerBalances[(int)$customerBalance['id']] = max(0.0, (float)($customerBalance['outstanding_balance'] ?? 0));
+                }
+            }
 
             $records = [];
             $totalOrders = count($orders);
@@ -1420,6 +1439,9 @@ class PaymentManager
             $matchedAmount = 0.0;
             $discrepancyAmount = 0.0;
             $unpaidCapturedCount = 0;
+            $creditReceivableCount = 0;
+            $creditReceivableAmount = 0.0;
+            $countedCreditCustomers = [];
 
             foreach ($orders as $ord) {
                 $orderNum = $ord['order_number'];
@@ -1503,6 +1525,35 @@ class PaymentManager
                                 . $failedAttemptCount . ' failed payment attempt(s) also recorded.';
                         }
                     }
+                } elseif (strtolower($orderStatus) === 'credit' && (!$tx || $txStatus !== 'captured')) {
+                    // Trade-credit orders create a customer receivable rather
+                    // than a gateway capture. Keep them out of gateway variance
+                    // and report the saved customer-account balance separately.
+                    if (strpos((string)($ord['notes'] ?? ''), '[credit_receivable_reversed]') !== false) {
+                        $status = 'credit_cancelled_reversed';
+                        $note = 'Trade-credit order was cancelled and its receivable reversal is recorded.';
+                    } else {
+                        $customerId = (int)($ord['customer_id'] ?? 0);
+                        if ($customerId <= 0 || !array_key_exists($customerId, $creditCustomerBalances)) {
+                            $status = 'credit_customer_review';
+                            $note = 'Trade-credit order has no readable saved customer balance; reconcile the customer account before closing this order.';
+                            $recordDiscrepancyAmount = $orderAmt;
+                            $discrepancyCount++;
+                            $discrepancyAmount += $orderAmt;
+                        } else {
+                            $accountBalance = $creditCustomerBalances[$customerId];
+                            $status = $accountBalance > 0 ? 'credit_receivable' : 'credit_account_settled';
+                            $ord['customer_outstanding_balance'] = $accountBalance;
+                            if ($accountBalance > 0 && !isset($countedCreditCustomers[$customerId])) {
+                                $countedCreditCustomers[$customerId] = true;
+                                $creditReceivableCount++;
+                                $creditReceivableAmount += $accountBalance;
+                            }
+                            $note = 'Customer-account outstanding: ₹' . number_format($accountBalance, 2, '.', ',')
+                                . '. Trade-credit receipts are not allocated to individual invoices; no gateway transaction is expected.';
+                        }
+                    }
+                    if ($status !== 'credit_customer_review') $recordDiscrepancyAmount = 0.0;
                 } else {
                     if ($tx && $txStatus === 'captured') {
                         $status = 'unpaid_order';
@@ -1521,6 +1572,7 @@ class PaymentManager
                     'order_number'       => $orderNum,
                     'order_amount'       => $orderAmt,
                     'order_status'       => $orderStatus,
+                    'customer_outstanding_balance' => $ord['customer_outstanding_balance'] ?? null,
                     'gateway'            => $txGateway,
                     'gateway_amount'     => $txAmt,
                     'gateway_status'     => $txStatus,
@@ -1543,7 +1595,9 @@ class PaymentManager
                     'discrepancy_count'     => $discrepancyCount,
                     'matched_amount'        => $matchedAmount,
                     'discrepancy_amount'    => $discrepancyAmount,
-                    'unpaid_captured_count' => $unpaidCapturedCount
+                    'unpaid_captured_count' => $unpaidCapturedCount,
+                    'credit_receivable_count' => $creditReceivableCount,
+                    'credit_receivable_amount' => $creditReceivableAmount
                 ],
                 'records' => $records
             ];
@@ -1558,7 +1612,9 @@ class PaymentManager
                     'discrepancy_count'    => 0,
                     'matched_amount'       => 0.0,
                     'discrepancy_amount'   => 0.0,
-                    'unpaid_captured_count'=> 0
+                    'unpaid_captured_count'=> 0,
+                    'credit_receivable_count' => 0,
+                    'credit_receivable_amount' => 0.0
                 ],
                 'records' => []
             ];

@@ -37,6 +37,8 @@ $searchQuery = trim((string)($_GET['q'] ?? ''));
 
 $transactions = [];
 $ledgerAvailable = $pdo !== null && !Database::isMockMode();
+$whereClause = '';
+$params = [];
 
 if ($pdo !== null && !Database::isMockMode()) {
     try {

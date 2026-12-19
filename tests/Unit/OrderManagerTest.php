@@ -433,6 +433,82 @@ class OrderManagerTest extends TestCase
         $this->assertEquals(31100.0, (float)$pdo->query('SELECT outstanding_balance FROM customers WHERE id=901')->fetchColumn(), 'An idempotent retry must not add the same credit exposure twice.');
     }
 
+    public function testCancellingTradeCreditOrderReversesReceivableAtomicallyAndOnlyOnce(): void
+    {
+        $pdo = $this->createSqliteDatabase();
+        $_SESSION['admin_logged_in'] = true;
+        $pdo->exec("ALTER TABLE orders ADD COLUMN notes TEXT DEFAULT '';
+            ALTER TABLE orders ADD COLUMN stock_decremented INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE orders ADD COLUMN updated_at TEXT DEFAULT NULL;
+            CREATE TABLE payment_transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, order_number TEXT NOT NULL, status TEXT NOT NULL);
+            INSERT INTO customers (id,name,phone,type,status,kyc_status,credit_limit,outstanding_balance)
+                VALUES (901,'Credit Cancellation Buyer','9876500901','wholesale','active','verified',10000,0);
+            INSERT INTO products (id,sku,title,mrp,retail_price,wholesale_price,stock_qty,status,selling_type,created_at)
+                VALUES (902,'DT-CREDIT-CANCEL','Credit Cancellation Saree',1200,1100,1000,10,'active','single_piece',datetime('now'));");
+
+        $created = OrderManager::createOrder([
+            'order_number' => 'TRADE-CREDIT-CANCEL-ATOMIC',
+            'customer_id' => 901,
+            'customer_name' => 'Credit Cancellation Buyer',
+            'customer_phone' => '9876500901',
+            'channel' => 'wholesale',
+            'payment_method' => 'credit',
+            'payment_status' => 'credit',
+            'items' => [['id' => 902, 'quantity' => 1]],
+        ]);
+        $this->assertTrue($created['success'], $created['message'] ?? 'Trade-credit order should be created.');
+        $orderAmount = (float)$pdo->query("SELECT total_amount FROM orders WHERE order_number='TRADE-CREDIT-CANCEL-ATOMIC'")->fetchColumn();
+        $this->assertEquals($orderAmount, (float)$pdo->query('SELECT outstanding_balance FROM customers WHERE id=901')->fetchColumn());
+        $this->assertSame(9, (int)$pdo->query('SELECT stock_qty FROM products WHERE id=902')->fetchColumn());
+
+        $pdo->exec("CREATE TRIGGER ignore_credit_receivable_reversal BEFORE UPDATE OF outstanding_balance ON customers
+            WHEN OLD.id = 901 AND NEW.outstanding_balance < OLD.outstanding_balance
+            BEGIN SELECT RAISE(IGNORE); END;");
+        $failedCancel = OrderManager::updateStatus('TRADE-CREDIT-CANCEL-ATOMIC', 'cancelled');
+        $this->assertFalse($failedCancel, 'Cancellation must fail closed when the receivable cannot be reversed.');
+        $this->assertSame('processing', $pdo->query("SELECT fulfillment_status FROM orders WHERE order_number='TRADE-CREDIT-CANCEL-ATOMIC'")->fetchColumn());
+        $this->assertEquals($orderAmount, (float)$pdo->query('SELECT outstanding_balance FROM customers WHERE id=901')->fetchColumn());
+        $this->assertSame(9, (int)$pdo->query('SELECT stock_qty FROM products WHERE id=902')->fetchColumn(), 'Inventory restoration must roll back with a failed receivable reversal.');
+
+        $pdo->exec('DROP TRIGGER ignore_credit_receivable_reversal');
+        $cancelled = OrderManager::updateStatus('TRADE-CREDIT-CANCEL-ATOMIC', 'cancelled');
+        $this->assertTrue($cancelled);
+        $this->assertEquals(0.0, (float)$pdo->query('SELECT outstanding_balance FROM customers WHERE id=901')->fetchColumn());
+        $this->assertSame(10, (int)$pdo->query('SELECT stock_qty FROM products WHERE id=902')->fetchColumn());
+        $notes = (string)$pdo->query("SELECT notes FROM orders WHERE order_number='TRADE-CREDIT-CANCEL-ATOMIC'")->fetchColumn();
+        $this->assertStringContainsString('[credit_receivable_reversed]', $notes);
+        $this->assertStringContainsString('[stock_released]', $notes);
+
+        $retry = OrderManager::updateStatus('TRADE-CREDIT-CANCEL-ATOMIC', 'cancelled');
+        $this->assertTrue($retry, 'An identical cancellation retry remains idempotently successful.');
+        $this->assertEquals(0.0, (float)$pdo->query('SELECT outstanding_balance FROM customers WHERE id=901')->fetchColumn());
+        $this->assertSame(10, (int)$pdo->query('SELECT stock_qty FROM products WHERE id=902')->fetchColumn());
+        $historyStmt = $pdo->query("SELECT COUNT(*), comment FROM order_status_history WHERE order_id = " . (int)$created['id']);
+        $history = $historyStmt->fetch(PDO::FETCH_NUM);
+        $this->assertSame(1, (int)($history[0] ?? 0));
+        $this->assertStringContainsString('Trade-credit receivable reversed: ₹' . number_format($orderAmount, 2, '.', ','), (string)($history[1] ?? ''));
+
+        $returnedCredit = OrderManager::createOrder([
+            'order_number' => 'TRADE-CREDIT-RETURN-ATOMIC',
+            'customer_id' => 901,
+            'customer_name' => 'Credit Cancellation Buyer',
+            'customer_phone' => '9876500901',
+            'channel' => 'wholesale',
+            'payment_method' => 'credit',
+            'payment_status' => 'credit',
+            'items' => [['id' => 902, 'quantity' => 1]],
+        ]);
+        $this->assertTrue($returnedCredit['success'], $returnedCredit['message'] ?? 'Second trade-credit order should be created.');
+        $returnAmount = (float)$pdo->query("SELECT total_amount FROM orders WHERE order_number='TRADE-CREDIT-RETURN-ATOMIC'")->fetchColumn();
+        $this->assertEquals($returnAmount, (float)$pdo->query('SELECT outstanding_balance FROM customers WHERE id=901')->fetchColumn());
+        $this->assertTrue(OrderManager::updateStatus('TRADE-CREDIT-RETURN-ATOMIC', 'delivered'));
+        $this->assertTrue(OrderManager::updateStatus('TRADE-CREDIT-RETURN-ATOMIC', 'return_initiated'));
+        $this->assertTrue(OrderManager::updateStatus('TRADE-CREDIT-RETURN-ATOMIC', 'returned'));
+        $this->assertEquals(0.0, (float)$pdo->query('SELECT outstanding_balance FROM customers WHERE id=901')->fetchColumn());
+        $returnNotes = (string)$pdo->query("SELECT notes FROM orders WHERE order_number='TRADE-CREDIT-RETURN-ATOMIC'")->fetchColumn();
+        $this->assertStringContainsString('[credit_receivable_reversed]', $returnNotes);
+    }
+
     public function testInMemorySqliteOrderCreationWithFullSetSellingType(): void
     {
         $pdo = $this->createSqliteDatabase();

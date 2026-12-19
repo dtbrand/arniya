@@ -7,6 +7,8 @@ if (!is_file($__dtg)) {
 }
 require_once $__dtg;
 
+$order = is_array($order ?? null) ? $order : [];
+
 /**
  * packing-slip-preview.php — Warehouse Packing Slip Component
  * DT Brand's & Jai Hanuman Tex

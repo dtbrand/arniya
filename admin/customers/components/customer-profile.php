@@ -229,7 +229,7 @@ $initials = strtoupper(
                 <span style="font-size:0.72rem; color:#78716C; font-weight:600;">Credit Line</span>
                 <?php $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px; display:inline-block;"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>'; ?>
                 <strong style="font-size:0.72rem; color:<?= $cOutstanding >= $cCredit && $cCredit > 0 ? '#B45309' : '#181512'; ?>;">
-                    <?php echo $rupeeSvg . number_format($cOutstanding); ?> / <?php echo $rupeeSvg . number_format($cCredit); ?>
+                    <?php echo $rupeeSvg; ?><span id="dtCustOutstandingValue"><?php echo number_format($cOutstanding, 2, '.', ','); ?></span> / <?php echo $rupeeSvg; ?><span id="dtCustCreditLimitValue"><?php echo number_format($cCredit, 2, '.', ','); ?></span>
                 </strong>
             </div>
         </div>
@@ -242,6 +242,43 @@ $initials = strtoupper(
         </div>
         <?php endif; ?>
     </div>
+    <?php endif; ?>
+
+    <?php if ($isTradeAccount || $cOutstanding > 0): ?>
+    <section id="dtCreditReceiptPanel" data-customer-id="<?= (int)$customer_id ?>" data-outstanding="<?= htmlspecialchars(number_format($cOutstanding, 2, '.', ''), ENT_QUOTES, 'UTF-8') ?>" data-currency="INR" style="border-top:1.5px solid #F1ECE1; padding-top:12px; margin-top:4px;">
+        <h3 style="font-size:0.76rem; font-weight:800; color:#181512; margin:0 0 5px;">Trade Credit Receipts</h3>
+        <p style="font-size:0.67rem; color:#78716C; line-height:1.45; margin:0 0 10px;">Receipts reduce the customer's total outstanding balance. They are recorded on account and are not allocated to individual orders.</p>
+        <?php if ($cOutstanding > 0): ?>
+        <form id="dtCreditReceiptForm" data-customer-id="<?= (int)$customer_id ?>" style="display:grid; gap:8px;">
+            <label style="font-size:0.68rem; color:#645D54; font-weight:700;" for="dtCreditReceiptAmount">Receipt amount (₹)</label>
+            <input type="number" id="dtCreditReceiptAmount" name="amount" class="dt-input-field no-icon" min="0.01" max="<?= htmlspecialchars(number_format($cOutstanding, 2, '.', ''), ENT_QUOTES, 'UTF-8') ?>" step="0.01" inputmode="decimal" required style="width:100%; box-sizing:border-box;">
+            <label style="font-size:0.68rem; color:#645D54; font-weight:700;" for="dtCreditReceiptMethod">Payment method</label>
+            <select id="dtCreditReceiptMethod" name="payment_method" class="dt-cust-select" required style="width:100%; box-sizing:border-box;">
+                <option value="upi">UPI</option>
+                <option value="bank_transfer">Bank transfer</option>
+                <option value="cash">Cash</option>
+                <option value="cheque">Cheque</option>
+                <option value="other">Other</option>
+            </select>
+            <label style="font-size:0.68rem; color:#645D54; font-weight:700;" for="dtCreditReceiptReference">Reference (optional)</label>
+            <input type="text" id="dtCreditReceiptReference" name="reference" class="dt-input-field no-icon" maxlength="100" autocomplete="off" style="width:100%; box-sizing:border-box;">
+            <label style="font-size:0.68rem; color:#645D54; font-weight:700;" for="dtCreditReceiptNote">Internal note (optional)</label>
+            <textarea id="dtCreditReceiptNote" name="receipt_note" class="dt-input-field no-icon" maxlength="500" rows="2" style="width:100%; box-sizing:border-box; resize:vertical;"></textarea>
+            <button type="submit" class="dt-btn dt-btn-gold" style="width:100%; justify-content:center;">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7h-9"></path><path d="M14 3l-4 4 4 4"></path><path d="M4 17h9"></path><path d="M10 13l4 4-4 4"></path></svg>
+                <span>Record receipt</span>
+            </button>
+        </form>
+        <?php else: ?>
+        <p style="font-size:0.7rem; color:#15803D; font-weight:700; margin:0;">No outstanding balance is available for a receipt.</p>
+        <?php endif; ?>
+        <?php if ($cOutstanding > 0): ?>
+        <p id="dtCreditReceiptNoOutstanding" hidden style="font-size:0.7rem; color:#15803D; font-weight:700; margin:6px 0 0;">No outstanding balance is available for a receipt.</p>
+        <?php endif; ?>
+        <div id="dtCreditReceiptMessage" role="status" aria-live="polite" style="font-size:0.69rem; line-height:1.45; margin-top:8px;"></div>
+        <button type="button" id="dtCreditReceiptCheckPending" class="dt-btn dt-btn-pale" hidden style="width:100%; justify-content:center; margin-top:6px;">Check saved attempt</button>
+        <div id="dtCreditReceiptHistory" aria-live="polite" style="margin-top:10px; font-size:0.68rem; color:#645D54;">Loading saved receipt history…</div>
+    </section>
     <?php endif; ?>
 </div>
 <?php endif; ?>

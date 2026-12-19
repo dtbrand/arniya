@@ -109,7 +109,7 @@ if (!in_array($method, ['GET', 'HEAD'], true)) {
             && is_array($parts) && !preg_match('#(?:^|/)\.\.(?:/|$)#', (string)($parts['path'] ?? ''));
         $safeRemote = is_array($parts) && strtolower((string)($parts['scheme'] ?? '')) === 'https'
             && !empty($parts['host']) && !isset($parts['user']) && !isset($parts['pass']);
-        if (preg_match('/[\x00-\x1F\x7F\\]/', $media) || (!$safeLocal && !$safeRemote)) {
+        if (preg_match('/[\x00-\x1F\x7F]/', $media) || str_contains($media, '\\') || (!$safeLocal && !$safeRemote)) {
             http_response_code(400);
             echo json_encode(['success' => false, 'error' => 'invalid_media_url', 'field' => $mediaField, 'message' => 'Category images must use a safe local path or HTTPS URL up to 255 characters.']);
             exit;

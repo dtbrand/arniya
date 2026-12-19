@@ -213,6 +213,7 @@ try {
             echo json_encode(['success' => false, 'error' => 'invalid_payload', 'message' => 'Price history fields must match the supported product, tier, and price formats.'], JSON_PRETTY_PRINT);
             exit;
         }
+        $reason = trim($reasonRaw);
 
         $adminData = is_array($_SESSION['admin_user'] ?? null) ? $_SESSION['admin_user'] : [];
         $adminName = $adminData['name'] ?? $adminData['username'] ?? 'admin';

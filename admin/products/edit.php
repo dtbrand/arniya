@@ -43,6 +43,24 @@ if (!$prod) {
 
 $edit_product_name = $prod['title'] ?? $prod['name'];
 $edit_sku = $prod['sku'] ?? '';
+$stockSnapshot = null;
+try {
+    $snapshotPdo = Database::getConnection();
+    if ($snapshotPdo !== null) {
+        $snapshotStmt = $snapshotPdo->prepare('SELECT id, stock_qty FROM product_variants WHERE product_id = ? ORDER BY id ASC');
+        $snapshotStmt->execute([(int)$prod['id']]);
+        $snapshotVariants = array_map(static fn(array $row): array => [
+            'id' => (int)$row['id'],
+            'stock_qty' => (int)($row['stock_qty'] ?? 0)
+        ], $snapshotStmt->fetchAll(PDO::FETCH_ASSOC) ?: []);
+        $stockSnapshot = [
+            'product_stock_qty' => (int)($prod['stock_qty'] ?? 0),
+            'variants' => $snapshotVariants
+        ];
+    }
+} catch (Throwable $e) {
+    error_log('[ADMIN PRODUCT EDIT] Inventory snapshot could not be loaded: ' . $e->getMessage());
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -134,6 +152,7 @@ window.DT_PRODUCT = <?php echo json_encode([
     'videos'        => array_values($prod['videos'] ?? []),
     'embeds'        => array_values($prod['embed_links'] ?? []),
     'variants'      => array_values($prod['variants'] ?? []),
+    'stock_snapshot'=> $stockSnapshot,
 ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE); ?>;
 document.addEventListener('DOMContentLoaded', function () {
     if (typeof window.dtPrefillMedia === 'function') { window.dtPrefillMedia(window.DT_PRODUCT); }

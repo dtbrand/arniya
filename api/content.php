@@ -397,7 +397,7 @@ if ($method === 'POST' || $method === 'PUT' || $method === 'DELETE') {
                     && is_array($canonicalParts) && strtolower((string)($canonicalParts['scheme'] ?? '')) === 'https'
                     && !empty($canonicalParts['host']) && !isset($canonicalParts['user']) && !isset($canonicalParts['pass'])
                     && filter_var($canonicalUrl, FILTER_VALIDATE_URL) !== false);
-                $validOgImage = $ogImage === '' || (strlen($ogImage) <= 255 && !preg_match('/[\x00-\x20\x7F\\]/', $ogImage)
+                $validOgImage = $ogImage === '' || (strlen($ogImage) <= 255 && !preg_match('/[\x00-\x20\x7F]/', $ogImage) && !str_contains($ogImage, '\\')
                     && is_array($ogImageParts) && (
                         (str_starts_with($ogImage, '/') && !str_starts_with($ogImage, '//')
                             && strpos((string)($ogImageParts['path'] ?? ''), '/assets/images/') === 0
@@ -448,11 +448,11 @@ if ($method === 'POST' || $method === 'PUT' || $method === 'DELETE') {
                         && in_array(strtolower((string)($urlParts['scheme'] ?? '')), ['http', 'https'], true)
                         && !empty($urlParts['host']) && !isset($urlParts['user']) && !isset($urlParts['pass'])
                         && filter_var($url, FILTER_VALIDATE_URL) !== false;
-                    $isSafeAnchor = str_starts_with($url, '#') && !preg_match('/[\x00-\x20\x7F\\]/', $url);
+                    $isSafeAnchor = str_starts_with($url, '#') && !preg_match('/[\x00-\x20\x7F]/', $url) && !str_contains($url, '\\');
                     $childValue = $menuItem['is_child'] ?? false;
                     $validChildValue = is_bool($childValue) || in_array($childValue, [0, 1, '0', '1'], true);
                     if ($label === '' || mb_strlen($label) > 100 || mb_strlen($url) > 500
-                        || preg_match('/[\x00-\x1F\x7F]/', $label) || preg_match('/[\x00-\x20\x7F\\]/', $url)
+                        || preg_match('/[\x00-\x1F\x7F]/', $label) || preg_match('/[\x00-\x20\x7F]/', $url) || str_contains($url, '\\')
                         || (!$isSafeLocalPath && !$isSafeExternalUrl && !$isSafeAnchor) || !$validChildValue) {
                         http_response_code(400);
                         echo json_encode(['success' => false, 'message' => 'Menu items need a label and a safe site path or HTTP(S) link.']);

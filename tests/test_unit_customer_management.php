@@ -123,6 +123,17 @@ assert_test($atomicDelete === false && $remainingAddressCount === 1, "Customer d
 $sqlite->exec('DROP TRIGGER reject_customer_delete');
 $cleanupDelete = CustomerManager::delete((int)($deleteTarget['id'] ?? 0));
 assert_test($cleanupDelete === true, "Customer and address can be deleted together after the database failure clears");
+$sqlite->exec((string)file_get_contents(__DIR__ . '/../database/migrations/2026_12_19_000004_create_customer_credit_receipts.sql'));
+$receiptDeleteTarget = CustomerManager::create(['name' => 'Receipt History Customer', 'phone' => '9825099994']);
+$receiptDeleteId = (int)($receiptDeleteTarget['id'] ?? 0);
+$receiptInsert = $sqlite->prepare('INSERT INTO customer_credit_receipts (receipt_id, customer_id, amount, balance_before, balance_after, currency, payment_method, idempotency_hash) VALUES (?, ?, 1.00, 2.00, 1.00, \'INR\', \'cash\', ?)');
+$receiptInsert->execute(['cust-delete-receipt-0001', $receiptDeleteId, str_repeat('a', 64)]);
+$receiptDeleteReason = null;
+$receiptHistoryDelete = CustomerManager::delete($receiptDeleteId, $receiptDeleteReason);
+assert_test($receiptHistoryDelete === false && $receiptDeleteReason === 'protected_history', "Customer deletion preserves saved credit-receipt audit history");
+$sqlite->exec("DELETE FROM customer_credit_receipts WHERE receipt_id = 'cust-delete-receipt-0001'");
+$receiptHistoryCleanup = CustomerManager::delete($receiptDeleteId);
+assert_test($receiptHistoryCleanup === true, "Customer can be deleted after its test-only receipt ledger row is removed");
 $updateTarget = CustomerManager::create(['name' => 'Update Failure Customer', 'phone' => '9825099993']);
 $sqlite->exec("CREATE TRIGGER reject_customer_update BEFORE UPDATE ON customers BEGIN SELECT RAISE(ABORT, 'test customer update failure'); END");
 $failedUpdate = CustomerManager::update((int)($updateTarget['id'] ?? 0), ['name' => 'Should Not Save']);
@@ -215,6 +226,33 @@ $addressUiSource = (string)file_get_contents(__DIR__ . '/../admin/customers/comp
 assert_test(str_contains($addressJsSource, "el('dtAdminAddrPin').value = ''") && str_contains($addressJsSource, "!/^\\d{6}$/.test(pin)") && str_contains($addressUiSource, 'Select a state or union territory'), "Admin address form starts without fabricated city/PIN data and validates a real six-digit PIN");
 $customerEditSource = (string)file_get_contents(__DIR__ . '/../admin/customers/edit.php');
 assert_test(str_contains($customerEditSource, 'getCustomerAddresses($customer_id, $addressReadStatus)') && str_contains($customerEditSource, 'if ($addressReadStatus !==') && str_contains($customerEditSource, 'Saved address could not be verified'), "Customer edit screen distinguishes an empty address book from an unavailable address store");
+$customerEditTypeStart = strpos($customerEditSource, '<select id="custEditType"');
+$customerEditTypeEnd = strpos($customerEditSource, '</select>', $customerEditTypeStart ?: 0);
+$customerEditTypeSelect = $customerEditTypeStart !== false && $customerEditTypeEnd !== false
+    ? substr($customerEditSource, $customerEditTypeStart, $customerEditTypeEnd - $customerEditTypeStart)
+    : '';
+assert_test(str_contains($customerEditTypeSelect, 'value="retailer"') && str_contains($customerEditTypeSelect, "\$cust['type'] === 'retailer' ? 'selected'"), "Customer edit preserves the saved B2B retailer account type instead of defaulting it to retail");
+assert_test(str_contains($customerEditSource, 'name="credit_limit"') && str_contains($customerEditSource, 'name="commission_rate"') && str_contains($customerEditSource, 'step="0.01"') && str_contains($customerEditSource, "params.append('credit_limit'") && str_contains($customerEditSource, "params.append('commission_rate'"), "Customer edit exposes two-decimal credit and commission controls and sends both through its admin save request");
+$customerApiSource = (string)file_get_contents(__DIR__ . '/../api/customers.php');
+assert_test(str_contains($customerEditSource, "window.dtAdminFetch('/api/customers.php', { method: 'POST'") && str_contains($customerApiSource, "'update', 'update_status', 'update_type', 'update_kyc_status', 'update_credit'") && str_contains($customerApiSource, "'record_credit_receipt' => 'edit customers'") && str_contains($customerApiSource, 'dt_api_require_admin($adminIntent)') && str_contains($customerApiSource, 'dt_api_require_csrf()'), "Customer financial edits keep the existing admin permission and CSRF guards on the audited API");
+$customerProfileSource = (string)file_get_contents(__DIR__ . '/../admin/customers/components/customer-profile.php');
+$customerSummarySource = (string)file_get_contents(__DIR__ . '/../admin/customers/components/customer-summary.php');
+$customerViewJsSource = (string)file_get_contents(__DIR__ . '/../admin/customers/assets/js/customer-view.js');
+$creditReceiptUiIsLive = str_contains($customerProfileSource, 'id="dtCreditReceiptForm"')
+    && str_contains($customerProfileSource, 'name="amount"')
+    && str_contains($customerProfileSource, 'dtCreditReceiptHistory')
+    && str_contains($customerViewJsSource, "action: 'record_credit_receipt'")
+    && str_contains($customerViewJsSource, "action: 'credit_receipts'")
+    && str_contains($customerViewJsSource, 'localStorage.setItem(creditReceiptStorageKey')
+    && str_contains($customerViewJsSource, 'updateCustomerOutstandingBalance(data.outstanding_balance)');
+assert_test($creditReceiptUiIsLive, "Customer dossier records idempotent account-level receipts and refreshes the saved balance and receipt history");
+$financialSqlite = new \PDO('sqlite::memory:');
+$financialSqlite->exec('CREATE TABLE customer_financials (outstanding_balance NUMERIC, credit_limit NUMERIC)');
+$financialSqlite->exec('INSERT INTO customer_financials VALUES (1.49, 3.51)');
+$financialRow = $financialSqlite->query('SELECT outstanding_balance, credit_limit FROM customer_financials')->fetch(\PDO::FETCH_ASSOC);
+$financialValuesKeepPaisa = number_format((float)$financialRow['outstanding_balance'], 2, '.', ',') === '1.49'
+    && number_format((float)$financialRow['credit_limit'], 2, '.', ',') === '3.51';
+assert_test($financialValuesKeepPaisa && str_contains($customerProfileSource, 'number_format($cOutstanding, 2,') && str_contains($customerProfileSource, 'number_format($cCredit, 2,') && str_contains($customerSummarySource, 'number_format($outstanding, 2,') && str_contains($customerSummarySource, 'number_format($creditLimit, 2,'), "Customer outstanding balances and credit limits retain both paise digits in the admin dossier and summary");
 $customerStatsSource = (string)file_get_contents(__DIR__ . '/../admin/customers/components/customer-stats.php');
 assert_test(str_contains($customerStatsSource, 'Customer database is unavailable. Counts and customer lists are not available.') && str_contains($customerStatsSource, '<?php else: ?>') && str_contains($customerStatsSource, '<?php endif; ?>'), "Customer KPI cards are hidden when the customer read is unavailable");
 $customerSummarySource = (string)file_get_contents(__DIR__ . '/../admin/customers/components/customer-summary.php');

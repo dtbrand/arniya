@@ -7,6 +7,8 @@ if (!is_file($__dtg)) {
 }
 require_once $__dtg;
 
+$returnRupeeSvg = is_string($returnRupeeSvg ?? null) ? $returnRupeeSvg : '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px;margin-right:3px"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>';
+
 /**
  * return-panel.php — Return Request Management Partial
  * DT Brand's & Jai Hanuman Tex

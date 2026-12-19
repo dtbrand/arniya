@@ -1873,6 +1873,16 @@ class OrderManager
                     self::releaseReservedOrderStock($db, $currentOrder);
                 }
 
+                // Trade-credit orders create a customer receivable at checkout.
+                // Reverse it with cancellation or a completed return so a failed
+                // balance write cannot leave a closed order consuming credit.
+                $creditReceivableReversed = 0.0;
+                if (in_array($status, ['cancelled', 'returned'], true)
+                    && strtolower((string)$prevStatus) !== $status
+                    && strtolower((string)($currentOrder['payment_status'] ?? '')) === 'credit') {
+                    $creditReceivableReversed = self::reverseTradeCreditReceivable($db, $currentOrder);
+                }
+
                 $paidCancellation = $status === 'cancelled'
                     && strtolower((string)$prevStatus) !== 'cancelled'
                     && strtolower((string)($currentOrder['payment_status'] ?? 'pending')) === 'paid';
@@ -1953,6 +1963,9 @@ class OrderManager
                             $hasCreatedBy = self::tableHasColumn($db, 'order_status_history', 'created_by');
 
                             $comment = "Order status updated to " . ucfirst(str_replace('_', ' ', $status)) . ($trackingNumber ? " (AWB: {$trackingNumber})" : "");
+                            if ($creditReceivableReversed > 0) {
+                                $comment .= ' | Trade-credit receivable reversed: ₹' . number_format($creditReceivableReversed, 2, '.', ',');
+                            }
                             if ($reason !== '') $comment .= ' | Reason: ' . $reason;
 
                             $hCols = ['order_id'];
@@ -2135,6 +2148,70 @@ class OrderManager
             $updatedNotes = trim(str_replace('[stock_reserved]', '', $notes) . ' [stock_released]');
             $db->prepare('UPDATE orders SET notes = ? WHERE id = ?')->execute([$updatedNotes, (int)$order['id']]);
         }
+    }
+
+    /** Reverse the receivable opened by a trade-credit order cancellation. */
+    private static function reverseTradeCreditReceivable(\PDO $db, array $order): float
+    {
+        if (!self::ordersHasColumn($db, 'notes')
+            || !self::ordersHasColumn($db, 'customer_id')
+            || !self::ordersHasColumn($db, 'total_amount')
+            || !self::tableHasColumn($db, 'customers', 'outstanding_balance')) {
+            throw new \RuntimeException('Trade-credit balance audit fields are unavailable; cancellation was not applied.');
+        }
+
+        $customerId = (int)($order['customer_id'] ?? 0);
+        $amount = round((float)($order['total_amount'] ?? 0), 2);
+        if ($customerId <= 0 || $amount <= 0) {
+            throw new \RuntimeException('Trade-credit order has no valid customer receivable; cancellation was not applied.');
+        }
+
+        $lock = $db->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+        $customer = $db->prepare("SELECT outstanding_balance FROM customers WHERE id = ? LIMIT 1{$lock}");
+        $customer->execute([$customerId]);
+        $balance = $customer->fetchColumn();
+        if ($balance === false || (float)$balance + 0.00001 < $amount) {
+            throw new \RuntimeException('Trade-credit balance is lower than this order; cancellation requires receivable review.');
+        }
+
+        // Keep the indexed numeric column bare in the predicate: wrapping it in
+        // COALESCE removes SQLite's column affinity and can compare bound money
+        // values as text, rejecting an otherwise exact balance match.
+        $update = $db->prepare('UPDATE customers SET outstanding_balance = ROUND(COALESCE(outstanding_balance, 0) - ?, 2) WHERE id = ? AND outstanding_balance >= ?');
+        $update->execute([$amount, $customerId, $amount]);
+        if ($update->rowCount() !== 1) {
+            throw new \RuntimeException('Trade-credit balance could not be reversed; cancellation was not applied.');
+        }
+
+        $orderId = (int)($order['id'] ?? 0);
+        if ($orderId <= 0) {
+            throw new \RuntimeException('Trade-credit order identifier is unavailable; cancellation was not applied.');
+        }
+        $notesStmt = $db->prepare('SELECT notes FROM orders WHERE id = ? LIMIT 1');
+        $notesStmt->execute([$orderId]);
+        $savedNotes = $notesStmt->fetchColumn();
+        if ($savedNotes === false) {
+            throw new \RuntimeException('Trade-credit cancellation audit row could not be loaded; cancellation was not applied.');
+        }
+        // Stock release may already have appended its own marker in this same
+        // transaction, so read the current note value instead of the stale order
+        // snapshot fetched before that side effect.
+        $notes = (string)$savedNotes;
+        if (strpos($notes, '[credit_receivable_reversed]') === false) {
+            $suffix = ' [credit_receivable_reversed]';
+            if (strpos($notes, '[stock_released]') !== false) {
+                $notes = trim(str_replace('[stock_released]', '', $notes)) . $suffix . ' [stock_released]';
+            } else {
+                $notes = trim($notes) . $suffix;
+            }
+            $noteUpdate = $db->prepare('UPDATE orders SET notes = ? WHERE id = ?');
+            $noteUpdate->execute([trim($notes), $orderId]);
+            if ($noteUpdate->rowCount() !== 1) {
+                throw new \RuntimeException('Trade-credit reversal audit could not be recorded; cancellation was not applied.');
+            }
+        }
+
+        return $amount;
     }
 
     /** Return whether the saved order is cancelled; null means the state was unavailable. */

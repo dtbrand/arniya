@@ -93,6 +93,7 @@ require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/SystemManager.php';
 
 use DTBrand\Database;
+use DTBrand\SystemManager;
 
 $backupDir = dirname(__DIR__, 2) . '/backups';
 

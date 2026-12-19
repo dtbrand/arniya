@@ -1348,6 +1348,17 @@ run_test("Sec55.4r11: Admin customer creation and deletion are audited without r
         && str_contains($customersApi, '$persistCustomerAudit');
 });
 
+run_test("Sec55.4r29: Customer creation audit records the initial credit limit", function() {
+    $customersApi = (string)file_get_contents(__DIR__ . '/../api/customers.php');
+    $createStart = strpos($customersApi, "if (\$action === 'create')");
+    $updateStart = strpos($customersApi, "if (\$action === 'update')", $createStart ?: 0);
+    if ($createStart === false || $updateStart === false) return false;
+    $create = substr($customersApi, $createStart, $updateStart - $createStart);
+    return str_contains($create, "'customer_created'")
+        && str_contains($create, "'credit_limit' => (float)(\$createdCustomer['credit_limit'] ?? 0)")
+        && str_contains($create, '$persistCustomerAudit');
+});
+
 run_test("Sec55.4r12: Customer profile edits are atomic and audit only safe snapshots/categories", function() {
     $customersApi = (string)file_get_contents(__DIR__ . '/../api/customers.php');
     $actionStart = strpos($customersApi, "if (\$action === 'update')");
@@ -4854,6 +4865,188 @@ run_test("Sec61.6: Customer API validates action, profile fields, IDs, and finan
         && $rate['status'] === 400 && ($rate['json']['error'] ?? '') === 'invalid_amount'
         && $ratePrecision['status'] === 400 && ($ratePrecision['json']['field'] ?? '') === 'commission_rate'
         && $method['status'] === 405 && ($method['json']['error'] ?? '') === 'method_not_allowed';
+});
+
+run_test("Sec61.6a: Trade-credit receipt action requires admin CSRF and validates positive INR paise amounts", function() {
+    $anonymous = invoke_endpoint('api/customers.php', null, [], [
+        'action' => 'record_credit_receipt', 'id' => '1', 'receipt_id' => 'receipt-test-0001',
+        'amount' => '1.00', 'csrf_token' => 'test-csrf',
+    ]);
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin'], 'csrf_token' => 'test-csrf'];
+    $noCsrf = invoke_endpoint('api/customers.php', ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin']], [], [
+        'action' => 'record_credit_receipt', 'id' => '1', 'receipt_id' => 'receipt-test-0001', 'amount' => '1.00',
+    ]);
+    $zero = invoke_endpoint('api/customers.php', $session, [], [
+        'action' => 'record_credit_receipt', 'id' => '1', 'receipt_id' => 'receipt-test-0001',
+        'amount' => '0.00', 'csrf_token' => 'test-csrf',
+    ]);
+    $precision = invoke_endpoint('api/customers.php', $session, [], [
+        'action' => 'record_credit_receipt', 'id' => '1', 'receipt_id' => 'receipt-test-0001',
+        'amount' => '1.001', 'csrf_token' => 'test-csrf',
+    ]);
+    return $anonymous['status'] === 401 && ($anonymous['json']['error'] ?? '') === 'unauthorized'
+        && $noCsrf['status'] === 403
+        && $zero['status'] === 400
+        && $precision['status'] === 400 && ($precision['json']['field'] ?? '') === 'amount';
+});
+
+run_test("Sec61.6b: Credit receipts reduce trade outstanding once and reject excess or conflicting retries", function() {
+    $schema = (string)file_get_contents(__DIR__ . '/../database/migrations/2026_12_19_000004_create_customer_credit_receipts.sql');
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin'], 'csrf_token' => 'test-csrf'];
+    $payload = [
+        'action' => 'record_credit_receipt', 'id' => '1', 'receipt_id' => 'receipt-test-0001',
+        'amount' => '25.50', 'payment_method' => 'bank_transfer', 'reference' => 'BANK-REF-1',
+        'csrf_token' => 'test-csrf',
+    ];
+    $base = [
+        'ALTER TABLE customers ADD COLUMN business_name TEXT',
+        'ALTER TABLE customers ADD COLUMN email TEXT',
+        'ALTER TABLE customers ADD COLUMN city TEXT',
+        'ALTER TABLE customers ADD COLUMN state TEXT',
+        'ALTER TABLE customers ADD COLUMN tier TEXT',
+        'ALTER TABLE customers ADD COLUMN credit_limit NUMERIC DEFAULT 0',
+        'ALTER TABLE customers ADD COLUMN outstanding_balance NUMERIC DEFAULT 0',
+        'ALTER TABLE customers ADD COLUMN total_orders INTEGER DEFAULT 0',
+        'ALTER TABLE customers ADD COLUMN commission_rate NUMERIC DEFAULT 0',
+        'ALTER TABLE customers ADD COLUMN gstin TEXT',
+        'ALTER TABLE customers ADD COLUMN gst_verified INTEGER DEFAULT 0',
+        'ALTER TABLE customers ADD COLUMN pan TEXT',
+        'ALTER TABLE customers ADD COLUMN created_at TEXT',
+        "UPDATE customers SET type='wholesale', status='active', outstanding_balance=100.00 WHERE id=1",
+        $schema,
+    ];
+    $inspect = "SELECT (SELECT outstanding_balance FROM customers WHERE id=1) AS balance, (SELECT COUNT(*) FROM customer_credit_receipts WHERE receipt_id='receipt-test-0001') AS receipt_count, (SELECT COUNT(*) FROM audit_logs WHERE action='customer_credit_receipt_recorded' AND entity_id='1') AS audit_count";
+    $recorded = invoke_endpoint('api/customers.php', $session, [], $payload, [], $base, $inspect);
+
+    $fingerprint = hash('sha256', serialize([
+        'customer_id' => 1,
+        'amount_paise' => 2550,
+        'payment_method' => 'bank_transfer',
+        'reference' => 'BANK-REF-1',
+        'receipt_note' => '',
+    ]));
+    $duplicateSetup = array_merge($base, [
+        "INSERT INTO customer_credit_receipts (receipt_id, customer_id, amount, balance_before, balance_after, currency, payment_method, reference_text, receipt_note, idempotency_hash, received_by) VALUES ('receipt-test-0001', 1, 25.50, 100.00, 74.50, 'INR', 'bank_transfer', 'BANK-REF-1', NULL, '{$fingerprint}', 1)",
+        "UPDATE customers SET outstanding_balance=74.50 WHERE id=1",
+    ]);
+    $duplicate = invoke_endpoint('api/customers.php', $session, [], $payload, [], $duplicateSetup, $inspect);
+    $conflictingPayload = $payload;
+    $conflictingPayload['amount'] = '25.00';
+    $conflict = invoke_endpoint('api/customers.php', $session, [], $conflictingPayload, [], $duplicateSetup, $inspect);
+
+    $overpaySetup = $base;
+    $overpaySetup[13] = "UPDATE customers SET type='wholesale', status='active', outstanding_balance=20.00 WHERE id=1";
+    $overpay = invoke_endpoint('api/customers.php', $session, [], $payload, [], $overpaySetup, $inspect);
+
+    $retailSetup = array_merge($base, ["UPDATE customers SET outstanding_balance=15.00 WHERE id=2"]);
+    $retailPayload = $payload;
+    $retailPayload['id'] = '2';
+    $retailPayload['receipt_id'] = 'receipt-retail-0001';
+    $retailPayload['amount'] = '5.00';
+    $retailInspect = "SELECT (SELECT outstanding_balance FROM customers WHERE id=2) AS balance, (SELECT COUNT(*) FROM customer_credit_receipts WHERE receipt_id='receipt-retail-0001') AS receipt_count";
+    $retailReceipt = invoke_endpoint('api/customers.php', $session, [], $retailPayload, [], $retailSetup, $retailInspect);
+
+    return $recorded['status'] === 201 && ($recorded['json']['success'] ?? false) === true
+        && ($recorded['json']['outstanding_balance'] ?? '') === '74.50'
+        && (float)($recorded['inspect'][0]['balance'] ?? -1) === 74.5
+        && (int)($recorded['inspect'][0]['receipt_count'] ?? -1) === 1
+        && (int)($recorded['inspect'][0]['audit_count'] ?? -1) === 1
+        && $duplicate['status'] === 200 && ($duplicate['json']['already_recorded'] ?? false) === true
+        && (float)($duplicate['inspect'][0]['balance'] ?? -1) === 74.5
+        && (int)($duplicate['inspect'][0]['receipt_count'] ?? -1) === 1
+        && $conflict['status'] === 409 && ($conflict['json']['error'] ?? '') === 'receipt_id_conflict'
+        && (float)($conflict['inspect'][0]['balance'] ?? -1) === 74.5
+        && $overpay['status'] === 409 && ($overpay['json']['error'] ?? '') === 'receipt_exceeds_outstanding'
+        && (float)($overpay['inspect'][0]['balance'] ?? -1) === 20.0
+        && (int)($overpay['inspect'][0]['receipt_count'] ?? -1) === 0
+        && (int)($overpay['inspect'][0]['audit_count'] ?? -1) === 0
+        && $retailReceipt['status'] === 201 && ($retailReceipt['json']['allocation'] ?? '') === 'customer_account_balance_only'
+        && (float)($retailReceipt['inspect'][0]['balance'] ?? -1) === 10.0
+        && (int)($retailReceipt['inspect'][0]['receipt_count'] ?? -1) === 1;
+});
+
+run_test("Sec61.6c: Receipt ledger or audit persistence failures roll back the balance reduction", function() {
+    $schema = (string)file_get_contents(__DIR__ . '/../database/migrations/2026_12_19_000004_create_customer_credit_receipts.sql');
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin'], 'csrf_token' => 'test-csrf'];
+    $payload = [
+        'action' => 'record_credit_receipt', 'id' => '1', 'receipt_id' => 'receipt-failure-0001',
+        'amount' => '25.50', 'payment_method' => 'cash', 'csrf_token' => 'test-csrf',
+    ];
+    $base = [
+        'ALTER TABLE customers ADD COLUMN business_name TEXT',
+        'ALTER TABLE customers ADD COLUMN email TEXT',
+        'ALTER TABLE customers ADD COLUMN city TEXT',
+        'ALTER TABLE customers ADD COLUMN state TEXT',
+        'ALTER TABLE customers ADD COLUMN tier TEXT',
+        'ALTER TABLE customers ADD COLUMN credit_limit NUMERIC DEFAULT 0',
+        'ALTER TABLE customers ADD COLUMN outstanding_balance NUMERIC DEFAULT 0',
+        'ALTER TABLE customers ADD COLUMN total_orders INTEGER DEFAULT 0',
+        'ALTER TABLE customers ADD COLUMN commission_rate NUMERIC DEFAULT 0',
+        'ALTER TABLE customers ADD COLUMN gstin TEXT',
+        'ALTER TABLE customers ADD COLUMN gst_verified INTEGER DEFAULT 0',
+        'ALTER TABLE customers ADD COLUMN pan TEXT',
+        'ALTER TABLE customers ADD COLUMN created_at TEXT',
+        "UPDATE customers SET type='wholesale', status='active', outstanding_balance=100.00 WHERE id=1",
+        $schema,
+    ];
+    $inspect = "SELECT (SELECT outstanding_balance FROM customers WHERE id=1) AS balance, (SELECT COUNT(*) FROM customer_credit_receipts) AS receipt_count, (SELECT COUNT(*) FROM audit_logs WHERE action='customer_credit_receipt_recorded') AS audit_count";
+    $receiptFailureSetup = array_merge($base, [
+        "CREATE TRIGGER ignore_customer_credit_receipt BEFORE INSERT ON customer_credit_receipts BEGIN SELECT RAISE(IGNORE); END",
+    ]);
+    $receiptFailure = invoke_endpoint('api/customers.php', $session, [], $payload, [], $receiptFailureSetup, $inspect);
+
+    $balanceFailureSetup = array_merge($base, [
+        "CREATE TRIGGER ignore_customer_balance_update BEFORE UPDATE OF outstanding_balance ON customers WHEN OLD.id=1 BEGIN SELECT RAISE(IGNORE); END",
+    ]);
+    $balanceFailure = invoke_endpoint('api/customers.php', $session, [], $payload, [], $balanceFailureSetup, $inspect);
+
+    $auditSchema = "CREATE TABLE audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, correlation_id TEXT NULL, user_id INTEGER NULL, user_name TEXT DEFAULT 'system', actor_role TEXT DEFAULT 'admin', action TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, old_values TEXT NULL, new_values TEXT NULL, status TEXT NOT NULL DEFAULT 'success', details TEXT NULL, ip_address TEXT NULL, user_agent TEXT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP)";
+    $auditFailureSetup = array_merge($base, [
+        $auditSchema,
+        "CREATE TRIGGER ignore_customer_credit_audit BEFORE INSERT ON audit_logs BEGIN SELECT RAISE(IGNORE); END",
+    ]);
+    $auditFailure = invoke_endpoint('api/customers.php', $session, [], $payload, [], $auditFailureSetup, $inspect);
+
+    return $receiptFailure['status'] === 503
+        && (float)($receiptFailure['inspect'][0]['balance'] ?? -1) === 100.0
+        && (int)($receiptFailure['inspect'][0]['receipt_count'] ?? -1) === 0
+        && (int)($receiptFailure['inspect'][0]['audit_count'] ?? -1) === 0
+        && $balanceFailure['status'] === 409 && ($balanceFailure['json']['error'] ?? '') === 'balance_changed'
+        && (float)($balanceFailure['inspect'][0]['balance'] ?? -1) === 100.0
+        && (int)($balanceFailure['inspect'][0]['receipt_count'] ?? -1) === 0
+        && (int)($balanceFailure['inspect'][0]['audit_count'] ?? -1) === 0
+        && $auditFailure['status'] === 503
+        && (float)($auditFailure['inspect'][0]['balance'] ?? -1) === 100.0
+        && (int)($auditFailure['inspect'][0]['receipt_count'] ?? -1) === 0
+        && (int)($auditFailure['inspect'][0]['audit_count'] ?? -1) === 0;
+});
+
+run_test("Sec61.6d: Receipt history is view-permission protected, bounded, and distinguishes missing storage from empty history", function() {
+    $schema = (string)file_get_contents(__DIR__ . '/../database/migrations/2026_12_19_000004_create_customer_credit_receipts.sql');
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin']];
+    $anonymous = invoke_endpoint('api/customers.php', null, ['action' => 'credit_receipts', 'id' => '1']);
+    $missingLedger = invoke_endpoint('api/customers.php', $session, ['action' => 'credit_receipts', 'id' => '1']);
+    $empty = invoke_endpoint('api/customers.php', $session, ['action' => 'credit_receipts', 'id' => '1'], [], [], [$schema]);
+    $missingCustomer = invoke_endpoint('api/customers.php', $session, ['action' => 'credit_receipts', 'id' => '999'], [], [], [$schema]);
+
+    $values = [];
+    for ($i = 1; $i <= 101; $i++) {
+        $receiptId = sprintf('read-receipt-%04d', $i);
+        $values[] = "('{$receiptId}', 1, 1.00, 100.00, 99.00, 'INR', 'bank_transfer', NULL, NULL, '" . str_repeat('a', 64) . "', 1)";
+    }
+    $ledgerRows = 'INSERT INTO customer_credit_receipts (receipt_id, customer_id, amount, balance_before, balance_after, currency, payment_method, reference_text, receipt_note, idempotency_hash, received_by) VALUES ' . implode(',', $values);
+    $bounded = invoke_endpoint('api/customers.php', $session, ['action' => 'credit_receipts', 'id' => '1'], [], [], [$schema, $ledgerRows]);
+    $firstReceipt = $bounded['json']['receipts'][0] ?? [];
+
+    return $anonymous['status'] === 401 && ($anonymous['json']['error'] ?? '') === 'unauthorized'
+        && $missingLedger['status'] === 503 && ($missingLedger['json']['data_status'] ?? '') === 'unavailable'
+        && $empty['status'] === 200 && ($empty['json']['success'] ?? false) === true
+        && ($empty['json']['data_status'] ?? '') === 'database' && ($empty['json']['count'] ?? -1) === 0
+        && $missingCustomer['status'] === 404 && ($missingCustomer['json']['error'] ?? '') === 'customer_not_found'
+        && $bounded['status'] === 200 && ($bounded['json']['count'] ?? -1) === 100
+        && count($bounded['json']['receipts'] ?? []) === 100
+        && !array_key_exists('ip_address', $firstReceipt) && !array_key_exists('user_agent', $firstReceipt)
+        && ($bounded['json']['allocation'] ?? '') === 'customer_account_balance_only';
 });
 
 run_test("Sec61.7: Product API bounds write actions, prices, media lists, and bulk IDs", function() {
