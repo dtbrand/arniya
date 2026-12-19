@@ -2062,7 +2062,7 @@ run_test("Sec55.4x1a: Wishlist API preserves storage and reports failed register
 run_test("Sec55.4x1b: Wishlist API reports failed registered-customer reads instead of an empty list", function() {
     $session = [
         'user' => ['id' => 5, 'name' => 'Wishlist Customer', 'type' => 'retail', 'status' => 'active'],
-        'wishlist_items' => [1],
+        'wishlist_items' => [],
     ];
     $response = invoke_endpoint(
         'api/wishlist.php',
@@ -2075,6 +2075,66 @@ run_test("Sec55.4x1b: Wishlist API reports failed registered-customer reads inst
         && ($response['json']['error'] ?? '') === 'wishlist_storage_unavailable'
         && ($response['json']['storage_status'] ?? '') === 'query_error'
         && !array_key_exists('items', $response['json'] ?? []);
+});
+
+run_test("Sec55.4x1c: Guest wishlist items are persisted before a customer account read", function() {
+    $session = [
+        'user' => ['id' => 5, 'name' => 'Wishlist Customer', 'type' => 'retail', 'status' => 'active'],
+        'wishlist_items' => [1],
+    ];
+    $setup = [
+        "CREATE TABLE products (id INTEGER PRIMARY KEY, sku TEXT, title TEXT, slug TEXT, category_id INTEGER DEFAULT 0, category_name TEXT DEFAULT '', mrp REAL DEFAULT 0, retail_price REAL DEFAULT 0, wholesale_price REAL DEFAULT 0, reseller_price REAL DEFAULT 0, stock_qty INTEGER DEFAULT 3, primary_image TEXT DEFAULT '', status TEXT DEFAULT 'in_stock', selling_type TEXT DEFAULT 'single_piece')",
+        "INSERT INTO products (id, sku, title, slug, mrp, retail_price, stock_qty, status) VALUES (1, 'WISH-1', 'Wishlist Product', 'wishlist-product', 1000, 800, 3, 'in_stock')",
+        'CREATE TABLE product_media (id INTEGER PRIMARY KEY, product_id INTEGER, image_url TEXT, is_primary INTEGER DEFAULT 0, sort_order INTEGER DEFAULT 0)',
+        'CREATE TABLE product_variants (id INTEGER PRIMARY KEY, product_id INTEGER, sku TEXT, color_name TEXT, size_name TEXT, stock_qty INTEGER DEFAULT 0, status TEXT DEFAULT \'active\')',
+        'CREATE TABLE reviews (id INTEGER PRIMARY KEY, product_id INTEGER, status TEXT, rating INTEGER)',
+        'CREATE TABLE wishlist_items (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL, product_id INTEGER NOT NULL, variant_id INTEGER NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP)',
+    ];
+    $response = invoke_endpoint(
+        'api/wishlist.php',
+        $session,
+        ['action' => 'view', 'customer_id' => '5'],
+        [],
+        [],
+        $setup,
+        'SELECT COUNT(*) AS saved_count FROM wishlist_items WHERE customer_id = 5'
+    );
+
+    return $response['status'] === 200
+        && ($response['json']['success'] ?? false) === true
+        && (int)($response['json']['count'] ?? 0) === 1
+        && (int)($response['inspect'][0]['saved_count'] ?? 0) === 1
+        && (int)($response['json']['items'][0]['id'] ?? 0) === 1;
+});
+
+run_test("Sec55.4x1d: Admin wishlist views never import the administrator session into a customer account", function() {
+    $adminSession = [
+        'admin_logged_in' => true,
+        'admin_user' => ['id' => 1, 'role' => 'super_admin'],
+        'wishlist_items' => [1],
+    ];
+    $setup = [
+        "CREATE TABLE products (id INTEGER PRIMARY KEY, sku TEXT, title TEXT, slug TEXT, category_id INTEGER DEFAULT 0, category_name TEXT DEFAULT '', mrp REAL DEFAULT 0, retail_price REAL DEFAULT 0, wholesale_price REAL DEFAULT 0, reseller_price REAL DEFAULT 0, stock_qty INTEGER DEFAULT 3, primary_image TEXT DEFAULT '', status TEXT DEFAULT 'in_stock', selling_type TEXT DEFAULT 'single_piece')",
+        "INSERT INTO products (id, sku, title, slug, mrp, retail_price, stock_qty, status) VALUES (1, 'WISH-1', 'Wishlist Product', 'wishlist-product', 1000, 800, 3, 'in_stock')",
+        'CREATE TABLE product_media (id INTEGER PRIMARY KEY, product_id INTEGER, image_url TEXT, is_primary INTEGER DEFAULT 0, sort_order INTEGER DEFAULT 0)',
+        'CREATE TABLE product_variants (id INTEGER PRIMARY KEY, product_id INTEGER, sku TEXT, color_name TEXT, size_name TEXT, stock_qty INTEGER DEFAULT 0, status TEXT DEFAULT \'active\')',
+        'CREATE TABLE reviews (id INTEGER PRIMARY KEY, product_id INTEGER, status TEXT, rating INTEGER)',
+        'CREATE TABLE wishlist_items (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL, product_id INTEGER NOT NULL, variant_id INTEGER NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP)',
+    ];
+    $response = invoke_endpoint(
+        'api/wishlist.php',
+        $adminSession,
+        ['action' => 'view', 'customer_id' => '5'],
+        [],
+        [],
+        $setup,
+        'SELECT COUNT(*) AS saved_count FROM wishlist_items WHERE customer_id = 5'
+    );
+
+    return $response['status'] === 200
+        && ($response['json']['success'] ?? false) === true
+        && (int)($response['json']['count'] ?? -1) === 0
+        && (int)($response['inspect'][0]['saved_count'] ?? -1) === 0;
 });
 
 run_test("Sec55.4x2: Cart writes require POST and strict CSRF even for fresh sessions", function() {
