@@ -903,6 +903,13 @@ class OrderManager
                         if ($stockStmt->rowCount() !== 1) {
                             throw new \RuntimeException("Insufficient stock to reserve full-set product #{$prodId}.");
                         }
+                        // The priced catalogue snapshot was read before this
+                        // transaction. Recheck after locking product stock so a
+                        // concurrent admin variant edit cannot silently change
+                        // the set represented by this order line.
+                        if (!self::fullSetVariantSetMatches($pdo, $prodId, is_array($it['variants'] ?? null) ? $it['variants'] : [])) {
+                            throw new \RuntimeException("The full-set options for product #{$prodId} changed during checkout. Refresh the catalogue and try again.");
+                        }
                         // Decrement each variant in product_variants
                         $variantAllStockStmt->execute([$qty, $prodId, $qty]);
                         $expectedVariants = is_array($it['variants'] ?? null) ? count($it['variants']) : 0;
@@ -1069,6 +1076,23 @@ class OrderManager
         return self::tableHasColumn($pdo, 'product_variants', 'status')
             ? " AND LOWER(COALESCE(status, 'active')) = 'active'"
             : '';
+    }
+
+    /** Confirm checkout's prepriced full-set options are still the sellable set. */
+    private static function fullSetVariantSetMatches(\PDO $pdo, int $productId, array $expectedVariants): bool
+    {
+        $stmt = $pdo->prepare('SELECT color_name, size_name FROM product_variants WHERE product_id = ?' . self::activeVariantFilter($pdo));
+        $stmt->execute([$productId]);
+        $currentPairs = array_map(static function (array $row): string {
+            return strtolower(trim((string)($row['color_name'] ?? '')) . '|' . trim((string)($row['size_name'] ?? '')));
+        }, $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: []);
+        $expectedPairs = array_map(static function ($row): string {
+            if (!is_array($row)) return '';
+            return strtolower(trim((string)($row['color_name'] ?? '')) . '|' . trim((string)($row['size_name'] ?? '')));
+        }, $expectedVariants);
+        sort($currentPairs, SORT_STRING);
+        sort($expectedPairs, SORT_STRING);
+        return $currentPairs === $expectedPairs;
     }
 
     /** Verify that a persisted order is an exact match for an idempotent retry. */

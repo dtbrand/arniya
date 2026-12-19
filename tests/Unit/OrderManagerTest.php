@@ -5,6 +5,7 @@ namespace DTBrand\Tests\Unit;
 use PHPUnit\Framework\TestCase;
 use DTBrand\OrderManager;
 use DTBrand\Database;
+use DTBrand\ProductCatalog;
 use PDO;
 
 /**
@@ -465,6 +466,45 @@ class OrderManagerTest extends TestCase
         $this->assertSame([5, 5, 0], array_map('intval', $pdo->query('SELECT stock_qty FROM product_variants WHERE product_id = 701 ORDER BY id')->fetchAll(PDO::FETCH_COLUMN)));
         $ledger = $pdo->query("SELECT previous_qty, adjustment_qty, new_qty FROM inventory_ledger WHERE movement_type = 'order_cancellation'")->fetch(PDO::FETCH_ASSOC);
         $this->assertSame(['previous_qty' => 8, 'adjustment_qty' => 2, 'new_qty' => 10], array_map('intval', $ledger));
+    }
+
+    public function testFullSetCheckoutRollsBackWhenActiveVariantSetChangesAfterStockLock(): void
+    {
+        $pdo = $this->createSqliteDatabase();
+        ProductCatalog::invalidateCache();
+        $pdo->exec("ALTER TABLE product_variants ADD COLUMN status TEXT NOT NULL DEFAULT 'active';
+            ALTER TABLE orders ADD COLUMN stock_decremented INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE orders ADD COLUMN notes TEXT DEFAULT '';
+            INSERT INTO customers (id, name, phone, type, status, kyc_status)
+                VALUES (503, 'Race Test Buyer', '9898000003', 'wholesale', 'active', 'verified');
+            INSERT INTO products (id, sku, title, mrp, retail_price, wholesale_price, stock_qty, status, selling_type, created_at)
+                VALUES (702, 'DT-SET-RACE', 'Race Check Full Set', 1500, 1000, 500, 10, 'active', 'full_set', datetime('now'));
+            INSERT INTO product_variants (product_id, color_name, size_name, sku, stock_qty, status, created_at) VALUES
+                (702, 'Ruby', 'Free Size', 'DT-SET-RACE-RUBY', 5, 'active', datetime('now')),
+                (702, 'Emerald', 'Free Size', 'DT-SET-RACE-EMERALD', 5, 'active', datetime('now')),
+                (702, 'Archived Blue', 'Free Size', 'DT-SET-RACE-ARCHIVED', 0, 'inactive', datetime('now'));
+            CREATE TRIGGER mutate_fullset_after_stock_lock
+                AFTER UPDATE OF stock_qty ON products WHEN NEW.id = 702
+                BEGIN
+                    UPDATE product_variants SET color_name = 'Changed during checkout'
+                    WHERE product_id = 702 AND sku = 'DT-SET-RACE-RUBY';
+                END;");
+        $_SESSION['user'] = ['id' => 503, 'type' => 'wholesale'];
+
+        $order = OrderManager::createOrder([
+            'order_number' => 'DT-ORD-FULLSET-RACE-01',
+            'customer_name' => 'Race Test Buyer',
+            'customer_phone' => '9898000003',
+            'channel' => 'wholesale',
+            'payment_status' => 'pending',
+            'items' => [['id' => 702, 'quantity' => 1]]
+        ]);
+
+        $this->assertFalse($order['success']);
+        $this->assertSame(0, (int)$pdo->query("SELECT COUNT(*) FROM orders WHERE order_number = 'DT-ORD-FULLSET-RACE-01'")->fetchColumn());
+        $this->assertSame(10, (int)$pdo->query('SELECT stock_qty FROM products WHERE id = 702')->fetchColumn());
+        $this->assertSame([5, 5, 0], array_map('intval', $pdo->query('SELECT stock_qty FROM product_variants WHERE product_id = 702 ORDER BY id')->fetchAll(PDO::FETCH_COLUMN)));
+        $this->assertSame('Ruby', $pdo->query("SELECT color_name FROM product_variants WHERE sku = 'DT-SET-RACE-RUBY'")->fetchColumn());
     }
 
     public function testInMemorySqliteOrderCreationRejectsDraftAndOutOfStock(): void

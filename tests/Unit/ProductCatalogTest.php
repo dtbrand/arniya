@@ -967,4 +967,66 @@ class ProductCatalogTest extends TestCase
         $this->assertFalse($result['success']);
         $this->assertSame('DT-KANJI-01-CRIMSON', $pdo->query('SELECT sku FROM product_variants WHERE id = 1')->fetchColumn());
     }
+
+    public function testPendingFullSetReservationLocksActiveVariantMembershipUntilOrderIsCancelled(): void
+    {
+        $pdo = $this->createSqliteCatalog();
+        $this->seedCatalog($pdo);
+        $pdo->exec("ALTER TABLE product_variants ADD COLUMN status TEXT NOT NULL DEFAULT 'active';
+            CREATE TABLE orders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, order_number TEXT, payment_status TEXT,
+                fulfillment_status TEXT, order_status TEXT, stock_decremented INTEGER DEFAULT 0, notes TEXT
+            );
+            CREATE TABLE order_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER, product_id INTEGER,
+                variant_id INTEGER, selling_type TEXT
+            );
+            INSERT INTO orders (order_number, payment_status, fulfillment_status, stock_decremented, notes)
+                VALUES ('DT-FULLSET-LOCK', 'pending', 'processing', 1, '[stock_reserved]');
+            INSERT INTO order_items (order_id, product_id, variant_id, selling_type)
+                VALUES (1, 1, NULL, 'full_set');");
+        Database::setPdo($pdo, false);
+
+        $this->assertTrue(ProductCatalog::hasPendingFullSetReservation(1));
+        $pdo->exec("UPDATE orders SET stock_decremented = 0, notes = '[stockXreserved]' WHERE id = 1");
+        $this->assertFalse(ProductCatalog::hasPendingFullSetReservation(1), 'Reservation markers must match exactly; underscores in SQL LIKE patterns are wildcards.');
+        $pdo->exec("UPDATE orders SET stock_decremented = 1, notes = '[stock_reserved]' WHERE id = 1");
+        $pdo->exec("UPDATE orders SET payment_status = 'paid' WHERE id = 1");
+        $this->assertFalse(ProductCatalog::hasPendingFullSetReservation(1), 'Paid cancellations do not restore reserved stock.');
+        $pdo->exec("UPDATE orders SET payment_status = 'pending' WHERE id = 1");
+        $pdo->exec("UPDATE orders SET order_status = 'delivered' WHERE id = 1");
+        $this->assertTrue(ProductCatalog::hasPendingFullSetReservation(1), 'Cancellation uses fulfillment_status first, so the lock must follow that same authoritative status.');
+        $pdo->exec("UPDATE orders SET order_status = 'processing' WHERE id = 1");
+        $unchangedSet = ProductCatalog::update(1, ['variants' => [
+            ['id' => 1, 'color' => 'Royal Crimson', 'size' => 'Free Size', 'sku' => 'DT-KANJI-01-CRIMSON', 'stock_qty' => 20],
+            ['id' => 2, 'color' => 'Peacock Blue', 'size' => 'Free Size', 'sku' => 'DT-KANJI-01-BLUE', 'stock_qty' => 15],
+        ]]);
+        $this->assertTrue($unchangedSet['success'], $unchangedSet['message'] ?? 'A stock/price edit that preserves set membership should remain available.');
+
+        $removedOption = ProductCatalog::update(1, [
+            'title' => 'This title must roll back',
+            'variants' => [[
+                'id' => 1, 'color' => 'Royal Crimson', 'size' => 'Free Size',
+                'sku' => 'DT-KANJI-01-CRIMSON', 'stock_qty' => 20
+            ]]
+        ]);
+        $this->assertFalse($removedOption['success']);
+        $this->assertSame(ProductCatalog::PENDING_FULL_SET_VARIANT_LOCK_MESSAGE, $removedOption['message']);
+        $this->assertSame('Kanjivaram Pure Zari Bridal Saree', $pdo->query('SELECT title FROM products WHERE id = 1')->fetchColumn());
+        $this->assertSame(2, (int)$pdo->query('SELECT COUNT(*) FROM product_variants WHERE product_id = 1 AND status = \'active\'')->fetchColumn());
+
+        $pdo->exec('UPDATE product_variants SET stock_qty = 0 WHERE product_id = 1');
+        $deleteResult = ProductCatalog::deleteVariantSafely(2);
+        $this->assertFalse($deleteResult['success']);
+        $this->assertSame(ProductCatalog::PENDING_FULL_SET_VARIANT_LOCK_MESSAGE, $deleteResult['message']);
+
+        $pdo->exec("UPDATE orders SET fulfillment_status = 'cancelled', stock_decremented = 0, notes = '[stock_released]' WHERE id = 1");
+        $this->assertFalse(ProductCatalog::hasPendingFullSetReservation(1));
+        $afterCancellation = ProductCatalog::update(1, ['variants' => [[
+            'id' => 1, 'color' => 'Royal Crimson', 'size' => 'Free Size',
+            'sku' => 'DT-KANJI-01-CRIMSON', 'stock_qty' => 0
+        ]]]);
+        $this->assertTrue($afterCancellation['success'], $afterCancellation['message'] ?? 'Variant membership should unlock after the reservation is cancelled.');
+        $this->assertSame(1, (int)$pdo->query('SELECT COUNT(*) FROM product_variants WHERE product_id = 1')->fetchColumn());
+    }
 }
