@@ -43,16 +43,21 @@ dt_api_require_csrf($data['csrf_token'] ?? null, $data);
 
 $orderNumberValue = $data['order_number'] ?? '';
 $utrReferenceValue = $data['utr_reference'] ?? '';
+$transactionIdValue = $data['transaction_id'] ?? null;
 if ((!is_string($orderNumberValue) && !is_int($orderNumberValue))
-    || !is_string($utrReferenceValue)) {
+    || !is_string($utrReferenceValue)
+    || ($transactionIdValue !== null
+        && !(is_int($transactionIdValue) && $transactionIdValue > 0)
+        && !(is_string($transactionIdValue) && preg_match('/^[1-9][0-9]{0,9}$/D', $transactionIdValue)))) {
     http_response_code(400);
-    echo json_encode(['success' => false, 'message' => 'Order number and UTR reference must be plain text values']);
+    echo json_encode(['success' => false, 'message' => 'Order number and UTR reference must be plain text, and transaction ID must be a positive integer.']);
     exit;
 }
 $orderNumber = trim((string)$orderNumberValue);
 $utrReference = trim($utrReferenceValue);
+$transactionId = (int)($transactionIdValue ?? 0);
 
-if ($orderNumber === '' || strlen($orderNumber) > 50 || $utrReference === '') {
+if ($orderNumber === '' || strlen($orderNumber) > 50 || $utrReference === '' || $transactionId > 2147483647) {
     http_response_code(400);
     echo json_encode(['success' => false, 'message' => 'A valid order number of at most 50 characters and a UTR reference are required']);
     exit;
@@ -134,6 +139,21 @@ try {
         echo json_encode(['success' => false, 'message' => 'Only an unpaid Direct UPI order can be verified here.']);
         exit;
     }
+
+    if ($transactionId > 0) {
+        $selectedStmt = $db->prepare('SELECT id, order_number, gateway, amount, utr_reference, status FROM payment_transactions WHERE id = ? AND order_number = ? LIMIT 1');
+        $selectedStmt->execute([$transactionId, $orderNumber]);
+        $selectedTransaction = $selectedStmt->fetch(\PDO::FETCH_ASSOC);
+        if (!$selectedTransaction
+            || strtolower((string)$selectedTransaction['gateway']) !== 'direct_upi'
+            || !in_array(strtolower((string)$selectedTransaction['status']), ['pending', 'authorized'], true)
+            || (string)$selectedTransaction['utr_reference'] !== $utrReference
+            || (int)round((float)$selectedTransaction['amount'] * 100) !== (int)round((float)$order['total_amount'] * 100)) {
+            http_response_code(409);
+            echo json_encode(['success' => false, 'message' => 'The selected UPI transaction no longer matches this unpaid order and its submitted UTR. Refresh the queue and try again.']);
+            exit;
+        }
+    }
     
     // Reuse a previously verified row for this order so an inventory retry
     // does not create a second captured transaction with the same UTR.
@@ -150,8 +170,14 @@ try {
 
     $txnId = (int)($existingUtr['id'] ?? 0);
     if ($txnId > 0) {
-        $reuseStmt = $db->prepare("UPDATE payment_transactions SET status = 'captured', notes = 'Manually verified via admin UPI verification', updated_at = NOW() WHERE id = ? AND order_number = ? AND gateway = 'direct_upi'");
+        $statusGuard = $transactionId > 0 ? " AND status IN ('pending', 'authorized')" : '';
+        $reuseStmt = $db->prepare("UPDATE payment_transactions SET status = 'captured', notes = 'Manually verified via admin UPI verification', updated_at = NOW() WHERE id = ? AND order_number = ? AND gateway = 'direct_upi'{$statusGuard}");
         $reuseStmt->execute([$txnId, $orderNumber]);
+        if ($transactionId > 0 && $reuseStmt->rowCount() !== 1) {
+            http_response_code(409);
+            echo json_encode(['success' => false, 'message' => 'The selected UPI transaction changed before approval. Refresh the queue and try again.']);
+            exit;
+        }
     } else {
         $txnId = PaymentManager::recordTransaction([
             'order_number' => $orderNumber,

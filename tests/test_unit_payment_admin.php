@@ -872,10 +872,11 @@ class PaymentAdminTestSuite
         $allClearPosition = strpos($pendingSource, 'All payments verified! Zero pending items in queue.');
         $databaseStatusPosition = strpos($pendingSource, "if (\$pendingReadStatus === 'database')", $allClearPosition === false ? 0 : $allClearPosition - 180);
         $this->assert('Pending payment all-clear is shown only after a successful live database read', str_contains($pendingSource, "\$pendingReadStatus = 'query_error'") && str_contains($pendingSource, "\$pendingReadStatus = 'unavailable'") && str_contains($pendingSource, 'No all-clear status is being reported') && $allClearPosition !== false && $databaseStatusPosition !== false);
-        $this->assert("Manual pending-payment approval enforces CSRF", str_contains($pendingSource, 'dt_csrf_validate($submittedCsrf)'));
-        $this->assert("Manual approval is restricted to Direct UPI transactions", str_contains($pendingSource, 'strtolower((string)$transaction[\'gateway\']) !== \'direct_upi\''));
-        $this->assert("Manual approval validates matching saved UTR and order amount", str_contains($pendingSource, '$transaction[\'utr_reference\']') && str_contains($pendingSource, 'round((float)$transaction[\'amount\'] * 100)'));
-        $this->assert('Manual UPI approval retains captured evidence if order or stock reconciliation fails', str_contains($pendingSource, 'saved as captured, but order or inventory reconciliation failed') && !str_contains($pendingSource, '$pdo->rollBack()'));
+        $manualUpiApiSource = (string)file_get_contents(__DIR__ . '/../api/payments/upi_verify.php');
+        $this->assert('Pending-payment form sends its CSRF token to the protected verification API', str_contains($pendingSource, 'name="csrf_token"') && str_contains($manualUpiApiSource, 'dt_api_require_csrf($data[\'csrf_token\'] ?? null, $data)'));
+        $this->assert('Pending-payment queue only renders approval for Direct UPI rows with a 12-digit UTR', str_contains($pendingSource, "\$tx['gateway'] ?? '') === 'direct_upi'") && str_contains($pendingSource, "preg_match('/^\\d{12}$/', (string)(\$tx['utr_reference'] ?? ''))"));
+        $this->assert('Canonical API validates selected UPI transaction, saved UTR, and exact order amount', str_contains($manualUpiApiSource, '$selectedTransaction[\'utr_reference\']') && str_contains($manualUpiApiSource, 'round((float)$selectedTransaction[\'amount\'] * 100)') && str_contains($manualUpiApiSource, 'transaction_id'));
+        $this->assert('Pending payment UI delegates UPI approval to the canonical audited API and does not write payment state directly', str_contains($pendingSource, "fetch('/api/payments/upi_verify.php'") && str_contains($pendingSource, 'name="transaction_id"') && str_contains($pendingSource, 'name="utr_reference"') && !str_contains($pendingSource, "UPDATE payment_transactions SET status = 'captured'") && !str_contains($pendingSource, 'PaymentManager::markOrderPaidAndAdjustStock'));
     }
 
     private function testVectorSvgAndRupeeStandard(): void

@@ -534,3 +534,10 @@
 - The API now initializes persistent audit storage before payment writes, records the admin identity and before/after payment and fulfillment state, and commits the paid-order/inventory updates only after the success audit is saved. If that audit fails, order and stock changes roll back while the captured UTR remains in the payment ledger for review/retry. If inventory reconciliation fails, the captured evidence remains and a durable warning event is written separately.
 - Added end-to-end isolated SQLite API tests for successful approval, audit-insert failure rollback, and inventory-ledger failure with preserved evidence and warning audit.
 - Validation: payment admin suite (179/179), API security suite (349/349), PHP syntax lint for changed files, and `git diff --check` passed. The endpoint tests used isolated SQLite databases; no production orders, UTRs, or inventory were modified.
+
+## 414. Route the pending-payment button through audited UPI verification
+
+- The pending-payment admin page had a second direct database approval handler, bypassing the persistent audit and transactional safeguards added to the canonical UPI API.
+- Removed the page's duplicate payment writes. The approval button now submits the selected transaction, saved UTR, order number, and CSRF token to `api/payments/upi_verify.php`; the page shows accessible in-place progress/error/success feedback and reloads only after a committed success. The API validates the selected row's gateway, pending state, UTR, and amount, and uses a conditional status update to reject a stale or concurrently settled selection.
+- Added an end-to-end queue-selected approval test, a stale-selection rejection test, malformed-ID validation, and a payment-admin regression that ensures the page delegates rather than writing payment state itself.
+- Validation: payment admin suite (179/179), API security suite (351/351), changed-file PHP syntax lint, and `git diff --check` passed. API flow tests used isolated SQLite fixtures; no production payment records were changed.
