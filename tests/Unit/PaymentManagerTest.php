@@ -80,6 +80,8 @@ class PaymentManagerTest extends TestCase
                 gateway_payment_id TEXT DEFAULT NULL,
                 gateway_signature TEXT DEFAULT NULL,
                 utr_reference TEXT DEFAULT NULL,
+                gateway_event_id TEXT DEFAULT NULL,
+                failure_reason TEXT DEFAULT NULL,
                 webhook_payload TEXT DEFAULT NULL,
                 notes TEXT DEFAULT NULL,
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP,
@@ -359,6 +361,52 @@ class PaymentManagerTest extends TestCase
         $this->assertEquals('captured', $row['status']);
         $this->assertEquals('UTR123456789012', $row['utr_reference']);
         $this->assertStringContainsString('payment.captured', $row['webhook_payload']);
+    }
+
+    public function testDifferentWebhookEventsForSameCaptureUseOneFinancialLedgerRow(): void
+    {
+        $pdo = $this->createSqliteDatabase();
+        $pdo->exec("INSERT INTO orders (order_number) VALUES ('DT-RZP-DEDUP-1001')");
+
+        $paymentCapturedId = PaymentManager::recordTransaction([
+            'order_number' => 'DT-RZP-DEDUP-1001',
+            'gateway' => 'razorpay',
+            'gateway_order_id' => 'order_rzp_1001',
+            'gateway_payment_id' => 'pay_rzp_1001',
+            'gateway_event_id' => 'evt_payment_captured_1001',
+            'amount' => 1500.00,
+            'currency' => 'INR',
+            'status' => 'captured',
+            'webhook_payload' => ['event' => 'payment.captured'],
+        ]);
+        $orderPaidId = PaymentManager::recordTransaction([
+            'order_number' => 'DT-RZP-DEDUP-1001',
+            'gateway' => 'razorpay',
+            'gateway_order_id' => 'order_rzp_1001',
+            'gateway_payment_id' => 'pay_rzp_1001',
+            'gateway_event_id' => 'evt_order_paid_1001',
+            'amount' => 1500.00,
+            'currency' => 'INR',
+            'status' => 'captured',
+            'webhook_payload' => ['event' => 'order.paid'],
+        ]);
+
+        $this->assertGreaterThan(0, $paymentCapturedId);
+        $this->assertSame($paymentCapturedId, $orderPaidId);
+        $this->assertSame(1, (int)$pdo->query("SELECT COUNT(*) FROM payment_transactions WHERE gateway = 'razorpay' AND gateway_payment_id = 'pay_rzp_1001' AND status = 'captured'")->fetchColumn());
+        $this->assertSame(150000, (int)round((float)$pdo->query("SELECT SUM(amount) FROM payment_transactions WHERE gateway = 'razorpay' AND gateway_payment_id = 'pay_rzp_1001' AND status = 'captured'")->fetchColumn() * 100));
+
+        $conflictId = PaymentManager::recordTransaction([
+            'order_number' => 'DT-RZP-DEDUP-1001',
+            'gateway' => 'razorpay',
+            'gateway_order_id' => 'order_rzp_1001',
+            'gateway_payment_id' => 'pay_rzp_1001',
+            'gateway_event_id' => 'evt_conflicting_amount_1001',
+            'amount' => 1600.00,
+            'currency' => 'INR',
+            'status' => 'captured',
+        ]);
+        $this->assertSame(0, $conflictId, 'A reused provider payment ID with different amount must not create or overwrite a ledger capture.');
     }
 
     public function testInMemorySqliteMarkOrderPaidAndAdjustStock(): void

@@ -234,6 +234,24 @@ if ($activePdo === null || Database::isMockMode()) {
             created_at TEXT,
             updated_at TEXT
         );
+        CREATE TABLE IF NOT EXISTS order_returns (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            customer_id INTEGER,
+            return_number TEXT
+        );
+        CREATE TABLE IF NOT EXISTS wallets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            customer_id INTEGER,
+            balance REAL DEFAULT 0,
+            pending_payout REAL DEFAULT 0,
+            lifetime_earned REAL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS wallet_transactions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            wallet_id INTEGER,
+            customer_id INTEGER,
+            amount REAL DEFAULT 0
+        );
         CREATE TABLE IF NOT EXISTS order_items (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             order_id INTEGER,

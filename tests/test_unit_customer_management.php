@@ -68,6 +68,10 @@ $sqlite->exec("
     ('Pooja Reseller Hub', '9825033333', 'pooja@reseller.in', 'hash', 'reseller', 'VIP Reseller', 'Mumbai', 'Maharashtra', 45000, 18, 'active', '2026-01-15 15:00:00'),
     ('Jai Ambey Textiles Depot', '9825044444', 'sales@ambey.in', 'hash', 'wholesale', 'Depot Master', 'Jaipur', 'Rajasthan', 450000, 6, 'active', '2026-01-20 16:00:00'),
     ('Pending Trade Applicant', '9825055555', 'applicant@b2b.in', 'hash', 'wholesale', 'Standard', 'Delhi', 'Delhi', 0, 0, 'pending', '2026-02-01 11:00:00');
+    CREATE TABLE orders (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER, order_number TEXT);
+    CREATE TABLE order_returns (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER, return_number TEXT);
+    CREATE TABLE wallets (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER, balance REAL DEFAULT 0, pending_payout REAL DEFAULT 0, lifetime_earned REAL DEFAULT 0);
+    CREATE TABLE wallet_transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, wallet_id INTEGER, customer_id INTEGER, amount REAL DEFAULT 0);
 ");
 
 $sqlite->exec("UPDATE customers SET business_name='Elegance Boutique', kyc_status='verified' WHERE phone='9825022222'");

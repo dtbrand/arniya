@@ -564,7 +564,51 @@ class PaymentManager
             return 1;
         }
 
+        $ownsTransaction = false;
         try {
+            $eventId = trim((string)($data['gateway_event_id'] ?? ''));
+            $gateway = strtolower(trim((string)($data['gateway'] ?? 'direct_upi')));
+            $paymentId = trim((string)($data['gateway_payment_id'] ?? ''));
+            $incomingStatus = strtolower(trim((string)($data['status'] ?? 'pending')));
+
+            // A provider can emit different events for one captured payment
+            // (for example Razorpay payment.captured and order.paid). Serialize
+            // captures on their order row, then reuse the existing transaction
+            // only when its order, amount and currency all agree. The webhook
+            // event ledger still records each distinct provider event.
+            if ($incomingStatus === 'captured' && $paymentId !== '') {
+                $ownsTransaction = !$db->inTransaction();
+                if ($ownsTransaction) $db->beginTransaction();
+
+                $orderNumber = trim((string)($data['order_number'] ?? ''));
+                if ($orderNumber !== '') {
+                    $lockClause = $db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+                    $orderLock = $db->prepare('SELECT id FROM orders WHERE order_number = ? LIMIT 1' . $lockClause);
+                    $orderLock->execute([$orderNumber]);
+                    $orderLock->fetchColumn();
+                }
+
+                $captureLookup = $db->prepare(
+                    "SELECT id, order_number, amount, currency, gateway_order_id FROM payment_transactions WHERE gateway = ? AND gateway_payment_id = ? AND status = 'captured' ORDER BY id ASC LIMIT 1"
+                );
+                $captureLookup->execute([$gateway, $paymentId]);
+                $existingCapture = $captureLookup->fetch(PDO::FETCH_ASSOC);
+                if ($existingCapture) {
+                    $existingGatewayOrderId = trim((string)($existingCapture['gateway_order_id'] ?? ''));
+                    $incomingGatewayOrderId = trim((string)($data['gateway_order_id'] ?? ''));
+                    $sameCapture = (string)$existingCapture['order_number'] === $orderNumber
+                        && (int)round((float)$existingCapture['amount'] * 100) === (int)round((float)($data['amount'] ?? 0) * 100)
+                        && strtoupper((string)$existingCapture['currency']) === strtoupper((string)($data['currency'] ?? 'INR'))
+                        && ($existingGatewayOrderId === '' || $incomingGatewayOrderId === '' || hash_equals($existingGatewayOrderId, $incomingGatewayOrderId));
+                    if (!$sameCapture) {
+                        if ($ownsTransaction && $db->inTransaction()) $db->rollBack();
+                        return 0;
+                    }
+                    if ($ownsTransaction && $db->inTransaction()) $db->commit();
+                    return (int)$existingCapture['id'];
+                }
+            }
+
             $hasEventId = false;
             $hasFailureReason = false;
             try {
@@ -581,8 +625,6 @@ class PaymentManager
                 }
             } catch (\Throwable $pe) {}
 
-            $eventId = trim((string)($data['gateway_event_id'] ?? ''));
-            $gateway = strtolower(trim((string)($data['gateway'] ?? 'direct_upi')));
             if ($hasEventId && $eventId !== '') {
                 $existing = $db->prepare('SELECT id FROM payment_transactions WHERE gateway = ? AND gateway_event_id = ? ORDER BY id DESC LIMIT 1');
                 $existing->execute([$gateway, $eventId]);
@@ -604,7 +646,9 @@ class PaymentManager
                     }
                     $updateParams[] = $existingId;
                     $update = $db->prepare('UPDATE payment_transactions SET ' . implode(', ', $updates) . ' WHERE id = ?');
-                    return $update->execute($updateParams) ? $existingId : 0;
+                    $updated = $update->execute($updateParams);
+                    if ($ownsTransaction && $db->inTransaction()) $db->commit();
+                    return $updated ? $existingId : 0;
                 }
             }
 
@@ -655,8 +699,13 @@ class PaymentManager
             ");
 
             $stmt->execute($params);
-            return (int)$db->lastInsertId();
+            $transactionId = (int)$db->lastInsertId();
+            if ($ownsTransaction && $db->inTransaction()) $db->commit();
+            return $transactionId;
         } catch (\Throwable $e) {
+            if ($ownsTransaction && $db->inTransaction()) {
+                try { $db->rollBack(); } catch (\Throwable $rollbackError) {}
+            }
             error_log("PaymentManager::recordTransaction error: " . $e->getMessage());
             return 0;
         }
@@ -834,7 +883,6 @@ class PaymentManager
                     throw new \RuntimeException("Order {$orderNumber} has no line items to reconcile against inventory.");
                 }
 
-                if (!empty($items)) {
                     $col = 'stock_qty';
                     try {
                         if ($isSqlite) {
@@ -930,7 +978,6 @@ class PaymentManager
                             $db->prepare("UPDATE `orders` SET `notes` = CONCAT(COALESCE(`notes`, ''), ' [stock_reserved]') WHERE `order_number` = :ord")->execute([':ord' => $orderNumber]);
                         } catch (\Throwable $fEx) {}
                     }
-                }
             }
 
             if ($ownsTransaction) $db->commit();

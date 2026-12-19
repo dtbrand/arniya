@@ -269,6 +269,17 @@ class OrderManager
         $orderNumber = !empty($orderData['order_number']) ? trim((string)$orderData['order_number']) : ('DT-ORD-' . strtoupper(substr(uniqid(), -6)));
         $items = $orderData['items'] ?? [];
         $idempotencyKey = trim((string)($orderData['idempotency_key'] ?? ''));
+        if (strlen($idempotencyKey) > 64) {
+            return [
+                'success' => false,
+                'id' => 0,
+                'order_number' => $orderNumber,
+                'items' => is_array($items) ? $items : [],
+                'items_count' => is_array($items) ? count($items) : 0,
+                'error' => 'idempotency_key_too_long',
+                'message' => 'The idempotency key must not exceed 64 characters.',
+            ];
+        }
 
         $pdo = Database::getConnection();
         $liveDb = ($pdo !== null && !Database::isMockMode());
@@ -1864,6 +1875,7 @@ class OrderManager
             $variantId = $hasVariantId ? (int)($item['variant_id'] ?? 0) : 0;
             $sellingType = $hasSellingType ? strtolower((string)($item['selling_type'] ?? 'single_piece')) : 'single_piece';
             $variantCount = 0;
+            $activeVariantFilter = '';
             if ($sellingType === 'full_set') {
                 $activeVariantFilter = self::activeVariantFilter($db);
                 $countStmt = $db->prepare('SELECT COUNT(*) FROM product_variants WHERE product_id = ?' . $activeVariantFilter);

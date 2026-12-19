@@ -90,6 +90,9 @@ if (!in_array($requestMethod, ['GET', 'HEAD'], true)) {
         }
     }
 }
+$readCustomerId = 0;
+$readCustomerType = '';
+$readCustomerSearch = '';
 if (in_array($requestMethod, ['GET', 'HEAD'], true)) {
     $rawCustomerId = $_GET['id'] ?? null;
     $rawCustomerType = $_GET['type'] ?? '';
@@ -349,10 +352,19 @@ try {
             $ownsTransaction = !$pdo->inTransaction();
             try {
                 if ($ownsTransaction) $pdo->beginTransaction();
-                if (!CustomerManager::delete($targetId)) {
+                $deleteFailureReason = null;
+                if (!CustomerManager::delete($targetId, $deleteFailureReason)) {
                     if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
-                    http_response_code(400);
-                    echo json_encode(['success' => false, 'id' => $targetId, 'message' => 'Customer could not be deleted.'], JSON_PRETTY_PRINT);
+                    $hasProtectedHistory = $deleteFailureReason === 'protected_history';
+                    http_response_code($hasProtectedHistory ? 409 : 400);
+                    echo json_encode([
+                        'success' => false,
+                        'id' => $targetId,
+                        'error' => $deleteFailureReason ?? 'delete_failed',
+                        'message' => $hasProtectedHistory
+                            ? 'This customer has order, return, or wallet history and cannot be permanently deleted. Suspend the account instead.'
+                            : 'Customer could not be deleted.',
+                    ], JSON_PRETTY_PRINT);
                     exit;
                 }
                 $deletedAudit = $persistCustomerAudit($pdo, $audit, 'customer_deleted', $targetId, [
