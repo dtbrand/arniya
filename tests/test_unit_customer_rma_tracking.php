@@ -47,6 +47,7 @@ $activeCustomerGuard = (string)file_get_contents(__DIR__ . '/../api/_guard.php')
 $accountSource = (string)file_get_contents(__DIR__ . '/../account.php');
 $returnsApiSource = (string)file_get_contents(__DIR__ . '/../api/returns.php');
 $returnsAdminSource = (string)file_get_contents(__DIR__ . '/../admin/orders/returns.php');
+$returnsPanelSource = (string)file_get_contents(__DIR__ . '/../admin/orders/components/return-panel.php');
 $returnsUiSource = (string)file_get_contents(__DIR__ . '/../admin/orders/assets/js/returns.js');
 $refundsAdminSource = (string)file_get_contents(__DIR__ . '/../admin/orders/refunds.php');
 $refundsUiSource = (string)file_get_contents(__DIR__ . '/../admin/orders/assets/js/refunds.js');
@@ -91,6 +92,15 @@ if (!str_contains($returnsApiSource, 'Carrier booking is not performed by this A
     || !str_contains($accountSource, 'Pickup details recorded')
     || !str_contains($accountSource, 'carrier booking and live tracking are handled externally')) {
     $failures[] = 'RMA admin, API, and customer messages must identify courier details as a saved external reference, not a portal-booked pickup.';
+}
+if (!str_contains($returnsAdminSource, "\$returnAmountCounts = ['all' => 0, 'pending' => 0, 'approved' => 0, 'settled' => 0]")
+    || !str_contains($returnsAdminSource, 'if ($refundAmount !== null)')
+    || !str_contains($returnsPanelSource, "\$returnAmountCounts['all'] ?? 0")
+    || !str_contains($returnsPanelSource, "\$returnAmountCounts['settled'] ?? 0")
+    || !str_contains($returnsAdminSource, "\$returnRupeeSvg = '<svg")
+    || str_contains($returnsPanelSource, "'₹' . number_format(\$r['amount'])")
+    || str_contains($returnsPanelSource, "₹<?php echo number_format((float)(\$returnAmounts['all'] ?? 0)); ?>")) {
+    $failures[] = 'Return KPIs must show N/A when no positive claim amount is saved and render recorded rupee amounts with the shared SVG symbol.';
 }
 if (!str_contains($refundsAdminSource, 'disabled title="A verified server-side refund payout workflow is not configured"')
     || !str_contains($refundsUiSource, 'No refund was issued. A verified gateway refund integration and server-side ledger action are not configured.')
@@ -141,4 +151,4 @@ if ($failures) {
     fwrite(STDERR, count($failures) . " customer RMA tracking assertion(s) failed.\n");
     exit(1);
 }
-fwrite(STDOUT, "10 customer RMA/order-history assertions passed.\n");
+fwrite(STDOUT, "11 customer RMA/order-history assertions passed.\n");

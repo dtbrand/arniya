@@ -160,3 +160,9 @@
 - Added per-resource read states for banners, homepage sections, collections, curated product lists, announcements, SEO, share templates, and social channels. Marketing admin pages now explain demo, unavailable, and query/schema-error states; empty lists are described as empty only after a successful database read. Mutation controls are disabled when the displayed data is demo or unreadable, while POST requests still fail closed if persistent storage is absent.
 - SEO editor fields no longer prefill unsaved default metadata. Collection route counts now use saved slugs instead of a fixed “100% SEO Indexed” claim, and empty lists and the announcement preview no longer imply unverified saved content.
 - Validation: marketing admin suite (154/154), including connected-empty and schema-error reads; full PHPUnit (174 tests, 1,116 assertions); Admin Comprehensive (181/181); comprehensive app suite (386/386); PHP lint for all changed files; and `git diff --check` passed. Reads used isolated test fixtures; no production content records were changed.
+
+## 360. Keep return claim amounts unknown until a value is saved
+
+- Return requests are created with `refund_amount = 0` until an amount is recorded. The RMA dashboard previously summed these defaults and presented ₹0 as a known claim valuation. It now counts only saved positive amounts, displays `N/A` when no amount is recorded, and keeps saved case counts visible separately.
+- Recorded amounts use the inline rupee SVG. The per-case table still says “Not recorded” without a saved amount, and the payout note continues to distinguish a saved case amount from a verified payment-ledger payout.
+- Validation: customer RMA tracking (11 assertions), API security (305/305), full PHPUnit (174 tests, 1,116 assertions), Admin Comprehensive (181/181), comprehensive app suite (386/386), PHP lint for changed files, and `git diff --check` passed. No return, order, or payment records were changed.

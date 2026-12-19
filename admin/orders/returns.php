@@ -51,6 +51,8 @@ require_once __DIR__ . '/../../src/Database.php';
 $returns_list = [];
 $returnCounts = ['all' => 0, 'requested' => 0, 'approved' => 0, 'received' => 0, 'completed' => 0];
 $returnAmounts = ['all' => 0.0, 'pending' => 0.0, 'approved' => 0.0, 'settled' => 0.0];
+$returnAmountCounts = ['all' => 0, 'pending' => 0, 'approved' => 0, 'settled' => 0];
+$returnRupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px;margin-right:3px"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>';
 $returnLoadError = false;
 $returnDataAvailable = false;
 $returnStatusMap = [
@@ -114,10 +116,22 @@ try {
             ];
             $returnCounts['all']++;
             $returnCounts[$mapped[2]]++;
-            $returnAmounts['all'] += (float)($refundAmount ?? 0);
-            if ($mapped[2] === 'requested') $returnAmounts['pending'] += (float)($refundAmount ?? 0);
-            if ($mapped[2] === 'approved') $returnAmounts['approved'] += (float)($refundAmount ?? 0);
-            if (in_array($rawStatus, ['refunded', 'replaced'], true)) $returnAmounts['settled'] += (float)($refundAmount ?? 0);
+            if ($refundAmount !== null) {
+                $returnAmounts['all'] += $refundAmount;
+                $returnAmountCounts['all']++;
+                if ($mapped[2] === 'requested') {
+                    $returnAmounts['pending'] += $refundAmount;
+                    $returnAmountCounts['pending']++;
+                }
+                if ($mapped[2] === 'approved') {
+                    $returnAmounts['approved'] += $refundAmount;
+                    $returnAmountCounts['approved']++;
+                }
+                if (in_array($rawStatus, ['refunded', 'replaced'], true)) {
+                    $returnAmounts['settled'] += $refundAmount;
+                    $returnAmountCounts['settled']++;
+                }
+            }
         }
         $returnDataAvailable = true;
     } else {
@@ -129,6 +143,7 @@ try {
     $returns_list = [];
     $returnCounts = ['all' => 0, 'requested' => 0, 'approved' => 0, 'received' => 0, 'completed' => 0];
     $returnAmounts = ['all' => 0.0, 'pending' => 0.0, 'approved' => 0.0, 'settled' => 0.0];
+    $returnAmountCounts = ['all' => 0, 'pending' => 0, 'approved' => 0, 'settled' => 0];
     error_log('RMA list could not be loaded: ' . $returnLoadException->getMessage());
 }
 ?>
