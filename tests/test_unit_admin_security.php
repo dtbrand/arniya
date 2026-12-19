@@ -34,12 +34,12 @@ echo "--- 1. Manager Instantiation & Architecture ---\n";
 $manager = AdminSecurityManager::getInstance();
 it("AdminSecurityManager singleton instantiation", $manager instanceof AdminSecurityManager);
 it("AdminSecurityManager defined modules count is 14", count(AdminSecurityManager::MODULES) === 14);
-it("AdminSecurityManager defined actions count is 16", count(AdminSecurityManager::ACTIONS) === 16);
+it("AdminSecurityManager defined actions count is 17", count(AdminSecurityManager::ACTIONS) === 17);
 
-// Verify required 16 actions from Master Specification Section 34
+// Verify required actions from Master Specification Section 34
 $requiredActions = [
     'view', 'create', 'edit', 'delete', 'archive', 'restore', 'import', 'export',
-    'approve', 'publish', 'adjust_stock', 'refund', 'manage_users', 'manage_settings',
+    'approve', 'publish', 'adjust_stock', 'adjust_balance', 'refund', 'manage_users', 'manage_settings',
     'manage_integrations', 'view_logs'
 ];
 $actionsCatalog = array_keys(AdminSecurityManager::ACTIONS);
@@ -60,6 +60,8 @@ it("Admin role has permission orders:refund", $manager->hasPermission('admin', '
 it("Admin role denied users:manage_users", $manager->hasPermission('admin', 'users', 'manage_users') === false);
 it("Admin role needs an explicit grant for system:manage_settings", $manager->hasPermission('admin', 'system', 'manage_settings') === false);
 it("Admin role may approve manually verified payments", $manager->hasPermission('admin', 'payments', 'approve') === true);
+it("Admin role may record reasoned customer balance adjustments", $manager->hasPermission('admin', 'customers', 'adjust_balance') === true);
+it("Operations Manager cannot adjust customer balances by default", $manager->hasPermission('manager', 'customers', 'adjust_balance') === false);
 it("Operations Manager has permission inventory:adjust_stock", $manager->hasPermission('manager', 'inventory', 'adjust_stock') === true);
 it("Operations Manager denied products:delete", $manager->hasPermission('manager', 'products', 'delete') === false);
 it("Catalog Staff has permission products:create", $manager->hasPermission('catalog_staff', 'products', 'create') === true);

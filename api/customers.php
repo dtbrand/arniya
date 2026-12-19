@@ -44,9 +44,9 @@ if (!is_string($rawRequestedAction) || strlen($rawRequestedAction) > 30) {
 }
 $requestedAction = trim($rawRequestedAction);
 $allowedActions = in_array($requestMethod, ['GET', 'HEAD'], true)
-    ? ['list', 'credit_receipts']
+    ? ['list', 'credit_receipts', 'balance_adjustments']
     : ($requestMethod === 'DELETE' ? ['delete'] : ($requestMethod === 'POST'
-        ? ['create', 'update', 'delete', 'update_status', 'update_type', 'update_kyc_status', 'update_credit', 'record_credit_receipt', 'log_export']
+        ? ['create', 'update', 'delete', 'update_status', 'update_type', 'update_kyc_status', 'update_credit', 'record_credit_receipt', 'adjust_balance', 'log_export']
         : []));
 if (!in_array($requestedAction, $allowedActions, true)) {
     http_response_code($allowedActions === [] ? 405 : 400);
@@ -71,6 +71,7 @@ if (!in_array($requestMethod, ['GET', 'HEAD'], true)) {
         'address_line1' => 255, 'landmark' => 255, 'address_line2' => 255,
         'postal_code' => 20, 'pincode' => 20, 'password' => 1024, 'format' => 20, 'scope' => 30,
         'receipt_id' => 64, 'payment_method' => 24, 'reference' => 100, 'receipt_note' => 500,
+        'adjustment_id' => 64, 'adjustment_reason' => 500, 'adjustment_reference' => 100,
     ];
     foreach ($customerTextLimits as $field => $maxLength) {
         if (!array_key_exists($field, $requestData)) continue;
@@ -116,11 +117,19 @@ if (in_array($requestMethod, ['GET', 'HEAD'], true)) {
     $readCustomerId = $rawCustomerId !== null ? (int)$rawCustomerId : 0;
     $readCustomerType = trim($rawCustomerType);
     $readCustomerSearch = trim($rawCustomerSearch);
+    $rawAdjustmentId = $_GET['adjustment_id'] ?? '';
+    if ($requestedAction === 'balance_adjustments' && $rawAdjustmentId !== ''
+        && (!is_string($rawAdjustmentId) || !preg_match('/^[A-Za-z0-9][A-Za-z0-9._:-]{7,63}$/D', $rawAdjustmentId))) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => 'invalid_adjustment_id', 'message' => 'Adjustment ID has an invalid format.']);
+        exit;
+    }
 }
 $adminIntent = match ($requestedAction) {
     'create' => 'create customers',
     'delete' => 'delete customers',
     'update', 'update_status', 'update_type', 'update_kyc_status', 'update_credit', 'record_credit_receipt' => 'edit customers',
+    'adjust_balance' => 'adjust balance',
     'log_export' => 'export customers',
     default => in_array($requestMethod, ['GET', 'HEAD'], true) ? 'view customers' : 'edit customers',
 };
@@ -789,6 +798,175 @@ try {
             exit;
         }
 
+        if ($action === 'adjust_balance') {
+            $adjustmentId = trim((string)($data['adjustment_id'] ?? ''));
+            $rawAdjustment = $data['adjustment_amount'] ?? null;
+            $reason = trim((string)($data['adjustment_reason'] ?? ''));
+            $reference = trim((string)($data['adjustment_reference'] ?? ''));
+            $reason = preg_replace('/[\x00-\x1F\x7F]/u', ' ', $reason) ?? '';
+            $reference = preg_replace('/[\x00-\x1F\x7F]/u', ' ', $reference) ?? '';
+            $validAdjustment = is_int($rawAdjustment) || is_float($rawAdjustment)
+                || (is_string($rawAdjustment) && preg_match('/^-?[0-9]{1,10}(?:\.[0-9]{1,2})?$/D', $rawAdjustment));
+            if ($targetId <= 0 || !preg_match('/^[A-Za-z0-9][A-Za-z0-9._:-]{7,63}$/D', $adjustmentId)
+                || !$validAdjustment || !is_finite((float)$rawAdjustment)
+                || abs((float)$rawAdjustment) > 9999999999.99
+                || round((float)$rawAdjustment, 2) !== (float)$rawAdjustment
+                || strlen($reason) < 10 || strlen($reason) > 500 || strlen($reference) > 100) {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'error' => 'invalid_adjustment', 'message' => 'Provide a unique adjustment ID, a non-zero INR amount with at most two decimals, a reason of at least 10 characters, and an optional reference.'], JSON_PRETTY_PRINT);
+                exit;
+            }
+
+            $adjustmentCents = (int)round((float)$rawAdjustment * 100);
+            if ($adjustmentCents === 0) {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'error' => 'invalid_adjustment', 'field' => 'adjustment_amount', 'message' => 'Adjustment amount cannot be zero.'], JSON_PRETTY_PRINT);
+                exit;
+            }
+            $formatCents = static function (int $cents): string {
+                $absolute = abs($cents);
+                return ($cents < 0 ? '-' : '') . sprintf('%d.%02d', intdiv($absolute, 100), $absolute % 100);
+            };
+            $adjustmentAmount = $formatCents($adjustmentCents);
+            $idempotencyHash = hash('sha256', serialize([
+                'customer_id' => $targetId,
+                'adjustment_cents' => $adjustmentCents,
+                'reason' => $reason,
+                'reference' => $reference,
+            ]));
+
+            $audit = AuditManager::getInstance();
+            $pdo = Database::getConnection();
+            if (!$audit->isAvailable() || $pdo === null || Database::isMockMode()) {
+                http_response_code(503);
+                echo json_encode(['success' => false, 'message' => 'Persistent audit and customer storage are required. No balance adjustment was recorded.'], JSON_PRETTY_PRINT);
+                exit;
+            }
+
+            try {
+                if ($pdo->inTransaction()) throw new \RuntimeException('Balance adjustment cannot take ownership of an active transaction.');
+                $pdo->beginTransaction();
+                $driver = (string)$pdo->getAttribute(\PDO::ATTR_DRIVER_NAME);
+                $lockClause = $driver === 'mysql' ? ' FOR UPDATE' : '';
+                $customerStmt = $pdo->prepare('SELECT id, outstanding_balance FROM customers WHERE id = ? LIMIT 1' . $lockClause);
+                $customerStmt->execute([$targetId]);
+                $customer = $customerStmt->fetch(\PDO::FETCH_ASSOC);
+                if (!$customer) {
+                    $pdo->rollBack();
+                    http_response_code(404);
+                    echo json_encode(['success' => false, 'error' => 'customer_not_found', 'message' => 'Customer not found. No balance adjustment was recorded.'], JSON_PRETTY_PRINT);
+                    exit;
+                }
+                $rawBalance = $customer['outstanding_balance'] ?? 0;
+                if (!is_numeric($rawBalance) || !is_finite((float)$rawBalance) || (float)$rawBalance < 0) {
+                    throw new \RuntimeException('Saved customer outstanding balance is invalid.');
+                }
+                $balanceBeforeCents = (int)round((float)$rawBalance * 100);
+
+                // Serialize same-customer submissions before checking the retry key.
+                $existingStmt = $pdo->prepare('SELECT adjustment_id, customer_id, adjustment_amount, balance_before, balance_after, idempotency_hash FROM customer_balance_adjustments WHERE adjustment_id = ? LIMIT 1' . $lockClause);
+                $existingStmt->execute([$adjustmentId]);
+                $existing = $existingStmt->fetch(\PDO::FETCH_ASSOC);
+                if ($existing) {
+                    if ((int)$existing['customer_id'] !== $targetId
+                        || !hash_equals((string)$existing['idempotency_hash'], $idempotencyHash)) {
+                        $pdo->rollBack();
+                        http_response_code(409);
+                        echo json_encode(['success' => false, 'error' => 'adjustment_id_conflict', 'message' => 'This adjustment ID already belongs to different saved details. No balance was changed.'], JSON_PRETTY_PRINT);
+                        exit;
+                    }
+                    $pdo->commit();
+                    echo json_encode([
+                        'success' => true,
+                        'already_recorded' => true,
+                        'adjustment_id' => $adjustmentId,
+                        'adjustment_amount' => number_format((float)$existing['adjustment_amount'], 2, '.', ''),
+                        'balance_before' => number_format((float)$existing['balance_before'], 2, '.', ''),
+                        'balance_after' => number_format((float)$existing['balance_after'], 2, '.', ''),
+                        'outstanding_balance' => $formatCents($balanceBeforeCents),
+                        'message' => 'This balance adjustment was already recorded; the balance was not changed again.',
+                    ], JSON_PRETTY_PRINT);
+                    exit;
+                }
+
+                $balanceAfterCents = $balanceBeforeCents + $adjustmentCents;
+                if ($balanceAfterCents < 0) {
+                    $pdo->rollBack();
+                    http_response_code(409);
+                    echo json_encode(['success' => false, 'error' => 'adjustment_below_zero', 'outstanding_balance' => $formatCents($balanceBeforeCents), 'message' => 'A balance adjustment cannot reduce the customer outstanding balance below zero.'], JSON_PRETTY_PRINT);
+                    exit;
+                }
+                if ($balanceAfterCents > 999999999999) {
+                    $pdo->rollBack();
+                    http_response_code(409);
+                    echo json_encode(['success' => false, 'error' => 'adjustment_out_of_range', 'message' => 'The adjusted balance exceeds the customer balance column limit.'], JSON_PRETTY_PRINT);
+                    exit;
+                }
+
+                $balanceBefore = $formatCents($balanceBeforeCents);
+                $balanceAfter = $formatCents($balanceAfterCents);
+                $update = $pdo->prepare('UPDATE customers SET outstanding_balance = ? WHERE id = ? AND outstanding_balance = ?');
+                $update->execute([$balanceAfter, $targetId, $balanceBefore]);
+                if ($update->rowCount() !== 1) {
+                    $pdo->rollBack();
+                    http_response_code(409);
+                    echo json_encode(['success' => false, 'error' => 'balance_changed', 'message' => 'Customer balance changed while recording the adjustment. Refresh and retry with a new adjustment ID.'], JSON_PRETTY_PRINT);
+                    exit;
+                }
+
+                $actorId = (int)($_SESSION['admin_user_id'] ?? $_SESSION['admin_id'] ?? ($_SESSION['admin_user']['id'] ?? 0));
+                $insert = $pdo->prepare('INSERT INTO customer_balance_adjustments (adjustment_id, customer_id, adjustment_amount, balance_before, balance_after, currency, reason, reference_text, idempotency_hash, adjusted_by) VALUES (?, ?, ?, ?, ?, \'INR\', ?, ?, ?, ?)');
+                $insert->execute([
+                    $adjustmentId, $targetId, $adjustmentAmount, $balanceBefore, $balanceAfter,
+                    $reason, $reference !== '' ? $reference : null, $idempotencyHash, $actorId > 0 ? $actorId : null,
+                ]);
+                if ($insert->rowCount() !== 1) throw new \RuntimeException('Balance adjustment ledger insert was not confirmed.');
+
+                $verifyStmt = $pdo->prepare('SELECT customer_id, adjustment_amount, balance_before, balance_after, idempotency_hash FROM customer_balance_adjustments WHERE adjustment_id = ? LIMIT 1');
+                $verifyStmt->execute([$adjustmentId]);
+                $saved = $verifyStmt->fetch(\PDO::FETCH_ASSOC);
+                if (!$saved || (int)$saved['customer_id'] !== $targetId
+                    || (int)round((float)$saved['adjustment_amount'] * 100) !== $adjustmentCents
+                    || (int)round((float)$saved['balance_before'] * 100) !== $balanceBeforeCents
+                    || (int)round((float)$saved['balance_after'] * 100) !== $balanceAfterCents
+                    || !hash_equals((string)$saved['idempotency_hash'], $idempotencyHash)) {
+                    throw new \RuntimeException('Balance adjustment ledger row could not be verified.');
+                }
+
+                if (!$persistCustomerAudit($pdo, $audit, 'customer_balance_adjusted', $targetId,
+                    ['outstanding_balance' => $balanceBefore],
+                    [
+                        'outstanding_balance' => $balanceAfter,
+                        'adjustment_id' => $adjustmentId,
+                        'adjustment_amount' => $adjustmentAmount,
+                        'currency' => 'INR',
+                        'reason' => $reason,
+                        'reference' => $reference,
+                    ],
+                    'A reason-required append-only customer balance adjustment was recorded with its ledger entry.')) {
+                    throw new \RuntimeException('Balance adjustment audit could not be confirmed.');
+                }
+
+                $pdo->commit();
+                http_response_code(201);
+                echo json_encode([
+                    'success' => true,
+                    'already_recorded' => false,
+                    'adjustment_id' => $adjustmentId,
+                    'adjustment_amount' => $adjustmentAmount,
+                    'balance_before' => $balanceBefore,
+                    'outstanding_balance' => $balanceAfter,
+                    'message' => 'Reasoned customer balance adjustment recorded in the append-only ledger.',
+                ], JSON_PRETTY_PRINT);
+            } catch (\Throwable $e) {
+                if ($pdo->inTransaction()) $pdo->rollBack();
+                error_log('Customer balance adjustment failed: ' . $e->getMessage());
+                http_response_code(503);
+                echo json_encode(['success' => false, 'message' => 'The adjustment, balance, and audit could not all be confirmed. No change was committed.'], JSON_PRETTY_PRINT);
+            }
+            exit;
+        }
+
         http_response_code(400);
         echo json_encode(['success' => false, 'message' => 'Unsupported customer action.'], JSON_PRETTY_PRINT);
         exit;
@@ -847,6 +1025,62 @@ try {
             error_log('Customer receipt history could not be read: ' . $e->getMessage());
             http_response_code(503);
             echo json_encode(['success' => false, 'error' => 'receipt_ledger_unavailable', 'data_status' => 'unavailable', 'message' => 'Customer receipt history could not be confirmed. Verify the receipt-ledger migration and retry.'], JSON_PRETTY_PRINT);
+        }
+        exit;
+    }
+
+    if ($requestedAction === 'balance_adjustments') {
+        if ($id <= 0) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Customer ID is required to read balance adjustment history.'], JSON_PRETTY_PRINT);
+            exit;
+        }
+        $pdo = Database::getConnection();
+        if ($pdo === null || Database::isMockMode()) {
+            http_response_code(503);
+            echo json_encode(['success' => false, 'error' => 'adjustment_ledger_unavailable', 'data_status' => 'unavailable', 'message' => 'Balance adjustment history is unavailable. Confirm database storage and the adjustment-ledger migration.'], JSON_PRETTY_PRINT);
+            exit;
+        }
+        try {
+            $customerCheck = $pdo->prepare('SELECT id FROM customers WHERE id = ? LIMIT 1');
+            $customerCheck->execute([$id]);
+            if (!$customerCheck->fetchColumn()) {
+                http_response_code(404);
+                echo json_encode(['success' => false, 'error' => 'customer_not_found', 'message' => 'Customer not found.'], JSON_PRETTY_PRINT);
+                exit;
+            }
+            $adjustmentId = is_string($_GET['adjustment_id'] ?? null) ? trim($_GET['adjustment_id']) : '';
+            if ($adjustmentId !== '') {
+                $stmt = $pdo->prepare('SELECT adjustment_id, adjustment_amount, balance_before, balance_after, currency, reason, reference_text, created_at FROM customer_balance_adjustments WHERE customer_id = ? AND adjustment_id = ? LIMIT 1');
+                $stmt->execute([$id, $adjustmentId]);
+            } else {
+                $stmt = $pdo->prepare('SELECT adjustment_id, adjustment_amount, balance_before, balance_after, currency, reason, reference_text, created_at FROM customer_balance_adjustments WHERE customer_id = ? ORDER BY created_at DESC, adjustment_id DESC LIMIT 100');
+                $stmt->execute([$id]);
+            }
+            $adjustments = array_map(static function (array $row): array {
+                return [
+                    'adjustment_id' => (string)($row['adjustment_id'] ?? ''),
+                    'adjustment_amount' => number_format((float)($row['adjustment_amount'] ?? 0), 2, '.', ''),
+                    'balance_before' => number_format((float)($row['balance_before'] ?? 0), 2, '.', ''),
+                    'balance_after' => number_format((float)($row['balance_after'] ?? 0), 2, '.', ''),
+                    'currency' => (string)($row['currency'] ?? 'INR'),
+                    'reason' => (string)($row['reason'] ?? ''),
+                    'reference' => (string)($row['reference_text'] ?? ''),
+                    'created_at' => (string)($row['created_at'] ?? ''),
+                ];
+            }, $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: []);
+            echo json_encode([
+                'success' => true,
+                'data_status' => 'database',
+                'customer_id' => $id,
+                'count' => count($adjustments),
+                'adjustments' => $adjustments,
+                'message' => 'Recent append-only customer balance adjustments loaded.',
+            ], JSON_PRETTY_PRINT);
+        } catch (\Throwable $e) {
+            error_log('Customer balance adjustment history could not be read: ' . $e->getMessage());
+            http_response_code(503);
+            echo json_encode(['success' => false, 'error' => 'adjustment_ledger_unavailable', 'data_status' => 'unavailable', 'message' => 'Balance adjustment history could not be confirmed. Verify the adjustment-ledger migration and retry.'], JSON_PRETTY_PRINT);
         }
         exit;
     }

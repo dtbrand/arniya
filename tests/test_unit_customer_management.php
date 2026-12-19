@@ -262,6 +262,18 @@ $creditReceiptUiIsLive = str_contains($customerProfileSource, 'id="dtCreditRecei
     && str_contains($customerViewJsSource, 'localStorage.setItem(creditReceiptStorageKey')
     && str_contains($customerViewJsSource, 'updateCustomerOutstandingBalance(data.outstanding_balance)');
 assert_test($creditReceiptUiIsLive, "Customer dossier records idempotent account-level receipts and refreshes the saved balance and receipt history");
+$balanceAdjustmentUiIsPermissionedAndAudited = str_contains($customerProfileSource, 'id="dtBalanceAdjustmentPanel"')
+    && str_contains($customerProfileSource, 'if ($canAdjustCustomerBalance)')
+    && str_contains($customerProfileSource, 'id="dtBalanceAdjustmentForm"')
+    && str_contains($customerProfileSource, 'name="adjustment_reason"')
+    && str_contains($customerProfileSource, 'id="dtBalanceAdjustmentHistory"')
+    && str_contains($customerViewJsSource, "action: 'adjust_balance'")
+    && str_contains($customerViewJsSource, "action: 'balance_adjustments'")
+    && str_contains($customerViewJsSource, 'localStorage.setItem(balanceAdjustmentStorageKey')
+    && str_contains($customerViewJsSource, 'balanceAdjustmentPayloadFingerprint(JSON.stringify')
+    && str_contains($customerViewJsSource, 'updateCustomerOutstandingBalance(data.outstanding_balance)')
+    && !str_contains($customerViewJsSource, 'history.innerHTML');
+assert_test($balanceAdjustmentUiIsPermissionedAndAudited, "Customer balance adjustments require dedicated permission, a reason, retry identity, safe history rendering, and saved-balance refresh");
 $financialSqlite = new \PDO('sqlite::memory:');
 $financialSqlite->exec('CREATE TABLE customer_financials (outstanding_balance NUMERIC, credit_limit NUMERIC)');
 $financialSqlite->exec('INSERT INTO customer_financials VALUES (1.49, 3.51)');

@@ -5728,6 +5728,139 @@ run_test("Sec61.6c: Receipt ledger or audit persistence failures roll back the b
         && (int)($auditFailure['inspect'][0]['audit_count'] ?? -1) === 0;
 });
 
+run_test("Sec61.6g: Historical balance adjustments require a dedicated permission, CSRF, a signed amount, and a meaningful reason", function() {
+    $anonymous = invoke_endpoint('api/customers.php', null, [], [
+        'action' => 'adjust_balance', 'id' => '1', 'adjustment_id' => 'adjust-test-0001',
+        'adjustment_amount' => '1.00', 'adjustment_reason' => 'Documented correction', 'csrf_token' => 'test-csrf',
+    ]);
+    $restrictedAdmin = ['admin_logged_in' => true, 'admin_user' => ['id' => 2, 'role' => 'admin'], 'csrf_token' => 'test-csrf'];
+    $managerDenied = invoke_endpoint('api/customers.php', $restrictedAdmin, [], [
+        'action' => 'adjust_balance', 'id' => '1', 'adjustment_id' => 'adjust-test-0001',
+        'adjustment_amount' => '1.00', 'adjustment_reason' => 'Documented correction', 'csrf_token' => 'test-csrf',
+    ], [], ["INSERT INTO admin_role_permissions (role_slug, module, action) VALUES ('admin', 'customers', 'view')"]);
+    $superAdmin = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin'], 'csrf_token' => 'test-csrf'];
+    $noCsrf = invoke_endpoint('api/customers.php', ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin']], [], [
+        'action' => 'adjust_balance', 'id' => '1', 'adjustment_id' => 'adjust-test-0001',
+        'adjustment_amount' => '1.00', 'adjustment_reason' => 'Documented correction',
+    ]);
+    $zero = invoke_endpoint('api/customers.php', $superAdmin, [], [
+        'action' => 'adjust_balance', 'id' => '1', 'adjustment_id' => 'adjust-test-0001',
+        'adjustment_amount' => '0.00', 'adjustment_reason' => 'Documented correction', 'csrf_token' => 'test-csrf',
+    ]);
+    $precision = invoke_endpoint('api/customers.php', $superAdmin, [], [
+        'action' => 'adjust_balance', 'id' => '1', 'adjustment_id' => 'adjust-test-0001',
+        'adjustment_amount' => '-1.001', 'adjustment_reason' => 'Documented correction', 'csrf_token' => 'test-csrf',
+    ]);
+    $shortReason = invoke_endpoint('api/customers.php', $superAdmin, [], [
+        'action' => 'adjust_balance', 'id' => '1', 'adjustment_id' => 'adjust-test-0001',
+        'adjustment_amount' => '-1.00', 'adjustment_reason' => 'Fix', 'csrf_token' => 'test-csrf',
+    ]);
+    return $anonymous['status'] === 401 && $managerDenied['status'] === 403
+        && $noCsrf['status'] === 403
+        && $zero['status'] === 400 && ($zero['json']['error'] ?? '') === 'invalid_adjustment'
+        && $precision['status'] === 400 && ($precision['json']['error'] ?? '') === 'invalid_adjustment'
+        && $shortReason['status'] === 400 && ($shortReason['json']['error'] ?? '') === 'invalid_adjustment';
+});
+
+run_test("Sec61.6h: Balance adjustments are atomic, append-only, reasoned, and idempotent", function() {
+    $schema = "CREATE TABLE customer_balance_adjustments (adjustment_id TEXT PRIMARY KEY, customer_id INTEGER NOT NULL, adjustment_amount NUMERIC NOT NULL, balance_before NUMERIC NOT NULL, balance_after NUMERIC NOT NULL, currency TEXT NOT NULL DEFAULT 'INR', reason TEXT NOT NULL, reference_text TEXT NULL, idempotency_hash TEXT NOT NULL, adjusted_by INTEGER NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP)";
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin'], 'csrf_token' => 'test-csrf'];
+    $payload = [
+        'action' => 'adjust_balance', 'id' => '1', 'adjustment_id' => 'adjust-test-0001',
+        'adjustment_amount' => '25.50', 'adjustment_reason' => 'Correct historical invoice posting',
+        'adjustment_reference' => 'INV-LEGACY-18', 'csrf_token' => 'test-csrf',
+    ];
+    $base = [
+        'ALTER TABLE customers ADD COLUMN outstanding_balance NUMERIC DEFAULT 0',
+        "UPDATE customers SET outstanding_balance=100.00 WHERE id=1",
+        $schema,
+    ];
+    $inspect = "SELECT (SELECT outstanding_balance FROM customers WHERE id=1) AS balance, (SELECT COUNT(*) FROM customer_balance_adjustments WHERE customer_id=1) AS adjustment_count, (SELECT COUNT(*) FROM audit_logs WHERE action='customer_balance_adjusted' AND entity_id='1') AS audit_count";
+    $saved = invoke_endpoint('api/customers.php', $session, [], $payload, [], $base, $inspect);
+
+    $fingerprint = hash('sha256', serialize([
+        'customer_id' => 1,
+        'adjustment_cents' => 2550,
+        'reason' => 'Correct historical invoice posting',
+        'reference' => 'INV-LEGACY-18',
+    ]));
+    $duplicateSetup = array_merge($base, [
+        "INSERT INTO customer_balance_adjustments (adjustment_id, customer_id, adjustment_amount, balance_before, balance_after, currency, reason, reference_text, idempotency_hash, adjusted_by) VALUES ('adjust-test-0001', 1, 25.50, 100.00, 125.50, 'INR', 'Correct historical invoice posting', 'INV-LEGACY-18', '{$fingerprint}', 1)",
+        'UPDATE customers SET outstanding_balance=138.25 WHERE id=1',
+    ]);
+    $duplicate = invoke_endpoint('api/customers.php', $session, [], $payload, [], $duplicateSetup, $inspect);
+    $conflictingPayload = $payload;
+    $conflictingPayload['adjustment_amount'] = '20.00';
+    $conflict = invoke_endpoint('api/customers.php', $session, [], $conflictingPayload, [], $duplicateSetup, $inspect);
+
+    $negativePayload = $payload;
+    $negativePayload['adjustment_id'] = 'adjust-test-0002';
+    $negativePayload['adjustment_amount'] = '-25.50';
+    $negativeSetup = $base;
+    $negativeSetup[1] = 'UPDATE customers SET outstanding_balance=100.00 WHERE id=1';
+    $negative = invoke_endpoint('api/customers.php', $session, [], $negativePayload, [], $negativeSetup, $inspect);
+
+    $belowZeroSetup = $base;
+    $belowZeroSetup[1] = 'UPDATE customers SET outstanding_balance=20.00 WHERE id=1';
+    $belowZero = invoke_endpoint('api/customers.php', $session, [], $negativePayload, [], $belowZeroSetup, $inspect);
+
+    $history = invoke_endpoint('api/customers.php', $session, ['action' => 'balance_adjustments', 'id' => '1', 'adjustment_id' => 'adjust-test-0001'], [], [], $duplicateSetup);
+    $adjustmentApiSource = (string)file_get_contents(__DIR__ . '/../api/customers.php');
+    $customerLockPosition = strpos($adjustmentApiSource, "\$customerStmt = \$pdo->prepare('SELECT id, outstanding_balance FROM customers");
+    $retryLookupPosition = strpos($adjustmentApiSource, "\$existingStmt = \$pdo->prepare('SELECT adjustment_id, customer_id, adjustment_amount");
+    return $saved['status'] === 201 && ($saved['json']['success'] ?? false) === true
+        && ($saved['json']['outstanding_balance'] ?? '') === '125.50'
+        && (float)($saved['inspect'][0]['balance'] ?? -1) === 125.5
+        && (int)($saved['inspect'][0]['adjustment_count'] ?? -1) === 1
+        && (int)($saved['inspect'][0]['audit_count'] ?? -1) === 1
+        && $duplicate['status'] === 200 && ($duplicate['json']['already_recorded'] ?? false) === true
+        && ($duplicate['json']['outstanding_balance'] ?? '') === '138.25'
+        && (float)($duplicate['inspect'][0]['balance'] ?? -1) === 138.25
+        && (int)($duplicate['inspect'][0]['adjustment_count'] ?? -1) === 1
+        && $conflict['status'] === 409 && ($conflict['json']['error'] ?? '') === 'adjustment_id_conflict'
+        && $negative['status'] === 201 && ($negative['json']['outstanding_balance'] ?? '') === '74.50'
+        && (float)($negative['inspect'][0]['balance'] ?? -1) === 74.5
+        && $belowZero['status'] === 409 && ($belowZero['json']['error'] ?? '') === 'adjustment_below_zero'
+        && (float)($belowZero['inspect'][0]['balance'] ?? -1) === 20.0
+        && (int)($belowZero['inspect'][0]['adjustment_count'] ?? -1) === 0
+        && $history['status'] === 200 && ($history['json']['adjustments'][0]['adjustment_id'] ?? '') === 'adjust-test-0001'
+        && $customerLockPosition !== false && $retryLookupPosition !== false && $customerLockPosition < $retryLookupPosition
+        && str_contains($adjustmentApiSource, "\$lockClause = \$driver === 'mysql' ? ' FOR UPDATE' : '';");
+});
+
+run_test("Sec61.6i: Balance, ledger, and audit failures roll back historical adjustments", function() {
+    $schema = "CREATE TABLE customer_balance_adjustments (adjustment_id TEXT PRIMARY KEY, customer_id INTEGER NOT NULL, adjustment_amount NUMERIC NOT NULL, balance_before NUMERIC NOT NULL, balance_after NUMERIC NOT NULL, currency TEXT NOT NULL DEFAULT 'INR', reason TEXT NOT NULL, reference_text TEXT NULL, idempotency_hash TEXT NOT NULL, adjusted_by INTEGER NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP)";
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin'], 'csrf_token' => 'test-csrf'];
+    $payload = [
+        'action' => 'adjust_balance', 'id' => '1', 'adjustment_id' => 'adjust-failure-0001',
+        'adjustment_amount' => '5.00', 'adjustment_reason' => 'Correct missing invoice row', 'csrf_token' => 'test-csrf',
+    ];
+    $base = [
+        'ALTER TABLE customers ADD COLUMN outstanding_balance NUMERIC DEFAULT 0',
+        'UPDATE customers SET outstanding_balance=100.00 WHERE id=1',
+        $schema,
+    ];
+    $inspect = "SELECT (SELECT outstanding_balance FROM customers WHERE id=1) AS balance, (SELECT COUNT(*) FROM customer_balance_adjustments) AS adjustment_count, (SELECT COUNT(*) FROM audit_logs WHERE action='customer_balance_adjusted') AS audit_count";
+    $ledgerFailure = invoke_endpoint('api/customers.php', $session, [], $payload, [], array_merge($base, [
+        'CREATE TRIGGER ignore_customer_balance_adjustment BEFORE INSERT ON customer_balance_adjustments BEGIN SELECT RAISE(IGNORE); END',
+    ]), $inspect);
+    $balanceFailure = invoke_endpoint('api/customers.php', $session, [], $payload, [], array_merge($base, [
+        "CREATE TRIGGER ignore_balance_adjustment_update BEFORE UPDATE OF outstanding_balance ON customers WHEN OLD.id=1 BEGIN SELECT RAISE(IGNORE); END",
+    ]), $inspect);
+    $auditFailure = invoke_endpoint('api/customers.php', $session, [], $payload, [], array_merge($base, [
+        'CREATE TABLE audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, correlation_id TEXT NULL, user_id INTEGER NULL, user_name TEXT DEFAULT \'system\', actor_role TEXT DEFAULT \'admin\', action TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, old_values TEXT NULL, new_values TEXT NULL, status TEXT NOT NULL DEFAULT \'success\', details TEXT NULL, ip_address TEXT NULL, user_agent TEXT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP)',
+        'CREATE TRIGGER ignore_customer_balance_adjustment_audit BEFORE INSERT ON audit_logs BEGIN SELECT RAISE(IGNORE); END',
+    ]), $inspect);
+    return $ledgerFailure['status'] === 503 && (float)($ledgerFailure['inspect'][0]['balance'] ?? -1) === 100.0
+        && (int)($ledgerFailure['inspect'][0]['adjustment_count'] ?? -1) === 0
+        && (int)($ledgerFailure['inspect'][0]['audit_count'] ?? -1) === 0
+        && $balanceFailure['status'] === 409 && (float)($balanceFailure['inspect'][0]['balance'] ?? -1) === 100.0
+        && (int)($balanceFailure['inspect'][0]['adjustment_count'] ?? -1) === 0
+        && $auditFailure['status'] === 503 && (float)($auditFailure['inspect'][0]['balance'] ?? -1) === 100.0
+        && (int)($auditFailure['inspect'][0]['adjustment_count'] ?? -1) === 0
+        && (int)($auditFailure['inspect'][0]['audit_count'] ?? -1) === 0;
+});
+
 run_test("Sec61.6d: Receipt history is view-permission protected, bounded, and distinguishes missing storage from empty history", function() {
     $schema = (string)file_get_contents(__DIR__ . '/../database/migrations/2026_12_19_000004_create_customer_credit_receipts.sql');
     $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin']];

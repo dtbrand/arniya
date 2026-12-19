@@ -13,9 +13,11 @@ require_once $__dtg;
  */
 require_once __DIR__ . '/../../../src/Database.php';
 require_once __DIR__ . '/../../../src/CustomerManager.php';
+require_once __DIR__ . '/../../../src/AdminSecurityManager.php';
 
 use DTBrand\Database;
 use DTBrand\CustomerManager;
+use DTBrand\AdminSecurityManager;
 
 // Accept "42" or "CUST-42" and resolve to the numeric primary key.
 $customer_id_raw = isset($_GET['id']) ? trim((string)$_GET['id']) : '';
@@ -36,6 +38,7 @@ $cEmail = $found ? (string)$custData['email'] : '';
 $cStatus = $found ? strtolower((string)$custData['status']) : '';
 $cType  = $found ? ucfirst((string)$custData['type']) : '';
 $cTier  = $found ? trim((string)$custData['tier']) : '';
+$canAdjustCustomerBalance = AdminSecurityManager::checkCurrentPermission('customers', 'adjust_balance');
 $cDate  = ($found && !empty($custData['created_at'])) ? date('M d, Y', strtotime($custData['created_at'])) : '';
 $cleanPhone = preg_replace('/[^0-9]/', '', $cPhone);
 if (strlen($cleanPhone) === 10) $cleanPhone = '91' . $cleanPhone;
@@ -280,5 +283,31 @@ $initials = strtoupper(
         <div id="dtCreditReceiptHistory" aria-live="polite" style="margin-top:10px; font-size:0.68rem; color:#645D54;">Loading saved receipt history…</div>
     </section>
     <?php endif; ?>
+
+    <section id="dtBalanceAdjustmentPanel" data-customer-id="<?= (int)$customer_id ?>" style="border-top:1.5px solid #F1ECE1; padding-top:12px; margin-top:12px;">
+        <h3 style="font-size:0.76rem; font-weight:800; color:#181512; margin:0 0 5px;">Historical Balance Adjustments</h3>
+        <p style="font-size:0.67rem; color:#78716C; line-height:1.45; margin:0 0 10px;">Use only for documented historical corrections. Positive amounts increase the balance; negative amounts reduce it. Entries are permanent, require a reason, and cannot reduce the balance below ₹0.00.</p>
+        <?php if ($canAdjustCustomerBalance): ?>
+        <form id="dtBalanceAdjustmentForm" data-customer-id="<?= (int)$customer_id ?>" style="display:grid; gap:8px;">
+            <label style="font-size:0.68rem; color:#645D54; font-weight:700;" for="dtBalanceAdjustmentAmount">Signed adjustment (₹)</label>
+            <input type="number" id="dtBalanceAdjustmentAmount" name="adjustment_amount" class="dt-input-field no-icon" min="-9999999999.99" max="9999999999.99" step="0.01" inputmode="decimal" placeholder="Example: 125.00 or -125.00" required style="width:100%; box-sizing:border-box;">
+            <label style="font-size:0.68rem; color:#645D54; font-weight:700;" for="dtBalanceAdjustmentReason">Reason (required)</label>
+            <textarea id="dtBalanceAdjustmentReason" name="adjustment_reason" class="dt-input-field no-icon" minlength="10" maxlength="500" rows="2" required style="width:100%; box-sizing:border-box; resize:vertical;"></textarea>
+            <label style="font-size:0.68rem; color:#645D54; font-weight:700;" for="dtBalanceAdjustmentReference">Supporting reference (optional)</label>
+            <input type="text" id="dtBalanceAdjustmentReference" name="adjustment_reference" class="dt-input-field no-icon" maxlength="100" autocomplete="off" style="width:100%; box-sizing:border-box;">
+            <button type="submit" class="dt-btn dt-btn-gold" style="width:100%; justify-content:center;">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"></path><path d="M5 12h14"></path><path d="M4 4h16v16H4z"></path></svg>
+                <span>Record Balance Adjustment</span>
+            </button>
+        </form>
+        <?php else: ?>
+        <p style="font-size:0.69rem; color:#645D54; margin:0;">This action requires the separate customer balance adjustment permission.</p>
+        <?php endif; ?>
+        <div id="dtBalanceAdjustmentMessage" role="status" aria-live="polite" style="font-size:0.69rem; line-height:1.45; margin-top:8px;"></div>
+        <?php if ($canAdjustCustomerBalance): ?>
+        <button type="button" id="dtBalanceAdjustmentCheckPending" class="dt-btn dt-btn-pale" hidden style="width:100%; justify-content:center; margin-top:6px;">Check saved attempt</button>
+        <?php endif; ?>
+        <div id="dtBalanceAdjustmentHistory" aria-live="polite" style="margin-top:10px; font-size:0.68rem; color:#645D54;">Loading saved adjustments…</div>
+    </section>
 </div>
 <?php endif; ?>

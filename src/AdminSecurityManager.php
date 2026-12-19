@@ -81,6 +81,7 @@ class AdminSecurityManager
         'approve'             => 'Approve pending tickets/orders/reviews',
         'publish'             => 'Publish live to storefront',
         'adjust_stock'        => 'Perform manual stock adjustments',
+        'adjust_balance'      => 'Record reasoned customer balance adjustments',
         'refund'              => 'Process payment/credit refunds',
         'manage_users'        => 'Create and modify admin staff accounts',
         'manage_settings'     => 'Update core application configurations',
@@ -96,7 +97,7 @@ class AdminSecurityManager
         'admin' => [
             'products'      => ['view', 'create', 'edit', 'delete', 'archive', 'restore', 'import', 'export', 'publish'],
             'orders'        => ['view', 'create', 'edit', 'export', 'approve', 'refund'],
-            'customers'     => ['view', 'create', 'edit', 'export', 'approve'],
+            'customers'     => ['view', 'create', 'edit', 'export', 'approve', 'adjust_balance'],
             'inventory'     => ['view', 'adjust_stock', 'export', 'import'],
             'payments'      => ['view', 'export', 'refund', 'approve'],
             'shipping'      => ['view', 'edit', 'export'],

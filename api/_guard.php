@@ -127,6 +127,7 @@ if (!function_exists('dt_api_require_admin')) {
             'export|download' => 'export', 'import' => 'import',
             'purge|retention' => 'delete',
             'refund' => 'refund', 'adjust[_ -]?stock|stock[_ -]?adjust' => 'adjust_stock',
+            'adjust[_ -]?balance' => 'adjust_balance',
             'publish' => 'publish',
             'approve|reject|deny|moderate|verify|resolve|mark[_ -]?paid|schedule return|record return|complete return inspection' => 'approve',
             'manage[_ -]?users|admin users|staff accounts' => 'manage_users',

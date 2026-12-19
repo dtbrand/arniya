@@ -139,6 +139,256 @@
         });
     }
 
+    function balanceAdjustmentStorageKey(customerId) {
+        return 'dtCustomerBalanceAdjustmentPending:' + String(customerId);
+    }
+
+    function balanceAdjustmentPayloadFingerprint(payload) {
+        var first = 2166136261;
+        var second = 2246822519;
+        for (var index = 0; index < payload.length; index += 1) {
+            var code = payload.charCodeAt(index);
+            first = Math.imul(first ^ code, 16777619);
+            second = Math.imul(second ^ (code + index), 3266489917);
+        }
+        return (first >>> 0).toString(16).padStart(8, '0') + (second >>> 0).toString(16).padStart(8, '0');
+    }
+
+    function readPendingBalanceAdjustment(customerId) {
+        try {
+            var raw = window.localStorage.getItem(balanceAdjustmentStorageKey(customerId));
+            var pending = raw ? JSON.parse(raw) : null;
+            return pending && typeof pending.id === 'string' && typeof pending.payload === 'string' ? pending : null;
+        } catch {
+            return null;
+        }
+    }
+
+    function clearPendingBalanceAdjustment(customerId, adjustmentId) {
+        try {
+            var key = balanceAdjustmentStorageKey(customerId);
+            var current = readPendingBalanceAdjustment(customerId);
+            if (!adjustmentId || (current && current.id === adjustmentId)) window.localStorage.removeItem(key);
+        } catch {
+            // Keep the retry key when browser storage is unavailable.
+        }
+    }
+
+    function newBalanceAdjustmentId() {
+        if (!window.crypto || typeof window.crypto.getRandomValues !== 'function') return '';
+        var bytes = new Uint8Array(16);
+        window.crypto.getRandomValues(bytes);
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        var hex = Array.from(bytes, function (byte) { return byte.toString(16).padStart(2, '0'); }).join('');
+        return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16) + '-' + hex.slice(16, 20) + '-' + hex.slice(20);
+    }
+
+    function setBalanceAdjustmentMessage(message, isError) {
+        var target = document.getElementById('dtBalanceAdjustmentMessage');
+        if (!target) return;
+        target.textContent = String(message || '');
+        target.style.color = isError ? '#B91C1C' : '#15803D';
+    }
+
+    function loadBalanceAdjustmentHistory(customerId, adjustmentId) {
+        var history = document.getElementById('dtBalanceAdjustmentHistory');
+        if (!history) return Promise.resolve(null);
+        if (!adjustmentId) history.textContent = 'Loading saved adjustments…';
+        var query = { action: 'balance_adjustments', id: String(customerId) };
+        if (adjustmentId) query.adjustment_id = adjustmentId;
+        var params = new URLSearchParams(query);
+        return window.dtAdminFetch('/api/customers.php?' + params.toString(), {
+            method: 'GET',
+            credentials: 'same-origin',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' }
+        }).then(function (response) {
+            return response.json().catch(function () { return null; }).then(function (data) {
+                if (!response.ok || !data || data.success !== true || !Array.isArray(data.adjustments)) {
+                    history.textContent = data && data.message ? data.message : 'Balance adjustment history could not be confirmed.';
+                    return null;
+                }
+
+                if (adjustmentId) return data;
+                history.replaceChildren();
+                var heading = document.createElement('strong');
+                heading.textContent = 'Recent saved adjustments';
+                heading.style.cssText = 'display:block; margin-bottom:6px; color:#181512;';
+                history.appendChild(heading);
+                if (data.adjustments.length === 0) {
+                    var empty = document.createElement('span');
+                    empty.textContent = 'No balance adjustment records are saved for this customer.';
+                    history.appendChild(empty);
+                    return data;
+                }
+
+                data.adjustments.slice(0, 20).forEach(function (adjustment) {
+                    var card = document.createElement('div');
+                    card.style.cssText = 'border:1px solid #EAE5D9; border-radius:7px; background:#FFFEFC; padding:7px 8px; margin-top:5px;';
+                    var top = document.createElement('div');
+                    top.style.cssText = 'display:flex; justify-content:space-between; gap:8px; font-weight:800; color:#181512;';
+                    var amount = document.createElement('span');
+                    var numericAmount = Number(adjustment.adjustment_amount || 0);
+                    amount.textContent = 'Adjustment: ₹' + (numericAmount > 0 ? '+' : '') + formatINR(numericAmount);
+                    var date = document.createElement('span');
+                    date.textContent = String(adjustment.created_at || '');
+                    top.append(amount, date);
+                    card.appendChild(top);
+
+                    var balance = document.createElement('div');
+                    balance.style.cssText = 'margin-top:3px; color:#645D54;';
+                    balance.textContent = 'Balance: ₹' + formatINR(adjustment.balance_before) + ' → ₹' + formatINR(adjustment.balance_after);
+                    card.appendChild(balance);
+                    var reason = document.createElement('div');
+                    reason.style.cssText = 'margin-top:3px; color:#645D54; overflow-wrap:anywhere;';
+                    reason.textContent = 'Reason: ' + String(adjustment.reason || '');
+                    card.appendChild(reason);
+                    if (adjustment.reference) {
+                        var reference = document.createElement('div');
+                        reference.style.cssText = 'margin-top:3px; color:#645D54; overflow-wrap:anywhere;';
+                        reference.textContent = 'Reference: ' + String(adjustment.reference);
+                        card.appendChild(reference);
+                    }
+                    history.appendChild(card);
+                });
+                if (data.adjustments.length > 20) {
+                    var more = document.createElement('div');
+                    more.textContent = 'Showing 20 of ' + data.adjustments.length + ' saved adjustments.';
+                    more.style.cssText = 'margin-top:5px; color:#78716C;';
+                    history.appendChild(more);
+                }
+                return data;
+            });
+        }).catch(function () {
+            history.textContent = 'Balance adjustment history could not be confirmed. Check the connection and retry.';
+            return null;
+        });
+    }
+
+    function recordCustomerBalanceAdjustment(event) {
+        if (event) event.preventDefault();
+        var form = event && event.target;
+        if (!form || form.id !== 'dtBalanceAdjustmentForm') return;
+        var customerId = parseInt(form.getAttribute('data-customer-id') || '0', 10) || 0;
+        var amount = String(document.getElementById('dtBalanceAdjustmentAmount')?.value || '').trim();
+        var reason = String(document.getElementById('dtBalanceAdjustmentReason')?.value || '').trim();
+        var reference = String(document.getElementById('dtBalanceAdjustmentReference')?.value || '').trim();
+        var amountInput = document.getElementById('dtBalanceAdjustmentAmount');
+        var reasonInput = document.getElementById('dtBalanceAdjustmentReason');
+        // Persist a local comparison fingerprint, not the customer's accounting
+        // reason/reference text. The server remains authoritative for idempotency.
+        var payloadKey = balanceAdjustmentPayloadFingerprint(JSON.stringify({
+            adjustment_amount: amount,
+            adjustment_reason: reason,
+            adjustment_reference: reference
+        }));
+        if (!customerId || !/^-?\d{1,10}(?:\.\d{1,2})?$/.test(amount) || Number(amount) === 0 || reason.length < 10) {
+            setBalanceAdjustmentMessage('Enter a non-zero signed amount and a reason of at least 10 characters.', true);
+            return;
+        }
+        if (!amountInput || !reasonInput || !amountInput.reportValidity() || !reasonInput.reportValidity()) return;
+
+        var pending = readPendingBalanceAdjustment(customerId);
+        if (pending && pending.payload !== payloadKey) {
+            if (!pending.allowChanged) {
+                setBalanceAdjustmentMessage('An earlier adjustment attempt is awaiting confirmation. Check its saved status before changing details.', true);
+                var pendingCheck = document.getElementById('dtBalanceAdjustmentCheckPending');
+                if (pendingCheck) pendingCheck.hidden = false;
+                return;
+            }
+            pending.payload = payloadKey;
+            pending.allowChanged = false;
+            try { window.localStorage.setItem(balanceAdjustmentStorageKey(customerId), JSON.stringify(pending)); } catch {
+                setBalanceAdjustmentMessage('The browser could not save the adjustment retry key. No request was sent.', true);
+                return;
+            }
+        }
+        if (!pending) {
+            var adjustmentId = newBalanceAdjustmentId();
+            if (!adjustmentId) {
+                setBalanceAdjustmentMessage('Secure adjustment IDs are unavailable in this browser. No request was sent.', true);
+                return;
+            }
+            pending = { id: adjustmentId, payload: payloadKey, allowChanged: false };
+            try { window.localStorage.setItem(balanceAdjustmentStorageKey(customerId), JSON.stringify(pending)); } catch {
+                setBalanceAdjustmentMessage('The browser could not save a retry key. No request was sent.', true);
+                return;
+            }
+        }
+
+        var submit = form.querySelector('button[type="submit"]');
+        var checkButton = document.getElementById('dtBalanceAdjustmentCheckPending');
+        if (submit) submit.disabled = true;
+        if (checkButton) checkButton.hidden = true;
+        setBalanceAdjustmentMessage('Saving the adjustment, balance, and audit record…', false);
+        var requestBody = new URLSearchParams({
+            action: 'adjust_balance',
+            id: String(customerId),
+            adjustment_id: pending.id,
+            adjustment_amount: amount,
+            adjustment_reason: reason,
+            adjustment_reference: reference
+        });
+        window.dtAdminFetch('/api/customers.php', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Requested-With': 'XMLHttpRequest' },
+            body: requestBody.toString()
+        }).then(function (response) {
+            return response.json().catch(function () { return null; }).then(function (data) {
+                if (!response.ok || !data || data.success !== true) {
+                    setBalanceAdjustmentMessage(data && data.message ? data.message : 'The adjustment could not be confirmed. Check the saved attempt before retrying.', true);
+                    if (checkButton) checkButton.hidden = false;
+                    return;
+                }
+                clearPendingBalanceAdjustment(customerId, pending.id);
+                setBalanceAdjustmentMessage(data.message || 'Adjustment saved.', false);
+                if (data.outstanding_balance !== undefined) updateCustomerOutstandingBalance(data.outstanding_balance);
+                form.reset();
+                loadBalanceAdjustmentHistory(customerId);
+            });
+        }).catch(function () {
+            setBalanceAdjustmentMessage('Connection lost before the adjustment result was confirmed. Check the saved attempt before creating another adjustment.', true);
+            if (checkButton) checkButton.hidden = false;
+        }).finally(function () {
+            if (submit) submit.disabled = false;
+        });
+    }
+
+    function checkPendingBalanceAdjustment() {
+        var panel = document.getElementById('dtBalanceAdjustmentPanel');
+        if (!panel) return;
+        var customerId = parseInt(panel.dataset.customerId || '0', 10) || 0;
+        var pending = readPendingBalanceAdjustment(customerId);
+        var button = document.getElementById('dtBalanceAdjustmentCheckPending');
+        if (!pending || !customerId || !button) return;
+        button.disabled = true;
+        setBalanceAdjustmentMessage('Checking the saved adjustment ledger…', false);
+        loadBalanceAdjustmentHistory(customerId, pending.id).then(function (data) {
+            if (!data || !Array.isArray(data.adjustments)) {
+                setBalanceAdjustmentMessage('Adjustment history is unavailable. The retry key was kept.', true);
+                return;
+            }
+            var saved = data.adjustments.find(function (adjustment) { return adjustment.adjustment_id === pending.id; });
+            if (saved) {
+                clearPendingBalanceAdjustment(customerId, pending.id);
+                updateCustomerOutstandingBalance(saved.balance_after);
+                setBalanceAdjustmentMessage('The pending adjustment is saved. The current balance has been refreshed.', false);
+                loadBalanceAdjustmentHistory(customerId);
+                return;
+            }
+            pending.allowChanged = true;
+            try { window.localStorage.setItem(balanceAdjustmentStorageKey(customerId), JSON.stringify(pending)); } catch {
+                setBalanceAdjustmentMessage('The browser could not save the retry state. Check the history again before retrying.', true);
+                return;
+            }
+            setBalanceAdjustmentMessage('No saved row matches yet. Retry the same adjustment; the server will prevent a duplicate if a delayed save completes.', false);
+            button.hidden = true;
+        }).finally(function () {
+            button.disabled = false;
+        });
+    }
+
     function updateCustomerOutstandingBalance(balance) {
         var formatted = formatINR(balance);
         var profileValue = document.getElementById('dtCustOutstandingValue');
@@ -288,15 +538,28 @@
 
     document.addEventListener('DOMContentLoaded', function () {
         var receiptPanel = document.getElementById('dtCreditReceiptPanel');
-        if (!receiptPanel) return;
-        var customerId = parseInt(receiptPanel.dataset.customerId || '0', 10) || 0;
-        var form = document.getElementById('dtCreditReceiptForm');
-        if (form) form.addEventListener('submit', recordCustomerCreditReceipt);
-        var pending = readPendingCreditReceipt(customerId);
-        var checkButton = document.getElementById('dtCreditReceiptCheckPending');
-        if (pending && checkButton) checkButton.hidden = false;
-        if (checkButton) checkButton.addEventListener('click', checkPendingCreditReceipt);
-        loadCreditReceiptHistory(customerId);
+        if (receiptPanel) {
+            var customerId = parseInt(receiptPanel.dataset.customerId || '0', 10) || 0;
+            var form = document.getElementById('dtCreditReceiptForm');
+            if (form) form.addEventListener('submit', recordCustomerCreditReceipt);
+            var pending = readPendingCreditReceipt(customerId);
+            var checkButton = document.getElementById('dtCreditReceiptCheckPending');
+            if (pending && checkButton) checkButton.hidden = false;
+            if (checkButton) checkButton.addEventListener('click', checkPendingCreditReceipt);
+            loadCreditReceiptHistory(customerId);
+        }
+
+        var adjustmentPanel = document.getElementById('dtBalanceAdjustmentPanel');
+        if (adjustmentPanel) {
+            var adjustmentCustomerId = parseInt(adjustmentPanel.dataset.customerId || '0', 10) || 0;
+            var adjustmentForm = document.getElementById('dtBalanceAdjustmentForm');
+            if (adjustmentForm) adjustmentForm.addEventListener('submit', recordCustomerBalanceAdjustment);
+            var pendingAdjustment = readPendingBalanceAdjustment(adjustmentCustomerId);
+            var adjustmentCheckButton = document.getElementById('dtBalanceAdjustmentCheckPending');
+            if (pendingAdjustment && adjustmentCheckButton) adjustmentCheckButton.hidden = false;
+            if (adjustmentCheckButton) adjustmentCheckButton.addEventListener('click', checkPendingBalanceAdjustment);
+            loadBalanceAdjustmentHistory(adjustmentCustomerId);
+        }
     });
 
     window.switchCustomerTab = function (tabName, btnElement) {
