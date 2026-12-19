@@ -19,6 +19,7 @@ $checks = [
     'Output names are unique and existing files are never overwritten' => str_contains($source, 'bin2hex(random_bytes(4))') && str_contains($source, 'ZipArchive::CREATE)') && !str_contains($source, 'ZipArchive::OVERWRITE') && !str_contains($source, 'Cleanup any existing ZIP'),
     'Hard-coded Windows output path is removed' => !str_contains($source, 'C:/Users/sai/Desktop'),
     'Environment and local database files are excluded' => str_contains($source, "'.env'") && str_contains($source, "'sqlite'") && str_contains($source, "'db'") ,
+    'Runtime session and rate-limit state are excluded from the production ZIP' => str_contains($source, "'sessions'") && str_contains($source, "'rate-limits'"),
     'Production ZIP includes every root-level route and required web metadata file' => $includesRequiredRoutes,
     'Symlinks and archive write/finalization errors fail closed' => str_contains($source, '$file->isLink()') && str_contains($source, '!$zip->addFile') && str_contains($source, '!$zip->close()'),
 ];

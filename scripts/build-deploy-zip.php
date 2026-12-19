@@ -118,6 +118,8 @@ $excludeDirs = [
     'backups',
     'scratch',
     'logs',
+    'sessions',
+    'rate-limits',
     'test-results',
     '.vscode',
     '.uix',
