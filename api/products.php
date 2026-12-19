@@ -542,7 +542,17 @@ try {
                 exit;
             }
             $count = ProductCatalog::bulkUpdate($ids, $data);
-            echo json_encode(['success' => true, 'affected_count' => $count, 'message' => "Successfully updated {$count} products in database."], JSON_PRETTY_PRINT);
+            if ($count < 1) {
+                http_response_code(409);
+                echo json_encode([
+                    'success' => false,
+                    'error' => 'products_update_failed',
+                    'affected_count' => 0,
+                    'message' => 'No products were updated. The selected records may be missing or storage may be unavailable.'
+                ], JSON_PRETTY_PRINT);
+                exit;
+            }
+            echo json_encode(['success' => true, 'affected_count' => $count, 'message' => "Bulk action applied to {$count} products."], JSON_PRETTY_PRINT);
             exit;
         }
 
