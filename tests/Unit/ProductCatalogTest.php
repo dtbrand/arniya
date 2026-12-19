@@ -699,6 +699,13 @@ class ProductCatalogTest extends TestCase
             ]
         ];
 
+        $understatedStock = $payload;
+        $understatedStock['stock_qty'] = 14;
+        $rejected = ProductCatalog::create($understatedStock);
+        $this->assertFalse($rejected['success']);
+        $this->assertStringContainsString('combined stock assigned to its variants', $rejected['message']);
+        $this->assertSame(3, (int)$pdo->query('SELECT COUNT(*) FROM products')->fetchColumn(), 'Invalid aggregate stock must be rejected before creating the product row.');
+
         $res = ProductCatalog::create($payload);
         $this->assertTrue($res['success']);
         $this->assertGreaterThan(0, $res['id']);
@@ -715,6 +722,75 @@ class ProductCatalogTest extends TestCase
         $this->assertEquals(15, $created['stock_qty']);
         $this->assertCount(2, $created['images']);
         $this->assertCount(2, $created['variants']);
+    }
+
+    public function testDuplicateRejectsLegacyVariantStockMismatchWithoutWritingCopy(): void
+    {
+        $pdo = $this->createSqliteCatalog();
+        $this->seedCatalog($pdo);
+        $pdo->exec('UPDATE products SET stock_qty = 34 WHERE id = 1');
+        Database::setPdo($pdo, false);
+
+        $result = ProductCatalog::duplicate(1);
+
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('source product total is below its saved variant stock', $result['message']);
+        $this->assertSame(3, (int)$pdo->query('SELECT COUNT(*) FROM products')->fetchColumn(), 'A mismatched source must not leave a partial duplicate.');
+
+        $pdo->exec('UPDATE products SET stock_qty = 35 WHERE id = 1');
+        $validCopy = ProductCatalog::duplicate(1);
+        $this->assertTrue($validCopy['success'], $validCopy['message'] ?? 'A reconciled product should duplicate successfully.');
+        $copyId = (int)$validCopy['id'];
+        $this->assertSame(35, (int)$pdo->query('SELECT stock_qty FROM products WHERE id = ' . $copyId)->fetchColumn());
+        $this->assertSame(2, (int)$pdo->query('SELECT COUNT(*) FROM product_variants WHERE product_id = ' . $copyId)->fetchColumn());
+        $this->assertSame(3, (int)$pdo->query('SELECT COUNT(*) FROM product_media WHERE product_id = ' . $copyId)->fetchColumn());
+        $this->assertSame('draft', $pdo->query('SELECT status FROM products WHERE id = ' . $copyId)->fetchColumn());
+    }
+
+    public function testDuplicateRollsBackProductWhenGalleryCopyFails(): void
+    {
+        $pdo = $this->createSqliteCatalog();
+        $this->seedCatalog($pdo);
+        $pdo->exec("CREATE TRIGGER reject_product_copy_media
+            BEFORE INSERT ON product_media
+            WHEN NEW.product_id <> 1
+            BEGIN SELECT RAISE(ABORT, 'gallery copy rejected'); END;");
+        Database::setPdo($pdo, false);
+
+        $result = ProductCatalog::duplicate(1);
+
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('No copy was saved', $result['message']);
+        $this->assertSame(3, (int)$pdo->query('SELECT COUNT(*) FROM products')->fetchColumn());
+        $this->assertSame(0, (int)$pdo->query('SELECT COUNT(*) FROM product_variants WHERE product_id > 2')->fetchColumn());
+    }
+
+    public function testBulkAbsoluteStockEditFailsClosedAndOtherBulkEditsRemainAvailable(): void
+    {
+        $pdo = $this->createSqliteCatalog();
+        $this->seedCatalog($pdo);
+        Database::setPdo($pdo, false);
+
+        $rejected = ProductCatalog::bulkUpdate([1], ['stock_qty' => 0, 'is_featured' => 0]);
+        $this->assertSame(0, $rejected);
+        $this->assertSame(35, (int)$pdo->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn());
+        $this->assertSame(1, (int)$pdo->query('SELECT is_featured FROM products WHERE id = 1')->fetchColumn(), 'The whole unsafe bulk payload must be a no-op.');
+
+        $allowed = ProductCatalog::bulkUpdate([1], ['is_featured' => 0]);
+        $this->assertSame(1, $allowed);
+        $this->assertSame(0, (int)$pdo->query('SELECT is_featured FROM products WHERE id = 1')->fetchColumn());
+    }
+
+    public function testBulkProductsApiRejectsAbsoluteStockBeforeCallingCatalogWriter(): void
+    {
+        $source = (string)file_get_contents(dirname(__DIR__, 2) . '/api/products.php');
+        $guard = strpos($source, "'error' => 'bulk_stock_edit_disabled'");
+        $writer = strpos($source, 'ProductCatalog::bulkUpdate($ids, $data)');
+
+        $this->assertNotFalse($guard);
+        $this->assertNotFalse($writer);
+        $this->assertLessThan($writer, $guard, 'The API must return its explicit 400 response before the bulk catalog write.');
+        $this->assertStringContainsString('inventory movement history', $source);
     }
 
     public function testCreateRollsBackProductWhenGalleryInsertFails(): void

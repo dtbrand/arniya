@@ -488,6 +488,15 @@ try {
 
         // Bulk Update Products
         if ($action === 'bulk_update' || $action === 'bulk_update_status') {
+            if (array_key_exists('stock_qty', $data)) {
+                http_response_code(400);
+                echo json_encode([
+                    'success' => false,
+                    'error' => 'bulk_stock_edit_disabled',
+                    'message' => 'Bulk absolute stock edits are disabled because they bypass per-product variant validation and inventory movement history. Use Inventory > Stock Adjustment or edit one product at a time.'
+                ], JSON_PRETTY_PRINT);
+                exit;
+            }
             $ids = $data['ids'] ?? [];
             if (is_string($ids)) {
                 $ids = array_filter(array_map('trim', explode(',', $ids)));
