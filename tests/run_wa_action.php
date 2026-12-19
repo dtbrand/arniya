@@ -44,4 +44,13 @@ if ($databaseMode === 'offline') {
     }
     \DTBrand\Database::setPdo($pdo, $databaseMode === 'demo');
 }
+if (!\DTBrand\Database::isMockMode() && !empty($_SESSION['admin_logged_in']) && is_array($_SESSION['admin_user'] ?? null)) {
+    $admin = $_SESSION['admin_user'];
+    $adminId = (int)($admin['id'] ?? 0);
+    $adminRole = strtolower(trim((string)($admin['role'] ?? '')));
+    if ($adminId > 0 && $adminRole !== '') {
+        $sessionStmt = $pdo->prepare("INSERT INTO admin_sessions (session_id, user_id, user_name, role, ip_address, user_agent, device_type, status, last_activity, created_at) VALUES (?, ?, ?, ?, '127.0.0.1', 'WhatsApp API test', 'test', 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)");
+        $sessionStmt->execute([session_id(), $adminId, (string)($admin['name'] ?? 'Test Admin'), $adminRole]);
+    }
+}
 require __DIR__ . '/../api/whatsapp.php';
