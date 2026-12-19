@@ -44,9 +44,9 @@
             })
         .then(r => r.json())
         .then(res => {
-            if (res.success) {
+            if (res.success && Number.isInteger(res.affected_count) && res.affected_count > 0) {
                 if (typeof window.showToast === 'function') {
-                    window.showToast(`Successfully executed "${action}" on ${ids.length} products!`);
+                    window.showToast(`Successfully executed "${action}" on ${res.affected_count} products!`);
                 }
 
                 if (action === 'Delete') {
@@ -70,15 +70,17 @@
                 if (bulkStrip) bulkStrip.classList.remove('open');
             } else {
                 if (typeof window.showToast === 'function') {
-                    window.showToast('Action failed: ' + (res.message || 'Server error'), 'error');
+                    window.showToast('Action failed: ' + ((res && res.message) || 'The server did not confirm the selected products.'), 'error');
                 } else {
-                    console.error('Action failed: ' + (res.message || 'Server error'));
+                    console.error('Action failed: ' + ((res && res.message) || 'The server did not confirm the selected products.'));
                 }
             }
         })
-        .catch(_err => {
+        .catch(err => {
             if (typeof window.showToast === 'function') {
-                window.showToast(`Action "${action}" processed!`);
+                window.showToast(`Action failed: ${(err && err.message) || 'The server could not be reached.'}`, 'error');
+            } else {
+                console.error(`Action failed: ${(err && err.message) || 'The server could not be reached.'}`);
             }
         });
         };
@@ -96,7 +98,7 @@
         }
     };
 
-    window.exportCurrentTable = function(filename) {
+    window.exportCurrentTable = function(_filename) {
         const rows = document.querySelectorAll('#dtProductTableBody tr');
         if (rows.length === 0) {
             if (typeof window.showToast === 'function') {

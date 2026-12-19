@@ -3255,11 +3255,18 @@ class ProductCatalog
             $placeholders = implode(',', array_fill(0, count($validIds), '?'));
             $stmt = $pdo->prepare("UPDATE products SET " . implode(', ', $fields) . " WHERE id IN ($placeholders)");
             $stmt->execute(array_merge($params, $validIds));
-            $n = $stmt->rowCount();
-            if ($n > 0) {
+            $changedCount = $stmt->rowCount();
+            if ($changedCount > 0) {
                 self::invalidateCache();
+                return $changedCount;
             }
-            return $n;
+
+            // MySQL may report zero affected rows when the selected records
+            // already have the requested values. Confirm the records exist so
+            // idempotent actions can succeed while stale IDs still fail.
+            $existing = $pdo->prepare("SELECT COUNT(*) FROM products WHERE id IN ($placeholders)");
+            $existing->execute($validIds);
+            return (int)$existing->fetchColumn();
         } catch (\Exception $e) {
             return 0;
         }

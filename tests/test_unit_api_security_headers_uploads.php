@@ -5205,6 +5205,37 @@ run_test("Sec61.7a: Product delete APIs reject pending reservations without part
         && (int)($bulk['inspect'][0]['product_count'] ?? 0) === 2;
 });
 
+run_test("Sec61.7c: Product bulk actions report persisted counts and never toast success after transport or write failures", function() {
+    $admin = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin'], 'csrf_token' => 'test-csrf'];
+    $setup = [
+        "CREATE TABLE products (id INTEGER PRIMARY KEY, is_featured INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'in_stock')",
+        "INSERT INTO products (id, is_featured, status) VALUES (1, 1, 'in_stock')"
+    ];
+    $noOp = invoke_endpoint('api/products.php', $admin, [], [
+        'action' => 'bulk_update', 'ids' => ['1'], 'is_featured' => 1, 'csrf_token' => 'test-csrf'
+    ], [], $setup);
+    $missing = invoke_endpoint('api/products.php', $admin, [], [
+        'action' => 'bulk_update', 'ids' => ['999'], 'is_featured' => 0, 'csrf_token' => 'test-csrf'
+    ], [], $setup);
+    $rejectSetup = array_merge($setup, [
+        "CREATE TRIGGER reject_product_bulk_update BEFORE UPDATE ON products BEGIN SELECT RAISE(ABORT, 'bulk update rejected'); END"
+    ]);
+    $writeFailure = invoke_endpoint('api/products.php', $admin, [], [
+        'action' => 'bulk_update_status', 'ids' => ['1'], 'status' => 'draft', 'csrf_token' => 'test-csrf'
+    ], [], $rejectSetup);
+    $client = (string)file_get_contents(__DIR__ . '/../admin/products/assets/js/bulk-actions.js');
+    return $noOp['status'] === 200 && ($noOp['json']['success'] ?? false) === true
+        && ($noOp['json']['affected_count'] ?? 0) === 1
+        && $missing['status'] === 409 && ($missing['json']['success'] ?? true) === false
+        && ($missing['json']['error'] ?? '') === 'products_update_failed'
+        && $writeFailure['status'] === 409 && ($writeFailure['json']['success'] ?? true) === false
+        && ($writeFailure['json']['error'] ?? '') === 'products_update_failed'
+        && str_contains($client, 'Number.isInteger(res.affected_count)')
+        && str_contains($client, '.catch(err =>')
+        && str_contains($client, 'Action failed: ${(err && err.message)')
+        && !str_contains($client, 'processed!');
+});
+
 run_test("Sec61.7b: Product edit form includes blank optional metadata so saved values can be cleared", function() {
     $form = (string)file_get_contents(__DIR__ . '/../admin/products/assets/js/product-form.js');
     if (!str_contains($form, 'includeEmpty === true') || !str_contains($form, 'if (!el) { return; }')) return false;

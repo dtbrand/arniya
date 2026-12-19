@@ -829,6 +829,11 @@ class ProductCatalogTest extends TestCase
         $this->assertSame(35, (int)$pdo->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn());
         $this->assertSame(1, (int)$pdo->query('SELECT is_featured FROM products WHERE id = 1')->fetchColumn(), 'The whole unsafe bulk payload must be a no-op.');
 
+        $alreadyApplied = ProductCatalog::bulkUpdate([1], ['is_featured' => 1]);
+        $this->assertSame(1, $alreadyApplied, 'A no-op update to an existing product should still be confirmed on databases that report changed rows only.');
+        $missingProduct = ProductCatalog::bulkUpdate([999], ['is_featured' => 0]);
+        $this->assertSame(0, $missingProduct, 'A missing product must not be counted as an applied bulk update.');
+
         $allowed = ProductCatalog::bulkUpdate([1], ['is_featured' => 0]);
         $this->assertSame(1, $allowed);
         $this->assertSame(0, (int)$pdo->query('SELECT is_featured FROM products WHERE id = 1')->fetchColumn());
@@ -844,6 +849,11 @@ class ProductCatalogTest extends TestCase
         $this->assertNotFalse($writer);
         $this->assertLessThan($writer, $guard, 'The API must return its explicit 400 response before the bulk catalog write.');
         $this->assertStringContainsString('inventory movement history', $source);
+        $failureResponse = strpos($source, "'error' => 'products_update_failed'");
+        $successResponse = strpos($source, 'Bulk action applied to {$count} products.');
+        $this->assertNotFalse($failureResponse, 'A zero-row bulk update must return an explicit error.');
+        $this->assertNotFalse($successResponse);
+        $this->assertLessThan($successResponse, $failureResponse, 'The API must check the writer result before returning success.');
     }
 
     public function testCreateRollsBackProductWhenGalleryInsertFails(): void
