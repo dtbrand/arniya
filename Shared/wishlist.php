@@ -593,50 +593,53 @@ if (!window.allProducts || !window.allProducts.length) {
             }
         });
         saveWishlist([]);
+        if (typeof window.dtClearWishlist === 'function') {
+            window.dtClearWishlist(items);
+        }
         window.renderWishlist();
         window.closeWishlistDrawer();
         if (typeof window.openCartDrawer === 'function') window.openCartDrawer();
-        var csrfTok = (document.querySelector('meta[name="csrf-token"]')?.getAttribute('content')) || window.DT_CSRF_TOKEN || '';
-        fetch('/api/wishlist.php', {
-            method: 'POST', credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfTok },
-            body: JSON.stringify({ action: 'clear', csrf_token: csrfTok })
-        }).catch(function(){});
     };
 
     window.clearAllWishlist = function() {
+        var previousItems = loadWishlist();
         saveWishlist([]);
+        var clearRequest = typeof window.dtClearWishlist === 'function'
+            ? window.dtClearWishlist(previousItems)
+            : null;
         window.renderWishlist();
-        var csrfTok = (document.querySelector('meta[name="csrf-token"]')?.getAttribute('content')) || window.DT_CSRF_TOKEN || '';
-        fetch('/api/wishlist.php', {
-            method: 'POST', credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfTok },
-            body: JSON.stringify({ action: 'clear', csrf_token: csrfTok })
-        }).catch(function(){});
-        if (typeof window.showToast === 'function') window.showToast('Wishlist cleared');
+        if (clearRequest && typeof clearRequest.then === 'function') {
+            clearRequest.then(function(confirmed) {
+                if (confirmed && typeof window.showToast === 'function') window.showToast('Wishlist cleared');
+            });
+        } else if (typeof window.showToast === 'function') {
+            window.showToast('Wishlist cleared on this device');
+        }
     };
 
     window.removeFromWishlist = function(idx) {
         window.wishlistState = loadWishlist();
+        var previousItems = window.wishlistState.slice();
         if (!window.wishlistState[idx]) return;
         var removed = window.wishlistState.splice(idx, 1)[0];
         saveWishlist(window.wishlistState);
         window.renderWishlist();
         if (typeof window.dtRemoveWishlistItem === 'function' && removed && removed.id) {
-            window.dtRemoveWishlistItem(removed.id);
+            window.dtRemoveWishlistItem(removed.id, removed, previousItems);
         }
         if (typeof window.showToast === 'function') window.showToast('Item removed from wishlist');
     };
 
     window.moveToBag = function(idx) {
         window.wishlistState = loadWishlist();
+        var previousItems = window.wishlistState.slice();
         if (!window.wishlistState[idx]) return;
         var item = window.wishlistState.splice(idx, 1)[0];
         saveWishlist(window.wishlistState);
         window.renderWishlist();
 
         if (typeof window.dtRemoveWishlistItem === 'function' && item && item.id) {
-            window.dtRemoveWishlistItem(item.id);
+            window.dtRemoveWishlistItem(item.id, item, previousItems);
         }
         if (typeof window.dtAddToCart === 'function') {
             window.dtAddToCart(item, { qty: 1, openDrawer: true });

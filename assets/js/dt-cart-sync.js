@@ -12,6 +12,9 @@
     var _cartSyncTimer = null;
     var _cartSyncQueue = Promise.resolve();
     var _cartSyncVersion = 0;
+    var _wishlistSyncQueue = Promise.resolve();
+    var _wishlistSyncVersion = 0;
+    var _wishlistConfirmedItems = null;
 
     function getCsrfToken() {
         var meta = document.querySelector('meta[name="csrf-token"]');
@@ -387,7 +390,16 @@
         syncCartWithServer(readJsonList(CART_KEY));
     };
 
-    function syncWishlistWithServer(action, productId, variantId) {
+    function renderWishlistSyncState(items) {
+        var mapped = (Array.isArray(items) ? items : []).map(normalizeWishItem);
+        writeJsonList(WISH_KEY, mapped);
+        window.wishlistState = mapped;
+        dtSyncBadges('event');
+        if (typeof window.renderWishlist === 'function') window.renderWishlist();
+        if (typeof window.renderWishlistPage === 'function') window.renderWishlistPage();
+    }
+
+    function requestWishlist(action, productId, variantId) {
         var csrfTok = getCsrfToken();
         fetch('/api/wishlist.php', {
             method: 'POST',
@@ -395,21 +407,65 @@
             headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfTok },
             body: JSON.stringify({
                 action: action,
-                product_id: parseInt(productId, 10),
+                product_id: productId ? parseInt(productId, 10) : null,
                 variant_id: variantId ? parseInt(variantId, 10) : null,
                 csrf_token: csrfTok
             })
         })
-        .then(function(r) { return r.json(); })
-        .then(function(res) {
-            if (res && res.success && Array.isArray(res.items) && window.DT_CURRENT_USER && window.DT_CURRENT_USER.id) {
-                // Keep authoritative DB items mirrored locally
-                var mapped = res.items.map(normalizeWishItem);
-                writeJsonList(WISH_KEY, mapped);
-                dtSyncBadges('event');
+        .then(function(response) {
+            return response.json().then(function(res) {
+                if (!response.ok || !res || res.success !== true || !Array.isArray(res.items)) {
+                    throw new Error('Wishlist change was not confirmed by the server.');
+                }
+                return res;
+            });
+        });
+    }
+
+    function syncWishlistWithServer(action, productId, variantId, previousItems) {
+        var isAccountWishlist = !!(window.DT_CURRENT_USER && window.DT_CURRENT_USER.id);
+        var syncVersion = isAccountWishlist ? ++_wishlistSyncVersion : 0;
+        if (isAccountWishlist && _wishlistConfirmedItems === null) {
+            _wishlistConfirmedItems = (Array.isArray(previousItems) ? previousItems : readJsonList(WISH_KEY)).map(normalizeWishItem);
+        }
+
+        var request = _wishlistSyncQueue.catch(function() {}).then(function() {
+            return requestWishlist(action, productId, variantId);
+        });
+        var task = request.then(function(res) {
+            if (isAccountWishlist) {
+                _wishlistConfirmedItems = res.items.map(normalizeWishItem);
+                if (syncVersion === _wishlistSyncVersion) {
+                    renderWishlistSyncState(_wishlistConfirmedItems);
+                    _wishlistConfirmedItems = null;
+                }
             }
-        })
-        .catch(function() {});
+            return true;
+        }).catch(function() {
+            if (!isAccountWishlist || syncVersion !== _wishlistSyncVersion) return false;
+
+            // A lost POST response can follow a successful database commit, so
+            // read once before restoring the last confirmed account snapshot.
+            return fetch('/api/wishlist.php?action=view', { credentials: 'same-origin' })
+                .then(function(response) {
+                    return response.json().then(function(res) {
+                        if (!response.ok || !res || res.success !== true || !Array.isArray(res.items)) {
+                            throw new Error('Wishlist state could not be reloaded.');
+                        }
+                        return res.items;
+                    });
+                })
+                .catch(function() { return _wishlistConfirmedItems || []; })
+                .then(function(items) {
+                    renderWishlistSyncState(items);
+                    _wishlistConfirmedItems = null;
+                    dtToast('Wishlist sync could not be confirmed. The last confirmed saved list was restored.', 'remove');
+                    return false;
+                });
+        });
+
+        _wishlistSyncQueue = task.then(function() {}, function() {});
+        return task;
     }
 
     function normalizeWishItem(p, fallbackId) {
@@ -594,6 +650,7 @@
         if (!p) p = { id: id, name: 'Product #' + id, price: 0, image: '/assets/images/no-image.svg' };
 
         var list = readJsonList(WISH_KEY);
+        var previousItems = list.slice();
         var idx = list.findIndex(function(x) { return parseInt(x.id || x.product_id, 10) === id; });
         var added;
         if (idx >= 0) {
@@ -605,14 +662,16 @@
         }
         writeJsonList(WISH_KEY, list);
 
-        dtToast(added
-            ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="#15803D" stroke="#15803D" stroke-width="1.5" style="flex-shrink:0"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg> <span>Saved to Wishlist!</span>'
-            : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#DC2626" stroke-width="2" style="flex-shrink:0"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg> <span>Removed from Wishlist</span>',
-            added ? 'wish' : 'remove'
-        );
-
         dtSyncBadges();
-        syncWishlistWithServer('toggle', id, p.variant_id || null);
+        var accountWishlist = !!(window.DT_CURRENT_USER && window.DT_CURRENT_USER.id);
+        var sync = syncWishlistWithServer(added ? 'add' : 'remove', id, p.variant_id || null, previousItems);
+        if (accountWishlist) {
+            sync.then(function(confirmed) {
+                if (confirmed) dtToast(added ? 'Saved to wishlist.' : 'Removed from wishlist.', added ? 'wish' : 'remove');
+            });
+        } else {
+            dtToast(added ? 'Saved to wishlist.' : 'Removed from wishlist.', added ? 'wish' : 'remove');
+        }
 
         if (opt && opt.openDrawer === true && typeof window.openWishlistDrawer === 'function') {
             setTimeout(function() { window.openWishlistDrawer(); }, 120);
@@ -668,17 +727,21 @@
         return window.dtToggleWishlist(productOrId);
     };
 
-    window.dtRemoveWishlistItem = function(id) {
+    window.dtRemoveWishlistItem = function(id, removedItem, previousItems) {
         var pid = parseInt(id, 10);
+        if (!pid) return false;
+        var before = Array.isArray(previousItems) ? previousItems.slice() : readJsonList(WISH_KEY);
+        var item = removedItem || before.find(function(x) { return parseInt(x.id || x.product_id, 10) === pid; }) || findProduct(pid);
         var list = readJsonList(WISH_KEY).filter(function(x) { return parseInt(x.id || x.product_id, 10) !== pid; });
         writeJsonList(WISH_KEY, list);
         dtSyncBadges();
-        syncWishlistWithServer('remove', pid, null);
+        return syncWishlistWithServer('remove', pid, item && item.variant_id || null, before);
     };
 
     window.dtMoveWishlistToCart = function(id) {
         var pid = parseInt(id, 10);
         var list = readJsonList(WISH_KEY);
+        var previousItems = list.slice();
         var idx = list.findIndex(function(x) { return parseInt(x.id || x.product_id, 10) === pid; });
         var item = idx >= 0 ? list.splice(idx, 1)[0] : findProduct(pid);
         writeJsonList(WISH_KEY, list);
@@ -686,7 +749,15 @@
             window.dtAddToCart(item, { qty: 1, openDrawer: true });
         }
         dtSyncBadges();
-        syncWishlistWithServer('remove', pid, null);
+        return syncWishlistWithServer('remove', pid, item && item.variant_id || null, previousItems);
+    };
+
+    window.dtClearWishlist = function(previousItems) {
+        var before = Array.isArray(previousItems) ? previousItems.slice() : readJsonList(WISH_KEY);
+        writeJsonList(WISH_KEY, []);
+        window.wishlistState = [];
+        dtSyncBadges();
+        return syncWishlistWithServer('clear', null, null, before);
     };
 
     window.dtSyncCartServer = function() {
@@ -721,16 +792,30 @@
 
         // Sync wishlist with DB for logged-in members seamlessly on page load
         if (window.DT_CURRENT_USER && window.DT_CURRENT_USER.id) {
+            var wishlistLoadVersion = _wishlistSyncVersion;
             fetch('/api/wishlist.php?action=view', { credentials: 'same-origin' })
-                .then(function(r) { return r.json(); })
+                .then(function(response) {
+                    return response.json().then(function(res) {
+                        if (!response.ok || !res || res.success !== true || !Array.isArray(res.items)) {
+                            throw new Error('Saved wishlist is unavailable.');
+                        }
+                        return res;
+                    });
+                })
                 .then(function(res) {
-                    if (res && res.success && Array.isArray(res.items) && res.items.length > 0) {
-                        var mapped = res.items.map(normalizeWishItem);
-                        writeJsonList(WISH_KEY, mapped);
+                    if (wishlistLoadVersion === _wishlistSyncVersion) {
+                        // An empty database result is authoritative too: it must
+                        // remove a stale guest/device list after account login.
+                        renderWishlistSyncState(res.items);
                         dtSyncBadges();
                     }
                 })
-                .catch(function() {});
+                .catch(function() {
+                    var isWishlistPage = window.location && /wishlist/i.test(window.location.pathname || '');
+                    if (isWishlistPage) {
+                        dtToast('Saved wishlist is temporarily unavailable. Showing the last saved device copy.', 'remove');
+                    }
+                });
         }
     }
 

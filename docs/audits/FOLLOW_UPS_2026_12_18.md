@@ -253,3 +253,10 @@
 - WishlistManager now reports whether a read came from the database, guest session, or failed storage. Account reads stop on unavailable storage or query errors, and the API returns HTTP 503 with a generic message instead of a false successful item list. Guest session reads remain session-based.
 - Added manager tests for query failure, unavailable storage, and guest source status, plus an API regression proving a missing persistent table is not reported as an empty account wishlist.
 - Validation: WishlistManager PHPUnit (10 tests, 30 assertions), API security suite (309/309), PHP syntax checks, and `git diff --check` passed. Test reads used isolated SQLite fixtures; no customer wishlist data was changed.
+
+## 373. Keep account wishlist UI aligned with confirmed server state
+
+- Account hydration only replaced local storage when the server returned at least one item, so stale guest/device items survived a valid empty account wishlist. Wishlist POST responses were also accepted without checking HTTP status or `success`, leaving failed account changes displayed as saved.
+- Account hydration now treats an empty array as authoritative. Add, remove, move-to-bag, and clear requests use an ordered request queue, check the server result, reconcile uncertain responses with a fresh read, restore the last confirmed snapshot on failure, and show visible feedback. Guest device lists remain locally usable when server sync is unavailable.
+- Added desktop/mobile browser regressions for stale-item cleanup on an empty account list and rollback/feedback after a failed account write.
+- Validation: Cart/checkout/wishlist safety suite (38/38), ESLint (0 errors; 5 pre-existing warnings in the shared sync file), JavaScript syntax checks, PHP lint for the wishlist page/component, and `git diff --check` passed. Local Playwright cannot launch on Android (`Unsupported platform: android`); the new browser cases are queued for GitHub CI. No account or guest wishlist data was changed.
