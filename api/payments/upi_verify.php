@@ -25,10 +25,12 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/PaymentManager.php';
+require_once __DIR__ . '/../../src/AuditManager.php';
 require_once __DIR__ . '/../_guard.php';
 
 use DTBrand\PaymentManager;
 use DTBrand\Database;
+use DTBrand\AuditManager;
 
 // Admin-only for manual verification from admin panel
 dt_api_require_admin('verify UPI payment');
@@ -69,6 +71,46 @@ if (!$db || Database::isMockMode()) {
     echo json_encode(['success' => false, 'message' => 'Database unavailable']);
     exit;
 }
+
+try {
+    // Initialize audit storage before payment/finalization transactions. Its
+    // self-healing schema setup can run DDL that implicitly commits in MySQL.
+    $auditLogger = AuditManager::getInstance();
+    if (!$auditLogger->isAvailable()) {
+        throw new RuntimeException('Persistent audit storage is unavailable.');
+    }
+} catch (Throwable $auditSetupError) {
+    error_log('Manual UPI audit initialization failed: ' . $auditSetupError->getMessage());
+    http_response_code(503);
+    echo json_encode(['success' => false, 'message' => 'Payment audit storage is unavailable; no verification was applied.']);
+    exit;
+}
+
+$adminSession = is_array($_SESSION['admin_user'] ?? null)
+    ? $_SESSION['admin_user']
+    : (is_array($_SESSION['admin'] ?? null) ? $_SESSION['admin'] : []);
+$adminId = (int)($adminSession['id'] ?? $_SESSION['admin_user_id'] ?? $_SESSION['admin_id'] ?? 0);
+$adminName = trim((string)($adminSession['name'] ?? $adminSession['email'] ?? $adminSession['username'] ?? $_SESSION['admin_user_name'] ?? 'admin'));
+if ($adminName === '') $adminName = 'admin';
+$adminRole = (string)($adminSession['role'] ?? $_SESSION['admin_role'] ?? 'admin');
+$writeUpiAudit = static function (string $action, string $status, string $details, int $transactionId, array $oldValues, array $newValues) use ($auditLogger, $adminId, $adminName, $adminRole): void {
+    $auditId = $auditLogger->log([
+        'action' => $action,
+        'entity_type' => 'payment',
+        'entity_id' => (string)$transactionId,
+        'user_id' => $adminId > 0 ? $adminId : null,
+        'user_name' => $adminName,
+        'actor_role' => $adminRole,
+        'old_values' => $oldValues,
+        'new_values' => $newValues,
+        'status' => $status,
+        'details' => $details,
+        'require_persistent' => true,
+    ]);
+    if ($auditId <= 0) {
+        throw new RuntimeException('Required manual UPI audit event was not persisted.');
+    }
+};
 
 try {
     // Check order exists and is pending
@@ -142,8 +184,28 @@ try {
         throw new RuntimeException('Verified UPI transaction could not be recorded.');
     }
 
+    $db->beginTransaction();
     $stockOk = PaymentManager::markOrderPaidAndAdjustStock($orderNumber, 'direct_upi', $utrReference);
     if (!$stockOk) {
+        if ($db->inTransaction()) $db->rollBack();
+        try {
+            $writeUpiAudit(
+                'manual_upi_payment_reconciliation_required',
+                'warning',
+                'Admin verified the UPI reference, but order and inventory reconciliation did not complete.',
+                $txnId,
+                ['payment_status' => 'pending'],
+                [
+                    'payment_status' => 'pending',
+                    'transaction_id' => $txnId,
+                    'utr_reference' => $utrReference,
+                    'amount' => (float)$order['total_amount'],
+                    'reconciliation_required' => true,
+                ]
+            );
+        } catch (Throwable $auditError) {
+            error_log('Manual UPI reconciliation audit failed: ' . $auditError->getMessage());
+        }
         http_response_code(503);
         echo json_encode([
             'success' => false,
@@ -155,6 +217,32 @@ try {
     }
 
     $cancelledOrder = strtolower((string)($order['fulfillment_status'] ?? '')) === 'cancelled';
+    $finalOrderStmt = $db->prepare('SELECT payment_status, fulfillment_status FROM orders WHERE order_number = ? LIMIT 1');
+    $finalOrderStmt->execute([$orderNumber]);
+    $finalOrder = $finalOrderStmt->fetch(\PDO::FETCH_ASSOC);
+    if (!$finalOrder || strtolower((string)($finalOrder['payment_status'] ?? '')) !== 'paid') {
+        throw new RuntimeException('Saved order payment status could not be confirmed after UPI verification.');
+    }
+    $writeUpiAudit(
+        'manual_upi_payment_verified',
+        'success',
+        'Admin verified the UPI reference and saved order payment and inventory reconciliation atomically.',
+        $txnId,
+        [
+            'payment_status' => (string)$order['payment_status'],
+            'fulfillment_status' => (string)($order['fulfillment_status'] ?? ''),
+        ],
+        [
+            'payment_status' => (string)$finalOrder['payment_status'],
+            'fulfillment_status' => (string)($finalOrder['fulfillment_status'] ?? ''),
+            'transaction_id' => $txnId,
+            'utr_reference' => $utrReference,
+            'amount' => (float)$order['total_amount'],
+            'stock_adjusted' => !$cancelledOrder,
+            'reconciliation_required' => $cancelledOrder,
+        ]
+    );
+    $db->commit();
     
     echo json_encode([
         'success' => true,
@@ -169,7 +257,12 @@ try {
     ]);
     
 } catch (Throwable $e) {
+    if ($db->inTransaction()) {
+        try { $db->rollBack(); } catch (Throwable $rollbackError) {
+            error_log('Manual UPI rollback failed: ' . $rollbackError->getMessage());
+        }
+    }
     error_log('UPI verify error: ' . $e->getMessage());
-    http_response_code(500);
-    echo json_encode(['success' => false, 'message' => 'Payment verification failed. Check the transaction ledger before retrying.']);
+    http_response_code(503);
+    echo json_encode(['success' => false, 'message' => 'Payment evidence may be saved, but order finalization and its required audit could not be confirmed. Check the transaction ledger before retrying.']);
 }

@@ -2290,6 +2290,73 @@ run_test("Sec55.4u1: Manual UPI verification accepts CSRF from its decoded JSON 
         && $csrfPos < $fieldPos;
 });
 
+$manualUpiSchemaSql = [
+    'CREATE TABLE orders (id INTEGER PRIMARY KEY, order_number TEXT UNIQUE, customer_id INTEGER, total_amount NUMERIC, payment_status TEXT, payment_method TEXT, payment_gateway TEXT, gateway_payment_id TEXT, fulfillment_status TEXT, order_status TEXT, status TEXT, notes TEXT, stock_decremented INTEGER DEFAULT 0, updated_at TEXT)',
+    'CREATE TABLE payment_transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NULL, order_number TEXT, customer_id INTEGER NULL, customer_name TEXT NULL, customer_phone TEXT NULL, gateway TEXT, payment_method TEXT, amount NUMERIC, currency TEXT, status TEXT, gateway_order_id TEXT NULL, gateway_payment_id TEXT NULL, gateway_signature TEXT NULL, utr_reference TEXT UNIQUE NULL, webhook_payload TEXT NULL, notes TEXT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP, gateway_event_id TEXT NULL, failure_reason TEXT NULL)',
+    'CREATE TABLE order_items (id INTEGER PRIMARY KEY, order_id INTEGER, product_id INTEGER, quantity INTEGER, variant_id INTEGER NULL)',
+    'CREATE TABLE products (id INTEGER PRIMARY KEY, sku TEXT, stock_qty INTEGER)',
+    'CREATE TABLE product_variants (id INTEGER PRIMARY KEY, stock_qty INTEGER)',
+    'CREATE TABLE inventory_ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER, variant_id INTEGER NULL, sku TEXT, movement_type TEXT, previous_qty INTEGER, adjustment_qty INTEGER, new_qty INTEGER, reason TEXT, reference_id TEXT, operator TEXT, created_at TEXT)',
+    "INSERT INTO orders (id,order_number,customer_id,total_amount,payment_status,payment_method,payment_gateway,gateway_payment_id,fulfillment_status,order_status,status,notes,stock_decremented) VALUES (10,'ORD-UPI-1',2,100,'pending','direct_upi',NULL,NULL,'processing','processing','processing','',0)",
+    'INSERT INTO order_items (id,order_id,product_id,quantity,variant_id) VALUES (1,10,20,2,NULL)',
+    "INSERT INTO products (id,sku,stock_qty) VALUES (20,'UPI-SKU-20',10)",
+];
+
+run_test("Sec55.4u2: Manual UPI approval commits the durable actor audit with paid order and stock", function() use ($manualUpiSchemaSql) {
+    $csrf = 'test-manual-upi-csrf';
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'name' => 'Test Owner', 'role' => 'super_admin'], 'csrf_token' => $csrf];
+    $inspect = "SELECT o.payment_status, p.status AS transaction_status, p.utr_reference, pr.stock_qty, a.action, a.user_id, a.user_name, a.actor_role, a.status AS audit_status FROM orders o JOIN payment_transactions p ON p.order_number = o.order_number JOIN products pr ON pr.id = 20 JOIN audit_logs a ON a.entity_id = CAST(p.id AS TEXT) WHERE o.order_number = 'ORD-UPI-1' ORDER BY a.id DESC LIMIT 1";
+    $res = invoke_endpoint('api/payments/upi_verify.php', $session, [], ['order_number' => 'ORD-UPI-1', 'utr_reference' => '123456789012', 'csrf_token' => $csrf], [], $manualUpiSchemaSql, $inspect, false, true);
+    $row = $res['inspect'][0] ?? [];
+    return $res['status'] === 200
+        && ($res['json']['success'] ?? false) === true
+        && ($row['payment_status'] ?? '') === 'paid'
+        && ($row['transaction_status'] ?? '') === 'captured'
+        && ($row['utr_reference'] ?? '') === '123456789012'
+        && (int)($row['stock_qty'] ?? -1) === 8
+        && ($row['action'] ?? '') === 'manual_upi_payment_verified'
+        && (int)($row['user_id'] ?? 0) === 1
+        && ($row['user_name'] ?? '') === 'Test Owner'
+        && ($row['actor_role'] ?? '') === 'super_admin'
+        && ($row['audit_status'] ?? '') === 'success';
+});
+
+run_test("Sec55.4u3: UPI audit insert failure rolls back paid order and stock but retains captured evidence", function() use ($manualUpiSchemaSql) {
+    $csrf = 'test-manual-upi-csrf';
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'name' => 'Test Owner', 'role' => 'super_admin'], 'csrf_token' => $csrf];
+    $auditSchema = 'CREATE TABLE audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, correlation_id TEXT NULL, user_id INTEGER NULL, user_name TEXT DEFAULT \'system\', actor_role TEXT DEFAULT \'admin\', action TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, old_values TEXT NULL, new_values TEXT NULL, status TEXT NOT NULL DEFAULT \'success\', details TEXT NULL, ip_address TEXT NULL, user_agent TEXT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP)';
+    $trigger = "CREATE TRIGGER reject_upi_audit BEFORE INSERT ON audit_logs BEGIN SELECT RAISE(FAIL, 'audit unavailable'); END";
+    $setup = array_merge($manualUpiSchemaSql, [$auditSchema, $trigger]);
+    $inspect = "SELECT o.payment_status, p.status AS transaction_status, p.utr_reference, pr.stock_qty, (SELECT COUNT(*) FROM audit_logs) AS audit_count FROM orders o JOIN payment_transactions p ON p.order_number = o.order_number JOIN products pr ON pr.id = 20 WHERE o.order_number = 'ORD-UPI-1'";
+    $res = invoke_endpoint('api/payments/upi_verify.php', $session, [], ['order_number' => 'ORD-UPI-1', 'utr_reference' => '123456789012', 'csrf_token' => $csrf], [], $setup, $inspect, false, true);
+    $row = $res['inspect'][0] ?? [];
+    return $res['status'] === 503
+        && ($res['json']['success'] ?? true) === false
+        && ($row['payment_status'] ?? '') === 'pending'
+        && ($row['transaction_status'] ?? '') === 'captured'
+        && ($row['utr_reference'] ?? '') === '123456789012'
+        && (int)($row['stock_qty'] ?? -1) === 10
+        && (int)($row['audit_count'] ?? -1) === 0;
+});
+
+run_test("Sec55.4u4: UPI inventory reconciliation failure retains evidence and persists a warning audit", function() use ($manualUpiSchemaSql) {
+    $csrf = 'test-manual-upi-csrf';
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'name' => 'Test Owner', 'role' => 'super_admin'], 'csrf_token' => $csrf];
+    $trigger = "CREATE TRIGGER reject_upi_inventory BEFORE INSERT ON inventory_ledger BEGIN SELECT RAISE(FAIL, 'inventory ledger unavailable'); END";
+    $setup = array_merge($manualUpiSchemaSql, [$trigger]);
+    $inspect = "SELECT o.payment_status, p.status AS transaction_status, pr.stock_qty, a.action, a.user_id, a.status AS audit_status FROM orders o JOIN payment_transactions p ON p.order_number = o.order_number JOIN products pr ON pr.id = 20 JOIN audit_logs a ON a.entity_id = CAST(p.id AS TEXT) WHERE o.order_number = 'ORD-UPI-1' ORDER BY a.id DESC LIMIT 1";
+    $res = invoke_endpoint('api/payments/upi_verify.php', $session, [], ['order_number' => 'ORD-UPI-1', 'utr_reference' => '123456789012', 'csrf_token' => $csrf], [], $setup, $inspect, false, true);
+    $row = $res['inspect'][0] ?? [];
+    return $res['status'] === 503
+        && ($res['json']['success'] ?? true) === false
+        && ($row['payment_status'] ?? '') === 'pending'
+        && ($row['transaction_status'] ?? '') === 'captured'
+        && (int)($row['stock_qty'] ?? -1) === 10
+        && ($row['action'] ?? '') === 'manual_upi_payment_reconciliation_required'
+        && (int)($row['user_id'] ?? 0) === 1
+        && ($row['audit_status'] ?? '') === 'warning';
+});
+
 run_test("Sec55.4v: UPI status polling is owner-gated and cannot mark orders paid", function() {
     $source = file_get_contents(__DIR__ . '/../api/payments/upi_status.php');
     return str_contains($source, 'Auth::getCurrentUser()')
