@@ -286,6 +286,14 @@ dt_assert("Tracking response is marked as saved-order status, not carrier live t
         && strpos($trackingBranch, "'carrier_live_tracking' => false") !== false
         && strpos($trackingBranch, "strtotime('-2 days')") === false
 );
+dt_assert("Tracking API uses the legacy-compatible status-history reader and reports its availability",
+    strpos($trackingBranch, '\\DTBrand\\ShippingTracking::readStatusEvents') !== false
+        && strpos($trackingBranch, "'status_history_available' => \$history['available']") !== false
+);
+dt_assert("Tracking API no longer hard-codes the newer history column or newest-first order",
+    strpos($trackingBranch, 'SELECT new_status, created_at') === false
+        && strpos($trackingBranch, 'ORDER BY id DESC') === false
+);
 dt_assert("Shipping address sheet no longer invents AWBs, addresses, or barcode data",
     strpos($shippingApi, "'carrier_label_generated' => false") !== false
         && strpos($shippingApi, "'barcode_svg_text' => null") !== false

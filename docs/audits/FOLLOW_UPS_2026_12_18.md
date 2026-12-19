@@ -166,3 +166,10 @@
 - Return requests are created with `refund_amount = 0` until an amount is recorded. The RMA dashboard previously summed these defaults and presented ₹0 as a known claim valuation. It now counts only saved positive amounts, displays `N/A` when no amount is recorded, and keeps saved case counts visible separately.
 - Recorded amounts use the inline rupee SVG. The per-case table still says “Not recorded” without a saved amount, and the payout note continues to distinguish a saved case amount from a verified payment-ledger payout.
 - Validation: customer RMA tracking (11 assertions), API security (305/305), full PHPUnit (174 tests, 1,116 assertions), Admin Comprehensive (181/181), comprehensive app suite (386/386), PHP lint for changed files, and `git diff --check` passed. No return, order, or payment records were changed.
+
+## 361. Keep shipment history compatible with legacy status columns
+
+- The tracking API selected only new_status, while supported older installations store the same transition in to_status. The query exception was swallowed, so AWB lookup showed a current status but silently returned no timeline.
+- Added a focused PDO history reader that accepts either column name, returns events oldest-to-newest, and reports whether history storage was readable. The tracking response now includes status_history_available so an empty ledger is distinguishable from an unavailable one.
+- Added SQLite regression coverage for current and legacy schemas, chronological order, a readable empty history, and a missing history table. CI now runs both the shipping admin suite and this compatibility test.
+- Validation: shipping admin suite (113 assertions), tracking history compatibility (4 scenarios), order status progression, full workspace PHP lint (2,206 files), PHPUnit (174 tests, 1,116 assertions), comprehensive app suite (386/386), and git diff --check passed. No order or shipment records were changed.

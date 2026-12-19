@@ -51,6 +51,11 @@ jobs:
       - name: Run Product List Control Regression Tests
         run: php tests/test_unit_product_list_controls.php
 
+      - name: Run Shipping Admin and Tracking Regression Suites
+        run: |
+          php tests/test_unit_shipping_admin.php
+          php tests/test_unit_shipping_tracking_history.php
+
   frontend-qa:
     name: Changed-File Frontend Quality
     runs-on: ubuntu-latest
