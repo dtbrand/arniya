@@ -7,6 +7,7 @@
 
 require_once __DIR__ . '/cors.php';
 cors_json();
+require_once __DIR__ . '/../src/ShippingTracking.php';
 
 $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
 
@@ -384,19 +385,14 @@ try {
             'delivered' => 'Delivered', 'cancelled' => 'Cancelled', 'return_initiated' => 'Return Initiated',
             'returned' => 'Returned'
         ];
+        $history = \DTBrand\ShippingTracking::readStatusEvents($pdo, (int)($orderRecord['id'] ?? 0));
         $events = [];
-        try {
-            $historyStmt = $pdo->prepare('SELECT new_status, created_at FROM order_status_history WHERE order_id = ? ORDER BY id DESC');
-            $historyStmt->execute([(int)$orderRecord['id']]);
-            foreach ($historyStmt->fetchAll(\PDO::FETCH_ASSOC) as $history) {
-                $historyStatus = strtolower(trim((string)($history['new_status'] ?? '')));
-                $events[] = [
-                    'status' => $statusLabels[$historyStatus] ?? ($historyStatus !== '' ? ucfirst(str_replace('_', ' ', $historyStatus)) : 'Unknown'),
-                    'timestamp' => !empty($history['created_at']) ? (string)$history['created_at'] : null
-                ];
-            }
-        } catch (\Throwable $e) {
-            // Legacy installations may not have an order status history table.
+        foreach ($history['events'] as $historyEvent) {
+            $historyStatus = strtolower(trim($historyEvent['status']));
+            $events[] = [
+                'status' => $statusLabels[$historyStatus] ?? ucfirst(str_replace('_', ' ', $historyStatus)),
+                'timestamp' => $historyEvent['timestamp']
+            ];
         }
 
         $trackingSource = (string)($orderRecord['tracking_number'] ?? '');
@@ -410,6 +406,7 @@ try {
             'carrier' => $carrier !== '' ? $carrier : 'Not assigned',
             'current_status' => $statusLabels[$storedStatus] ?? ($storedStatus !== '' ? ucfirst(str_replace('_', ' ', $storedStatus)) : 'Unknown'),
             'events' => $events,
+            'status_history_available' => $history['available'],
             'order_number' => $orderRecord['order_number'] ?? null
         ], JSON_PRETTY_PRINT);
         exit;
