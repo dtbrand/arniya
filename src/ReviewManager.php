@@ -642,14 +642,28 @@ class ReviewManager
                         updated_at = ?
                     WHERE id = ?
                 ");
-                $stmt->execute([$status, $admin, $now, $reason, $status, $reason, $now, $id]);
-
-                if ($stmt->rowCount() > 0 || true) {
-                    self::logAudit($id, $status, $admin, "Status changed to '$status'. Reason: $reason", $ip, $ua);
-                    return true;
+                if (!$stmt->execute([$status, $admin, $now, $reason, $status, $reason, $now, $id])) {
+                    return false;
                 }
-            } catch (Exception $e) {
+
+                // A zero affected-row count can mean either an unchanged
+                // review or a stale ID. Keep idempotent moderation successful,
+                // but never write an audit event for a review that does not exist.
+                $reviewExists = $stmt->rowCount() > 0;
+                if (!$reviewExists) {
+                    $check = $db->prepare('SELECT 1 FROM reviews WHERE id = ? LIMIT 1');
+                    $check->execute([$id]);
+                    $reviewExists = $check->fetchColumn() !== false;
+                }
+                if (!$reviewExists) return false;
+
+                self::logAudit($id, $status, $admin, "Status changed to '$status'. Reason: $reason", $ip, $ua);
+                return true;
+            } catch (\Throwable $e) {
                 error_log("ReviewManager::moderateReview error: " . $e->getMessage());
+                // A persistent database write failure must not fall through to
+                // the in-memory demo store and be reported as a saved change.
+                return false;
             }
         }
 
