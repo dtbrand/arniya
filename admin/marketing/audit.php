@@ -31,7 +31,11 @@ if ($pdo !== null && !Database::isMockMode()) {
     }
 }
 
-if (Database::isMockMode()) {
+if ($pdo === null && !Database::isDemoMode()) {
+    $auditLoadError = true;
+}
+
+if (Database::isDemoMode()) {
     $auditLogs = [
         ['id' => 1, 'coupon_code' => 'FESTIVE25', 'action' => 'created', 'actor' => 'Super Admin', 'details' => 'Created Festive Silk Promo (25% off up to ₹1,500)', 'created_at' => '2026-09-10 10:00:00'],
         ['id' => 2, 'coupon_code' => 'FESTIVE25', 'action' => 'redeemed', 'actor' => 'System', 'details' => 'Redeemed for order DT-ORD-90281 (Discount: ₹1,125.00)', 'created_at' => '2026-09-10 14:20:00'],
@@ -113,7 +117,7 @@ if (Database::isMockMode()) {
                 </div>
             </div>
 
-            <?php if (Database::isMockMode()): ?>
+            <?php if (Database::isDemoMode()): ?>
                 <div role="status" style="background:#FFFBEB;border:1px solid #FCD34D;color:#92400E;padding:11px 14px;border-radius:8px;margin-bottom:16px;font-weight:600;">Demo audit events are shown; these are not records from the live coupon audit ledger.</div>
             <?php elseif ($auditLoadError): ?>
                 <div role="alert" style="background:#FEF2F2;border:1px solid #FCA5A5;color:#991B1B;padding:11px 14px;border-radius:8px;margin-bottom:16px;font-weight:600;">Coupon audit records could not be loaded from the database.</div>
@@ -192,7 +196,7 @@ if (Database::isMockMode()) {
                         </thead>
                         <tbody>
                             <?php if (empty($auditLogs)): ?>
-                                <tr><td colspan="6" style="text-align:center;padding:24px;color:#64748B;">No coupon audit events found.</td></tr>
+                                <tr><td colspan="6" style="text-align:center;padding:24px;color:#64748B;"><?= $auditLoadError ? 'Coupon audit records are unavailable until the database can be read.' : 'No coupon audit events found.' ?></td></tr>
                             <?php endif; ?>
                             <?php foreach ($auditLogs as $log): ?>
                                 <tr>

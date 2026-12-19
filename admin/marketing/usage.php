@@ -94,11 +94,11 @@ if ($pdo !== null && !Database::isMockMode()) {
     } catch (\Throwable $e) {
         $usageLoadError = true;
     }
-} elseif (!Database::isMockMode()) {
+} elseif (!Database::isDemoMode()) {
     $usageLoadError = true;
 }
 
-if (Database::isMockMode()) {
+if (Database::isDemoMode()) {
     $usages = [
         ['id' => 1, 'coupon_code' => 'FESTIVE25', 'order_number' => 'DT-ORD-90281', 'customer_name' => 'Meera Ben', 'customer_phone' => '9825100000', 'order_subtotal' => 4500.00, 'discount_amount' => 1125.00, 'channel' => 'customer', 'created_at' => '2026-09-10 14:20:00'],
         ['id' => 2, 'coupon_code' => 'VIPRESELLER', 'order_number' => 'DT-ORD-90280', 'customer_name' => 'Pooja Fashion Hub', 'customer_phone' => '917046363528', 'order_subtotal' => 8900.00, 'discount_amount' => 1335.00, 'channel' => 'reseller', 'created_at' => '2026-09-09 11:15:00'],
@@ -185,7 +185,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                 </div>
             </div>
 
-            <?php if (Database::isMockMode()): ?>
+            <?php if (Database::isDemoMode()): ?>
                 <div role="status" style="background:#FFFBEB;border:1px solid #FCD34D;color:#92400E;padding:11px 14px;border-radius:8px;margin-bottom:16px;font-weight:600;">Demo redemption records are shown. CSV export is disabled because these are not live ledger entries.</div>
             <?php elseif ($usageLoadError): ?>
                 <div role="alert" style="background:#FEF2F2;border:1px solid #FCA5A5;color:#991B1B;padding:11px 14px;border-radius:8px;margin-bottom:16px;font-weight:600;">Coupon usage records could not be loaded from the database.</div>
@@ -241,7 +241,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                         </thead>
                         <tbody>
                             <?php if (empty($usages)): ?>
-                                <tr><td colspan="8" style="text-align:center;padding:24px;color:#64748B;">No coupon redemptions found.</td></tr>
+                                <tr><td colspan="8" style="text-align:center;padding:24px;color:#64748B;"><?= $usageLoadError ? 'Coupon redemption records are unavailable until the database can be read.' : 'No coupon redemptions found.' ?></td></tr>
                             <?php endif; ?>
                             <?php foreach ($usages as $u): ?>
                                 <tr>

@@ -76,20 +76,25 @@ $active_nav = "marketing";
 $couponsList = [];
 $totalRedemptions = 0;
 $couponListError = false;
+$couponActionsAvailable = $pdo !== null && !Database::isMockMode();
 
 if ($pdo !== null && !Database::isMockMode()) {
     try {
         $stmt = $pdo->query("SELECT * FROM coupons ORDER BY id DESC LIMIT 20");
         $couponsList = $stmt->fetchAll(\PDO::FETCH_ASSOC);
         foreach ($couponsList as $c) {
-            $totalRedemptions += (int)($c['times_used'] ?? 0);
+            $totalRedemptions += (int)($c['used_count'] ?? $c['times_used'] ?? 0);
         }
     } catch (\Throwable $e) {
         $couponListError = true;
     }
 }
 
-if (Database::isMockMode()) {
+if ($pdo === null && !Database::isDemoMode()) {
+    $couponListError = true;
+}
+
+if (Database::isDemoMode()) {
     $couponsList = [
         [
             'id' => 1,
@@ -155,7 +160,7 @@ $couponNotice = [
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title">
                         <span>Marketing Campaigns &amp; Promo Studio</span>
-                        <span class="adm-badge gold"><?= $activeCouponsCount ?> Active Promos</span>
+                        <span class="adm-badge gold"><?= $couponListError ? '—' : $activeCouponsCount ?> Active Promos</span>
                     </h1>
                     <p class="adm-page-subtitle">Manage top banners, festive flash sale countdowns, and discount coupon codes.</p>
                 </div>
@@ -174,7 +179,9 @@ $couponNotice = [
                     <?= htmlspecialchars($couponNotice[0], ENT_QUOTES, 'UTF-8') ?>
                 </div>
             <?php endif; ?>
-            <?php if ($couponListError): ?>
+            <?php if (Database::isDemoMode()): ?>
+                <div role="status" style="background:#FFFBEB;border:1px solid #FCD34D;color:#92400E;padding:12px 14px;border-radius:8px;margin-bottom:16px;font-weight:600;">Demo coupon records are shown. Changes and live campaign metrics require a connected database.</div>
+            <?php elseif ($couponListError): ?>
                 <div role="alert" style="background:#FEF2F2;border:1px solid #FCA5A5;color:#991B1B;padding:12px 14px;border-radius:8px;margin-bottom:16px;font-weight:600;">Coupons could not be loaded from the database. Demo coupons are hidden until the connection is restored.</div>
             <?php endif; ?>
 
@@ -187,7 +194,7 @@ $couponNotice = [
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val"><?= $activeCouponsCount ?> Active</div>
+                    <div class="adm-kpi-val"><?= $couponListError ? '—' : $activeCouponsCount ?><?= $couponListError ? ' unavailable' : ' Active' ?></div>
                     <div class="adm-kpi-bottom">
                         <span class="adm-kpi-delta up">Festive Silk Mela</span>
                     </div>
@@ -200,7 +207,7 @@ $couponNotice = [
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><rect x="3" y="3" width="18" height="18" rx="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="9" y1="21" x2="9" y2="9"></line></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val"><?= $totalRedemptions ?> Uses</div>
+                    <div class="adm-kpi-val"><?= $couponListError ? '— unavailable' : ($totalRedemptions . ' Uses') ?></div>
                     <div class="adm-kpi-bottom">
                         <span class="adm-kpi-delta up">Verified Checkout Savings</span>
                     </div>
@@ -213,9 +220,9 @@ $couponNotice = [
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val">100% Sent</div>
+                    <div class="adm-kpi-val">N/A</div>
                     <div class="adm-kpi-bottom">
-                        <span class="adm-kpi-delta up">Direct Customer Delivery</span>
+                        <span class="adm-kpi-delta">Delivery tracking is not connected</span>
                     </div>
                 </div>
                 
@@ -226,9 +233,9 @@ $couponNotice = [
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"></polyline><polyline points="17 6 23 6 23 12"></polyline></svg>
                         </div>
                     </div>
-                    <div class="adm-kpi-val">6.4x</div>
+                    <div class="adm-kpi-val">N/A</div>
                     <div class="adm-kpi-bottom">
-                        <span class="adm-kpi-delta up">WhatsApp + Direct B2B</span>
+                        <span class="adm-kpi-delta">Campaign attribution is not connected</span>
                     </div>
                 </div>
             </div>
@@ -237,7 +244,7 @@ $couponNotice = [
             <div class="adm-card">
                 <div class="adm-card-head" style="display:flex; justify-content:space-between; align-items:center;">
                     <h3 class="adm-card-title"><span>Active Coupons &amp; Promo Codes</span></h3>
-                    <button type="button" class="adm-btn-primary dt-btn-gold" style="font-weight:800; font-size:12px; height:32px; padding:0 12px; display:inline-flex; align-items:center; gap:5px;" onclick="document.getElementById('createCouponModal').style.display='flex';">
+                    <button type="button" class="adm-btn-primary dt-btn-gold" style="font-weight:800; font-size:12px; height:32px; padding:0 12px; display:inline-flex; align-items:center; gap:5px;" onclick="document.getElementById('createCouponModal').style.display='flex';" <?= $couponActionsAvailable ? '' : 'disabled aria-disabled="true" title="Coupon changes require a live database connection"' ?>>
                         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="#111827" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
                         <span>+ Create New Coupon</span>
                     </button>
@@ -266,7 +273,7 @@ $couponNotice = [
                                     ? ($cp['discount_value'] . '% Off')
                                     : ('₹' . number_format((float)($cp['discount_value'] ?? 0)) . ' Flat Off');
                                 $minAmt = (float)($cp['min_order_value'] ?? $cp['min_order_amount'] ?? 0);
-                                $used = (int)($cp['times_used'] ?? 0);
+                                $used = (int)($cp['used_count'] ?? $cp['times_used'] ?? 0);
                                 $status = strtolower($cp['status'] ?? 'active');
                                 ?>
                                 <tr id="coupon-row-<?= $cp['id'] ?>">
@@ -282,7 +289,7 @@ $couponNotice = [
                                                 <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                                                 <input type="hidden" name="action" value="delete_coupon">
                                                 <input type="hidden" name="id" value="<?= (int)$cp['id'] ?>">
-                                                <button type="submit" class="adm-btn-secondary adm-btn-sm" style="color:#DC2626; border-color:#FECACA; background:#FEF2F2;">Delete</button>
+                                                <button type="submit" class="adm-btn-secondary adm-btn-sm" style="color:#DC2626; border-color:#FECACA; background:#FEF2F2;" <?= $couponActionsAvailable ? '' : 'disabled aria-disabled="true" title="Coupon changes require a live database connection"' ?>>Delete</button>
                                             </form>
                                         </div>
                                     </td>
@@ -325,7 +332,7 @@ $couponNotice = [
             </div>
             <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:8px;">
                 <button type="button" class="dt-btn dt-btn-pale" onclick="document.getElementById('createCouponModal').style.display='none';">Cancel</button>
-                <button type="submit" class="dt-btn dt-btn-gold" style="font-weight:800;">Save Coupon</button>
+                <button type="submit" class="dt-btn dt-btn-gold" style="font-weight:800;" <?= $couponActionsAvailable ? '' : 'disabled aria-disabled="true" title="Coupon changes require a live database connection"' ?>>Save Coupon</button>
             </div>
         </form>
     </div>

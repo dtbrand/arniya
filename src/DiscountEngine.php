@@ -103,7 +103,7 @@ class DiscountEngine
             ];
         }
 
-        if (!$dbCoupon && Database::isMockMode() && empty($availableCoupons)) {
+        if (!$dbCoupon && Database::isDemoMode() && empty($availableCoupons)) {
             $seedCoupons = [
                 'FESTIVE25' => ['id' => 1, 'code' => 'FESTIVE25', 'title' => 'Festive Silk Promo', 'discount_type' => 'percentage', 'discount_value' => 25.0, 'min_order_value' => 1999.0, 'max_discount' => 1500.0, 'usage_limit' => 500, 'used_count' => 148, 'channel' => 'all', 'status' => 'active'],
                 'VIPRESELLER' => ['id' => 2, 'code' => 'VIPRESELLER', 'title' => 'VIP Reseller Boost', 'discount_type' => 'percentage', 'discount_value' => 15.0, 'min_order_value' => 3000.0, 'max_discount' => 2000.0, 'usage_limit' => 200, 'used_count' => 88, 'channel' => 'reseller', 'status' => 'active'],

@@ -21,6 +21,7 @@ $active_nav = "marketing";
 $pdo = Database::getConnection();
 $expiredCoupons = [];
 $expiredLoadError = false;
+$couponActionsAvailable = $pdo !== null && !Database::isMockMode();
 
 if ($pdo !== null && !Database::isMockMode()) {
     try {
@@ -31,7 +32,11 @@ if ($pdo !== null && !Database::isMockMode()) {
     }
 }
 
-if (Database::isMockMode()) {
+if ($pdo === null && !Database::isDemoMode()) {
+    $expiredLoadError = true;
+}
+
+if (Database::isDemoMode()) {
     $expiredCoupons = [
         ['id' => 5, 'code' => 'SUMMEREXPIRED', 'title' => 'Summer Clearance', 'discount_type' => 'flat', 'discount_value' => 300.00, 'min_order_value' => 1500.00, 'max_discount' => 300.00, 'usage_limit' => 100, 'used_count' => 100, 'channel' => 'all', 'status' => 'expired', 'starts_at' => '2025-06-01', 'expires_at' => '2025-08-31', 'reason' => 'Quota Exhausted & Past End Date'],
         ['id' => 6, 'code' => 'DIWALI2024', 'title' => 'Diwali 2024 Past Campaign', 'discount_type' => 'percentage', 'discount_value' => 20.00, 'min_order_value' => 2000.00, 'max_discount' => 1000.00, 'usage_limit' => 250, 'used_count' => 210, 'channel' => 'all', 'status' => 'expired', 'starts_at' => '2024-10-01', 'expires_at' => '2024-11-15', 'reason' => 'Past Promotion Window'],
@@ -91,7 +96,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title" style="display:flex; align-items:center; gap:8px; margin:0;">
                         <span>Expired &amp; Exhausted Promo Codes</span>
-                        <span class="adm-badge danger"><?= count($expiredCoupons) ?> Expired</span>
+                        <span class="adm-badge danger"><?= $expiredLoadError ? '—' : count($expiredCoupons) ?> Expired</span>
                     </h1>
                     <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Section 26: Depleted or expired voucher codes preserved for accounting audit. Reactivate or extend expiry with 1 click.</p>
                 </div>
@@ -103,7 +108,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                 </div>
             </div>
 
-            <?php if (Database::isMockMode()): ?>
+            <?php if (Database::isDemoMode()): ?>
                 <div role="status" style="background:#FFFBEB;border:1px solid #FCD34D;color:#92400E;padding:11px 14px;border-radius:8px;margin-bottom:16px;font-weight:600;">Demo expired coupons are shown. Changes are unavailable until the live database connects.</div>
             <?php elseif ($expiredLoadError): ?>
                 <div role="alert" style="background:#FEF2F2;border:1px solid #FCA5A5;color:#991B1B;padding:11px 14px;border-radius:8px;margin-bottom:16px;font-weight:600;">Expired coupon records could not be loaded from the database.</div>
@@ -155,7 +160,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                         </thead>
                         <tbody>
                             <?php if (empty($expiredCoupons)): ?>
-                                <tr><td colspan="6" style="text-align:center;padding:24px;color:#64748B;">No expired or inactive coupons found.</td></tr>
+                                <tr><td colspan="6" style="text-align:center;padding:24px;color:#64748B;"><?= $expiredLoadError ? 'Expired coupon records are unavailable until the database can be read.' : 'No expired or inactive coupons found.' ?></td></tr>
                             <?php endif; ?>
                             <?php foreach ($expiredCoupons as $c): 
                                 $type = strtolower((string)($c['discount_type'] ?? 'percentage'));
@@ -185,7 +190,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                                         </div>
                                     </td>
                                     <td style="text-align:right;">
-                                        <button type="button" class="dt-btn dt-btn-gold" style="height:28px; padding:0 10px; font-size:11.5px; font-weight:800;" onclick="reactivateCoupon(<?= $c['id'] ?>, <?php echo htmlspecialchars(json_encode((string)($c['code'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">
+                                        <button type="button" class="dt-btn dt-btn-gold" style="height:28px; padding:0 10px; font-size:11.5px; font-weight:800;" onclick="reactivateCoupon(<?= $c['id'] ?>, <?php echo htmlspecialchars(json_encode((string)($c['code'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)" <?= $couponActionsAvailable ? '' : 'disabled aria-disabled="true" title="Coupon changes require a live database connection"' ?>>
                                             + Extend (+30 Days)
                                         </button>
                                     </td>
