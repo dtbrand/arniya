@@ -140,8 +140,9 @@ try {
         case 'users':
             $users = $manager->getAdminUsers();
             $readStatus = $manager->getReadStatus('admin_users');
+            $sessionCountsStatus = $manager->getReadStatus('admin_session_counts');
             if ($readStatus === 'query_error') http_response_code(503);
-            echo json_encode(['success' => $readStatus !== 'query_error', 'action' => $action, 'data_status' => $readStatus, 'count' => count($users), 'data' => $users]);
+            echo json_encode(['success' => $readStatus !== 'query_error', 'action' => $action, 'data_status' => $readStatus, 'session_counts_status' => $sessionCountsStatus, 'count' => count($users), 'data' => $users]);
             break;
 
         case 'create_user':

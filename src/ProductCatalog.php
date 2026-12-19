@@ -2845,11 +2845,28 @@ class ProductCatalog
         if ($delta === 0) {
             return ['success' => false, 'message' => 'Stock adjustment must be a non-zero quantity.'];
         }
+        $movementType = trim($movementType);
+        if ($movementType === '') {
+            $rLower = strtolower($reason);
+            if (strpos($rLower, 'audit') !== false || strpos($rLower, 'reconcil') !== false || strpos($rLower, 'physical count') !== false) {
+                $movementType = 'adjustment';
+            } elseif (strpos($rLower, 'inward') !== false || strpos($rLower, 'receive') !== false || strpos($rLower, 'consignment') !== false) {
+                $movementType = 'inward';
+            } elseif (strpos($rLower, 'outward') !== false || strpos($rLower, 'dispatch') !== false) {
+                $movementType = 'outward';
+            } else {
+                $movementType = $delta > 0 ? 'inward' : 'outward';
+            }
+        }
         if ($movementType !== '' && !in_array($movementType, ['inward', 'outward', 'adjustment'], true)) {
             return ['success' => false, 'message' => 'Unsupported stock movement type.'];
         }
         if (($movementType === 'inward' && $delta < 0) || ($movementType === 'outward' && $delta > 0)) {
-            return ['success' => false, 'message' => 'Movement type does not match the quantity direction; no stock was changed.'];
+            return [
+                'success' => false,
+                'error' => 'invalid_movement_direction',
+                'message' => 'Movement type does not match the quantity direction; no stock was changed.'
+            ];
         }
         $pdo = Database::getConnection();
         if ($pdo === null || Database::isMockMode()) {
@@ -2942,20 +2959,6 @@ class ProductCatalog
                 $variantUpdate = $pdo->prepare('UPDATE product_variants SET stock_qty = ? WHERE id = ? AND product_id = ?');
                 $variantUpdate->execute([$newVariantQty, $variantId, $id]);
                 if ($variantUpdate->rowCount() !== 1) throw new \RuntimeException('Variant stock update could not be confirmed.');
-            }
-
-            // Determine movement type
-            if ($movementType === '') {
-                $rLower = strtolower($reason);
-                if (strpos($rLower, 'inward') !== false || strpos($rLower, 'receive') !== false || strpos($rLower, 'consignment') !== false) {
-                    $movementType = 'inward';
-                } elseif (strpos($rLower, 'outward') !== false || strpos($rLower, 'dispatch') !== false) {
-                    $movementType = 'outward';
-                } elseif (strpos($rLower, 'audit') !== false || strpos($rLower, 'reconcil') !== false || strpos($rLower, 'physical count') !== false) {
-                    $movementType = 'adjustment';
-                } else {
-                    $movementType = $delta >= 0 ? 'inward' : 'outward';
-                }
             }
 
             $sku = (string)(($variantRow['sku'] ?? '') ?: ($row['sku'] ?? ('SKU-' . $id)));

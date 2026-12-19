@@ -1608,6 +1608,9 @@ class PaymentManager
                 $orderNum = $ord['order_number'];
                 $orderAmt = (float)($ord['total_amount'] ?? 0);
                 $orderStatus = (string)($ord['payment_status'] ?? 'pending');
+                $normalizedOrderStatus = strtolower(trim($orderStatus));
+                $refundOrderStatuses = ['refunded', 'partially_refunded'];
+                $isRefundOrder = in_array($normalizedOrderStatus, $refundOrderStatuses, true);
 
                 // Find corresponding captured transaction
                 $txStmt = $db->prepare("
@@ -1622,16 +1625,28 @@ class PaymentManager
                     $transactions,
                     static fn(array $transaction): bool => strtolower((string)($transaction['status'] ?? '')) === 'captured'
                 ));
+                $refundedTransactions = array_values(array_filter(
+                    $transactions,
+                    static fn(array $transaction): bool => strtolower((string)($transaction['status'] ?? '')) === 'refunded'
+                ));
+                $recordedRefundAmount = array_sum(array_map(
+                    static fn(array $transaction): float => max(0.0, (float)($transaction['amount'] ?? 0)),
+                    $refundedTransactions
+                ));
                 // A later failed retry must not hide an earlier successful capture.
                 // Prefer the newest captured row for reconciliation, falling back to
                 // the newest attempt only when no capture exists.
-                $tx = $capturedTransactions[0] ?? ($transactions[0] ?? null);
+                $tx = $isRefundOrder && $refundedTransactions !== []
+                    ? $refundedTransactions[0]
+                    : ($capturedTransactions[0] ?? ($transactions[0] ?? null));
                 $failedAttemptCount = count(array_filter(
                     $transactions,
                     static fn(array $transaction): bool => strtolower((string)($transaction['status'] ?? '')) === 'failed'
                 ));
 
-                $txAmt = $tx ? (float)$tx['amount'] : 0.0;
+                $txAmt = $isRefundOrder && $refundedTransactions !== []
+                    ? $recordedRefundAmount
+                    : ($tx ? (float)$tx['amount'] : 0.0);
                 $txStatus = $tx ? strtolower((string)$tx['status']) : 'none';
                 $txGateway = $tx ? (string)$tx['gateway'] : ($ord['payment_gateway'] ?: 'unknown');
                 $txRef = $tx ? ($tx['gateway_payment_id'] ?: $tx['utr_reference'] ?: '-') : '-';
@@ -1656,7 +1671,42 @@ class PaymentManager
                     $discrepancyCount++;
                     $recordDiscrepancyAmount = $orderAmt;
                     $discrepancyAmount += $recordDiscrepancyAmount;
-                } elseif ($orderStatus === 'paid') {
+                } elseif ($isRefundOrder) {
+                    if ($refundedTransactions === []) {
+                        $status = 'refund_ledger_missing';
+                        $note = $normalizedOrderStatus === 'refunded'
+                            ? 'Order is marked fully refunded, but no processed refund transaction is recorded.'
+                            : 'Order is marked partially refunded, but no processed refund transaction is recorded.';
+                        $recordDiscrepancyAmount = $normalizedOrderStatus === 'refunded' ? $orderAmt : 0.0;
+                        $discrepancyCount++;
+                        $discrepancyAmount += $recordDiscrepancyAmount;
+                    } elseif ($normalizedOrderStatus === 'refunded') {
+                        $refundDifference = abs($orderAmt - $recordedRefundAmount);
+                        if ($orderAmt <= 0 || $recordedRefundAmount <= 0 || $refundDifference > 0.05) {
+                            $status = 'refund_amount_mismatch';
+                            $note = 'Order is marked fully refunded, but the recorded refund total does not match the order total.';
+                            $recordDiscrepancyAmount = $refundDifference > 0.05 ? $refundDifference : max($orderAmt, $recordedRefundAmount);
+                            $discrepancyCount++;
+                            $discrepancyAmount += $recordDiscrepancyAmount;
+                        } else {
+                            $status = 'refunded_recorded';
+                            $note = 'Full refund is recorded in the payment ledger and matches the order total.';
+                            $recordDiscrepancyAmount = 0.0;
+                        }
+                    } elseif ($orderAmt <= 0 || $recordedRefundAmount <= 0 || $recordedRefundAmount >= $orderAmt - 0.05) {
+                        $status = 'refund_amount_mismatch';
+                        $note = 'Order is marked partially refunded, but the recorded refund total is missing or not below the order total.';
+                        $recordDiscrepancyAmount = abs($orderAmt - $recordedRefundAmount);
+                        $discrepancyCount++;
+                        $discrepancyAmount += $recordDiscrepancyAmount;
+                    } else {
+                        $status = 'partial_refund_recorded';
+                        $remainingAmount = max(0.0, $orderAmt - $recordedRefundAmount);
+                        $note = 'Partial refund of ₹' . number_format($recordedRefundAmount, 2, '.', ',')
+                            . ' is recorded; ₹' . number_format($remainingAmount, 2, '.', ',') . ' remains after the refund.';
+                        $recordDiscrepancyAmount = 0.0;
+                    }
+                } elseif ($normalizedOrderStatus === 'paid') {
                     if ($duplicateCaptureCount > 0 || $latePaymentCount > 0) {
                         $status = $duplicateCaptureCount > 0
                             ? 'duplicate_capture_review'
@@ -1667,6 +1717,12 @@ class PaymentManager
                         $note = implode(' ', $reviewNotes);
                         $discrepancyCount++;
                         $recordDiscrepancyAmount = $orderAmt * ($duplicateCaptureCount + $latePaymentCount);
+                        $discrepancyAmount += $recordDiscrepancyAmount;
+                    } elseif ($refundedTransactions !== []) {
+                        $status = 'refund_order_status_mismatch';
+                        $note = 'A processed refund is recorded, but the order still shows paid; review the saved order status.';
+                        $recordDiscrepancyAmount = $recordedRefundAmount;
+                        $discrepancyCount++;
                         $discrepancyAmount += $recordDiscrepancyAmount;
                     } elseif (!$tx || $txStatus !== 'captured') {
                         $status = 'missing_gateway';
@@ -1686,7 +1742,7 @@ class PaymentManager
                                 . $failedAttemptCount . ' failed payment attempt(s) also recorded.';
                         }
                     }
-                } elseif (strtolower($orderStatus) === 'credit' && (!$tx || $txStatus !== 'captured')) {
+                } elseif ($normalizedOrderStatus === 'credit' && (!$tx || $txStatus !== 'captured')) {
                     // Trade-credit orders create a customer receivable rather
                     // than a gateway capture. Keep them out of gateway variance
                     // and report the saved customer-account balance separately.
@@ -1716,7 +1772,13 @@ class PaymentManager
                     }
                     if ($status !== 'credit_customer_review') $recordDiscrepancyAmount = 0.0;
                 } else {
-                    if ($tx && $txStatus === 'captured') {
+                    if ($refundedTransactions !== []) {
+                        $status = 'refund_order_status_mismatch';
+                        $note = 'A processed refund is recorded, but the order payment status is not marked refunded; review the saved order status.';
+                        $recordDiscrepancyAmount = $recordedRefundAmount;
+                        $discrepancyCount++;
+                        $discrepancyAmount += $recordDiscrepancyAmount;
+                    } elseif ($tx && $txStatus === 'captured') {
                         $status = 'unpaid_order';
                         $note = 'Payment was captured by gateway, but order status remains unpaid/pending!';
                         $unpaidCapturedCount++;

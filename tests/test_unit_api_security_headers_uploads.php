@@ -3773,6 +3773,48 @@ run_test("Sec55.4fb: Stock adjustment API rejects fractional quantities", functi
     return $res['status'] === 400 && str_contains($res['json']['message'] ?? '', 'whole number');
 });
 
+run_test("Sec55.4fb1: Stock API infers omitted movement types without contradicting quantity sign", function() {
+    $session = [
+        'admin_logged_in' => true,
+        'admin_user' => ['id' => 1, 'role' => 'super_admin', 'name' => 'Audit Admin'],
+        'csrf_token' => 'test-csrf'
+    ];
+    $schema = [
+        'CREATE TABLE products (id INTEGER PRIMARY KEY, stock_qty INTEGER NOT NULL, title TEXT, sku TEXT)',
+        "INSERT INTO products VALUES (1,10,'Inventory test item','INV-TEST-1')",
+        'CREATE TABLE inventory_ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER, variant_id INTEGER NULL, sku TEXT, movement_type TEXT, previous_qty INTEGER, adjustment_qty INTEGER, new_qty INTEGER, reason TEXT, reference_id TEXT, operator TEXT, created_at TEXT)',
+    ];
+    $badInward = invoke_endpoint('api/products.php', $session, [], [
+        'action' => 'adjust_stock', 'id' => 1, 'delta' => -2, 'reason' => 'Inward receipt correction', 'csrf_token' => 'test-csrf'
+    ], [], $schema, 'SELECT stock_qty FROM products WHERE id = 1');
+    $badOutward = invoke_endpoint('api/products.php', $session, [], [
+        'action' => 'adjust_stock', 'id' => 1, 'delta' => 2, 'reason' => 'Outward dispatch correction', 'csrf_token' => 'test-csrf'
+    ], [], $schema, 'SELECT stock_qty FROM products WHERE id = 1');
+    $validAdjustment = invoke_endpoint('api/products.php', $session, [], [
+        'action' => 'adjust_stock', 'id' => 1, 'delta' => -2, 'reason' => 'Physical count reconciliation', 'csrf_token' => 'test-csrf'
+    ], [], $schema, 'SELECT movement_type, adjustment_qty, previous_qty, new_qty FROM inventory_ledger');
+    $neutralOutward = invoke_endpoint('api/products.php', $session, [], [
+        'action' => 'adjust_stock', 'id' => 1, 'delta' => -2, 'reason' => 'Admin quick adjustment', 'csrf_token' => 'test-csrf'
+    ], [], $schema, 'SELECT movement_type, adjustment_qty FROM inventory_ledger');
+
+    return $badInward['status'] === 400
+        && ($badInward['json']['success'] ?? true) === false
+        && (int)($badInward['inspect'][0]['stock_qty'] ?? -1) === 10
+        && ($badInward['json']['error'] ?? '') === 'invalid_movement_direction'
+        && $badOutward['status'] === 400
+        && ($badOutward['json']['success'] ?? true) === false
+        && (int)($badOutward['inspect'][0]['stock_qty'] ?? -1) === 10
+        && ($badOutward['json']['error'] ?? '') === 'invalid_movement_direction'
+        && $validAdjustment['status'] === 200
+        && ($validAdjustment['json']['success'] ?? false) === true
+        && ($validAdjustment['inspect'][0]['movement_type'] ?? '') === 'adjustment'
+        && (int)($validAdjustment['inspect'][0]['adjustment_qty'] ?? 0) === -2
+        && $neutralOutward['status'] === 200
+        && ($neutralOutward['json']['success'] ?? false) === true
+        && ($neutralOutward['inspect'][0]['movement_type'] ?? '') === 'outward'
+        && (int)($neutralOutward['inspect'][0]['adjustment_qty'] ?? 0) === -2;
+});
+
 run_test("Sec55.4fc: Manual stock adjustment API rejects unsupported movement types", function() {
     $session = [
         'admin_logged_in' => true,
