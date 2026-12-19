@@ -28,7 +28,7 @@ test.describe("DT Brand's Core E-Commerce & Admin Flows", () => {
                 set: () => {},
             });
         });
-        await page.route('**/api/cart.php', async (route) => {
+        await page.route('**/api/cart.php**', async (route) => {
             if (route.request().method() === 'GET') {
                 await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, cart_owner: 'account:customer:22', items: [] }) });
                 return;
@@ -59,7 +59,7 @@ test.describe("DT Brand's Core E-Commerce & Admin Flows", () => {
                 set: () => {},
             });
         });
-        await page.route('**/api/cart.php', async (route) => {
+        await page.route('**/api/cart.php**', async (route) => {
             if (route.request().method() === 'GET') {
                 await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, cart_owner: 'account:customer:22', items: [] }) });
                 return;
@@ -70,21 +70,10 @@ test.describe("DT Brand's Core E-Commerce & Admin Flows", () => {
         });
 
         await page.goto('/shop.php', { waitUntil: 'domcontentloaded' });
-        try {
-            await expect
-                .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('dtbrands_cart') || '[]')[0]?.id))
-                .toBe(1201);
-            await expect.poll(() => postedCarts.some((payload) => payload.items?.some((item) => item.id === 1201))).toBe(true);
-        } catch (error) {
-            const state = await page.evaluate(() => ({
-                owner: localStorage.getItem('dtbrands_cart_owner'),
-                cart: localStorage.getItem('dtbrands_cart'),
-                transition: window.DT_CART_OWNER_TRANSITION,
-                user: window.DT_CURRENT_USER,
-            }));
-            error.message += `\nCart promotion debug: ${JSON.stringify({ state, postedCarts })}`;
-            throw error;
-        }
+        await expect
+            .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('dtbrands_cart') || '[]')[0]?.id))
+            .toBe(1201);
+        await expect.poll(() => postedCarts.some((payload) => payload.items?.some((item) => item.id === 1201))).toBe(true);
         expect(await page.evaluate(() => localStorage.getItem('dtbrands_cart_owner'))).toBe('account:customer:22');
         expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dtbrands_cart') || '[]')[0]?.id)).toBe(1201);
     });
@@ -100,7 +89,7 @@ test.describe("DT Brand's Core E-Commerce & Admin Flows", () => {
                 set: () => {},
             });
         });
-        await page.route('**/api/cart.php', async (route) => {
+        await page.route('**/api/cart.php**', async (route) => {
             if (route.request().method() === 'GET') {
                 await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, cart_owner: 'guest', items: [] }) });
                 return;
@@ -118,7 +107,7 @@ test.describe("DT Brand's Core E-Commerce & Admin Flows", () => {
     test('Cart keeps local items and offers retry when server sync fails', async ({ page }) => {
         let syncRequests = 0;
         await page.addInitScript(() => localStorage.removeItem('dtbrands_cart'));
-        await page.route('**/api/cart.php', async (route) => {
+        await page.route('**/api/cart.php**', async (route) => {
             if (route.request().method() !== 'POST') {
                 await route.fulfill({
                     status: 200,
@@ -170,7 +159,7 @@ test.describe("DT Brand's Core E-Commerce & Admin Flows", () => {
     test('Checkout cart clear failure survives reload without restoring the stale server bag', async ({ page }) => {
         const postActions = [];
         await page.addInitScript(() => localStorage.removeItem('dtbrands_cart'));
-        await page.route('**/api/cart.php', async (route) => {
+        await page.route('**/api/cart.php**', async (route) => {
             if (route.request().method() !== 'POST') {
                 await route.fulfill({
                     status: 200,
