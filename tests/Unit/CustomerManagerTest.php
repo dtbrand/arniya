@@ -305,6 +305,36 @@ class CustomerManagerTest extends TestCase
         $this->assertEquals('27ABCDE1234F1Z5', $row['gstin']);
     }
 
+    public function testUpdateNormalizesFormattedIndianPhoneNumber(): void
+    {
+        $pdo = $this->createSqliteDatabase();
+        $customer = CustomerManager::create(['name' => 'Phone Update Customer', 'phone' => '9844444444']);
+        $id = $customer['id'];
+
+        $result = CustomerManager::update($id, ['phone' => '+91 98765-43210']);
+
+        $this->assertTrue($result['success']);
+        $stmt = $pdo->prepare('SELECT phone FROM customers WHERE id = ?');
+        $stmt->execute([$id]);
+        $this->assertSame('9876543210', $stmt->fetchColumn());
+        $this->assertSame($id, CustomerManager::getByPhone('+91 98765 43210')['id']);
+    }
+
+    public function testUpdateRejectsInvalidPhoneAndPreservesStoredIdentity(): void
+    {
+        $pdo = $this->createSqliteDatabase();
+        $customer = CustomerManager::create(['name' => 'Phone Update Customer', 'phone' => '9844444444']);
+        $id = $customer['id'];
+
+        $result = CustomerManager::update($id, ['phone' => '123']);
+
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('valid 10-digit Indian mobile number', $result['message']);
+        $stmt = $pdo->prepare('SELECT phone FROM customers WHERE id = ?');
+        $stmt->execute([$id]);
+        $this->assertSame('9844444444', $stmt->fetchColumn());
+    }
+
     public function testInMemorySqliteUpdateInvalidStatusOrTypeRejected(): void
     {
         $this->createSqliteDatabase();

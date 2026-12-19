@@ -27,6 +27,16 @@ require_once __DIR__ . '/RateLimiter.php';
 class SystemManager
 {
     private const EXECUTABLE_CRON_JOBS = ['order_timeout_cleanup', 'backup_hourly_snapshot'];
+    private const SETTINGS_SECTION_KEYS = [
+        'general' => ['site_name', 'tagline', 'admin_email', 'support_phone', 'whatsapp_number', 'timezone', 'currency_code', 'currency_symbol', 'date_format', 'app_name', 'app_url', 'store_email', 'store_phone', 'store_whatsapp', 'currency', 'business_address', 'upi_vpa', 'items_per_page', 'enable_registration', 'enable_reviews', 'enable_wishlist', 'enable_catalogue_mode', 'debug_mode'],
+        'mail' => ['mail_driver', 'smtp_host', 'smtp_port', 'smtp_user', 'smtp_username', 'smtp_pass', 'smtp_password', 'smtp_encryption', 'from_email', 'from_name', 'mail_from_email', 'mail_from_name'],
+        'seo' => ['meta_title', 'meta_description', 'meta_keywords', 'og_image', 'canonical_url', 'ga_id', 'gsc_verification', 'robots'],
+        'b2b' => ['min_order_qty', 'min_order_amount', 'gst_required', 'wholesale_discount_pct', 'credit_days_allowed', 'min_wholesale_order', 'min_reseller_order', 'cod_min_order', 'cod_max_order', 'cod_fee', 'reseller_commission_pct', 'credit_period_days', 'low_stock_threshold', 'auto_approve_wholesale', 'auto_approve_reseller', 'require_gst_wholesale', 'require_pan_reseller'],
+        'payments' => ['upi_id', 'upi_merchant_code', 'razorpay_key_id', 'razorpay_key_secret', 'razorpay_webhook_secret', 'razorpay_mode', 'cashfree_app_id', 'cashfree_secret_key', 'cashfree_secret', 'cashfree_mode', 'upi_vpa_primary', 'upi_mcc', 'upi_qr_expiry_min', 'enable_cod', 'enable_upi', 'enable_razorpay', 'enable_cashfree'],
+        'security' => ['session_lifetime_min', 'max_login_attempts', 'lockout_minutes', 'enforce_2fa', 'require_strong_passwords', 'ip_whitelist', 'session_timeout', 'lockout_duration', 'min_password_length', 'audit_retention_days', 'log_retention_days', 'force_https', 'enable_2fa', 'rate_limit_api', 'log_all_requests'],
+        'notifications_settings' => ['whatsapp_notify_orders', 'email_notify_orders', 'sms_notify_orders', 'telegram_notify_orders'],
+        'maintenance' => ['maintenance_message', 'maintenance_eta', 'maintenance_whitelist_ips'],
+    ];
 
     private static ?self $instance = null;
     private ?\PDO $pdo = null;
@@ -202,18 +212,8 @@ class SystemManager
             }
         }
 
-        $sectionKeys = [
-            'general' => ['site_name', 'tagline', 'admin_email', 'support_phone', 'whatsapp_number', 'timezone', 'currency_code', 'currency_symbol', 'date_format', 'app_name', 'app_url', 'store_email', 'store_phone', 'store_whatsapp', 'currency', 'business_address', 'upi_vpa', 'items_per_page', 'enable_registration', 'enable_reviews', 'enable_wishlist', 'enable_catalogue_mode', 'debug_mode'],
-            'mail' => ['mail_driver', 'smtp_host', 'smtp_port', 'smtp_user', 'smtp_username', 'smtp_pass', 'smtp_password', 'smtp_encryption', 'from_email', 'from_name', 'mail_from_email', 'mail_from_name'],
-            'seo' => ['meta_title', 'meta_description', 'meta_keywords', 'og_image', 'canonical_url', 'ga_id', 'gsc_verification', 'robots'],
-            'b2b' => ['min_order_qty', 'min_order_amount', 'gst_required', 'wholesale_discount_pct', 'credit_days_allowed', 'min_wholesale_order', 'min_reseller_order', 'cod_min_order', 'cod_max_order', 'cod_fee', 'reseller_commission_pct', 'credit_period_days', 'low_stock_threshold', 'auto_approve_wholesale', 'auto_approve_reseller', 'require_gst_wholesale', 'require_pan_reseller'],
-            'payments' => ['upi_id', 'upi_merchant_code', 'razorpay_key_id', 'razorpay_key_secret', 'razorpay_webhook_secret', 'razorpay_mode', 'cashfree_app_id', 'cashfree_secret_key', 'cashfree_secret', 'cashfree_mode', 'upi_vpa_primary', 'upi_mcc', 'upi_qr_expiry_min', 'enable_cod', 'enable_upi', 'enable_razorpay', 'enable_cashfree'],
-            'security' => ['session_lifetime_min', 'max_login_attempts', 'lockout_minutes', 'enforce_2fa', 'require_strong_passwords', 'ip_whitelist', 'session_timeout', 'lockout_duration', 'min_password_length', 'audit_retention_days', 'log_retention_days', 'force_https', 'enable_2fa', 'rate_limit_api', 'log_all_requests'],
-            'notifications_settings' => ['whatsapp_notify_orders', 'email_notify_orders', 'sms_notify_orders', 'telegram_notify_orders']
-        ];
-
         $sections = [];
-        foreach ($sectionKeys as $sec => $keys) {
+        foreach (self::SETTINGS_SECTION_KEYS as $sec => $keys) {
             $sections[$sec] = [];
             foreach ($keys as $k) {
                 $sections[$sec][$k] = $settings[$k] ?? '';
@@ -225,6 +225,12 @@ class SystemManager
         }
 
         return array_merge($settings, $sections);
+    }
+
+    /** @return list<string>|null */
+    public function getAllowedSettingsKeys(string $section): ?array
+    {
+        return self::SETTINGS_SECTION_KEYS[$section] ?? null;
     }
 
     /**
@@ -2779,6 +2785,12 @@ HTML;
      */
     public function saveSettings(string $section, array $settings, string $csrfToken = '', ?int $adminId = null): bool
     {
+        $allowedKeys = self::SETTINGS_SECTION_KEYS[$section] ?? null;
+        if ($allowedKeys === null || $settings === []) return false;
+        foreach ($settings as $key => $value) {
+            if (!is_string($key) || !in_array($key, $allowedKeys, true) || !is_scalar($value)) return false;
+        }
+
         $role = strtolower((string)($_SESSION['admin_user']['role'] ?? $_SESSION['admin_role'] ?? $_SESSION['user']['role'] ?? ''));
         if (PHP_SAPI !== 'cli' && $role !== 'super_admin') return false;
         $csrfValid = function_exists('dt_csrf_validate')

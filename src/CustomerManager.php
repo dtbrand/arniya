@@ -390,6 +390,19 @@ class CustomerManager
                 if ($businessNameLength > 150) return ['success' => false, 'message' => 'Business name must be 150 characters or fewer.'];
                 $data['business_name'] = trim((string)$data['business_name']);
             }
+            // Phone is the customer's login identity. Keep admin profile edits
+            // consistent with create(): accept supported Indian display formats,
+            // but persist only the normalized 10-digit mobile number.
+            if (array_key_exists('phone', $data)) {
+                if (!is_string($data['phone'])) {
+                    return ['success' => false, 'message' => 'Enter a valid 10-digit Indian mobile number.'];
+                }
+                $phoneKey = PhoneNumber::normalizeIndianMobile($data['phone']);
+                if ($phoneKey === null) {
+                    return ['success' => false, 'message' => 'Enter a valid 10-digit Indian mobile number.'];
+                }
+                $data['phone'] = $phoneKey;
+            }
 
             if (isset($data['type']) || (($data['status'] ?? null) === 'active')) {
                 $currentStmt = $pdo->prepare("SELECT type, status, kyc_status FROM customers WHERE id = ? LIMIT 1");
