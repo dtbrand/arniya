@@ -560,7 +560,7 @@ $runner->run('Auth - Logged In Checks', function() use ($runner) {
     unset($_SESSION['user']);
     $_SESSION['admin_user'] = ['id' => 1];
     $runner->assertFalse(Auth::isLoggedIn());
-    $runner->assertTrue(Auth::isAdminLoggedIn());
+    $runner->assertFalse(Auth::isAdminLoggedIn(), 'An admin claim without a persisted active session must fail closed.');
 });
 
 $runner->run('Auth - Get Current User', function() use ($runner) {
