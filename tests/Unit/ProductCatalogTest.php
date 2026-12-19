@@ -1029,4 +1029,37 @@ class ProductCatalogTest extends TestCase
         $this->assertTrue($afterCancellation['success'], $afterCancellation['message'] ?? 'Variant membership should unlock after the reservation is cancelled.');
         $this->assertSame(1, (int)$pdo->query('SELECT COUNT(*) FROM product_variants WHERE product_id = 1')->fetchColumn());
     }
+
+    public function testProductDeletionCannotInvalidatePendingStockReservations(): void
+    {
+        $pdo = $this->createSqliteCatalog();
+        $this->seedCatalog($pdo);
+        $pdo->exec("CREATE TABLE orders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, order_number TEXT, payment_status TEXT,
+                fulfillment_status TEXT, order_status TEXT, stock_decremented INTEGER DEFAULT 0, notes TEXT
+            );
+            CREATE TABLE order_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER, product_id INTEGER,
+                variant_id INTEGER, selling_type TEXT
+            );
+            INSERT INTO orders (order_number, payment_status, fulfillment_status, order_status, stock_decremented, notes)
+                VALUES ('DT-RESERVED-DELETE', 'pending', 'processing', 'processing', 1, '[stock_reserved]');
+            INSERT INTO order_items (order_id, product_id, variant_id, selling_type)
+                VALUES (1, 1, 1, 'single_piece');");
+        Database::setPdo($pdo, false);
+
+        $this->assertTrue(ProductCatalog::hasPendingInventoryReservation(1));
+        $this->assertFalse(ProductCatalog::hasPendingFullSetReservation(1));
+        $this->assertFalse(ProductCatalog::delete(1));
+        $this->assertSame(1, (int)$pdo->query('SELECT COUNT(*) FROM products WHERE id = 1')->fetchColumn());
+
+        $this->assertSame(0, ProductCatalog::bulkDelete([1, 2]));
+        $this->assertSame(2, (int)$pdo->query('SELECT COUNT(*) FROM products WHERE id IN (1, 2)')->fetchColumn(), 'A blocked bulk delete rolls back every selected product.');
+
+        $pdo->exec("UPDATE orders SET fulfillment_status = 'cancelled', order_status = 'cancelled', stock_decremented = 0, notes = '[stock_released]' WHERE id = 1");
+        $this->assertFalse(ProductCatalog::hasPendingInventoryReservation(1));
+        $this->assertTrue(ProductCatalog::delete(1));
+        $this->assertSame(2, ProductCatalog::bulkDelete([2, 3]));
+        $this->assertSame(0, (int)$pdo->query('SELECT COUNT(*) FROM products')->fetchColumn());
+    }
 }

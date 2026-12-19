@@ -466,7 +466,20 @@ try {
                 exit;
             }
             $ok = ProductCatalog::delete($targetId, true);
-            echo json_encode(['success' => $ok, 'id' => $targetId, 'message' => $ok ? 'Product permanently removed from database.' : 'Failed to remove product.'], JSON_PRETTY_PRINT);
+            if (!$ok) {
+                $reservationBlocked = ProductCatalog::hasPendingInventoryReservation($targetId);
+                http_response_code(409);
+                echo json_encode([
+                    'success' => false,
+                    'error' => $reservationBlocked ? 'product_stock_reserved' : 'product_delete_failed',
+                    'id' => $targetId,
+                    'message' => $reservationBlocked
+                        ? ProductCatalog::PENDING_PRODUCT_DELETE_LOCK_MESSAGE
+                        : 'Product could not be deleted. It may no longer exist or storage may be unavailable.'
+                ], JSON_PRETTY_PRINT);
+                exit;
+            }
+            echo json_encode(['success' => true, 'id' => $targetId, 'message' => 'Product permanently removed from database.'], JSON_PRETTY_PRINT);
             exit;
         }
 
@@ -482,6 +495,25 @@ try {
                 exit;
             }
             $count = ProductCatalog::bulkDelete($ids, true);
+            if ($count === 0) {
+                $reservationBlocked = false;
+                foreach ($ids as $candidateId) {
+                    if (ProductCatalog::hasPendingInventoryReservation((int)$candidateId)) {
+                        $reservationBlocked = true;
+                        break;
+                    }
+                }
+                http_response_code(409);
+                echo json_encode([
+                    'success' => false,
+                    'error' => $reservationBlocked ? 'product_stock_reserved' : 'products_delete_failed',
+                    'affected_count' => 0,
+                    'message' => $reservationBlocked
+                        ? 'No products were deleted. ' . ProductCatalog::PENDING_PRODUCT_DELETE_LOCK_MESSAGE
+                        : 'No products were deleted. The selected records may be missing or storage may be unavailable.'
+                ], JSON_PRETTY_PRINT);
+                exit;
+            }
             echo json_encode(['success' => true, 'affected_count' => $count, 'message' => "Permanently deleted {$count} products from database."], JSON_PRETTY_PRINT);
             exit;
         }

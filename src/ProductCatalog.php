@@ -19,6 +19,9 @@ class ProductCatalog
     /** Variant membership cannot change while an unpaid full-set order reserves stock. */
     public const PENDING_FULL_SET_VARIANT_LOCK_MESSAGE = 'Full-set variants are locked while an unpaid order can still be cancelled. Cancel or finish that order before changing the active variant set.';
 
+    /** A product must remain available while an unpaid stock reservation can be released. */
+    public const PENDING_PRODUCT_DELETE_LOCK_MESSAGE = 'This product cannot be deleted while an unpaid order still reserves its stock. Cancel or finish that order first.';
+
     /** Per-request memo: one page render calls getAll() many times over. */
     private static array $memo = [];
 
@@ -1681,14 +1684,26 @@ class ProductCatalog
      */
     public static function hasPendingFullSetReservation(int $productId): bool
     {
+        return self::hasPendingInventoryReservationFor($productId, 'full_set');
+    }
+
+    /** Whether any cancellable unpaid order still holds inventory for a product. */
+    public static function hasPendingInventoryReservation(int $productId): bool
+    {
+        return self::hasPendingInventoryReservationFor($productId, null);
+    }
+
+    private static function hasPendingInventoryReservationFor(int $productId, ?string $sellingType): bool
+    {
         if ($productId <= 0) return false;
         $pdo = Database::getConnection();
         if ($pdo === null || Database::isMockMode()) return false;
 
         try {
-            foreach (['order_id', 'product_id', 'selling_type'] as $column) {
+            foreach (['order_id', 'product_id'] as $column) {
                 if (!self::tableHasColumn($pdo, 'order_items', $column)) return false;
             }
+            if ($sellingType !== null && !self::tableHasColumn($pdo, 'order_items', 'selling_type')) return false;
             if (!self::tableHasColumn($pdo, 'orders', 'id')) return false;
 
             $reservation = [];
@@ -1700,11 +1715,12 @@ class ProductCatalog
             }
             if (!$reservation) return false;
 
-            $conditions = [
-                'oi.product_id = ?',
-                "LOWER(TRIM(COALESCE(oi.selling_type, ''))) = 'full_set'",
-                '(' . implode(' OR ', $reservation) . ')'
-            ];
+            $conditions = ['oi.product_id = ?', '(' . implode(' OR ', $reservation) . ')'];
+            $params = [$productId];
+            if ($sellingType !== null) {
+                $conditions[] = "LOWER(TRIM(COALESCE(oi.selling_type, ''))) = ?";
+                $params[] = $sellingType;
+            }
             if (self::tableHasColumn($pdo, 'orders', 'payment_status')) {
                 $conditions[] = "LOWER(TRIM(COALESCE(o.payment_status, 'pending'))) <> 'paid'";
             }
@@ -1721,10 +1737,10 @@ class ProductCatalog
             }
 
             $stmt = $pdo->prepare('SELECT 1 FROM order_items oi INNER JOIN orders o ON o.id = oi.order_id WHERE ' . implode(' AND ', $conditions) . ' LIMIT 1');
-            $stmt->execute([$productId]);
+            $stmt->execute($params);
             return $stmt->fetchColumn() !== false;
         } catch (\Throwable $e) {
-            error_log('[ProductCatalog::hasPendingFullSetReservation] ' . $e->getMessage());
+            error_log('[ProductCatalog::hasPendingInventoryReservation] ' . $e->getMessage());
             return true;
         }
     }
@@ -2873,14 +2889,39 @@ class ProductCatalog
         if ($pdo === null || Database::isMockMode()) {
             return false; // used to return true, so the row vanished from the UI and stayed in the table
         }
+        $ownsTransaction = !$pdo->inTransaction();
+        $savepoint = 'dt_product_delete_' . $id;
         try {
-            $stmt = $pdo->prepare("DELETE FROM products WHERE id = ?");
-            $ok = $stmt->execute([$id]) && $stmt->rowCount() > 0;
-            if ($ok) {
-                self::invalidateCache();
+            if ($ownsTransaction) $pdo->beginTransaction();
+            else $pdo->exec('SAVEPOINT ' . $savepoint);
+
+            $lock = $pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
+            $product = $pdo->prepare('SELECT id FROM products WHERE id = ? LIMIT 1' . $lock);
+            $product->execute([$id]);
+            if (!$product->fetchColumn()) {
+                if ($ownsTransaction) $pdo->rollBack();
+                else { $pdo->exec('ROLLBACK TO SAVEPOINT ' . $savepoint); $pdo->exec('RELEASE SAVEPOINT ' . $savepoint); }
+                return false;
             }
+            if (self::hasPendingInventoryReservation($id)) {
+                if ($ownsTransaction) $pdo->rollBack();
+                else { $pdo->exec('ROLLBACK TO SAVEPOINT ' . $savepoint); $pdo->exec('RELEASE SAVEPOINT ' . $savepoint); }
+                return false;
+            }
+
+            $stmt = $pdo->prepare('DELETE FROM products WHERE id = ?');
+            $stmt->execute([$id]);
+            $ok = $stmt->rowCount() > 0;
+            if ($ownsTransaction) $pdo->commit();
+            else $pdo->exec('RELEASE SAVEPOINT ' . $savepoint);
+            if ($ok) self::invalidateCache();
             return $ok;
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
+            if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
+            elseif (!$ownsTransaction) {
+                try { $pdo->exec('ROLLBACK TO SAVEPOINT ' . $savepoint); $pdo->exec('RELEASE SAVEPOINT ' . $savepoint); } catch (\Throwable $ignored) {}
+            }
+            error_log('[ProductCatalog::delete] ' . $e->getMessage());
             return false;
         }
     }
@@ -2893,23 +2934,53 @@ class ProductCatalog
      */
     public static function bulkDelete(array $ids, bool $permanent = true): int
     {
-        $validIds = array_filter(array_map('intval', $ids));
+        $validIds = array_values(array_unique(array_filter(array_map('intval', $ids), static fn(int $id): bool => $id > 0)));
         if (empty($validIds)) return 0;
+        sort($validIds, SORT_NUMERIC);
 
         $pdo = Database::getConnection();
         if ($pdo === null || Database::isMockMode()) {
             return 0;
         }
+        $ownsTransaction = !$pdo->inTransaction();
+        $savepoint = 'dt_product_bulk_delete_' . $validIds[0];
         try {
+            if ($ownsTransaction) $pdo->beginTransaction();
+            else $pdo->exec('SAVEPOINT ' . $savepoint);
+
             $placeholders = implode(',', array_fill(0, count($validIds), '?'));
-            $stmt = $pdo->prepare("DELETE FROM products WHERE id IN ($placeholders)");
-            $stmt->execute(array_values($validIds));
+            $lock = $pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
+            $find = $pdo->prepare("SELECT id FROM products WHERE id IN ($placeholders) ORDER BY id ASC{$lock}");
+            $find->execute($validIds);
+            $existingIds = array_map('intval', $find->fetchAll(\PDO::FETCH_COLUMN) ?: []);
+            foreach ($existingIds as $productId) {
+                if (self::hasPendingInventoryReservation($productId)) {
+                    if ($ownsTransaction) $pdo->rollBack();
+                    else { $pdo->exec('ROLLBACK TO SAVEPOINT ' . $savepoint); $pdo->exec('RELEASE SAVEPOINT ' . $savepoint); }
+                    return 0;
+                }
+            }
+            if (!$existingIds) {
+                if ($ownsTransaction) $pdo->rollBack();
+                else { $pdo->exec('ROLLBACK TO SAVEPOINT ' . $savepoint); $pdo->exec('RELEASE SAVEPOINT ' . $savepoint); }
+                return 0;
+            }
+            $existingPlaceholders = implode(',', array_fill(0, count($existingIds), '?'));
+            $stmt = $pdo->prepare("DELETE FROM products WHERE id IN ($existingPlaceholders)");
+            $stmt->execute($existingIds);
             $n = $stmt->rowCount();
+            if ($ownsTransaction) $pdo->commit();
+            else $pdo->exec('RELEASE SAVEPOINT ' . $savepoint);
             if ($n > 0) {
                 self::invalidateCache();
             }
             return $n;
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
+            if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
+            elseif (!$ownsTransaction) {
+                try { $pdo->exec('ROLLBACK TO SAVEPOINT ' . $savepoint); $pdo->exec('RELEASE SAVEPOINT ' . $savepoint); } catch (\Throwable $ignored) {}
+            }
+            error_log('[ProductCatalog::bulkDelete] ' . $e->getMessage());
             return 0;
         }
     }
