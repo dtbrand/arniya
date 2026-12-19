@@ -295,6 +295,7 @@ CREATE TABLE IF NOT EXISTS `wishlist_items` (
 CREATE TABLE IF NOT EXISTS `orders` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
     `order_number` VARCHAR(50) NOT NULL UNIQUE,
+    `idempotency_key` VARCHAR(64) DEFAULT NULL,
     `customer_id` INT DEFAULT NULL,
     `customer_name` VARCHAR(150) NOT NULL,
     `customer_phone` VARCHAR(20) NOT NULL,
@@ -327,6 +328,7 @@ CREATE TABLE IF NOT EXISTS `orders` (
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX `idx_order_number` (`order_number`),
+    UNIQUE KEY `uq_orders_idempotency_key` (`idempotency_key`),
     INDEX `idx_order_customer` (`customer_id`),
     INDEX `idx_order_status` (`order_status`),
     INDEX `idx_order_payment` (`payment_status`)

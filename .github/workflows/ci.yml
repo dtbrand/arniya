@@ -164,6 +164,9 @@ jobs:
       - name: Verify Legacy Order Item Total Backfill
         run: php tests/integration/mysql_legacy_order_item_totals_migration.php
 
+      - name: Verify Order Idempotency Unique-Key Migration
+        run: php tests/integration/mysql_order_idempotency_migration.php
+
       - name: Seed Disposable Browser Fixtures
         run: php .github/scripts/seed-e2e-candidate.php
 

@@ -871,6 +871,7 @@ $migrationFiles = [
     'database/migrations/2026_08_31_000001_seed_ethnic_pillars_and_subcategories.sql',
     'database/migrations/2026_09_02_000001_create_payment_gateways_and_webhooks.sql',
     'database/migrations/2026_09_07_000001_add_missing_columns_indexes_and_fixes.sql',
+    'database/migrations/2026_12_19_000003_guard_order_idempotency_uniqueness.sql',
     'database/schema.sql',
     'database/arniya_master_production.sql',
     'database/seeders.sql',

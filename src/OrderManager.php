@@ -572,6 +572,21 @@ class OrderManager
                         'idempotency_conflict' => true
                     ];
                 }
+
+                if (!in_array(strtolower((string)($existing['payment_status'] ?? '')), ['pending', 'unpaid', 'credit'], true)) {
+                    return self::reusedOrderResult(
+                        $existing,
+                        $items,
+                        $orderData,
+                        $customerName,
+                        $customerPhone,
+                        $shippingAddress,
+                        $channel,
+                        $calc,
+                        (float)($existing['total_amount'] ?? $grandTotal),
+                        'The existing order for this checkout retry key was reused.'
+                    );
+                }
             }
 
             // Step 1: Check by explicit order_number if provided
@@ -679,27 +694,18 @@ class OrderManager
                     error_log('DT Order deduplication update failed: ' . $uex->getMessage());
                 }
 
-                $reusedPayload = [
-                    'success' => true,
-                    'id' => $dbOrderId,
-                    'order_number' => $orderNumber,
-                    'customer_name' => $customerName,
-                    'customer_phone' => $customerPhone,
-                    'shipping_address' => $shippingAddress,
-                    'customer_email' => $orderData['customer_email'] ?? ($existing['customer_email'] ?? ''),
-                    'channel' => $existing['channel'] ?? $channel,
-                    'items' => $items,
-                    'items_count' => count($items),
-                    'pricing' => $calc,
-                    'total_amount' => $orderTotal,
-                    'payment_status' => $existing['payment_status'] ?? 'pending',
-                    'fulfillment_status' => $existing['fulfillment_status'] ?? 'processing',
-                    'created_at' => $existing['created_at'] ?? date('Y-m-d H:i:s'),
-                    'whatsapp_notice' => self::generateWhatsAppNotice($orderNumber, $orderTotal, $customerName),
-                    'reused' => true,
-                    'message' => 'Active order session reused and updated.'
-                ];
-                return $reusedPayload;
+                return self::reusedOrderResult(
+                    $existing,
+                    $items,
+                    $orderData,
+                    $customerName,
+                    $customerPhone,
+                    $shippingAddress,
+                    $channel,
+                    $calc,
+                    $orderTotal,
+                    'Active order session reused and updated.'
+                );
             }
         }
 
@@ -1035,6 +1041,59 @@ class OrderManager
                 if ($pdo->inTransaction()) {
                     $pdo->rollBack();
                 }
+                if (self::isUniqueConstraintViolation($e) && $idempotencyKey !== '' && self::ordersHasColumn($pdo, 'idempotency_key')) {
+                    try {
+                        $winnerStmt = $pdo->prepare('SELECT * FROM orders WHERE idempotency_key = ? ORDER BY id ASC LIMIT 1');
+                        $winnerStmt->execute([$idempotencyKey]);
+                        $winner = $winnerStmt->fetch(\PDO::FETCH_ASSOC);
+                        if (is_array($winner)) {
+                            if (!self::idempotencyPayloadMatches(
+                                $pdo,
+                                $winner,
+                                $items,
+                                $channel,
+                                $customerPhone,
+                                $shippingAddress,
+                                $grandTotal,
+                                $paymentFee
+                            )) {
+                                return [
+                                    'success' => false,
+                                    'id' => 0,
+                                    'order_number' => (string)($winner['order_number'] ?? ''),
+                                    'message' => 'This checkout retry key is already bound to a different order request. Start a new checkout.',
+                                    'idempotency_conflict' => true
+                                ];
+                            }
+                            $winnerFulfillment = strtolower(trim((string)(
+                                $winner['fulfillment_status'] ?? ($winner['order_status'] ?? ($winner['status'] ?? ''))
+                            )));
+                            if ($winnerFulfillment === 'cancelled') {
+                                return [
+                                    'success' => false,
+                                    'id' => 0,
+                                    'order_number' => (string)($winner['order_number'] ?? ''),
+                                    'message' => 'This unpaid order was cancelled after its payment window expired. Start checkout again to place a new order.',
+                                    'idempotency_conflict' => true
+                                ];
+                            }
+                            return self::reusedOrderResult(
+                                $winner,
+                                $items,
+                                $orderData,
+                                $customerName,
+                                $customerPhone,
+                                $shippingAddress,
+                                $channel,
+                                $calc,
+                                (float)($winner['total_amount'] ?? $grandTotal),
+                                'Concurrent checkout request safely reused the existing order.'
+                            );
+                        }
+                    } catch (\Throwable $winnerLookupError) {
+                        error_log('DT checkout idempotency winner lookup failed: ' . $winnerLookupError->getMessage());
+                    }
+                }
                 // lastInsertId() is assigned before stock reservation and item
                 // persistence finish. A later exception rolls the transaction
                 // back, so never expose that now-invalid ID as a successful order.
@@ -1070,6 +1129,50 @@ class OrderManager
         }
 
         return $orderResultPayload;
+    }
+
+    /** Build the same response shape for a durable idempotency retry winner. */
+    private static function reusedOrderResult(
+        array $existing,
+        array $items,
+        array $orderData,
+        string $customerName,
+        string $customerPhone,
+        string $shippingAddress,
+        string $channel,
+        array $calc,
+        float $totalAmount,
+        string $message
+    ): array {
+        $orderNumber = (string)($existing['order_number'] ?? '');
+        return [
+            'success' => true,
+            'id' => (int)($existing['id'] ?? 0),
+            'order_number' => $orderNumber,
+            'customer_name' => $customerName,
+            'customer_phone' => $customerPhone,
+            'shipping_address' => $shippingAddress,
+            'customer_email' => $orderData['customer_email'] ?? ($existing['customer_email'] ?? ''),
+            'channel' => $existing['channel'] ?? $channel,
+            'items' => $items,
+            'items_count' => count($items),
+            'pricing' => $calc,
+            'total_amount' => $totalAmount,
+            'payment_status' => $existing['payment_status'] ?? 'pending',
+            'fulfillment_status' => $existing['fulfillment_status'] ?? 'processing',
+            'created_at' => $existing['created_at'] ?? date('Y-m-d H:i:s'),
+            'whatsapp_notice' => self::generateWhatsAppNotice($orderNumber, $totalAmount, $customerName),
+            'reused' => true,
+            'message' => $message,
+        ];
+    }
+
+    private static function isUniqueConstraintViolation(\Throwable $error): bool
+    {
+        if (!$error instanceof \PDOException) return false;
+        $sqlState = (string)($error->errorInfo[0] ?? $error->getCode());
+        $driverCode = (int)($error->errorInfo[1] ?? 0);
+        return $sqlState === '23000' && in_array($driverCode, [19, 1062, 1555, 2067], true);
     }
 
     /**
