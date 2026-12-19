@@ -73,6 +73,8 @@ class AuthTest extends TestCase
                 outstanding_balance REAL DEFAULT 0,
                 status TEXT DEFAULT 'active',
                 last_login TEXT DEFAULT NULL,
+                reset_token TEXT DEFAULT NULL,
+                reset_expires TEXT DEFAULT NULL,
                 created_at TEXT
             );
 
@@ -217,6 +219,49 @@ class AuthTest extends TestCase
         $res = Auth::changePassword(1, 'OldPass@123', 'short');
         $this->assertFalse($res['success']);
         $this->assertStringContainsStringIgnoringCase('at least 6', (string)($res['message'] ?? ''));
+    }
+
+    public function testResetPasswordConsumesOnlyOneValidUnexpiredToken(): void
+    {
+        $pdo = $this->createSqliteAuthDb();
+        Database::setPdo($pdo, false);
+        $oldHash = password_hash('OldPass@123', PASSWORD_BCRYPT);
+        $pdo->prepare('INSERT INTO customers (name, phone, password_hash, reset_token, reset_expires) VALUES (?, ?, ?, ?, ?)')
+            ->execute(['Reset Customer', '9876543201', $oldHash, 'valid-reset-token', date('Y-m-d H:i:s', time() + 300)]);
+        $pdo->prepare('INSERT INTO customers (name, phone, password_hash, reset_token, reset_expires) VALUES (?, ?, ?, ?, ?)')
+            ->execute(['Expired Customer', '9876543202', $oldHash, 'expired-reset-token', date('Y-m-d H:i:s', time() - 300)]);
+
+        $success = Auth::resetPassword('valid-reset-token', 'NewPass@123');
+        $this->assertTrue($success['success']);
+        $saved = $pdo->query("SELECT password_hash, reset_token, reset_expires FROM customers WHERE phone = '9876543201'")->fetch();
+        $this->assertTrue(password_verify('NewPass@123', $saved['password_hash']));
+        $this->assertNull($saved['reset_token']);
+        $this->assertNull($saved['reset_expires']);
+
+        $replay = Auth::resetPassword('valid-reset-token', 'AnotherPass@123');
+        $this->assertFalse($replay['success']);
+        $this->assertStringContainsString('Invalid or expired', $replay['message']);
+
+        $expired = Auth::resetPassword('expired-reset-token', 'NewPass@456');
+        $this->assertFalse($expired['success']);
+        $expiredHash = $pdo->query("SELECT password_hash FROM customers WHERE phone = '9876543202'")->fetchColumn();
+        $this->assertTrue(password_verify('OldPass@123', $expiredHash));
+    }
+
+    public function testResetPasswordFailsClosedWhenCredentialUpdateFails(): void
+    {
+        $pdo = $this->createSqliteAuthDb();
+        Database::setPdo($pdo, false);
+        $oldHash = password_hash('OldPass@123', PASSWORD_BCRYPT);
+        $pdo->prepare('INSERT INTO customers (name, phone, password_hash, reset_token, reset_expires) VALUES (?, ?, ?, ?, ?)')
+            ->execute(['Reset Customer', '9876543203', $oldHash, 'write-fails-token', date('Y-m-d H:i:s', time() + 300)]);
+        $pdo->exec("CREATE TRIGGER reject_reset BEFORE UPDATE OF password_hash ON customers BEGIN SELECT RAISE(ABORT, 'write rejected'); END");
+
+        $result = Auth::resetPassword('write-fails-token', 'NewPass@123');
+        $saved = $pdo->query("SELECT password_hash, reset_token FROM customers WHERE phone = '9876543203'")->fetch();
+        $this->assertFalse($result['success']);
+        $this->assertSame('write-fails-token', $saved['reset_token']);
+        $this->assertTrue(password_verify('OldPass@123', $saved['password_hash']));
     }
 
     public function testUpdateProfileRejectsWhenDatabaseOffline(): void

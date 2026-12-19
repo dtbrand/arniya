@@ -273,3 +273,10 @@
 - Guest-to-account wishlist import previously inferred that a product was deleted from `ProductCatalog::getById()` returning null. That helper can also collapse a database read failure to null, which could silently discard a still-valid guest favorite while the import appeared successful.
 - The importer now performs a bound product-row lookup before each import. It skips an ID only after a successful query confirms the product is absent; a failed lookup returns `storage_error`, allowing the API to retain the guest session for retry. Added a regression that removes the products table and confirms the import fails closed.
 - Validation: full PHPUnit (208 tests, 1,258 assertions), API security suite (311/311), PHPStan on WishlistManager and wishlist API, PHP syntax checks, and `git diff --check` passed. All database failure coverage used isolated SQLite fixtures; no customer data was changed.
+
+## 376. Consume password-reset tokens atomically and report only confirmed writes
+
+- Reset redemption first selected a live token, then updated the customer by ID in a separate statement. A concurrent request could reuse the same token during that gap, and the method returned success without checking whether the credential update actually matched a row.
+- Password change and token clearing now happen in one conditional `UPDATE` requiring the same unexpired token; success is returned only when exactly one row was changed. This makes successful tokens single-use at the database write boundary and leaves invalid/expired tokens untouched.
+- Added isolated SQLite regressions for successful redemption, replay rejection, expired-token rejection, and a rejected password write that preserves the old hash and token.
+- Validation: Auth PHPUnit (23 tests, 106 assertions), full PHPUnit (210 tests, 1,269 assertions), API security suite (311/311), comprehensive application suite (386/386), PHPStan on Auth and its unit tests, PHP syntax checks, and `git diff --check` passed. No customer credentials or production records were accessed.
