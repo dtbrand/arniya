@@ -1870,7 +1870,14 @@ class OrderManager
                     if ($ownsTransaction && $db->inTransaction()) $db->rollBack();
                     return false;
                 }
-                if ($status === 'returned' && $previousState !== 'return_initiated') {
+                // A carrier-confirmed return-to-sender is not a customer return.
+                // The carrier identity was verified above; permit its final
+                // callback from an active shipping state without weakening the
+                // customer return_initiated -> returned transition.
+                $carrierReturnToSender = $status === 'returned'
+                    && $expectedCarrier !== null
+                    && in_array($previousState, ['dispatched', 'shipped', 'out_for_delivery'], true);
+                if ($status === 'returned' && $previousState !== 'return_initiated' && !$carrierReturnToSender) {
                     if ($ownsTransaction && $db->inTransaction()) $db->rollBack();
                     return false;
                 }

@@ -104,6 +104,21 @@ if (($crossCarrierState['fulfillment_status'] ?? '') !== 'dispatched' || ($cross
 if (!OrderManager::updateStatus('CROSS-CARRIER-AWB', 'delivered', 'CROSS-CARRIER-AWB', 'BlueDart Express', 'BlueDart Webhook', '', 'Blue Dart')) {
     $failures[] = 'A callback from the assigned carrier should update its shipment despite provider display-name spacing.';
 }
+$pdo->exec("INSERT INTO orders VALUES (10, 'ORDER-RTO-CARRIER', 'out_for_delivery', 'out_for_delivery', 'paid', 'DLV-RTO-10', 'DLV-RTO-10', 'Delhivery Express', 'Delhivery Express')");
+if (!OrderManager::updateStatus('DLV-RTO-10', 'returned', 'DLV-RTO-10', 'Delhivery Express', 'Delhivery Webhook', '', 'Delhivery Express')) {
+    $failures[] = 'The assigned carrier must persist a return-to-sender event from an in-transit state.';
+}
+if ($pdo->query("SELECT fulfillment_status FROM orders WHERE id = 10")->fetchColumn() !== 'returned') {
+    $failures[] = 'A carrier return-to-sender callback must save returned as the fulfillment state.';
+}
+$pdo->exec("INSERT INTO orders VALUES (11, 'ORDER-RTO-ADMIN-GUARD', 'out_for_delivery', 'out_for_delivery', 'paid', 'DLV-RTO-11', 'DLV-RTO-11', 'Delhivery Express', 'Delhivery Express')");
+if (OrderManager::updateStatus('DLV-RTO-11', 'returned')) {
+    $failures[] = 'An admin/customer status update must not bypass return_initiated for an in-transit order.';
+}
+$pdo->exec("INSERT INTO orders VALUES (12, 'ORDER-RTO-CROSS-CARRIER', 'dispatched', 'dispatched', 'paid', 'DLV-RTO-12', 'DLV-RTO-12', 'BlueDart Express', 'BlueDart Express')");
+if (OrderManager::updateStatus('DLV-RTO-12', 'returned', 'DLV-RTO-12', 'Delhivery Express', 'Delhivery Webhook', '', 'Delhivery Express')) {
+    $failures[] = 'A carrier return-to-sender callback must not update an AWB assigned to another carrier.';
+}
 if (OrderManager::updateStatus('ORDER-2', 'returned')) {
     $failures[] = 'An order cannot skip delivery and return initiation to become returned.';
 }

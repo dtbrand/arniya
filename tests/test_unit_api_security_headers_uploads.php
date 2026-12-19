@@ -610,6 +610,36 @@ run_test("Sec55.4m5: System Governance validates text fields before dispatch and
         && !str_contains($api, "(string)(\$_POST['password'] ?? '')");
 });
 
+run_test("Sec55.4m5a: Generic settings writes cannot bypass maintenance re-auth", function() {
+    $csrf = 'system-settings-allowlist-csrf';
+    $session = [
+        'admin_logged_in' => true,
+        'admin_user' => ['id' => 1, 'role' => 'super_admin'],
+        'csrf_token' => $csrf,
+    ];
+    $schema = [
+        'CREATE TABLE settings (id INTEGER PRIMARY KEY AUTOINCREMENT, key_name TEXT UNIQUE NOT NULL, value TEXT, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)',
+    ];
+    $generalBypass = invoke_endpoint('api/system.php', $session, [], [
+        'action' => 'general', '_csrf' => $csrf, 'maintenance_mode' => '1',
+    ], [], $schema, "SELECT value FROM settings WHERE key_name = 'maintenance_mode'");
+    $maintenanceBypass = invoke_endpoint('api/system.php', $session, [], [
+        'action' => 'general', 'section' => 'maintenance', '_csrf' => $csrf, 'maintenance_mode' => '1',
+    ], [], $schema, "SELECT value FROM settings WHERE key_name = 'maintenance_mode'");
+    $crossSectionWrite = invoke_endpoint('api/system.php', $session, [], [
+        'action' => 'payments', 'section' => 'maintenance', '_csrf' => $csrf, 'maintenance_message' => 'Unexpected section write',
+    ], [], $schema);
+
+    return $generalBypass['status'] === 400
+        && ($generalBypass['json']['error'] ?? '') === 'unsupported_settings_field'
+        && ($generalBypass['inspect'] ?? null) === []
+        && $maintenanceBypass['status'] === 400
+        && ($maintenanceBypass['json']['error'] ?? '') === 'unsupported_settings_field'
+        && ($maintenanceBypass['inspect'] ?? null) === []
+        && $crossSectionWrite['status'] === 400
+        && ($crossSectionWrite['json']['error'] ?? '') === 'invalid_settings_section';
+});
+
 run_test("Sec55.4m6: System Governance GET filters reject malformed query shapes", function() {
     $session = [
         'admin_logged_in' => true,

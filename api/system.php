@@ -258,9 +258,54 @@ if ($method === 'POST') {
         case 'payments':
         case 'security':
         case 'notifications_settings':
+            $section = $action;
+            if (array_key_exists('section', $_POST)) {
+                if (!is_string($_POST['section'])) {
+                    $rejectInvalidTextPostField('section');
+                    break;
+                }
+                $section = trim($_POST['section']);
+            }
+
+            $sectionMatchesAction = $action === 'general'
+                ? in_array($section, ['general', 'maintenance'], true)
+                : $section === $action;
+            $allowedSettings = $sm->getAllowedSettingsKeys($section);
+            if (!$sectionMatchesAction || $allowedSettings === null) {
+                http_response_code(400);
+                echo json_encode([
+                    'success' => false,
+                    'error' => 'invalid_settings_section',
+                    'message' => 'The requested settings section is not available for this action.',
+                ]);
+                break;
+            }
+
             $settings = $_POST;
             unset($settings['action'], $settings['section'], $settings['_csrf']);
-            $ok = $sm->saveSettings($action, $settings, $csrfToken, $adminId);
+            foreach ($settings as $key => $value) {
+                if (!is_string($key) || !in_array($key, $allowedSettings, true) || !is_scalar($value)) {
+                    http_response_code(400);
+                    echo json_encode([
+                        'success' => false,
+                        'error' => 'unsupported_settings_field',
+                        'message' => 'One or more settings fields are not allowed for this section.',
+                    ]);
+                    break 2;
+                }
+            }
+
+            if ($settings === []) {
+                http_response_code(400);
+                echo json_encode([
+                    'success' => false,
+                    'error' => 'empty_settings',
+                    'message' => 'At least one supported setting is required.',
+                ]);
+                break;
+            }
+
+            $ok = $sm->saveSettings($section, $settings, $csrfToken, $adminId);
             echo json_encode([
                 'success' => $ok,
                 'message' => $ok ? 'Settings saved successfully.' : 'Failed to save settings. Check CSRF or permissions.',

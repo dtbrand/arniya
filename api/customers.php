@@ -22,6 +22,7 @@ require_once __DIR__ . '/_guard.php';
 use DTBrand\CustomerManager;
 use DTBrand\Database;
 use DTBrand\AuditManager;
+use DTBrand\PhoneNumber;
 
 $requestMethod = strtoupper((string)$method);
 $rawInput = '';
@@ -78,6 +79,11 @@ if (!in_array($requestMethod, ['GET', 'HEAD'], true)) {
             echo json_encode(['success' => false, 'error' => 'invalid_field', 'field' => $field, 'message' => 'Customer field must be bounded plain text.']);
             exit;
         }
+    }
+    if (array_key_exists('phone', $requestData) && PhoneNumber::normalizeIndianMobile($requestData['phone']) === null) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => 'invalid_phone', 'field' => 'phone', 'message' => 'Enter a valid 10-digit Indian mobile number.']);
+        exit;
     }
     foreach (['credit_limit' => 9999999999.99, 'outstanding_balance' => 9999999999.99, 'commission_rate' => 100.0, 'amount' => 9999999999.99] as $field => $maxValue) {
         if (!array_key_exists($field, $requestData)) continue;
