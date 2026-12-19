@@ -2272,6 +2272,21 @@ run_test("Sec55.4u: Manual UPI payment verification requires CSRF for admins", f
     return $res['status'] === 403 && ($res['json']['error'] ?? '') === 'csrf_invalid';
 });
 
+run_test("Sec55.4u1: Manual UPI verification accepts CSRF from its decoded JSON body", function() {
+    $source = (string)file_get_contents(__DIR__ . '/../api/payments/upi_verify.php');
+    $decodePos = strpos($source, '$jsonData = is_string($rawInput) ? json_decode($rawInput, true) : null;');
+    $mergePos = strpos($source, '$data = array_merge($_POST, $jsonData);');
+    $csrfPos = strpos($source, 'dt_api_require_csrf($data[\'csrf_token\'] ?? null, $data);');
+    $fieldPos = strpos($source, '$orderNumberValue = $data[\'order_number\'] ?? \'\';');
+    return $decodePos !== false
+        && $mergePos !== false
+        && $csrfPos !== false
+        && $fieldPos !== false
+        && $decodePos < $mergePos
+        && $mergePos < $csrfPos
+        && $csrfPos < $fieldPos;
+});
+
 run_test("Sec55.4v: UPI status polling is owner-gated and cannot mark orders paid", function() {
     $source = file_get_contents(__DIR__ . '/../api/payments/upi_status.php');
     return str_contains($source, 'Auth::getCurrentUser()')

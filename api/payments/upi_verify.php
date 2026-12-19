@@ -32,18 +32,27 @@ use DTBrand\Database;
 
 // Admin-only for manual verification from admin panel
 dt_api_require_admin('verify UPI payment');
-dt_api_require_csrf(null, $_POST);
 
 $rawInput = file_get_contents('php://input');
-$jsonData = json_decode($rawInput, true);
-$data = array_merge($_POST, $jsonData ?? []);
+$jsonData = is_string($rawInput) ? json_decode($rawInput, true) : null;
+$jsonData = is_array($jsonData) ? $jsonData : [];
+$data = array_merge($_POST, $jsonData);
+dt_api_require_csrf($data['csrf_token'] ?? null, $data);
 
-$orderNumber = trim($data['order_number'] ?? '');
-$utrReference = trim($data['utr_reference'] ?? '');
-
-if (empty($orderNumber) || empty($utrReference)) {
+$orderNumberValue = $data['order_number'] ?? '';
+$utrReferenceValue = $data['utr_reference'] ?? '';
+if ((!is_string($orderNumberValue) && !is_int($orderNumberValue))
+    || !is_string($utrReferenceValue)) {
     http_response_code(400);
-    echo json_encode(['success' => false, 'message' => 'Order number and UTR reference are required']);
+    echo json_encode(['success' => false, 'message' => 'Order number and UTR reference must be plain text values']);
+    exit;
+}
+$orderNumber = trim((string)$orderNumberValue);
+$utrReference = trim($utrReferenceValue);
+
+if ($orderNumber === '' || strlen($orderNumber) > 50 || $utrReference === '') {
+    http_response_code(400);
+    echo json_encode(['success' => false, 'message' => 'A valid order number of at most 50 characters and a UTR reference are required']);
     exit;
 }
 

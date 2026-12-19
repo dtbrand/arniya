@@ -83,6 +83,9 @@ jobs:
       - name: Install NPM Dependencies
         run: npm ci
 
+      - name: Run JavaScript Unit Tests
+        run: npm run test:unit
+
       - name: Check Changed Frontend Files
         env:
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}

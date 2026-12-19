@@ -648,7 +648,7 @@
                     if (window.DT_ORDERS) window.DT_ORDERS.showToast((res && res.message) || 'Address changes could not be saved.');
                     return;
                 }
-            } catch (error) {
+            } catch {
                 if (window.DT_ORDERS) window.DT_ORDERS.showToast('Network error saving address changes. No page values were changed.');
                 return;
             }
@@ -826,6 +826,9 @@
         },
 
         exportLedgerCSV: function() {
+            const orderId = new URLSearchParams(window.location.search || '').get('id') || '';
+            const order = findSavedOrder(orderId) || {};
+            const accountTier = order.customer_type || order.channel || 'Not recorded';
             const name = (document.getElementById('ledgerCustomerName') ? document.getElementById('ledgerCustomerName').textContent.trim() : 'Wholesale Client');
             const safeName = name.replace(/[^a-zA-Z0-9]/g, '_');
             const phone = document.getElementById('ledgerPhoneText') ? document.getElementById('ledgerPhoneText').textContent.trim() : '—';
@@ -909,7 +912,7 @@
     <td class="label-cell" width="110">Customer Name:</td>
     <td class="value-cell" colspan="2"><b>${escapeExcelHtml(name)}</b></td>
     <td class="label-cell" width="120">Account Tier:</td>
-    <td class="value-cell" colspan="3">${escapeExcelHtml(order.customer_type || order.channel || 'Not recorded')}</td>
+    <td class="value-cell" colspan="3">${escapeExcelHtml(accountTier)}</td>
   </tr>
   <tr height="22">
     <td class="label-cell">GSTIN:</td>
