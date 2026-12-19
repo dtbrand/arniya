@@ -14,6 +14,9 @@ require_once $__dtg;
 $page_title = "Edit Collection";
 $active_nav = "catalogue";
 $active_subnav = "collections";
+$collectionId = 0;
+$collection = [];
+$collectionFormError = '';
 require_once __DIR__ . '/form-handler.php';
 if (!$collection && $collectionId > 0 && $collectionFormError === '') {
     header('Location: /admin/catalogue/collections/');

@@ -7,6 +7,8 @@ if (!is_file($__dtg)) {
 }
 require_once $__dtg;
 
+$order = is_array($order ?? null) ? $order : [];
+
 /**
  * invoice-preview.php — Saved order financial summary component (not a tax invoice)
  * DT Brand's & Jai Hanuman Tex

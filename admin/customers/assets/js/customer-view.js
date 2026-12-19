@@ -17,6 +17,288 @@
         });
     }
 
+    function formatINR(value) {
+        var amount = Number(value);
+        return Number.isFinite(amount)
+            ? new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount)
+            : '0.00';
+    }
+
+    function creditReceiptStorageKey(customerId) {
+        return 'dtCustomerCreditReceiptPending:' + String(customerId);
+    }
+
+    function readPendingCreditReceipt(customerId) {
+        try {
+            var raw = window.localStorage.getItem(creditReceiptStorageKey(customerId));
+            var pending = raw ? JSON.parse(raw) : null;
+            return pending && typeof pending.id === 'string' && typeof pending.payload === 'string' ? pending : null;
+        } catch {
+            return null;
+        }
+    }
+
+    function clearPendingCreditReceipt(customerId, receiptId) {
+        try {
+            var key = creditReceiptStorageKey(customerId);
+            var current = readPendingCreditReceipt(customerId);
+            if (!receiptId || (current && current.id === receiptId)) window.localStorage.removeItem(key);
+        } catch {
+            // Keep the retry key intact when browser storage is temporarily unavailable.
+        }
+    }
+
+    function newCreditReceiptId() {
+        if (!window.crypto || typeof window.crypto.getRandomValues !== 'function') return '';
+        var bytes = new Uint8Array(16);
+        window.crypto.getRandomValues(bytes);
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        var hex = Array.from(bytes, function (byte) { return byte.toString(16).padStart(2, '0'); }).join('');
+        return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16) + '-' + hex.slice(16, 20) + '-' + hex.slice(20);
+    }
+
+    function setCreditReceiptMessage(message, isError) {
+        var target = document.getElementById('dtCreditReceiptMessage');
+        if (!target) return;
+        target.textContent = String(message || '');
+        target.style.color = isError ? '#B91C1C' : '#15803D';
+    }
+
+    function loadCreditReceiptHistory(customerId) {
+        var history = document.getElementById('dtCreditReceiptHistory');
+        if (!history) return Promise.resolve(null);
+        history.textContent = 'Loading saved receipt history…';
+        var params = new URLSearchParams({ action: 'credit_receipts', id: String(customerId) });
+        return window.dtAdminFetch('/api/customers.php?' + params.toString(), {
+            method: 'GET',
+            credentials: 'same-origin',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' }
+        }).then(function (response) {
+            return response.json().catch(function () { return null; }).then(function (data) {
+                if (!response.ok || !data || data.success !== true || !Array.isArray(data.receipts)) {
+                    history.textContent = data && data.message ? data.message : 'Receipt history could not be confirmed.';
+                    return null;
+                }
+
+                history.replaceChildren();
+                var heading = document.createElement('strong');
+                heading.textContent = 'Recent saved receipts';
+                heading.style.cssText = 'display:block; margin-bottom:6px; color:#181512;';
+                history.appendChild(heading);
+                if (data.receipts.length === 0) {
+                    var empty = document.createElement('span');
+                    empty.textContent = 'No receipt records are saved for this customer.';
+                    history.appendChild(empty);
+                    return data;
+                }
+
+                data.receipts.slice(0, 20).forEach(function (receipt) {
+                    var card = document.createElement('div');
+                    card.style.cssText = 'border:1px solid #EAE5D9; border-radius:7px; background:#FFFEFC; padding:7px 8px; margin-top:5px;';
+                    var top = document.createElement('div');
+                    top.style.cssText = 'display:flex; justify-content:space-between; gap:8px; font-weight:800; color:#181512;';
+                    var amount = document.createElement('span');
+                    amount.textContent = '₹' + formatINR(receipt.amount);
+                    var method = document.createElement('span');
+                    method.textContent = String(receipt.payment_method || '').replace(/_/g, ' ');
+                    top.append(amount, method);
+                    card.appendChild(top);
+
+                    var balance = document.createElement('div');
+                    balance.style.cssText = 'margin-top:3px; color:#645D54;';
+                    balance.textContent = 'Balance: ₹' + formatINR(receipt.balance_before) + ' → ₹' + formatINR(receipt.balance_after)
+                        + (receipt.created_at ? ' · ' + String(receipt.created_at) : '');
+                    card.appendChild(balance);
+
+                    if (receipt.reference) {
+                        var reference = document.createElement('div');
+                        reference.style.cssText = 'margin-top:3px; color:#645D54; overflow-wrap:anywhere;';
+                        reference.textContent = 'Reference: ' + String(receipt.reference);
+                        card.appendChild(reference);
+                    }
+                    if (receipt.note) {
+                        var note = document.createElement('div');
+                        note.style.cssText = 'margin-top:3px; color:#645D54; overflow-wrap:anywhere;';
+                        note.textContent = 'Note: ' + String(receipt.note);
+                        card.appendChild(note);
+                    }
+                    history.appendChild(card);
+                });
+                if (data.receipts.length > 20) {
+                    var more = document.createElement('div');
+                    more.textContent = 'Showing 20 of ' + data.receipts.length + ' saved receipts.';
+                    more.style.cssText = 'margin-top:5px; color:#78716C;';
+                    history.appendChild(more);
+                }
+                return data;
+            });
+        }).catch(function () {
+            history.textContent = 'Receipt history could not be confirmed. Check the connection and retry.';
+            return null;
+        });
+    }
+
+    function updateCustomerOutstandingBalance(balance) {
+        var formatted = formatINR(balance);
+        var profileValue = document.getElementById('dtCustOutstandingValue');
+        var summaryValue = document.getElementById('dtCustSummaryOutstandingValue');
+        if (profileValue) profileValue.textContent = formatted;
+        if (summaryValue) summaryValue.textContent = formatted;
+        var panel = document.getElementById('dtCreditReceiptPanel');
+        var form = document.getElementById('dtCreditReceiptForm');
+        var amountInput = document.getElementById('dtCreditReceiptAmount');
+        if (panel) panel.dataset.outstanding = Number(balance).toFixed(2);
+        if (amountInput) amountInput.max = Number(balance).toFixed(2);
+        var noOutstanding = document.getElementById('dtCreditReceiptNoOutstanding');
+        if (Number(balance) <= 0) {
+            if (form) form.hidden = true;
+            if (noOutstanding) noOutstanding.hidden = false;
+        } else {
+            if (form) form.hidden = false;
+            if (noOutstanding) noOutstanding.hidden = true;
+        }
+    }
+
+    function recordCustomerCreditReceipt(event) {
+        if (event) event.preventDefault();
+        var form = event && event.target;
+        if (!form || form.id !== 'dtCreditReceiptForm') return;
+        var customerId = parseInt(form.getAttribute('data-customer-id') || '0', 10) || 0;
+        var amount = String(document.getElementById('dtCreditReceiptAmount')?.value || '').trim();
+        var paymentMethod = String(document.getElementById('dtCreditReceiptMethod')?.value || '').trim();
+        var reference = String(document.getElementById('dtCreditReceiptReference')?.value || '').trim();
+        var receiptNote = String(document.getElementById('dtCreditReceiptNote')?.value || '').trim();
+        var payloadKey = JSON.stringify({ amount: amount, payment_method: paymentMethod, reference: reference, receipt_note: receiptNote });
+        var amountInput = document.getElementById('dtCreditReceiptAmount');
+        var outstanding = Number(document.getElementById('dtCreditReceiptPanel')?.dataset.outstanding || 0);
+
+        if (!customerId || !/^\d{1,10}(?:\.\d{1,2})?$/.test(amount) || Number(amount) <= 0 || Number(amount) > outstanding) {
+            setCreditReceiptMessage('Enter a positive receipt amount up to the current outstanding balance.', true);
+            return;
+        }
+        if (!amountInput || !amountInput.reportValidity()) return;
+
+        var pending = readPendingCreditReceipt(customerId);
+        if (pending && pending.payload !== payloadKey) {
+            if (!pending.allowChanged) {
+                setCreditReceiptMessage('An earlier receipt attempt is still awaiting confirmation. Check its saved status before changing details.', true);
+                var pendingCheckButton = document.getElementById('dtCreditReceiptCheckPending');
+                if (pendingCheckButton) pendingCheckButton.hidden = false;
+                return;
+            }
+            // Reuse the same id even after an ambiguous network result. The API
+            // either records this exact retry once or returns an ID conflict if
+            // the earlier payload already committed.
+            pending.payload = payloadKey;
+            pending.allowChanged = false;
+            try { window.localStorage.setItem(creditReceiptStorageKey(customerId), JSON.stringify(pending)); } catch {
+                setCreditReceiptMessage('The browser could not save this receipt retry. No new request was sent.', true);
+                return;
+            }
+        }
+        if (!pending) {
+            var receiptId = newCreditReceiptId();
+            if (!receiptId) {
+                setCreditReceiptMessage('Secure receipt IDs are not available in this browser. No receipt was sent.', true);
+                return;
+            }
+            pending = { id: receiptId, payload: payloadKey, allowChanged: false };
+            try {
+                window.localStorage.setItem(creditReceiptStorageKey(customerId), JSON.stringify(pending));
+            } catch {
+                setCreditReceiptMessage('The browser could not save a retry key. No receipt was sent.', true);
+                return;
+            }
+        }
+
+        var submit = form.querySelector('button[type="submit"]');
+        var checkButton = document.getElementById('dtCreditReceiptCheckPending');
+        if (submit) submit.disabled = true;
+        if (checkButton) checkButton.hidden = true;
+        setCreditReceiptMessage('Saving the receipt and balance change…', false);
+
+        var requestBody = new URLSearchParams({
+            action: 'record_credit_receipt',
+            id: String(customerId),
+            receipt_id: pending.id,
+            amount: amount,
+            payment_method: paymentMethod,
+            reference: reference,
+            receipt_note: receiptNote
+        });
+        window.dtAdminFetch('/api/customers.php', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Requested-With': 'XMLHttpRequest' },
+            body: requestBody.toString()
+        }).then(function (response) {
+            return response.json().catch(function () { return null; }).then(function (data) {
+                if (!response.ok || !data || data.success !== true) {
+                    setCreditReceiptMessage(data && data.message ? data.message : 'The receipt could not be confirmed. Retry the same details or check the saved attempt.', true);
+                    if (checkButton) checkButton.hidden = false;
+                    return;
+                }
+                clearPendingCreditReceipt(customerId, pending.id);
+                setCreditReceiptMessage(data.message || 'Receipt saved.', false);
+                if (data.outstanding_balance !== undefined) updateCustomerOutstandingBalance(data.outstanding_balance);
+                form.reset();
+                loadCreditReceiptHistory(customerId);
+            });
+        }).catch(function () {
+            setCreditReceiptMessage('Connection lost before the receipt result was confirmed. Retry the same details or check the saved attempt before creating another receipt.', true);
+            if (checkButton) checkButton.hidden = false;
+        }).finally(function () {
+            if (submit) submit.disabled = false;
+        });
+    }
+
+    function checkPendingCreditReceipt() {
+        var panel = document.getElementById('dtCreditReceiptPanel');
+        if (!panel) return;
+        var customerId = parseInt(panel.dataset.customerId || '0', 10) || 0;
+        var pending = readPendingCreditReceipt(customerId);
+        var button = document.getElementById('dtCreditReceiptCheckPending');
+        if (!pending || !customerId || !button) return;
+        button.disabled = true;
+        setCreditReceiptMessage('Checking the saved receipt ledger…', false);
+        loadCreditReceiptHistory(customerId).then(function (data) {
+            if (!data || !Array.isArray(data.receipts)) {
+                setCreditReceiptMessage('Receipt history is unavailable. The pending retry key was kept.', true);
+                return;
+            }
+            var saved = data.receipts.find(function (receipt) { return receipt.receipt_id === pending.id; });
+            if (saved) {
+                clearPendingCreditReceipt(customerId, pending.id);
+                setCreditReceiptMessage('The pending receipt is saved. Reloading the current balance.', false);
+                window.setTimeout(function () { window.location.reload(); }, 500);
+                return;
+            }
+            pending.allowChanged = true;
+            try { window.localStorage.setItem(creditReceiptStorageKey(customerId), JSON.stringify(pending)); } catch {
+                setCreditReceiptMessage('The browser could not save the retry confirmation state. Refresh the history before retrying.', true);
+                return;
+            }
+            setCreditReceiptMessage('No saved row matches yet. Retry using the same receipt ID; if a delayed save completes, the server will prevent a duplicate. You may correct details and retry with this same ID.', false);
+            button.hidden = true;
+        }).finally(function () {
+            button.disabled = false;
+        });
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+        var receiptPanel = document.getElementById('dtCreditReceiptPanel');
+        if (!receiptPanel) return;
+        var customerId = parseInt(receiptPanel.dataset.customerId || '0', 10) || 0;
+        var form = document.getElementById('dtCreditReceiptForm');
+        if (form) form.addEventListener('submit', recordCustomerCreditReceipt);
+        var pending = readPendingCreditReceipt(customerId);
+        var checkButton = document.getElementById('dtCreditReceiptCheckPending');
+        if (pending && checkButton) checkButton.hidden = false;
+        if (checkButton) checkButton.addEventListener('click', checkPendingCreditReceipt);
+        loadCreditReceiptHistory(customerId);
+    });
+
     window.switchCustomerTab = function (tabName, btnElement) {
         document.querySelectorAll('.dt-cust-tab-btn').forEach(b => b.classList.remove('active'));
         if (btnElement) btnElement.classList.add('active');

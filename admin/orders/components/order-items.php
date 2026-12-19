@@ -7,6 +7,8 @@ if (!is_file($__dtg)) {
 }
 require_once $__dtg;
 
+$order = is_array($order ?? null) ? $order : [];
+
 /**
  * order-items.php — Order Line Items Breakdown Table Component
  * DT Brand's & Jai Hanuman Tex

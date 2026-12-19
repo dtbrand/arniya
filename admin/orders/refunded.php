@@ -51,7 +51,7 @@ $filter_payment_status = "refunded";
 <?php
 require_once __DIR__ . '/../../src/OrderManager.php';
 $orders_all = \DTBrand\OrderManager::getAll();
-$matching_count = count(array_filter($orders_all, function($o) use ($active_status_key) {
+$matching_count = count(array_filter($orders_all, function($o) {
     return in_array(strtolower((string)($o['payment_status'] ?? '')), ['refunded', 'partially_refunded'], true);
 }));
 ?>

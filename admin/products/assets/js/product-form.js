@@ -486,6 +486,15 @@
             ? window.dtCollectVariants()
             : null;
 
+        var stockSnapshot = null;
+        if (isUpdate) {
+            stockSnapshot = window.DT_PRODUCT && window.DT_PRODUCT.stock_snapshot;
+            if (!stockSnapshot || !Array.isArray(stockSnapshot.variants)) {
+                toast('The inventory snapshot is unavailable. Reload this product before saving.');
+                return;
+            }
+        }
+
         // Draft is a real status value in the products ENUM, so "Save Draft"
         // and the Stock Status select write to the same column.
         var status = isDraft ? 'draft' : (val('pFormStockStatus') || 'in_stock');
@@ -503,6 +512,7 @@
             stock_qty: Math.max(0, Math.round(num('pFormStock'))),
             slug: val('pFormSlug') || slugify(title)
         };
+        if (isUpdate) { payload.stock_snapshot = stockSnapshot; }
         // Media and variant keys are sent only when their collectors are on the
         // page. ProductCatalog replaces the stored rows whenever it sees one of
         // these keys, so a page that failed to load its gallery script must not

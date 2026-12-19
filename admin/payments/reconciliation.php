@@ -183,6 +183,19 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                         <span class="adm-kpi-delta down"><?= $reconciliationAvailable ? 'Captured but Unmarked' : 'Unavailable' ?></span>
                     </div>
                 </div>
+
+                <div class="adm-kpi-card">
+                    <div class="adm-kpi-top">
+                        <span class="adm-kpi-label">Open Trade Credit</span>
+                        <div class="adm-kpi-icon-box">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M3 10h18M7 15h3"></path></svg>
+                        </div>
+                    </div>
+                    <div class="adm-kpi-val" style="color:#8A681F;"><?= $reconciliationAvailable ? $rupeeSvg . ' ' . number_format((float)($summary['credit_receivable_amount'] ?? 0), 2) : '—' ?></div>
+                    <div class="adm-kpi-bottom">
+                        <span class="adm-kpi-delta down"><?= $reconciliationAvailable ? (int)($summary['credit_receivable_count'] ?? 0) . ' customer accounts · on-account total, not invoice allocation' : 'Unavailable' ?></span>
+                    </div>
+                </div>
             </div>
 
             <!-- Reconciliation Table -->
@@ -230,6 +243,10 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                                             <?php 
                                             $bClass = 'gray';
                                             if ($r['status'] === 'matched') $bClass = 'success';
+                                            elseif ($r['status'] === 'credit_cancelled_reversed') $bClass = 'success';
+                                            elseif ($r['status'] === 'credit_receivable') $bClass = 'amber';
+                                            elseif ($r['status'] === 'credit_account_settled') $bClass = 'success';
+                                            elseif ($r['status'] === 'credit_customer_review') $bClass = 'danger';
                                             elseif ($r['status'] === 'unpaid_order') $bClass = 'danger';
                                             elseif ($r['status'] === 'duplicate_capture_review') $bClass = 'danger';
                                             elseif ($r['status'] === 'late_payment_refund_review') $bClass = 'danger';

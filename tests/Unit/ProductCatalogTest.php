@@ -283,6 +283,27 @@ class ProductCatalogTest extends TestCase
         ");
     }
 
+    /** Capture the form's inventory baseline for stock-sensitive update tests. */
+    private function withStockSnapshot(PDO $pdo, int $productId, array $data, bool $includeVariants = true): array
+    {
+        $productStmt = $pdo->prepare('SELECT stock_qty FROM products WHERE id = ?');
+        $productStmt->execute([$productId]);
+        $snapshot = [
+            'product_stock_qty' => (int)$productStmt->fetchColumn(),
+            'variants' => null
+        ];
+        if ($includeVariants) {
+            $variantStmt = $pdo->prepare('SELECT id, stock_qty FROM product_variants WHERE product_id = ? ORDER BY id ASC');
+            $variantStmt->execute([$productId]);
+            $snapshot['variants'] = array_map(static fn(array $row): array => [
+                'id' => (int)$row['id'],
+                'stock_qty' => (int)($row['stock_qty'] ?? 0)
+            ], $variantStmt->fetchAll(PDO::FETCH_ASSOC) ?: []);
+        }
+        $data['stock_snapshot'] = $snapshot;
+        return $data;
+    }
+
     // ─── Offline Empty-Grid Resilience Tests ─────────────────────────────────
 
     public function testGetAllReturnsEmptyWhenDatabaseUnreachable(): void
@@ -852,10 +873,10 @@ class ProductCatalogTest extends TestCase
         Database::setPdo($pdo, false);
 
         // Update only title and stock_qty without providing media or variants key
-        $updateRes = ProductCatalog::update(1, [
+        $updateRes = ProductCatalog::update(1, $this->withStockSnapshot($pdo, 1, [
             'title' => 'Kanjivaram Pure Zari Bridal Saree (Updated)',
             'stock_qty' => 50
-        ]);
+        ]));
 
         $this->assertTrue($updateRes['success']);
 
@@ -867,6 +888,65 @@ class ProductCatalogTest extends TestCase
         // Existing media gallery must be preserved!
         $this->assertCount(2, $updated['images']);
         $this->assertEquals('/assets/images/kanji-primary.jpg', $updated['images'][0]);
+    }
+
+    public function testAdminProductEditPayloadPreservesUnsubmittedVariantPricesAndSellingType(): void
+    {
+        $pdo = $this->createSqliteCatalog();
+        $this->seedCatalog($pdo);
+        $pdo->exec("UPDATE product_variants SET
+            price = 7777, retail_price = NULL, retailer_price = NULL,
+            wholesale_price = 6500, reseller_price = 7200,
+            retail_sale_price = 8500, retailer_sale_price = 8500,
+            wholesale_sale_price = 6200, reseller_sale_price = 6900,
+            customer_price = 9500, customer_sale_price = 9200,
+            full_set_retailer_price = 34000, full_set_wholesale_price = 26000,
+            full_set_retailer_sale_price = 33000, full_set_wholesale_sale_price = 25000,
+            selling_type = 'full_set'
+            WHERE id = 3");
+        Database::setPdo($pdo, false);
+
+        // This is the product editor's current collector shape: it sends SKU,
+        // stock, image and price=null as its non-editing sentinel, but does not
+        // expose the optional per-variant price matrix or selling_type.
+        $storedRows = $pdo->query("SELECT id, color_name, size_name, sku, stock_qty
+            FROM product_variants WHERE product_id = 2 ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+        $formVariants = array_map(static fn(array $row): array => [
+            'id' => (int)$row['id'],
+            'color' => (string)$row['color_name'],
+            'size' => (string)$row['size_name'],
+            'sku' => (string)$row['sku'],
+            'price' => null,
+            'stock_qty' => (int)$row['stock_qty'],
+            'image' => ''
+        ], $storedRows);
+
+        $result = ProductCatalog::update(2, $this->withStockSnapshot($pdo, 2, ['variants' => $formVariants]));
+        $saved = $pdo->query("SELECT price, retail_price, retailer_price, wholesale_price, reseller_price,
+            retail_sale_price, retailer_sale_price, wholesale_sale_price, reseller_sale_price,
+            customer_price, customer_sale_price, full_set_retailer_price, full_set_wholesale_price,
+            full_set_retailer_sale_price, full_set_wholesale_sale_price, selling_type
+            FROM product_variants WHERE id = 3")->fetch(PDO::FETCH_ASSOC);
+
+        $this->assertTrue($result['success'], $result['message'] ?? 'The product form variant payload failed to save.');
+        $this->assertSame([
+            'price' => 7777.0,
+            'retail_price' => null,
+            'retailer_price' => null,
+            'wholesale_price' => 6500.0,
+            'reseller_price' => 7200.0,
+            'retail_sale_price' => 8500.0,
+            'retailer_sale_price' => 8500.0,
+            'wholesale_sale_price' => 6200.0,
+            'reseller_sale_price' => 6900.0,
+            'customer_price' => 9500.0,
+            'customer_sale_price' => 9200.0,
+            'full_set_retailer_price' => 34000.0,
+            'full_set_wholesale_price' => 26000.0,
+            'full_set_retailer_sale_price' => 33000.0,
+            'full_set_wholesale_sale_price' => 25000.0,
+            'selling_type' => 'full_set'
+        ], $saved);
     }
 
     public function testUpdateCanClearOptionalTextWithoutOverwritingOmittedFields(): void
@@ -901,7 +981,7 @@ class ProductCatalogTest extends TestCase
         $this->seedCatalog($pdo);
         Database::setPdo($pdo, false);
 
-        $belowExisting = ProductCatalog::update(1, ['stock_qty' => 34]);
+        $belowExisting = ProductCatalog::update(1, $this->withStockSnapshot($pdo, 1, ['stock_qty' => 34]));
         $this->assertFalse($belowExisting['success']);
         $this->assertSame(35, (int)$pdo->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn());
 
@@ -909,15 +989,105 @@ class ProductCatalogTest extends TestCase
             ['id' => 1, 'color' => 'Royal Crimson', 'size' => 'Free Size', 'sku' => 'DT-KANJI-01-CRIMSON', 'stock_qty' => 10],
             ['id' => 2, 'color' => 'Peacock Blue', 'size' => 'Free Size', 'sku' => 'DT-KANJI-01-BLUE', 'stock_qty' => 10],
         ];
-        $belowSubmitted = ProductCatalog::update(1, ['stock_qty' => 19, 'variants' => $reducedVariants]);
+        $belowSubmitted = ProductCatalog::update(1, $this->withStockSnapshot($pdo, 1, ['stock_qty' => 19, 'variants' => $reducedVariants]));
         $this->assertFalse($belowSubmitted['success']);
         $this->assertSame(35, (int)$pdo->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn());
         $this->assertSame([20, 15], array_map('intval', $pdo->query('SELECT stock_qty FROM product_variants WHERE product_id = 1 ORDER BY id')->fetchAll(PDO::FETCH_COLUMN)));
 
-        $valid = ProductCatalog::update(1, ['stock_qty' => 20, 'variants' => $reducedVariants]);
+        $valid = ProductCatalog::update(1, $this->withStockSnapshot($pdo, 1, ['stock_qty' => 20, 'variants' => $reducedVariants]));
         $this->assertTrue($valid['success'], $valid['message'] ?? 'The valid aggregate stock edit failed.');
         $this->assertSame(20, (int)$pdo->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn());
         $this->assertSame(20, (int)$pdo->query('SELECT SUM(stock_qty) FROM product_variants WHERE product_id = 1')->fetchColumn());
+    }
+
+    public function testStaleProductEditSnapshotRejectsAfterInventoryMovementWithoutChangingProductOrStock(): void
+    {
+        $pdo = $this->createSqliteCatalog();
+        $this->seedCatalog($pdo);
+        Database::setPdo($pdo, false);
+
+        $stalePagePayload = $this->withStockSnapshot($pdo, 1, [
+            'title' => 'Title from the stale edit page',
+            'stock_qty' => 35,
+            'variants' => [
+                ['id' => 1, 'color' => 'Royal Crimson', 'size' => 'Free Size', 'sku' => 'DT-KANJI-01-CRIMSON', 'stock_qty' => 20],
+                ['id' => 2, 'color' => 'Peacock Blue', 'size' => 'Free Size', 'sku' => 'DT-KANJI-01-BLUE', 'stock_qty' => 15]
+            ]
+        ]);
+
+        // Simulate checkout moving one unit after the page loaded at 35 / 20 / 15.
+        $pdo->exec('UPDATE products SET stock_qty = 34 WHERE id = 1');
+        $pdo->exec('UPDATE product_variants SET stock_qty = 19 WHERE id = 1');
+
+        $result = ProductCatalog::update(1, $stalePagePayload);
+
+        $this->assertFalse($result['success']);
+        $this->assertSame('stale_stock_snapshot', $result['error'] ?? null);
+        $this->assertSame(ProductCatalog::STALE_PRODUCT_STOCK_SNAPSHOT_MESSAGE, $result['message']);
+        $this->assertSame('Kanjivaram Pure Zari Bridal Saree', $pdo->query('SELECT title FROM products WHERE id = 1')->fetchColumn());
+        $this->assertSame(34, (int)$pdo->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn());
+        $this->assertSame([19, 15], array_map('intval', $pdo->query('SELECT stock_qty FROM product_variants WHERE product_id = 1 ORDER BY id')->fetchAll(PDO::FETCH_COLUMN)));
+    }
+
+    public function testCurrentStockSnapshotAllowsIntentionalProductAndVariantStockEdit(): void
+    {
+        $pdo = $this->createSqliteCatalog();
+        $this->seedCatalog($pdo);
+        Database::setPdo($pdo, false);
+
+        $result = ProductCatalog::update(1, $this->withStockSnapshot($pdo, 1, [
+            'title' => 'Intentional inventory edit',
+            'stock_qty' => 20,
+            'variants' => [
+                ['id' => 1, 'color' => 'Royal Crimson', 'size' => 'Free Size', 'sku' => 'DT-KANJI-01-CRIMSON', 'stock_qty' => 10],
+                ['id' => 2, 'color' => 'Peacock Blue', 'size' => 'Free Size', 'sku' => 'DT-KANJI-01-BLUE', 'stock_qty' => 10]
+            ]
+        ]));
+
+        $this->assertTrue($result['success'], $result['message'] ?? 'A fresh inventory snapshot should permit an intentional stock edit.');
+        $this->assertSame(20, (int)$pdo->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn());
+        $this->assertSame([10, 10], array_map('intval', $pdo->query('SELECT stock_qty FROM product_variants WHERE product_id = 1 ORDER BY id')->fetchAll(PDO::FETCH_COLUMN)));
+    }
+
+    public function testQuickEditAcceptsJsonProductOnlySnapshotForFreshIntentionalStockChange(): void
+    {
+        $pdo = $this->createSqliteCatalog();
+        $this->seedCatalog($pdo);
+        Database::setPdo($pdo, false);
+
+        $payload = $this->withStockSnapshot($pdo, 1, [
+            'title' => 'Quick edit with fresh baseline',
+            'stock_qty' => 40
+        ]);
+        $payload['stock_snapshot']['variants_active_only'] = true;
+        $payload['stock_snapshot'] = json_encode($payload['stock_snapshot']);
+        $result = ProductCatalog::update(1, $payload);
+
+        $this->assertTrue($result['success'], $result['message'] ?? 'A fresh quick-edit snapshot should permit a product-level stock edit.');
+        $this->assertSame(40, (int)$pdo->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn());
+    }
+
+    public function testQuickEditRejectsSnapshotWhenVariantStockChangesIndependently(): void
+    {
+        $pdo = $this->createSqliteCatalog();
+        $this->seedCatalog($pdo);
+        Database::setPdo($pdo, false);
+
+        $payload = $this->withStockSnapshot($pdo, 1, [
+            'title' => 'Quick edit must not hide a changed variant',
+            'stock_qty' => 40
+        ]);
+        $payload['stock_snapshot']['variants_active_only'] = true;
+        $payload['stock_snapshot'] = json_encode($payload['stock_snapshot']);
+        $pdo->exec('UPDATE product_variants SET stock_qty = 19 WHERE id = 1');
+
+        $result = ProductCatalog::update(1, $payload);
+
+        $this->assertFalse($result['success']);
+        $this->assertSame('stale_stock_snapshot', $result['error'] ?? null);
+        $this->assertSame('Kanjivaram Pure Zari Bridal Saree', $pdo->query('SELECT title FROM products WHERE id = 1')->fetchColumn());
+        $this->assertSame(35, (int)$pdo->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn());
+        $this->assertSame(19, (int)$pdo->query('SELECT stock_qty FROM product_variants WHERE id = 1')->fetchColumn());
     }
 
     public function testVariantEditsKeepStableIdsAuditStockAndArchiveReferencedRows(): void
@@ -935,35 +1105,35 @@ class ProductCatalogTest extends TestCase
         Database::setPdo($pdo, false);
 
         $beforeIds = $pdo->query('SELECT id FROM product_variants WHERE product_id = 1 ORDER BY id')->fetchAll(PDO::FETCH_COLUMN);
-        $blockedRemoval = ProductCatalog::update(1, [
+        $blockedRemoval = ProductCatalog::update(1, $this->withStockSnapshot($pdo, 1, [
             'title' => 'This title must roll back',
             'variants' => [[
                 'id' => 1, 'color' => 'Royal Crimson', 'size' => 'Free Size',
                 'sku' => 'DT-KANJI-01-CRIMSON', 'stock_qty' => 20
             ]]
-        ]);
+        ]));
         $this->assertFalse($blockedRemoval['success']);
         $this->assertSame('Kanjivaram Pure Zari Bridal Saree', $pdo->query('SELECT title FROM products WHERE id = 1')->fetchColumn());
         $this->assertSame(2, (int)$pdo->query('SELECT COUNT(*) FROM product_variants WHERE product_id = 1')->fetchColumn());
 
-        $updated = ProductCatalog::update(1, [
+        $updated = ProductCatalog::update(1, $this->withStockSnapshot($pdo, 1, [
             'variants' => [
                 ['id' => 1, 'color' => 'Royal Crimson', 'size' => 'Free Size', 'sku' => 'DT-KANJI-01-CRIMSON', 'stock_qty' => 25],
                 ['id' => 2, 'color' => 'Peacock Blue', 'size' => 'Free Size', 'sku' => 'DT-KANJI-01-BLUE', 'stock_qty' => 0]
             ]
-        ]);
+        ]));
         $this->assertTrue($updated['success'], $updated['message'] ?? 'Variant update failed');
         $afterIds = $pdo->query('SELECT id FROM product_variants WHERE product_id = 1 ORDER BY id')->fetchAll(PDO::FETCH_COLUMN);
         $this->assertSame($beforeIds, $afterIds, 'Existing option IDs remain unchanged after an edit.');
         $this->assertSame(25, (int)$pdo->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn(), 'The product aggregate follows variant stock changes when its own stock was not edited.');
         $this->assertSame(2, (int)$pdo->query('SELECT COUNT(*) FROM inventory_ledger WHERE variant_id IN (1, 2)')->fetchColumn(), 'Each variant stock edit receives an inventory ledger entry.');
 
-        $removeReferenced = ProductCatalog::update(1, [
+        $removeReferenced = ProductCatalog::update(1, $this->withStockSnapshot($pdo, 1, [
             'variants' => [[
                 'id' => 1, 'color' => 'Royal Crimson', 'size' => 'Free Size',
                 'sku' => 'DT-KANJI-01-CRIMSON', 'stock_qty' => 25
             ]]
-        ]);
+        ]));
         $this->assertTrue($removeReferenced['success'], $removeReferenced['message'] ?? 'Referenced variant archive failed');
         $this->assertSame(2, (int)$pdo->query('SELECT COUNT(*) FROM product_variants WHERE product_id = 1')->fetchColumn(), 'A referenced variant is retained instead of being deleted.');
         $this->assertSame('inactive', $pdo->query('SELECT status FROM product_variants WHERE id = 2')->fetchColumn());
@@ -983,12 +1153,12 @@ class ProductCatalogTest extends TestCase
         $this->seedCatalog($pdo);
         Database::setPdo($pdo, false);
 
-        $result = ProductCatalog::update(1, [
+        $result = ProductCatalog::update(1, $this->withStockSnapshot($pdo, 1, [
             'variants' => [[
                 'id' => 5, 'color' => 'Royal Crimson', 'size' => 'Free Size',
                 'sku' => 'FORGED', 'stock_qty' => 1
             ]]
-        ]);
+        ]));
 
         $this->assertFalse($result['success']);
         $this->assertSame('DT-KANJI-01-CRIMSON', $pdo->query('SELECT sku FROM product_variants WHERE id = 1')->fetchColumn());
@@ -1023,19 +1193,19 @@ class ProductCatalogTest extends TestCase
         $pdo->exec("UPDATE orders SET order_status = 'delivered' WHERE id = 1");
         $this->assertTrue(ProductCatalog::hasPendingFullSetReservation(1), 'Cancellation uses fulfillment_status first, so the lock must follow that same authoritative status.');
         $pdo->exec("UPDATE orders SET order_status = 'processing' WHERE id = 1");
-        $unchangedSet = ProductCatalog::update(1, ['variants' => [
+        $unchangedSet = ProductCatalog::update(1, $this->withStockSnapshot($pdo, 1, ['variants' => [
             ['id' => 1, 'color' => 'Royal Crimson', 'size' => 'Free Size', 'sku' => 'DT-KANJI-01-CRIMSON', 'stock_qty' => 20],
             ['id' => 2, 'color' => 'Peacock Blue', 'size' => 'Free Size', 'sku' => 'DT-KANJI-01-BLUE', 'stock_qty' => 15],
-        ]]);
+        ]]));
         $this->assertTrue($unchangedSet['success'], $unchangedSet['message'] ?? 'A stock/price edit that preserves set membership should remain available.');
 
-        $removedOption = ProductCatalog::update(1, [
+        $removedOption = ProductCatalog::update(1, $this->withStockSnapshot($pdo, 1, [
             'title' => 'This title must roll back',
             'variants' => [[
                 'id' => 1, 'color' => 'Royal Crimson', 'size' => 'Free Size',
                 'sku' => 'DT-KANJI-01-CRIMSON', 'stock_qty' => 20
             ]]
-        ]);
+        ]));
         $this->assertFalse($removedOption['success']);
         $this->assertSame(ProductCatalog::PENDING_FULL_SET_VARIANT_LOCK_MESSAGE, $removedOption['message']);
         $this->assertSame('Kanjivaram Pure Zari Bridal Saree', $pdo->query('SELECT title FROM products WHERE id = 1')->fetchColumn());
@@ -1048,10 +1218,10 @@ class ProductCatalogTest extends TestCase
 
         $pdo->exec("UPDATE orders SET fulfillment_status = 'cancelled', stock_decremented = 0, notes = '[stock_released]' WHERE id = 1");
         $this->assertFalse(ProductCatalog::hasPendingFullSetReservation(1));
-        $afterCancellation = ProductCatalog::update(1, ['variants' => [[
+        $afterCancellation = ProductCatalog::update(1, $this->withStockSnapshot($pdo, 1, ['variants' => [[
             'id' => 1, 'color' => 'Royal Crimson', 'size' => 'Free Size',
             'sku' => 'DT-KANJI-01-CRIMSON', 'stock_qty' => 0
-        ]]]);
+        ]]]));
         $this->assertTrue($afterCancellation['success'], $afterCancellation['message'] ?? 'Variant membership should unlock after the reservation is cancelled.');
         $this->assertSame(1, (int)$pdo->query('SELECT COUNT(*) FROM product_variants WHERE product_id = 1')->fetchColumn());
     }

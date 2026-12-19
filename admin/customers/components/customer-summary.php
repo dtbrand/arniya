@@ -93,10 +93,10 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
               // computed. Outstanding balance is a real column and is what an
               // admin looking at a trade account actually needs here. ?>
         <span class="dt-cust-fin-label">OUTSTANDING</span>
-        <span class="dt-cust-fin-val" style="color:<?php echo $outstanding > 0 ? '#B45309' : '#15803D'; ?>;"><?php echo $rupeeSvg; ?><?php echo number_format($outstanding); ?></span>
+        <span class="dt-cust-fin-val" style="color:<?php echo $outstanding > 0 ? '#B45309' : '#15803D'; ?>;" id="dtCustSummaryOutstanding"><?php echo $rupeeSvg; ?><span id="dtCustSummaryOutstandingValue"><?php echo number_format($outstanding, 2, '.', ','); ?></span></span>
         <span style="font-size:0.65rem; color:#78716C; font-weight:600;">
             <?php if ($creditLimit > 0): ?>
-                of <?php echo $rupeeSvg; ?><?php echo number_format($creditLimit); ?> credit limit
+                of <?php echo $rupeeSvg; ?><?php echo number_format($creditLimit, 2, '.', ','); ?> credit limit
             <?php elseif ($cancelledPct !== null && $cancelledPct > 0): ?>
                 <?php echo $cancelledPct; ?>% cancelled
             <?php else: ?>

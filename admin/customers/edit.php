@@ -75,6 +75,7 @@ $cust = [
     'gstin'       => (string)($dbCust['gstin'] ?? ''),
     'pan'         => (string)($dbCust['pan'] ?? ''),
     'credit_limit'=> (float)($dbCust['credit_limit'] ?? 0),
+    'commission_rate' => (float)($dbCust['commission_rate'] ?? 0),
     'orders'      => (int)($dbCust['total_orders'] ?? 0),
     'spent'       => '₹' . number_format((float)($dbCust['lifetime_spend'] ?? 0)),
     // The customers table has no address columns; these come from `addresses`
@@ -642,6 +643,7 @@ $cust = [
                                     <select id="custEditType" name="type" class="dt-cust-select" style="width:100%; height:38px;">
                                         <option value="retail" <?php echo $cust['type'] === 'retail' ? 'selected' : ''; ?>>Retail Shopper (MRP Pricing)</option>
                                         <option value="wholesale" <?php echo $cust['type'] === 'wholesale' ? 'selected' : ''; ?>>Wholesale Buyer (Trade Pricing)</option>
+                                        <option value="retailer" <?php echo $cust['type'] === 'retailer' ? 'selected' : ''; ?>>B2B Retailer (Trade Pricing)</option>
                                         <option value="reseller" <?php echo $cust['type'] === 'reseller' ? 'selected' : ''; ?>>Reseller (Commission Pricing)</option>
                                     </select>
                                     <p style="font-size:0.68rem; color:#78716C; margin:5px 0 0 0;">Controls which price list this customer sees on the storefront.</p>
@@ -665,6 +667,19 @@ $cust = [
                                             <option value="<?php echo htmlspecialchars($cust['tier']); ?>" selected><?php echo htmlspecialchars($cust['tier']); ?> (current)</option>
                                         <?php endif; ?>
                                     </select>
+                                </div>
+                            </div>
+
+                            <div class="dt-form-grid-2" style="margin-top:14px;">
+                                <div class="dt-form-group">
+                                    <label class="dt-form-label" for="custEditCreditLimit">Credit Limit (₹)</label>
+                                    <input type="number" id="custEditCreditLimit" name="credit_limit" class="dt-input-field no-icon" value="<?php echo htmlspecialchars(number_format((float)$cust['credit_limit'], 2, '.', ''), ENT_QUOTES, 'UTF-8'); ?>" min="0" max="9999999999.99" step="0.01" inputmode="decimal" required>
+                                    <p style="font-size:0.68rem; color:#78716C; margin:5px 0 0 0;">Available trade credit is calculated from this limit minus the saved outstanding balance.</p>
+                                </div>
+                                <div class="dt-form-group">
+                                    <label class="dt-form-label" for="custEditCommissionRate">Commission Rate (%)</label>
+                                    <input type="number" id="custEditCommissionRate" name="commission_rate" class="dt-input-field no-icon" value="<?php echo htmlspecialchars(number_format((float)$cust['commission_rate'], 2, '.', ''), ENT_QUOTES, 'UTF-8'); ?>" min="0" max="100" step="0.01" inputmode="decimal" required>
+                                    <p style="font-size:0.68rem; color:#78716C; margin:5px 0 0 0;">Used for reseller commission estimates. A saved rate is not a payout record.</p>
                                 </div>
                             </div>
 
@@ -844,6 +859,11 @@ document.addEventListener('DOMContentLoaded', function() {
             params.append('gstin', val('input[name="gstin"]').toUpperCase());
             params.append('business_name', val('input[name="business_name"]'));
             params.append('pan', val('input[name="pan"]').toUpperCase());
+            /* Financial terms use the audited customer update endpoint. The API
+               validates two-decimal precision, enforces edit permission/CSRF,
+               and commits the profile changes with their audit record. */
+            params.append('credit_limit', val('input[name="credit_limit"]'));
+            params.append('commission_rate', val('input[name="commission_rate"]'));
 
             const memo = val('textarea[name="staff_memo"]');
             const saveBtn = editForm.querySelector('button[type="submit"]');

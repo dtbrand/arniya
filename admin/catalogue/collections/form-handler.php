@@ -89,7 +89,7 @@ if ($collectionDb === null || \DTBrand\Database::isMockMode()) {
             } elseif (strlen($imageUrl) > 255) {
                 $collectionFormError = 'Image URL must be 255 characters or fewer.';
             } elseif ($imageUrl !== '' && (function(string $url): bool {
-                if (preg_match('/[\x00-\x20\x7F\\]/', $url)) return false;
+                if (preg_match('/[\x00-\x20\x7F]/', $url) || str_contains($url, '\\')) return false;
                 $parts = parse_url($url);
                 if (!is_array($parts)) return false;
                 if (str_starts_with($url, '/') && !str_starts_with($url, '//')) {

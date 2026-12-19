@@ -585,7 +585,9 @@ class PaymentAdminTestSuite
                 INSERT INTO orders VALUES (1, 'DT-DOUBLE-CAPTURE', 1500, 'paid', 'razorpay', 'pay_primary', '[duplicate_payment_capture_refund_required]', '2026-01-01');
                 INSERT INTO payment_transactions VALUES (1, 'DT-DOUBLE-CAPTURE', 1500, 'captured', 'razorpay', 'pay_primary', NULL, '2026-01-01');
                 INSERT INTO orders VALUES (2, 'DT-LATE-CAPTURE', 875, 'paid', 'cashfree', 'cf_late', '[late_payment_after_cancel_refund_required]', '2026-01-02');
-                INSERT INTO payment_transactions VALUES (2, 'DT-LATE-CAPTURE', 875, 'captured', 'cashfree', 'cf_late', NULL, '2026-01-02');");
+                INSERT INTO payment_transactions VALUES (2, 'DT-LATE-CAPTURE', 875, 'captured', 'cashfree', 'cf_late', NULL, '2026-01-02');
+                ALTER TABLE orders ADD COLUMN customer_id INTEGER;
+                CREATE TABLE customers (id INTEGER PRIMARY KEY, outstanding_balance REAL NOT NULL DEFAULT 0);");
             Database::setPdo($auditPdo, false);
             $duplicateCaptureRecon = PaymentManager::reconcileOrders(['limit' => 20]);
             $duplicateCaptureRecord = array_values(array_filter($duplicateCaptureRecon['records'], static fn(array $record): bool => ($record['order_number'] ?? '') === 'DT-DOUBLE-CAPTURE'))[0] ?? [];
@@ -602,17 +604,17 @@ class PaymentAdminTestSuite
                     && abs((float)($lateCaptureRecord['discrepancy_amount'] ?? 0) - 875.0) < 0.01
                     && str_contains((string)($lateCaptureRecord['notes'] ?? ''), 'after order cancellation')
             );
-            $auditPdo->exec("INSERT INTO orders VALUES (3, 'DT-DUPLICATE-UTR', 640, 'paid', 'direct_upi', '123456789012', '[duplicate_utr_review_required]', '2026-01-03');
+            $auditPdo->exec("INSERT INTO orders (id, order_number, total_amount, payment_status, payment_gateway, gateway_payment_id, notes, created_at) VALUES (3, 'DT-DUPLICATE-UTR', 640, 'paid', 'direct_upi', '123456789012', '[duplicate_utr_review_required]', '2026-01-03');
                 INSERT INTO payment_transactions VALUES (3, 'DT-DUPLICATE-UTR', 640, 'captured', 'direct_upi', '123456789012', '123456789012', '2026-01-03');");
             $utrReviewRecon = PaymentManager::reconcileOrders(['limit' => 20]);
             $utrReviewRecord = array_values(array_filter($utrReviewRecon['records'], static fn(array $record): bool => ($record['order_number'] ?? '') === 'DT-DUPLICATE-UTR'))[0] ?? [];
             $this->assert('Reconciliation flags a UTR shared by multiple orders for review',
                 ($utrReviewRecord['status'] ?? '') === 'duplicate_utr_review'
                     && abs((float)($utrReviewRecord['discrepancy_amount'] ?? 0) - 640.0) < 0.01);
-            $auditPdo->exec("INSERT INTO orders VALUES (4, 'DT-FAILED-RETRY', 100, 'paid', 'razorpay', 'pay_captured', '', '2026-01-04');
+            $auditPdo->exec("INSERT INTO orders (id, order_number, total_amount, payment_status, payment_gateway, gateway_payment_id, notes, created_at) VALUES (4, 'DT-FAILED-RETRY', 100, 'paid', 'razorpay', 'pay_captured', '', '2026-01-04');
                 INSERT INTO payment_transactions VALUES (4, 'DT-FAILED-RETRY', 100, 'captured', 'razorpay', 'pay_captured', NULL, '2026-01-04');
                 INSERT INTO payment_transactions VALUES (5, 'DT-FAILED-RETRY', 100, 'failed', 'razorpay', 'pay_failed_retry', NULL, '2026-01-05');
-                INSERT INTO orders VALUES (5, 'DT-MULTIPLE-CAPTURES', 200, 'paid', 'cashfree', 'cf_capture_two', '', '2026-01-05');
+                INSERT INTO orders (id, order_number, total_amount, payment_status, payment_gateway, gateway_payment_id, notes, created_at) VALUES (5, 'DT-MULTIPLE-CAPTURES', 200, 'paid', 'cashfree', 'cf_capture_two', '', '2026-01-05');
                 INSERT INTO payment_transactions VALUES (6, 'DT-MULTIPLE-CAPTURES', 200, 'captured', 'cashfree', 'cf_capture_one', NULL, '2026-01-05');
                 INSERT INTO payment_transactions VALUES (7, 'DT-MULTIPLE-CAPTURES', 200, 'captured', 'cashfree', 'cf_capture_two', NULL, '2026-01-06');");
             $retryRecon = PaymentManager::reconcileOrders(['limit' => 20]);
@@ -634,6 +636,28 @@ class PaymentAdminTestSuite
             );
             $offsetRecon = PaymentManager::reconcileOrders(['limit' => 1, 'offset' => 1]);
             $this->assert('Reconciliation supports stable bounded pages for complete exports', count($offsetRecon['records'] ?? []) === 1 && ($offsetRecon['records'][0]['order_number'] ?? '') === 'DT-FAILED-RETRY');
+
+            $auditPdo->exec("INSERT INTO customers VALUES (601, 750), (602, 0);
+                INSERT INTO orders (id, order_number, total_amount, payment_status, payment_gateway, gateway_payment_id, notes, created_at, customer_id)
+                    VALUES (6, 'DT-CREDIT-RECEIVABLE', 1200, 'credit', 'credit', NULL, '', '2026-01-06', 601);
+                INSERT INTO orders (id, order_number, total_amount, payment_status, payment_gateway, gateway_payment_id, notes, created_at, customer_id)
+                    VALUES (7, 'DT-CREDIT-CANCELLED', 900, 'credit', 'credit', NULL, '[credit_receivable_reversed]', '2026-01-07', 602);");
+            $creditRecon = PaymentManager::reconcileOrders(['limit' => 20]);
+            $openCreditRecord = array_values(array_filter($creditRecon['records'], static fn(array $record): bool => ($record['order_number'] ?? '') === 'DT-CREDIT-RECEIVABLE'))[0] ?? [];
+            $reversedCreditRecord = array_values(array_filter($creditRecon['records'], static fn(array $record): bool => ($record['order_number'] ?? '') === 'DT-CREDIT-CANCELLED'))[0] ?? [];
+            $this->assert(
+                'Valid trade credit is shown as a receivable, with no false gateway variance',
+                ($openCreditRecord['status'] ?? '') === 'credit_receivable'
+                    && abs((float)($openCreditRecord['discrepancy_amount'] ?? -1)) < 0.01
+                    && abs((float)($openCreditRecord['customer_outstanding_balance'] ?? -1) - 750.0) < 0.01
+                    && str_contains((string)($openCreditRecord['notes'] ?? ''), 'no gateway transaction is expected')
+            );
+            $this->assert(
+                'Cancelled trade credit with a saved reversal marker is excluded from open receivables',
+                ($reversedCreditRecord['status'] ?? '') === 'credit_cancelled_reversed'
+                    && (int)($creditRecon['summary']['credit_receivable_count'] ?? -1) === 1
+                    && abs((float)($creditRecon['summary']['credit_receivable_amount'] ?? -1) - 750.0) < 0.01
+            );
         } finally {
             Database::setPdo($previousPdo, $previousMock);
         }

@@ -43,9 +43,9 @@ if (!is_string($rawRequestedAction) || strlen($rawRequestedAction) > 30) {
 }
 $requestedAction = trim($rawRequestedAction);
 $allowedActions = in_array($requestMethod, ['GET', 'HEAD'], true)
-    ? ['list']
+    ? ['list', 'credit_receipts']
     : ($requestMethod === 'DELETE' ? ['delete'] : ($requestMethod === 'POST'
-        ? ['create', 'update', 'delete', 'update_status', 'update_type', 'update_kyc_status', 'update_credit', 'log_export']
+        ? ['create', 'update', 'delete', 'update_status', 'update_type', 'update_kyc_status', 'update_credit', 'record_credit_receipt', 'log_export']
         : []));
 if (!in_array($requestedAction, $allowedActions, true)) {
     http_response_code($allowedActions === [] ? 405 : 400);
@@ -69,6 +69,7 @@ if (!in_array($requestMethod, ['GET', 'HEAD'], true)) {
         'status' => 20, 'kyc_status' => 20, 'review_note' => 500, 'address' => 255,
         'address_line1' => 255, 'landmark' => 255, 'address_line2' => 255,
         'postal_code' => 20, 'pincode' => 20, 'password' => 1024, 'format' => 20, 'scope' => 30,
+        'receipt_id' => 64, 'payment_method' => 24, 'reference' => 100, 'receipt_note' => 500,
     ];
     foreach ($customerTextLimits as $field => $maxLength) {
         if (!array_key_exists($field, $requestData)) continue;
@@ -78,7 +79,7 @@ if (!in_array($requestMethod, ['GET', 'HEAD'], true)) {
             exit;
         }
     }
-    foreach (['credit_limit' => 9999999999.99, 'outstanding_balance' => 9999999999.99, 'commission_rate' => 100.0] as $field => $maxValue) {
+    foreach (['credit_limit' => 9999999999.99, 'outstanding_balance' => 9999999999.99, 'commission_rate' => 100.0, 'amount' => 9999999999.99] as $field => $maxValue) {
         if (!array_key_exists($field, $requestData)) continue;
         $value = $requestData[$field];
         if (!(is_int($value) || is_float($value) || (is_string($value) && preg_match('/^[0-9]{1,10}(?:\\.[0-9]{1,2})?$/D', $value)))
@@ -113,7 +114,7 @@ if (in_array($requestMethod, ['GET', 'HEAD'], true)) {
 $adminIntent = match ($requestedAction) {
     'create' => 'create customers',
     'delete' => 'delete customers',
-    'update', 'update_status', 'update_type', 'update_kyc_status', 'update_credit' => 'edit customers',
+    'update', 'update_status', 'update_type', 'update_kyc_status', 'update_credit', 'record_credit_receipt' => 'edit customers',
     'log_export' => 'export customers',
     default => in_array($requestMethod, ['GET', 'HEAD'], true) ? 'view customers' : 'edit customers',
 };
@@ -256,6 +257,7 @@ try {
                     'type' => (string)($createdCustomer['type'] ?? 'retail'),
                     'status' => (string)($createdCustomer['status'] ?? 'unknown'),
                     'kyc_status' => (string)($createdCustomer['kyc_status'] ?? 'unverified'),
+                    'credit_limit' => (float)($createdCustomer['credit_limit'] ?? 0),
                 ], 'Customer account created through the admin customer API.')) {
                     throw new \RuntimeException('Customer creation audit could not be confirmed.');
                 }
@@ -362,7 +364,7 @@ try {
                         'id' => $targetId,
                         'error' => $deleteFailureReason ?? 'delete_failed',
                         'message' => $hasProtectedHistory
-                            ? 'This customer has order, return, or wallet history and cannot be permanently deleted. Suspend the account instead.'
+                            ? 'This customer has order, return, wallet, or credit-receipt history and cannot be permanently deleted. Suspend the account instead.'
                             : 'Customer could not be deleted.',
                     ], JSON_PRETTY_PRINT);
                     exit;
@@ -596,6 +598,181 @@ try {
             exit;
         }
 
+        if ($action === 'record_credit_receipt') {
+            $receiptId = trim((string)($data['receipt_id'] ?? ''));
+            $rawAmount = $data['amount'] ?? null;
+            $paymentMethod = strtolower(trim((string)($data['payment_method'] ?? 'bank_transfer')));
+            $reference = trim((string)($data['reference'] ?? ''));
+            $receiptNote = trim((string)($data['receipt_note'] ?? ''));
+            $reference = preg_replace('/[\x00-\x1F\x7F]/u', ' ', $reference) ?? '';
+            $receiptNote = preg_replace('/[\x00-\x1F\x7F]/u', ' ', $receiptNote) ?? '';
+            $allowedPaymentMethods = ['upi', 'bank_transfer', 'cash', 'cheque', 'other'];
+            if ($targetId <= 0 || !preg_match('/^[A-Za-z0-9][A-Za-z0-9._:-]{7,63}$/D', $receiptId)
+                || !(is_int($rawAmount) || is_float($rawAmount) || (is_string($rawAmount) && preg_match('/^[0-9]{1,10}(?:\.[0-9]{1,2})?$/D', $rawAmount)))
+                || !is_finite((float)$rawAmount) || (float)$rawAmount <= 0 || (float)$rawAmount > 9999999999.99
+                || !in_array($paymentMethod, $allowedPaymentMethods, true)) {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'message' => 'Provide a customer ID, unique receipt ID, positive INR amount with at most two decimal places, and supported payment method. Receipts apply to the customer account balance and are not allocated to an invoice.'], JSON_PRETTY_PRINT);
+                exit;
+            }
+
+            $amountCents = (int)round((float)$rawAmount * 100);
+            if ($amountCents <= 0) {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'message' => 'Receipt amount must be at least ₹0.01.'], JSON_PRETTY_PRINT);
+                exit;
+            }
+            $amount = sprintf('%d.%02d', intdiv($amountCents, 100), $amountCents % 100);
+            $idempotencyHash = hash('sha256', serialize([
+                'customer_id' => $targetId,
+                'amount_paise' => $amountCents,
+                'payment_method' => $paymentMethod,
+                'reference' => $reference,
+                'receipt_note' => $receiptNote,
+            ]));
+
+            $audit = AuditManager::getInstance();
+            $pdo = Database::getConnection();
+            if (!$audit->isAvailable() || $pdo === null || Database::isMockMode()) {
+                http_response_code(503);
+                echo json_encode(['success' => false, 'message' => 'Persistent audit and customer storage are required. No receipt was recorded.'], JSON_PRETTY_PRINT);
+                exit;
+            }
+
+            try {
+                if ($pdo->inTransaction()) {
+                    throw new \RuntimeException('Credit receipt cannot take ownership of an active transaction.');
+                }
+                $driver = (string)$pdo->getAttribute(\PDO::ATTR_DRIVER_NAME);
+                // Serialize SQLite writers up front; MySQL uses the customer row lock below.
+                if ($driver === 'sqlite') {
+                    $pdo->exec('BEGIN IMMEDIATE');
+                } else {
+                    $pdo->beginTransaction();
+                }
+
+                $existingStmt = $pdo->prepare('SELECT receipt_id, customer_id, amount, balance_before, balance_after, idempotency_hash FROM customer_credit_receipts WHERE receipt_id = ? LIMIT 1');
+                $existingStmt->execute([$receiptId]);
+                $existingReceipt = $existingStmt->fetch(\PDO::FETCH_ASSOC);
+                if ($existingReceipt) {
+                    if ((int)$existingReceipt['customer_id'] !== $targetId
+                        || !hash_equals((string)$existingReceipt['idempotency_hash'], $idempotencyHash)) {
+                        $pdo->rollBack();
+                        http_response_code(409);
+                        echo json_encode(['success' => false, 'error' => 'receipt_id_conflict', 'message' => 'This receipt ID was already used for different receipt details. No balance was changed.'], JSON_PRETTY_PRINT);
+                        exit;
+                    }
+                    $pdo->commit();
+                    echo json_encode([
+                        'success' => true,
+                        'already_recorded' => true,
+                        'allocation' => 'customer_account_balance_only',
+                        'receipt_id' => $receiptId,
+                        'amount' => number_format((float)$existingReceipt['amount'], 2, '.', ''),
+                        'outstanding_balance' => number_format((float)$existingReceipt['balance_after'], 2, '.', ''),
+                        'message' => 'This customer-account receipt was already recorded; the balance was not changed again and no invoice allocation was made.',
+                    ], JSON_PRETTY_PRINT);
+                    exit;
+                }
+
+                $lockClause = $driver === 'mysql' ? ' FOR UPDATE' : '';
+                $customerStmt = $pdo->prepare('SELECT id, type, outstanding_balance FROM customers WHERE id = ? LIMIT 1' . $lockClause);
+                $customerStmt->execute([$targetId]);
+                $customer = $customerStmt->fetch(\PDO::FETCH_ASSOC);
+                if (!$customer) {
+                    $pdo->rollBack();
+                    http_response_code(404);
+                    echo json_encode(['success' => false, 'message' => 'Customer not found. No receipt was recorded.'], JSON_PRETTY_PRINT);
+                    exit;
+                }
+                $rawBalance = $customer['outstanding_balance'] ?? 0;
+                if (!is_numeric($rawBalance) || !is_finite((float)$rawBalance) || (float)$rawBalance < 0) {
+                    throw new \RuntimeException('Saved customer outstanding balance is invalid.');
+                }
+                $balanceCents = (int)round((float)$rawBalance * 100);
+                $balanceBefore = sprintf('%d.%02d', intdiv($balanceCents, 100), $balanceCents % 100);
+                if ($amountCents > $balanceCents) {
+                    $pdo->rollBack();
+                    http_response_code(409);
+                    echo json_encode([
+                        'success' => false,
+                        'error' => 'receipt_exceeds_outstanding',
+                        'outstanding_balance' => $balanceBefore,
+                        'message' => 'Receipt amount cannot exceed the saved outstanding balance of ₹' . number_format($balanceCents / 100, 2, '.', ',') . '.',
+                    ], JSON_PRETTY_PRINT);
+                    exit;
+                }
+
+                $balanceAfterCents = $balanceCents - $amountCents;
+                $balanceAfter = sprintf('%d.%02d', intdiv($balanceAfterCents, 100), $balanceAfterCents % 100);
+                // Keep the stored column bare in the predicate. SQLite can drop
+                // numeric affinity through COALESCE(column, 0), causing a valid
+                // numeric string to compare lexicographically and suppress writes.
+                $update = $pdo->prepare('UPDATE customers SET outstanding_balance = ? WHERE id = ? AND outstanding_balance >= ?');
+                $update->execute([$balanceAfter, $targetId, $amount]);
+                if ($update->rowCount() !== 1) {
+                    $pdo->rollBack();
+                    http_response_code(409);
+                    echo json_encode(['success' => false, 'error' => 'balance_changed', 'message' => 'Customer balance changed while recording the receipt. Refresh and retry with a new receipt ID.'], JSON_PRETTY_PRINT);
+                    exit;
+                }
+
+                $actorId = (int)($_SESSION['admin_user_id'] ?? $_SESSION['admin_id'] ?? ($_SESSION['admin_user']['id'] ?? 0));
+                $insert = $pdo->prepare('INSERT INTO customer_credit_receipts (receipt_id, customer_id, amount, balance_before, balance_after, currency, payment_method, reference_text, receipt_note, idempotency_hash, received_by) VALUES (?, ?, ?, ?, ?, \'INR\', ?, ?, ?, ?, ?)');
+                $insert->execute([
+                    $receiptId, $targetId, $amount, $balanceBefore, $balanceAfter, $paymentMethod,
+                    $reference !== '' ? $reference : null, $receiptNote !== '' ? $receiptNote : null,
+                    $idempotencyHash, $actorId > 0 ? $actorId : null,
+                ]);
+                if ($insert->rowCount() !== 1) {
+                    throw new \RuntimeException('Customer receipt ledger insert was not confirmed.');
+                }
+
+                $verifyReceipt = $pdo->prepare('SELECT customer_id, amount, balance_before, balance_after, idempotency_hash FROM customer_credit_receipts WHERE receipt_id = ? LIMIT 1');
+                $verifyReceipt->execute([$receiptId]);
+                $savedReceipt = $verifyReceipt->fetch(\PDO::FETCH_ASSOC);
+                if (!$savedReceipt || (int)$savedReceipt['customer_id'] !== $targetId
+                    || (int)round((float)$savedReceipt['amount'] * 100) !== $amountCents
+                    || (int)round((float)$savedReceipt['balance_before'] * 100) !== $balanceCents
+                    || (int)round((float)$savedReceipt['balance_after'] * 100) !== $balanceAfterCents
+                    || !hash_equals((string)$savedReceipt['idempotency_hash'], $idempotencyHash)) {
+                    throw new \RuntimeException('Customer receipt ledger row could not be verified.');
+                }
+
+                if (!$persistCustomerAudit($pdo, $audit, 'customer_credit_receipt_recorded', $targetId,
+                    ['outstanding_balance' => $balanceBefore],
+                    [
+                        'outstanding_balance' => $balanceAfter,
+                        'receipt_id' => $receiptId,
+                        'receipt_amount' => $amount,
+                        'currency' => 'INR',
+                        'payment_method' => $paymentMethod,
+                    ],
+                    'A customer trade-credit receipt was recorded; balance reduction and receipt ledger entry were committed together.')) {
+                    throw new \RuntimeException('Customer credit receipt audit could not be confirmed.');
+                }
+
+                $pdo->commit();
+                http_response_code(201);
+                echo json_encode([
+                    'success' => true,
+                    'already_recorded' => false,
+                    'allocation' => 'customer_account_balance_only',
+                    'receipt_id' => $receiptId,
+                    'amount' => $amount,
+                    'balance_before' => $balanceBefore,
+                    'outstanding_balance' => $balanceAfter,
+                    'message' => 'Customer-account receipt recorded and outstanding balance reduced. It is not allocated to a specific invoice.',
+                ], JSON_PRETTY_PRINT);
+            } catch (\Throwable $e) {
+                if ($pdo->inTransaction()) $pdo->rollBack();
+                error_log('Customer trade-credit receipt failed: ' . $e->getMessage());
+                http_response_code(503);
+                echo json_encode(['success' => false, 'message' => 'Receipt, balance, and audit storage could not all be confirmed. No receipt was committed.'], JSON_PRETTY_PRINT);
+            }
+            exit;
+        }
+
         http_response_code(400);
         echo json_encode(['success' => false, 'message' => 'Unsupported customer action.'], JSON_PRETTY_PRINT);
         exit;
@@ -605,6 +782,58 @@ try {
     $id = $readCustomerId;
     $type = $readCustomerType;
     $search = $readCustomerSearch;
+
+    if ($requestedAction === 'credit_receipts') {
+        if ($id <= 0) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Customer ID is required to read receipt history.'], JSON_PRETTY_PRINT);
+            exit;
+        }
+        $pdo = Database::getConnection();
+        if ($pdo === null || Database::isMockMode()) {
+            http_response_code(503);
+            echo json_encode(['success' => false, 'error' => 'receipt_ledger_unavailable', 'data_status' => 'unavailable', 'message' => 'Customer receipt history is unavailable. Confirm database storage and the receipt-ledger migration.'], JSON_PRETTY_PRINT);
+            exit;
+        }
+        try {
+            $customerCheck = $pdo->prepare('SELECT id FROM customers WHERE id = ? LIMIT 1');
+            $customerCheck->execute([$id]);
+            if (!$customerCheck->fetchColumn()) {
+                http_response_code(404);
+                echo json_encode(['success' => false, 'error' => 'customer_not_found', 'message' => 'Customer not found.'], JSON_PRETTY_PRINT);
+                exit;
+            }
+            $receiptStmt = $pdo->prepare('SELECT receipt_id, amount, balance_before, balance_after, currency, payment_method, reference_text, receipt_note, created_at FROM customer_credit_receipts WHERE customer_id = ? ORDER BY created_at DESC, receipt_id DESC LIMIT 100');
+            $receiptStmt->execute([$id]);
+            $receipts = array_map(static function (array $row): array {
+                return [
+                    'receipt_id' => (string)($row['receipt_id'] ?? ''),
+                    'amount' => number_format((float)($row['amount'] ?? 0), 2, '.', ''),
+                    'balance_before' => number_format((float)($row['balance_before'] ?? 0), 2, '.', ''),
+                    'balance_after' => number_format((float)($row['balance_after'] ?? 0), 2, '.', ''),
+                    'currency' => (string)($row['currency'] ?? 'INR'),
+                    'payment_method' => (string)($row['payment_method'] ?? ''),
+                    'reference' => (string)($row['reference_text'] ?? ''),
+                    'note' => (string)($row['receipt_note'] ?? ''),
+                    'created_at' => (string)($row['created_at'] ?? ''),
+                ];
+            }, $receiptStmt->fetchAll(\PDO::FETCH_ASSOC) ?: []);
+            echo json_encode([
+                'success' => true,
+                'data_status' => 'database',
+                'customer_id' => $id,
+                'allocation' => 'customer_account_balance_only',
+                'count' => count($receipts),
+                'receipts' => $receipts,
+                'message' => 'Recent customer-account receipts loaded. Receipts are not allocated to individual invoices.',
+            ], JSON_PRETTY_PRINT);
+        } catch (\Throwable $e) {
+            error_log('Customer receipt history could not be read: ' . $e->getMessage());
+            http_response_code(503);
+            echo json_encode(['success' => false, 'error' => 'receipt_ledger_unavailable', 'data_status' => 'unavailable', 'message' => 'Customer receipt history could not be confirmed. Verify the receipt-ledger migration and retry.'], JSON_PRETTY_PRINT);
+        }
+        exit;
+    }
 
     if ($id > 0) {
         $customer = CustomerManager::getById($id);

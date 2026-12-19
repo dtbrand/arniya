@@ -7,6 +7,8 @@ if (!is_file($__dtg)) {
 }
 require_once $__dtg;
 
+$order = is_array($order ?? null) ? $order : [];
+
 /** Saved order fulfillment timeline. Times come from order creation and saved status history. */
 $current_order_status = strtolower(trim((string)($order['status'] ?? 'pending')));
 $isCancelled = $current_order_status === 'cancelled';

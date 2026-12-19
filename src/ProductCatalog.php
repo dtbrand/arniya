@@ -22,6 +22,9 @@ class ProductCatalog
     /** A product must remain available while an unpaid stock reservation can be released. */
     public const PENDING_PRODUCT_DELETE_LOCK_MESSAGE = 'This product cannot be deleted while an unpaid order still reserves its stock. Cancel or finish that order first.';
 
+    /** A stale edit form must not overwrite stock movements made after it loaded. */
+    public const STALE_PRODUCT_STOCK_SNAPSHOT_MESSAGE = 'Inventory changed after this edit page was opened. Reload the product before saving so recent stock movements are preserved.';
+
     /** Per-request memo: one page render calls getAll() many times over. */
     private static array $memo = [];
 
@@ -1570,6 +1573,60 @@ class ProductCatalog
     }
 
     /**
+     * Validate the stock state captured when an admin edit form was rendered.
+     * `variants: null` is used by quick edit, which only displays product-level
+     * stock; the full product editor sends the complete variant stock list.
+     */
+    private static function normalizeStockSnapshot($snapshot): ?array
+    {
+        if (is_string($snapshot)) {
+            if (strlen($snapshot) > 200000) return null;
+            $snapshot = json_decode($snapshot, true);
+        }
+        if (!is_array($snapshot) || !array_key_exists('product_stock_qty', $snapshot) || !array_key_exists('variants', $snapshot)) {
+            return null;
+        }
+
+        $readBoundedInt = static function ($value, int $min, int $max): ?int {
+            if (is_int($value)) return ($value >= $min && $value <= $max) ? $value : null;
+            if (is_string($value) && preg_match('/^(?:0|[1-9][0-9]{0,9})$/D', $value)) {
+                $parsed = (int)$value;
+                return ($parsed >= $min && $parsed <= $max) ? $parsed : null;
+            }
+            return null;
+        };
+
+        $productStock = $readBoundedInt($snapshot['product_stock_qty'], 0, 1000000000);
+        if ($productStock === null) return null;
+        $variantsActiveOnly = $snapshot['variants_active_only'] ?? false;
+        if (!is_bool($variantsActiveOnly)) return null;
+
+        $variantStocks = null;
+        if ($snapshot['variants'] !== null) {
+            if (!is_array($snapshot['variants']) || !array_is_list($snapshot['variants']) || count($snapshot['variants']) > 500) {
+                return null;
+            }
+            $variantStocks = [];
+            foreach ($snapshot['variants'] as $variant) {
+                if (!is_array($variant)) return null;
+                $variantId = $readBoundedInt($variant['id'] ?? null, 1, 9999999999);
+                $variantStock = $readBoundedInt($variant['stock_qty'] ?? null, 0, 1000000000);
+                if ($variantId === null || $variantStock === null || array_key_exists($variantId, $variantStocks)) {
+                    return null;
+                }
+                $variantStocks[$variantId] = $variantStock;
+            }
+            ksort($variantStocks, SORT_NUMERIC);
+        }
+
+        return [
+            'product_stock_qty' => $productStock,
+            'variants' => $variantStocks,
+            'variants_active_only' => $variantsActiveOnly
+        ];
+    }
+
+    /**
      * Replace this product's product_media rows with exactly what was submitted.
      * Only ever called when the payload carried a media key, so a partial update
      * such as a quick stock edit cannot silently wipe a product's photos.
@@ -1826,6 +1883,16 @@ class ProductCatalog
             if (isset($seen[$key])) throw new \RuntimeException('Duplicate variant combination: ' . ($color ?: 'No colour') . ' / ' . ($size ?: 'No size') . '.');
             $seen[$key] = true;
 
+            $requestedId = null;
+            if (array_key_exists('id', $v) && $v['id'] !== null && $v['id'] !== '') {
+                if (!(is_int($v['id']) && $v['id'] > 0) && !(is_string($v['id']) && preg_match('/^[1-9][0-9]{0,9}$/D', $v['id']))) {
+                    throw new \RuntimeException('Variant ID must be a positive integer.');
+                }
+                $requestedId = (int)$v['id'];
+                if (!isset($existingById[$requestedId])) throw new \RuntimeException('A submitted variant does not belong to this product. Reload the product and try again.');
+            }
+            $existing = $requestedId !== null ? $existingById[$requestedId] : ($existingByPair[$key] ?? null);
+
             $sku = trim((string)($v['sku'] ?? ''));
             if ($sku === '') {
                 $tail = self::slugify($color . '-' . $size);
@@ -1834,21 +1901,57 @@ class ProductCatalog
             }
             $stock = max(0, (int)($v['stock_qty'] ?? $v['stock'] ?? 0));
             $vImg = self::storableMedia($v['image'] ?? '');
-            $sellingType = ($v['selling_type'] ?? 'single_piece') === 'full_set' ? 'full_set' : 'single_piece';
+            $priceValue = static function ($value): ?float {
+                return $value !== null && $value !== '' && is_numeric($value) && (float)$value > 0
+                    ? (float)$value
+                    : null;
+            };
+            $existingPrice = static function (string $column) use ($existing): ?float {
+                return is_array($existing) && array_key_exists($column, $existing) && $existing[$column] !== null
+                    ? (float)$existing[$column]
+                    : null;
+            };
+            $optionalPrice = static function (string $column) use ($v, $priceValue, $existingPrice): ?float {
+                return array_key_exists($column, $v) ? $priceValue($v[$column]) : $existingPrice($column);
+            };
+            $aliasedPrice = static function (string $primary, string $alias) use ($v, $priceValue, $existingPrice): ?float {
+                if (array_key_exists($primary, $v) || array_key_exists($alias, $v)) {
+                    return $priceValue($v[$primary] ?? null) ?? $priceValue($v[$alias] ?? null);
+                }
+                return $existingPrice($primary) ?? $existingPrice($alias);
+            };
 
-            $retailPrice = (isset($v['retail_price']) && $v['retail_price'] !== '' && (float)$v['retail_price'] > 0) ? (float)$v['retail_price'] : ((isset($v['retailer_price']) && $v['retailer_price'] !== '' && (float)$v['retailer_price'] > 0) ? (float)$v['retailer_price'] : null);
-            $wholesalePrice = (isset($v['wholesale_price']) && $v['wholesale_price'] !== '' && (float)$v['wholesale_price'] > 0) ? (float)$v['wholesale_price'] : null;
-            $resellerPrice = (isset($v['reseller_price']) && $v['reseller_price'] !== '' && (float)$v['reseller_price'] > 0) ? (float)$v['reseller_price'] : null;
-            $price = (isset($v['price']) && $v['price'] !== '' && (float)$v['price'] > 0) ? (float)$v['price'] : $retailPrice;
-            $retailSalePrice = (isset($v['retail_sale_price']) && $v['retail_sale_price'] !== '' && (float)$v['retail_sale_price'] > 0) ? (float)$v['retail_sale_price'] : ((isset($v['retailer_sale_price']) && $v['retailer_sale_price'] !== '' && (float)$v['retailer_sale_price'] > 0) ? (float)$v['retailer_sale_price'] : null);
-            $wholesaleSalePrice = (isset($v['wholesale_sale_price']) && $v['wholesale_sale_price'] !== '' && (float)$v['wholesale_sale_price'] > 0) ? (float)$v['wholesale_sale_price'] : null;
-            $resellerSalePrice = (isset($v['reseller_sale_price']) && $v['reseller_sale_price'] !== '' && (float)$v['reseller_sale_price'] > 0) ? (float)$v['reseller_sale_price'] : null;
-            $customerPrice = (isset($v['customer_price']) && $v['customer_price'] !== '' && (float)$v['customer_price'] > 0) ? (float)$v['customer_price'] : null;
-            $customerSalePrice = (isset($v['customer_sale_price']) && $v['customer_sale_price'] !== '' && (float)$v['customer_sale_price'] > 0) ? (float)$v['customer_sale_price'] : null;
-            $fullSetRetailerPrice = (isset($v['full_set_retailer_price']) && $v['full_set_retailer_price'] !== '' && (float)$v['full_set_retailer_price'] > 0) ? (float)$v['full_set_retailer_price'] : null;
-            $fullSetWholesalePrice = (isset($v['full_set_wholesale_price']) && $v['full_set_wholesale_price'] !== '' && (float)$v['full_set_wholesale_price'] > 0) ? (float)$v['full_set_wholesale_price'] : null;
-            $fullSetRetailerSalePrice = (isset($v['full_set_retailer_sale_price']) && $v['full_set_retailer_sale_price'] !== '' && (float)$v['full_set_retailer_sale_price'] > 0) ? (float)$v['full_set_retailer_sale_price'] : null;
-            $fullSetWholesaleSalePrice = (isset($v['full_set_wholesale_sale_price']) && $v['full_set_wholesale_sale_price'] !== '' && (float)$v['full_set_wholesale_sale_price'] > 0) ? (float)$v['full_set_wholesale_sale_price'] : null;
+            // The product editor does not expose variant pricing or variant selling type.
+            // Preserve stored values when those fields are omitted; its explicit price=null
+            // is also a "not editing this field" sentinel for an existing variant.
+            $retailPrice = $aliasedPrice('retail_price', 'retailer_price');
+            $wholesalePrice = $optionalPrice('wholesale_price');
+            $resellerPrice = $optionalPrice('reseller_price');
+            if (array_key_exists('price', $v) && $priceValue($v['price']) !== null) {
+                $price = $priceValue($v['price']);
+            } elseif (array_key_exists('price', $v) && $existing !== null) {
+                // The product editor posts null as its "not editing this field"
+                // sentinel. Keep a distinct saved variant price even when the
+                // variant's retail_price column is empty.
+                $price = $existingPrice('price');
+            } elseif (array_key_exists('retail_price', $v) || array_key_exists('retailer_price', $v)) {
+                $price = $retailPrice;
+            } else {
+                $price = $existingPrice('price') ?? $retailPrice;
+            }
+            $retailSalePrice = $aliasedPrice('retail_sale_price', 'retailer_sale_price');
+            $wholesaleSalePrice = $optionalPrice('wholesale_sale_price');
+            $resellerSalePrice = $optionalPrice('reseller_sale_price');
+            $customerPrice = $optionalPrice('customer_price');
+            $customerSalePrice = $optionalPrice('customer_sale_price');
+            $fullSetRetailerPrice = $optionalPrice('full_set_retailer_price');
+            $fullSetWholesalePrice = $optionalPrice('full_set_wholesale_price');
+            $fullSetRetailerSalePrice = $optionalPrice('full_set_retailer_sale_price');
+            $fullSetWholesaleSalePrice = $optionalPrice('full_set_wholesale_sale_price');
+            $storedSellingType = strtolower(trim((string)($existing['selling_type'] ?? 'single_piece')));
+            $sellingType = array_key_exists('selling_type', $v)
+                ? (($v['selling_type'] === 'full_set') ? 'full_set' : 'single_piece')
+                : ($storedSellingType === 'full_set' ? 'full_set' : 'single_piece');
             $values = [
                 self::registerPaletteColor($color, trim((string)($v['hex'] ?? $v['hex_code'] ?? ''))),
                 $color !== '' ? mb_substr($color, 0, 50) : null,
@@ -1861,15 +1964,6 @@ class ProductCatalog
                 $fullSetWholesaleSalePrice, $sellingType, $vImg !== '' ? $vImg : null
             ];
 
-            $requestedId = null;
-            if (array_key_exists('id', $v) && $v['id'] !== null && $v['id'] !== '') {
-                if (!(is_int($v['id']) && $v['id'] > 0) && !(is_string($v['id']) && preg_match('/^[1-9][0-9]{0,9}$/D', $v['id']))) {
-                    throw new \RuntimeException('Variant ID must be a positive integer.');
-                }
-                $requestedId = (int)$v['id'];
-                if (!isset($existingById[$requestedId])) throw new \RuntimeException('A submitted variant does not belong to this product. Reload the product and try again.');
-            }
-            $existing = $requestedId !== null ? $existingById[$requestedId] : ($existingByPair[$key] ?? null);
             if ($existing !== null) {
                 $variantId = (int)$existing['id'];
                 if (isset($retained[$variantId])) throw new \RuntimeException('The same variant was submitted more than once.');
@@ -2200,6 +2294,18 @@ class ProductCatalog
             return ['success' => false, 'message' => 'The database is not reachable, so nothing was changed.'];
         }
 
+        $stockSensitiveUpdate = array_key_exists('stock_qty', $data) || array_key_exists('variants', $data);
+        $stockSnapshot = null;
+        if ($stockSensitiveUpdate) {
+            if (!array_key_exists('stock_snapshot', $data)) {
+                return ['success' => false, 'error' => 'stale_stock_snapshot', 'message' => self::STALE_PRODUCT_STOCK_SNAPSHOT_MESSAGE];
+            }
+            $stockSnapshot = self::normalizeStockSnapshot($data['stock_snapshot']);
+            if ($stockSnapshot === null) {
+                return ['success' => false, 'error' => 'invalid_stock_snapshot', 'message' => 'The inventory snapshot is invalid. Reload the product before saving.'];
+            }
+        }
+
         $fields = [];
         $params = [];
         $add = static function (string $col, $val) use (&$fields, &$params): void {
@@ -2418,6 +2524,33 @@ class ProductCatalog
             if ($originalStock === false) {
                 if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
                 return ['success' => false, 'message' => 'Product #' . $id . ' does not exist.'];
+            }
+            if ($stockSnapshot !== null) {
+                $currentVariantStocks = null;
+                if ($stockSnapshot['variants'] !== null) {
+                    if (!self::tableHasColumn($pdo, 'product_variants', 'id')
+                        || !self::tableHasColumn($pdo, 'product_variants', 'product_id')
+                        || !self::tableHasColumn($pdo, 'product_variants', 'stock_qty')) {
+                        if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
+                        return ['success' => false, 'error' => 'stale_stock_snapshot', 'message' => self::STALE_PRODUCT_STOCK_SNAPSHOT_MESSAGE];
+                    }
+                    $activeOnlySql = '';
+                    if ($stockSnapshot['variants_active_only'] && self::tableHasColumn($pdo, 'product_variants', 'status')) {
+                        $activeOnlySql = " AND LOWER(TRIM(COALESCE(status, 'active'))) NOT IN ('inactive','disabled','draft','archived','deleted')";
+                    }
+                    $variantSnapshotStmt = $pdo->prepare('SELECT id, stock_qty FROM product_variants WHERE product_id = ?' . $activeOnlySql . ' ORDER BY id ASC' . $stockLock);
+                    $variantSnapshotStmt->execute([$id]);
+                    $currentVariantStocks = [];
+                    foreach ($variantSnapshotStmt->fetchAll(\PDO::FETCH_ASSOC) as $variantRow) {
+                        $currentVariantStocks[(int)$variantRow['id']] = (int)($variantRow['stock_qty'] ?? 0);
+                    }
+                    ksort($currentVariantStocks, SORT_NUMERIC);
+                }
+                if ((int)$originalStock !== $stockSnapshot['product_stock_qty']
+                    || ($stockSnapshot['variants'] !== null && $currentVariantStocks !== $stockSnapshot['variants'])) {
+                    if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
+                    return ['success' => false, 'error' => 'stale_stock_snapshot', 'message' => self::STALE_PRODUCT_STOCK_SNAPSHOT_MESSAGE];
+                }
             }
             $targetStock = array_key_exists('stock_qty', $data) ? max(0, (int)$data['stock_qty']) : (int)$originalStock;
             $productStockWasIntentionallyChanged = $targetStock !== (int)$originalStock;

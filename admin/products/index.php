@@ -540,6 +540,26 @@ $active_subnav = "";
                                 $sku = $p['sku'] ?? ('DT-SKU-' . $p['id']);
                                 $rp = (float)($p['retail_price'] ?? 0);
                                 $wp = (float)($p['wholesale_price'] ?? 0);
+                                $quickEditVariantSnapshot = null;
+                                if (array_key_exists('variants', $p) && is_array($p['variants'])) {
+                                    $quickEditVariantSnapshot = [];
+                                    foreach ($p['variants'] as $variantSnapshotRow) {
+                                        $variantSnapshotId = (int)($variantSnapshotRow['id'] ?? $variantSnapshotRow['variant_id'] ?? 0);
+                                        if ($variantSnapshotId <= 0) {
+                                            $quickEditVariantSnapshot = null;
+                                            break;
+                                        }
+                                        $quickEditVariantSnapshot[] = [
+                                            'id' => $variantSnapshotId,
+                                            'stock_qty' => (int)($variantSnapshotRow['stock_qty'] ?? 0)
+                                        ];
+                                    }
+                                }
+                                $quickEditStockSnapshot = $quickEditVariantSnapshot === null ? null : [
+                                    'product_stock_qty' => $qty,
+                                    'variants' => $quickEditVariantSnapshot,
+                                    'variants_active_only' => true
+                                ];
                                 $rating = (float)($p['rating'] ?? 0);
                                 $revCount = (int)($p['reviews_count'] ?? 0);
                                 $brandName = !empty($p['brand']) ? $p['brand'] : "DT Brand's";
@@ -561,7 +581,7 @@ $active_subnav = "";
                                             $cp = (isset($p['customer_price']) && (float)$p['customer_price'] > 0) ? (float)$p['customer_price'] : 0;
                                             $sp = (isset($p['sale_price']) && (float)$p['sale_price'] > 0) ? (float)$p['sale_price'] : 0;
                                             ?>
-                                            <a href="javascript:void(0)" onclick="openProductQuickEdit(<?= (int)$p['id'] ?>, <?= htmlspecialchars(json_encode((string)$p['title'], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode((string)$sku, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>, <?= $rp ?>, <?= $cp ?>, <?= $sp ?>, <?= $wp ?>, <?= $qty ?>, <?= htmlspecialchars(json_encode((string)$catName, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode((string)($p['status'] ?? 'in_stock'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>)" style="color:#8A681F; font-weight:700;">Quick Edit</a>
+                                            <a href="javascript:void(0)" onclick="openProductQuickEdit(<?= (int)$p['id'] ?>, <?= htmlspecialchars(json_encode((string)$p['title'], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode((string)$sku, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>, <?= $rp ?>, <?= $cp ?>, <?= $sp ?>, <?= $wp ?>, <?= $qty ?>, <?= htmlspecialchars(json_encode((string)$catName, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode((string)($p['status'] ?? 'in_stock'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode($quickEditStockSnapshot, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>)" style="color:#8A681F; font-weight:700;">Quick Edit</a>
                                             <span style="color:#c3c4c7;">|</span>
                                             <a href="javascript:void(0)" onclick="duplicateProductRow(<?= htmlspecialchars(json_encode((string)$rowId, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>)" style="color:#1D4ED8; font-weight:600;">Duplicate</a>
                                             <span style="color:#c3c4c7;">|</span>
@@ -962,7 +982,7 @@ document.addEventListener('DOMContentLoaded', function() {
 });
 
 /* ── INLINE QUICK EDIT FOR PRODUCT ROW (100% Dynamic Real Categories & 5-Role Pricing) ── */
-function openProductQuickEdit(id, title, sku, retail, custPrice, salePrice, wholesale, stock, category, status) {
+function openProductQuickEdit(id, title, sku, retail, custPrice, salePrice, wholesale, stock, category, status, stockSnapshot) {
     const row = document.getElementById(`row-prod-${id}`);
     if (!row) return;
 
@@ -985,6 +1005,7 @@ function openProductQuickEdit(id, title, sku, retail, custPrice, salePrice, whol
 
     const editTr = document.createElement('tr');
     editTr.className = 'inline-product-quickedit-row';
+    editTr.dataset.stockSnapshot = JSON.stringify(stockSnapshot || null);
     editTr.innerHTML = `
         <td colspan="11" style="padding:10px 14px; background:#FAF8F4; border-top:1.5px solid #D4AF37; border-bottom:1.5px solid #D4AF37;">
             <div style="display:grid; grid-template-columns: 1.8fr 1fr 1fr 1fr 1fr 0.9fr 1.1fr auto; gap:8px; align-items:flex-end;">
@@ -1036,6 +1057,9 @@ function saveProductQuickEdit(id) {
     const salePrice = parseFloat(document.getElementById(`pqe-sale-${id}`)?.value) || 0;
     const stock = parseInt(document.getElementById(`pqe-stock-${id}`)?.value) || 0;
     const category = document.getElementById(`pqe-cat-${id}`)?.value || 'Silk Sarees';
+    const editRow = document.getElementById(`pqe-title-${id}`)?.closest('tr');
+    let stockSnapshot = null;
+    try { stockSnapshot = JSON.parse(editRow?.dataset.stockSnapshot || 'null'); } catch (_error) {}
 
     if (!title) {
         if (typeof window.showToast === 'function') {
@@ -1043,6 +1067,10 @@ function saveProductQuickEdit(id) {
         } else {
             console.warn('Please provide a product title');
         }
+        return;
+    }
+    if (!stockSnapshot || !Array.isArray(stockSnapshot.variants) || !Number.isInteger(Number(stockSnapshot.product_stock_qty))) {
+        if (typeof window.showToast === 'function') window.showToast('The inventory snapshot is unavailable. Reload the product list before saving.', 'error');
         return;
     }
 
@@ -1055,6 +1083,7 @@ function saveProductQuickEdit(id) {
     if (custPrice > 0) params.append('customer_price', custPrice);
     params.append('sale_price', salePrice);
     params.append('stock_qty', stock);
+    params.append('stock_snapshot', JSON.stringify(stockSnapshot));
     params.append('category', category);
 
     if (typeof window.showToast === 'function') {

@@ -24,6 +24,7 @@ $seoCategories = ProductCatalog::getCategoriesWithDetails(false);
 $seoCollections = [];
 $seoCategoryCount = count($seoCategories);
 $seoCollectionCount = null;
+$seoContextReady = true;
 $seoDb = Database::getConnection();
 if ($seoDb !== null && !Database::isMockMode() && $seoContextReady) {
     try {
@@ -39,7 +40,6 @@ $seo_route = '/';
 $seo_legacy_route = '';
 $seoEntityId = 0;
 $seoContextError = '';
-$seoContextReady = true;
 if ($current_seo_tab === 'category.php') {
     $rawSeoCategoryId = $_GET['category_id'] ?? (isset($cat['id']) ? (string)$cat['id'] : null);
     $seoCategoryIdWasRequested = array_key_exists('category_id', $_GET);

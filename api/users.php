@@ -188,4 +188,4 @@ if (!is_array($result) || empty($result['success'])) {
     elseif ($error === 'invalid_input') http_response_code(400);
     elseif (str_contains($message, 'could not')) http_response_code(500);
 }
-echo json_encode($result ?? ['success' => false, 'message' => 'The account action did not return a result.']);
+echo json_encode($result);
