@@ -129,12 +129,46 @@ try {
         exit;
     }
     
-    if ($order['payment_status'] === 'paid') {
-        echo json_encode(['success' => true, 'message' => 'Order already marked as paid', 'already_paid' => true]);
+    if (!in_array(strtolower((string)($order['payment_method'] ?? '')), ['direct_upi', 'upi'], true)) {
+        http_response_code(409);
+        echo json_encode(['success' => false, 'message' => 'Manual verification is only available for Direct UPI orders.']);
         exit;
     }
-    if (strtolower((string)$order['payment_status']) !== 'pending'
-        || !in_array(strtolower((string)($order['payment_method'] ?? '')), ['direct_upi', 'upi'], true)) {
+
+    $orderPaymentStatus = strtolower((string)$order['payment_status']);
+    if ($orderPaymentStatus === 'paid') {
+        // A stale queue submission must not report success just because some
+        // other gateway (or a different attempt) already paid this order.
+        // Keep retries idempotent only when this exact UPI reference is the
+        // captured transaction for this order and amount.
+        if ($transactionId > 0) {
+            $paidCheck = $db->prepare('SELECT id, order_number, gateway, amount, utr_reference, status FROM payment_transactions WHERE id = ? AND order_number = ? LIMIT 1');
+            $paidCheck->execute([$transactionId, $orderNumber]);
+        } else {
+            $paidCheck = $db->prepare('SELECT id, order_number, gateway, amount, utr_reference, status FROM payment_transactions WHERE utr_reference = ? AND order_number = ? ORDER BY id DESC LIMIT 1');
+            $paidCheck->execute([$utrReference, $orderNumber]);
+        }
+        $paidTransaction = $paidCheck->fetch(\PDO::FETCH_ASSOC);
+        if ($paidTransaction
+            && strtolower((string)$paidTransaction['gateway']) === 'direct_upi'
+            && strtolower((string)$paidTransaction['status']) === 'captured'
+            && (string)$paidTransaction['utr_reference'] === $utrReference
+            && (int)round((float)$paidTransaction['amount'] * 100) === (int)round((float)$order['total_amount'] * 100)) {
+            echo json_encode([
+                'success' => true,
+                'message' => 'This UPI transaction is already captured and the order is paid.',
+                'already_paid' => true,
+                'order_number' => $orderNumber,
+                'utr_reference' => $utrReference,
+                'transaction_id' => (int)$paidTransaction['id'],
+            ]);
+            exit;
+        }
+        http_response_code(409);
+        echo json_encode(['success' => false, 'message' => 'The order is already paid, but this UPI transaction is not its matching captured payment. Refresh the queue and review the payment ledger.']);
+        exit;
+    }
+    if ($orderPaymentStatus !== 'pending') {
         http_response_code(409);
         echo json_encode(['success' => false, 'message' => 'Only an unpaid Direct UPI order can be verified here.']);
         exit;

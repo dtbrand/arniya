@@ -541,3 +541,10 @@
 - Removed the page's duplicate payment writes. The approval button now submits the selected transaction, saved UTR, order number, and CSRF token to `api/payments/upi_verify.php`; the page shows accessible in-place progress/error/success feedback and reloads only after a committed success. The API validates the selected row's gateway, pending state, UTR, and amount, and uses a conditional status update to reject a stale or concurrently settled selection.
 - Added an end-to-end queue-selected approval test, a stale-selection rejection test, malformed-ID validation, and a payment-admin regression that ensures the page delegates rather than writing payment state itself.
 - Validation: payment admin suite (179/179), API security suite (351/351), changed-file PHP syntax lint, and `git diff --check` passed. API flow tests used isolated SQLite fixtures; no production payment records were changed.
+
+## 415. Match already-paid UPI retries to the captured transaction
+
+- Manual UPI verification returned success as soon as it saw a paid order, before checking whether the submitted queue row, UTR, gateway, or amount matched the payment that actually paid that order. A stale pending row could therefore be reported as approved even though it was not captured.
+- The idempotent response now requires the exact selected transaction (or exact UTR for legacy callers) to belong to this Direct UPI order, be captured, and match the saved order amount. A pending, unrelated, or mismatched row returns HTTP 409 without changing order, transaction, or stock data.
+- Added isolated API regressions for rejecting a pending UPI row on a paid order and preserving successful idempotence for the matching captured transaction.
+- Validation: API security suite (353/353), payment admin suite (179/179), PHPStan (0 errors), changed-file PHP syntax lint, and `git diff --check` passed. Tests used isolated SQLite fixtures; no production payment records were changed.
