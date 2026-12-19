@@ -149,12 +149,18 @@ $expiredStudio = file_get_contents(__DIR__ . '/../admin/marketing/expired.php') 
 $usageStudio = file_get_contents(__DIR__ . '/../admin/marketing/usage.php') ?: '';
 $auditStudio = file_get_contents(__DIR__ . '/../admin/marketing/audit.php') ?: '';
 $marketingStudio = file_get_contents(__DIR__ . '/../admin/marketing/index.php') ?: '';
+$discountRulesStudio = file_get_contents(__DIR__ . '/../admin/marketing/discount-rules.php') ?: '';
 $discountEngineSource = file_get_contents(__DIR__ . '/../src/DiscountEngine.php') ?: '';
+$cartManagerSource = file_get_contents(__DIR__ . '/../src/CartManager.php') ?: '';
+$orderManagerSource = file_get_contents(__DIR__ . '/../src/OrderManager.php') ?: '';
 assertCondition(str_contains($couponStudio, 'if (Database::isDemoMode())') && str_contains($expiredStudio, 'if (Database::isDemoMode())'), "Coupon admin examples require explicit demo mode and outage counts are unavailable");
 assertCondition(str_contains($usageStudio, 'Coupon usage export is unavailable until live ledger data can be read.') && str_contains($usageStudio, 'if (Database::isDemoMode())') && str_contains($usageStudio, 'Coupon redemption records are unavailable'), "Coupon usage examples require explicit demo mode and outage data cannot be exported or shown as empty");
 assertCondition(str_contains($auditStudio, 'if (Database::isDemoMode())') && str_contains($auditStudio, 'Demo audit events are shown;') && str_contains($auditStudio, 'Coupon audit records are unavailable'), "Coupon audit examples require explicit demo mode and database outages are reported");
 assertCondition(str_contains($marketingStudio, 'if (Database::isDemoMode())') && str_contains($marketingStudio, 'Delivery tracking is not connected') && str_contains($marketingStudio, 'Campaign attribution is not connected'), "Marketing hub separates demo coupon data from unavailable delivery and ROI metrics");
 assertCondition(str_contains($marketingStudio, "\$c['used_count'] ?? \$c['times_used'] ?? 0") && str_contains($marketingStudio, "\$cp['used_count'] ?? \$cp['times_used'] ?? 0"), "Marketing coupon redemption counts read either persisted usage counter alias");
+assertCondition(str_contains($discountRulesStudio, 'Read-only checkout rules') && str_contains($discountRulesStudio, 'Quantity-based volume discounts are not connected') && !str_contains($discountRulesStudio, 'Active Enforcement') && !str_contains($discountRulesStudio, 'Configure automated cart-level volume discounts'), "Discount rules page describes read-only implemented behavior without claiming unimplemented volume tiers");
+assertCondition(str_contains($discountRulesStudio, 'Wholesale Single-Piece MCQ Requirement') && str_contains($discountRulesStudio, 'Full-Set Access Control') && str_contains($discountRulesStudio, 'Saved Coupon Discounts'), "Discount rules page documents MCQ, full-set eligibility, and saved coupon enforcement");
+assertCondition(!str_contains($cartManagerSource, 'PricingCalculator::calculateTieredVolumeDiscount(') && !str_contains($orderManagerSource, 'PricingCalculator::calculateTieredVolumeDiscount('), "Cart and order paths do not apply the standalone quantity-tier calculator as an automatic checkout discount");
 assertCondition(str_contains($discountEngineSource, 'Database::isDemoMode()') && !str_contains($discountEngineSource, 'Database::isMockMode() && empty($availableCoupons)'), "Built-in coupon examples require explicit demo state rather than a database outage");
 $liveOnlyCoupon = DiscountEngine::applyCoupon('FESTIVE25', 3000.0, null, 'customer');
 assertCondition($liveOnlyCoupon['valid'] === false, "Hardcoded demo coupon is not accepted when the live coupon table has no matching row");

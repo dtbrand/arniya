@@ -11,21 +11,16 @@ require_once $__dtg;
  * discount-rules.php - DT Brand's Admin Tiered Discount & Volume Incentives Policy
  * DT Brand's & Jai Hanuman Tex — Section 26 Master Architecture
  */
-require_once __DIR__ . '/../../src/Database.php';
-
-use DTBrand\Database;
-
-$page_title = "Discount Rules & Volume Policies";
+$page_title = "Trade Pricing & Discount Rules";
 $active_nav = "marketing";
 
-$rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1.5px; display:inline-block;"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>';
 ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Discount Rules &amp; Volume Policies - DT Brand's Admin</title>
+    <title>Trade Pricing &amp; Discount Rules - DT Brand's Admin</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -81,10 +76,10 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
             <div class="adm-page-head" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:14px;">
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title" style="display:flex; align-items:center; gap:8px; margin:0;">
-                        <span>Discount Rules &amp; Tiered Policies</span>
-                        <span class="adm-badge gold">Section 26</span>
+                        <span>Trade Pricing &amp; Discount Rules</span>
+                        <span class="adm-badge gold">Read-only checkout rules</span>
                     </h1>
-                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Configure automated cart-level volume discounts, B2B wholesale MOQ tiers, and role-specific promotion rules.</p>
+                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Review the pricing and eligibility checks currently enforced by checkout. This page does not edit discount rules.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:8px;">
                     <a href="/admin/marketing/coupons.php" class="dt-btn dt-btn-pale" style="text-decoration:none; height:34px; font-size:12px; font-weight:700; display:inline-flex; align-items:center; gap:6px;">
@@ -118,21 +113,25 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                 </a>
             </div>
 
-            <!-- Discount Rule Cards -->
+            <div role="status" style="background:#FFFBEB;border:1px solid #FCD34D;color:#92400E;padding:12px 14px;border-radius:8px;margin-bottom:16px;font-weight:600;">
+                Quantity-based volume discounts are not connected to cart or checkout. Checkout applies the saved product price for the customer's authorized role, enforces wholesale MCQ and full-set eligibility, and validates saved coupon records. No volume-tier rule editor or saved tier configuration is available here.
+            </div>
+
+            <!-- Verified Checkout Rules -->
             <div class="dt-policy-card">
                 <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:12px;">
                     <div>
-                        <h3 style="margin:0 0 4px 0; font-size:1.05rem; font-weight:800; color:#181512;">1. Wholesaler Multi-Variant Lot (MCQ) Volume Incentive</h3>
-                        <p style="margin:0; font-size:0.8rem; color:#64748B;">Automated server-side wholesale pricing applied when full color × size matrix is purchased.</p>
+                        <h3 style="margin:0 0 4px 0; font-size:1.05rem; font-weight:800; color:#181512;">1. Wholesale Single-Piece MCQ Requirement</h3>
+                        <p style="margin:0; font-size:0.8rem; color:#64748B;">Checkout rejects wholesale single-piece quantities that are below the product's MCQ or not a whole multiple of it.</p>
                     </div>
-                    <span class="adm-badge success" style="font-weight:700;">Active Enforcement</span>
+                    <span class="adm-badge success" style="font-weight:700;">Active checkout validation</span>
                 </div>
                 <div style="background:#FAF8F4; padding:12px 16px; border-radius:8px; border:1px solid #EAE5D9; font-size:12.5px; line-height:1.5;">
                     <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:12px;">
                         <div><strong>Formula:</strong> <code>MCQ = Color Count × Size Count</code></div>
                         <div><strong>Role Scope:</strong> <span class="dt-channel-pill dt-channel-wholesaler">WHOLESALER</span></div>
-                        <div><strong>Price Tier:</strong> Wholesale Price / Sale Price</div>
-                        <div><strong>Server Verification:</strong> Mandatory in <code>OrderManager.php</code></div>
+                        <div><strong>Enforced in:</strong> Cart validation and order validation</div>
+                        <div><strong>Price effect:</strong> Wholesale product price applies; MCQ itself is not a discount.</div>
                     </div>
                 </div>
             </div>
@@ -140,17 +139,17 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
             <div class="dt-policy-card">
                 <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:12px;">
                     <div>
-                        <h3 style="margin:0 0 4px 0; font-size:1.05rem; font-weight:800; color:#181512;">2. Retailer &amp; Boutique Partner Volume Incentive</h3>
-                        <p style="margin:0; font-size:0.8rem; color:#64748B;">Tiered discount benefit for verified boutiques purchasing multi-piece full sets and catalog lots.</p>
+                        <h3 style="margin:0 0 4px 0; font-size:1.05rem; font-weight:800; color:#181512;">2. Role-Specific Product Pricing</h3>
+                        <p style="margin:0; font-size:0.8rem; color:#64748B;">Cart and order totals use the product price belonging to the authorized customer role.</p>
                     </div>
-                    <span class="adm-badge success" style="font-weight:700;">Active Enforcement</span>
+                    <span class="adm-badge success" style="font-weight:700;">Active checkout pricing</span>
                 </div>
                 <div style="background:#FAF8F4; padding:12px 16px; border-radius:8px; border:1px solid #EAE5D9; font-size:12.5px; line-height:1.5;">
                     <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:12px;">
-                        <div><strong>Eligible Product:</strong> Single Piece &amp; Full Set Catalog</div>
-                        <div><strong>Role Scope:</strong> <span class="dt-channel-pill dt-channel-retailer">RETAILER</span></div>
-                        <div><strong>Price Tier:</strong> Retailer Price / Sale Price</div>
-                        <div><strong>Checkout Minimum:</strong> <?= $rupeeSvg ?> 1,999.00</div>
+                        <div><strong>Role prices:</strong> Retail, wholesale, retailer, and reseller product fields</div>
+                        <div><strong>Full-set prices:</strong> Role-specific configured price × pieces per set</div>
+                        <div><strong>Quantity discount:</strong> No automatic percentage tier is applied</div>
+                        <div><strong>Configured in:</strong> Product pricing fields</div>
                     </div>
                 </div>
             </div>
@@ -158,17 +157,35 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
             <div class="dt-policy-card">
                 <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:12px;">
                     <div>
-                        <h3 style="margin:0 0 4px 0; font-size:1.05rem; font-weight:800; color:#181512;">3. VIP Reseller Dropship Incentive</h3>
-                        <p style="margin:0; font-size:0.8rem; color:#64748B;">Reseller partner rates with margin protection and zero full-set dilution.</p>
+                        <h3 style="margin:0 0 4px 0; font-size:1.05rem; font-weight:800; color:#181512;">3. Full-Set Access Control</h3>
+                        <p style="margin:0; font-size:0.8rem; color:#64748B;">Checkout only permits full-set products for wholesale and retailer roles.</p>
                     </div>
-                    <span class="adm-badge success" style="font-weight:700;">Active Enforcement</span>
+                    <span class="adm-badge success" style="font-weight:700;">Active access control</span>
                 </div>
                 <div style="background:#FAF8F4; padding:12px 16px; border-radius:8px; border:1px solid #EAE5D9; font-size:12.5px; line-height:1.5;">
                     <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:12px;">
-                        <div><strong>Eligible Product:</strong> Single Piece Catalog Only</div>
-                        <div><strong>Role Scope:</strong> <span class="dt-channel-pill dt-channel-reseller">RESELLER</span></div>
-                        <div><strong>Price Tier:</strong> Reseller Price / Sale Price</div>
-                        <div><strong>Full Set Block:</strong> Strictly Disallowed (Section 5 Spec)</div>
+                        <div><strong>Allowed:</strong> Wholesale and retailer roles</div>
+                        <div><strong>Blocked:</strong> Customer and reseller roles</div>
+                        <div><strong>Order check:</strong> Role is resolved from the authenticated session</div>
+                        <div><strong>Quantity discounts:</strong> No additional full-set volume tier</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="dt-policy-card">
+                <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:12px;">
+                    <div>
+                        <h3 style="margin:0 0 4px 0; font-size:1.05rem; font-weight:800; color:#181512;">4. Saved Coupon Discounts</h3>
+                        <p style="margin:0; font-size:0.8rem; color:#64748B;">A coupon is discounted only after the server validates its saved record and checkout conditions.</p>
+                    </div>
+                    <span class="adm-badge success" style="font-weight:700;">Active server-side validation</span>
+                </div>
+                <div style="background:#FAF8F4; padding:12px 16px; border-radius:8px; border:1px solid #EAE5D9; font-size:12.5px; line-height:1.5;">
+                    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:12px;">
+                        <div><strong>Checks:</strong> Status, start/end dates, channel, minimum spend, and usage limits</div>
+                        <div><strong>Discount:</strong> Saved percentage or flat amount, capped by the record and subtotal</div>
+                        <div><strong>Storage:</strong> <code>coupons</code>; redemptions recorded in <code>coupon_usages</code></div>
+                        <div><strong>Admin editor:</strong> <a href="/admin/marketing/coupons.php" style="color:#8A681F;font-weight:700;">Coupons Studio</a></div>
                     </div>
                 </div>
             </div>
