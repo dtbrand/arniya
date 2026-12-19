@@ -1,15 +1,20 @@
 <?php
 
+$phpDirectories = array_values(array_filter(
+    array_map(static fn (string $directory): string => __DIR__ . '/' . $directory, [
+        'Frontend',
+        'Shared',
+        'src',
+        'tests',
+        'database',
+        'api',
+        'admin',
+    ]),
+    'is_dir'
+));
+
 $finder = PhpCsFixer\Finder::create()
-    ->in([
-        __DIR__ . '/Frontend',
-        __DIR__ . '/Shared',
-        __DIR__ . '/src',
-        __DIR__ . '/tests',
-        __DIR__ . '/database',
-        __DIR__ . '/api',
-        __DIR__ . '/admin',
-    ])
+    ->in($phpDirectories)
     ->exclude(['vendor', 'node_modules', 'scratch', '.uix'])
     ->name('*.php')
     ->ignoreDotFiles(true)

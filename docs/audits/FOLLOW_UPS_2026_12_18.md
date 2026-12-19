@@ -590,3 +590,9 @@
 - Added a separate `customers.adjust_balance` permission for the standard Admin role; managers and support retain no grant by default. The profile now offers a reason-required signed INR adjustment with an optional supporting reference, append-only ledger history, retry identity, and live balance refresh. Browser retry state stores only a comparison fingerprint rather than the accounting reason/reference. The API locks the customer row before checking retry identity, preventing concurrent duplicate adjustments; it also prevents negative balances and amount overflow, rejects conflicting retries, and commits the balance, ledger row, and durable audit event together.
 - Added an ordered ledger/permission migration and updated both schema references. No production migration was applied.
 - Validation: API security suite (356/356), admin security suite (1,282/1,282), customer management suite (89/89), migration runner safety (48 checks), full PHPUnit (263 tests, 1,647 assertions), PHPStan (0 errors), full PHP syntax lint (2,223 files, 0 errors), admin page smoke check (167 pages, 0 fatals), JavaScript syntax check, and `git diff --check` passed. Endpoint behavior used isolated SQLite fixtures; production balances were not changed.
+
+## 422. Make PHP-CS-Fixer configuration tolerate absent folders
+
+- The checked-in formatter configuration passed `Frontend` and `Shared` to `Finder::in()` even though neither directory exists in this repository, so PHP-CS-Fixer crashed before running.
+- The configuration now filters its intended source directories to those present on disk. The formatter can load and execute; scoped analysis still reports existing formatting differences across legacy PHP files, which remain recorded as repository style debt.
+- Validation: PHP lint for the config and a PHP-CS-Fixer CLI smoke run passed; `git diff --check` passed.
