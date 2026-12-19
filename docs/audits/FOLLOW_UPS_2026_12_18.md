@@ -195,3 +195,11 @@
 - Absolute stock replacement was still available through the bulk product API and manager, bypassing per-product variant validation and movement history. Both layers now reject it; the API returns HTTP 400 with the inventory adjustment workflow, while non-stock bulk edits continue to work.
 - Added regression coverage for rejected creation, legacy mismatch rejection, a successful reconciled duplicate, rollback on gallery-copy failure, manager-level bulk stock rejection, safe bulk edit behavior, and the API guard.
 - Validation: ProductCatalog PHPUnit (31 tests, 209 assertions), full PHPUnit (179 tests, 1,148 assertions), inventory ledger (47/47), API security (305/305), Admin Comprehensive (181/181), comprehensive app suite (386/386), workspace PHP syntax lint (2,206 files, 0 errors), and `git diff --check` passed. All database mutations ran against isolated SQLite fixtures; production catalog and stock were not changed.
+
+## 365. Use active variants consistently for full-set orders
+
+- Full-set checkout counted and decremented every saved variant row, including archived rows, while the storefront sells active variants only. Cancellation repeated the same all-row count, so it could reject a valid set reservation or restore the wrong aggregate quantity.
+- Checkout price/quantity resolution, full-set stock decrement, and unpaid cancellation restoration now share the active-variant filter when the schema has a status column. Legacy schemas without that optional column keep their existing behavior.
+- OrderManager's schema-column cache is now keyed by the PDO connection with weak references, so schema checks from one database cannot leak into another connection's fixture or runtime connection.
+- Added an end-to-end SQLite regression with two active variants and one archived variant. It verifies the full-set order reserves only active balances and cancellation restores the matching product total, variant quantities, and ledger movement.
+- Validation: OrderManager PHPUnit (19 tests, 120 assertions), full PHPUnit (180 tests, 1,155 assertions), inventory ledger (47/47), API security (305/305), Admin Comprehensive (181/181), comprehensive app suite (386/386), workspace PHP syntax lint (2,206 files, 0 errors), and `git diff --check` passed. All order and stock writes used isolated SQLite fixtures.

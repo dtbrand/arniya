@@ -421,6 +421,52 @@ class OrderManagerTest extends TestCase
         $this->assertEquals(8, $vStock);
     }
 
+    public function testFullSetCheckoutAndCancellationIgnoreArchivedVariants(): void
+    {
+        $pdo = $this->createSqliteDatabase();
+        $pdo->exec("ALTER TABLE product_variants ADD COLUMN status TEXT NOT NULL DEFAULT 'active';
+            ALTER TABLE orders ADD COLUMN stock_decremented INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE orders ADD COLUMN notes TEXT DEFAULT '';
+            CREATE TABLE payment_transactions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, order_number TEXT NOT NULL, status TEXT NOT NULL
+            );
+            CREATE TABLE inventory_ledger (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER NOT NULL, variant_id INTEGER,
+                sku TEXT, movement_type TEXT, previous_qty INTEGER, adjustment_qty INTEGER, new_qty INTEGER,
+                reason TEXT, reference_id TEXT, operator TEXT, created_at TEXT
+            );
+            INSERT INTO customers (id, name, phone, type, status, kyc_status)
+            VALUES (502, 'Verified Full Set Buyer', '9898000002', 'wholesale', 'active', 'verified');
+            INSERT INTO products (id, sku, title, mrp, retail_price, wholesale_price, stock_qty, status, selling_type, created_at)
+            VALUES (701, 'DT-SET-ACTIVE', 'Active Variant Full Set', 1500, 1000, 500, 10, 'active', 'full_set', datetime('now'));
+            INSERT INTO product_variants (product_id, color_name, size_name, sku, stock_qty, status, created_at) VALUES
+            (701, 'Ruby', 'Free Size', 'DT-SET-ACTIVE-RUBY', 5, 'active', datetime('now')),
+            (701, 'Emerald', 'Free Size', 'DT-SET-ACTIVE-EMERALD', 5, 'active', datetime('now')),
+            (701, 'Archived Blue', 'Free Size', 'DT-SET-ACTIVE-ARCHIVED', 0, 'inactive', datetime('now'));");
+        $_SESSION['user'] = ['id' => 502, 'type' => 'wholesale'];
+
+        $order = OrderManager::createOrder([
+            'order_number' => 'DT-ORD-FULLSET-ACTIVE-01',
+            'customer_name' => 'Verified Full Set Buyer',
+            'customer_phone' => '9898000002',
+            'channel' => 'wholesale',
+            'payment_status' => 'pending',
+            'items' => [['id' => 701, 'quantity' => 1]]
+        ]);
+
+        $this->assertTrue($order['success'], $order['message'] ?? 'Full set checkout should ignore the archived variant.');
+        $this->assertSame(8, (int)$pdo->query('SELECT stock_qty FROM products WHERE id = 701')->fetchColumn());
+        $this->assertSame([4, 4, 0], array_map('intval', $pdo->query('SELECT stock_qty FROM product_variants WHERE product_id = 701 ORDER BY id')->fetchAll(PDO::FETCH_COLUMN)));
+
+        $cancelled = OrderManager::updateStatus('DT-ORD-FULLSET-ACTIVE-01', 'cancelled');
+
+        $this->assertTrue($cancelled, 'Unpaid full-set cancellation should restore its reserved stock.');
+        $this->assertSame(10, (int)$pdo->query('SELECT stock_qty FROM products WHERE id = 701')->fetchColumn());
+        $this->assertSame([5, 5, 0], array_map('intval', $pdo->query('SELECT stock_qty FROM product_variants WHERE product_id = 701 ORDER BY id')->fetchAll(PDO::FETCH_COLUMN)));
+        $ledger = $pdo->query("SELECT previous_qty, adjustment_qty, new_qty FROM inventory_ledger WHERE movement_type = 'order_cancellation'")->fetch(PDO::FETCH_ASSOC);
+        $this->assertSame(['previous_qty' => 8, 'adjustment_qty' => 2, 'new_qty' => 10], array_map('intval', $ledger));
+    }
+
     public function testInMemorySqliteOrderCreationRejectsDraftAndOutOfStock(): void
     {
         $pdo = $this->createSqliteDatabase();
