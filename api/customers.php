@@ -85,7 +85,7 @@ if (!in_array($requestMethod, ['GET', 'HEAD'], true)) {
         echo json_encode(['success' => false, 'error' => 'invalid_phone', 'field' => 'phone', 'message' => 'Enter a valid 10-digit Indian mobile number.']);
         exit;
     }
-    foreach (['credit_limit' => 9999999999.99, 'outstanding_balance' => 9999999999.99, 'commission_rate' => 100.0, 'amount' => 9999999999.99] as $field => $maxValue) {
+    foreach (['credit_limit' => 9999999999.99, 'commission_rate' => 100.0, 'amount' => 9999999999.99] as $field => $maxValue) {
         if (!array_key_exists($field, $requestData)) continue;
         $value = $requestData[$field];
         if (!(is_int($value) || is_float($value) || (is_string($value) && preg_match('/^[0-9]{1,10}(?:\\.[0-9]{1,2})?$/D', $value)))
@@ -280,6 +280,16 @@ try {
         }
 
         if ($action === 'update') {
+            if (array_key_exists('outstanding_balance', $data)) {
+                http_response_code(400);
+                echo json_encode([
+                    'success' => false,
+                    'error' => 'balance_requires_ledger',
+                    'field' => 'outstanding_balance',
+                    'message' => 'Outstanding balance is ledger-controlled and cannot be edited in a customer profile. Record customer payments through the credit receipt action.',
+                ], JSON_PRETTY_PRINT);
+                exit;
+            }
             if ($targetId <= 0) {
                 http_response_code(400);
                 echo json_encode(['success' => false, 'message' => 'Customer ID required.'], JSON_PRETTY_PRINT);
@@ -303,7 +313,7 @@ try {
                 'business_name' => 'business identity', 'gstin' => 'business identity', 'gst_number' => 'business identity', 'pan' => 'business identity',
                 'city' => 'location', 'state' => 'location', 'type' => 'account classification', 'tier' => 'account classification',
                 'status' => 'account status', 'credit_limit' => 'financial terms',
-                'outstanding_balance' => 'financial terms', 'commission_rate' => 'financial terms',
+                'commission_rate' => 'financial terms',
             ];
             $changedCategories = [];
             foreach ($categoryFields as $field => $category) {

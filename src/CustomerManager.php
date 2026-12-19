@@ -358,6 +358,12 @@ class CustomerManager
     public static function update(int $id, array $data): array
     {
         if ($id <= 0) return ['success' => false, 'message' => 'Invalid ID'];
+        if (array_key_exists('outstanding_balance', $data)) {
+            return [
+                'success' => false,
+                'message' => 'Outstanding balance is ledger-controlled and cannot be edited as a profile field. Record customer payments through the credit receipt action.',
+            ];
+        }
 
         $pdo = Database::getConnection();
         if ($pdo === null || Database::isMockMode()) {
@@ -421,7 +427,7 @@ class CustomerManager
 
             $fields = [];
             $params = [];
-            foreach (['name', 'business_name', 'phone', 'email', 'gstin', 'pan', 'type', 'tier', 'city', 'state', 'credit_limit', 'outstanding_balance', 'commission_rate', 'status'] as $f) {
+            foreach (['name', 'business_name', 'phone', 'email', 'gstin', 'pan', 'type', 'tier', 'city', 'state', 'credit_limit', 'commission_rate', 'status'] as $f) {
                 if (isset($data[$f])) {
                     $fields[] = "`{$f}` = ?";
                     $params[] = $data[$f];

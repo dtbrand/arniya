@@ -16,9 +16,11 @@ if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'POST') {
 
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/OrderManager.php';
+require_once __DIR__ . '/../../src/CarrierStatusMapper.php';
 
 use DTBrand\Database;
 use DTBrand\OrderManager;
+use DTBrand\CarrierStatusMapper;
 
 $rawPayload = file_get_contents('php://input');
 if (!is_string($rawPayload) || $rawPayload === '' || strlen($rawPayload) > 1048576) {
@@ -119,16 +121,7 @@ try {
         exit;
     }
 
-    $newOrderStatus = null;
-    if (strpos($status, 'delivered') !== false) {
-        $newOrderStatus = 'delivered';
-    } elseif (strpos($status, 'out for delivery') !== false || strpos($status, 'out_for_delivery') !== false) {
-        $newOrderStatus = 'out_for_delivery';
-    } elseif (strpos($status, 'transit') !== false || strpos($status, 'dispatched') !== false || strpos($status, 'booked') !== false) {
-        $newOrderStatus = 'dispatched';
-    } elseif (strpos($status, 'return') !== false) {
-        $newOrderStatus = 'returned';
-    }
+    $newOrderStatus = CarrierStatusMapper::tci($status);
     if ($newOrderStatus !== null) {
         $statusUpdated = OrderManager::updateStatus($awb, $newOrderStatus, $awb, 'TCI Freight Express', 'Tci Webhook', '', 'TCI Freight Express');
         if (!$statusUpdated) {

@@ -135,6 +135,13 @@ $sqlite->exec("DELETE FROM customer_credit_receipts WHERE receipt_id = 'cust-del
 $receiptHistoryCleanup = CustomerManager::delete($receiptDeleteId);
 assert_test($receiptHistoryCleanup === true, "Customer can be deleted after its test-only receipt ledger row is removed");
 $updateTarget = CustomerManager::create(['name' => 'Update Failure Customer', 'phone' => '9825099993']);
+$balanceGuardTarget = CustomerManager::create(['name' => 'Ledger Guard Customer', 'phone' => '9825099995']);
+$balanceGuardId = (int)($balanceGuardTarget['id'] ?? 0);
+$sqlite->prepare('UPDATE customers SET outstanding_balance = 1200.00 WHERE id = ?')->execute([$balanceGuardId]);
+$unledgeredBalanceEdit = CustomerManager::update($balanceGuardId, ['outstanding_balance' => 0.00]);
+$balanceAfterRejectedEdit = (float)$sqlite->query('SELECT outstanding_balance FROM customers WHERE id = ' . $balanceGuardId)->fetchColumn();
+assert_test(empty($unledgeredBalanceEdit['success']) && $balanceAfterRejectedEdit === 1200.00, "Customer profile update rejects outstanding-balance edits and preserves the ledger-backed balance");
+$sqlite->exec('DELETE FROM customers WHERE id = ' . $balanceGuardId);
 $sqlite->exec("CREATE TRIGGER reject_customer_update BEFORE UPDATE ON customers BEGIN SELECT RAISE(ABORT, 'test customer update failure'); END");
 $failedUpdate = CustomerManager::update((int)($updateTarget['id'] ?? 0), ['name' => 'Should Not Save']);
 assert_test(empty($failedUpdate['success']) && str_contains((string)($failedUpdate['message'] ?? ''), 'could not be updated') && !str_contains((string)($failedUpdate['message'] ?? ''), 'test customer update failure'), "Customer update errors are logged internally and returned without database details");

@@ -16,9 +16,11 @@ if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'POST') {
 
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/OrderManager.php';
+require_once __DIR__ . '/../../src/CarrierStatusMapper.php';
 
 use DTBrand\Database;
 use DTBrand\OrderManager;
+use DTBrand\CarrierStatusMapper;
 
 $rawPayload = file_get_contents('php://input');
 if (!is_string($rawPayload) || $rawPayload === '' || strlen($rawPayload) > 1048576) {
@@ -120,16 +122,7 @@ try {
         exit;
     }
 
-    $newOrderStatus = null;
-    if (strpos($status, 'delivered') !== false || $status === 'dl') {
-        $newOrderStatus = 'delivered';
-    } elseif (strpos($status, 'out for delivery') !== false || strpos($status, 'out_for_delivery') !== false || $status === 'oo') {
-        $newOrderStatus = 'out_for_delivery';
-    } elseif (strpos($status, 'transit') !== false || strpos($status, 'dispatched') !== false || strpos($status, 'shipped') !== false || $status === 'it') {
-        $newOrderStatus = 'dispatched';
-    } elseif (strpos($status, 'return') !== false || strpos($status, 'rto') !== false) {
-        $newOrderStatus = 'returned';
-    }
+    $newOrderStatus = CarrierStatusMapper::blueDart($status);
     if ($newOrderStatus !== null) {
         $statusUpdated = OrderManager::updateStatus($awb, $newOrderStatus, $awb, 'BlueDart Express', 'BlueDart Webhook', '', 'BlueDart Express');
         if (!$statusUpdated) {

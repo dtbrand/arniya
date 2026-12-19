@@ -1149,6 +1149,7 @@ $srcFiles = [
     'src/DiscountEngine.php',
     'src/PricingCalculator.php',
     'src/CustomerManager.php',
+    'src/CarrierStatusMapper.php',
     'src/ProductCatalog.php',
 ];
 

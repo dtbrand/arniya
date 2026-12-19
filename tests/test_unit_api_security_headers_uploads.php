@@ -1473,7 +1473,9 @@ run_test("Sec55.4r12: Customer profile edits are atomic and audit only safe snap
         && str_contains($action, '$customerAuditSnapshot($beforeUpdate)')
         && str_contains($action, '$pdo->beginTransaction()')
         && str_contains($action, '$pdo->rollBack()')
-        && str_contains($customersApi, "['type', 'tier', 'status', 'credit_limit', 'outstanding_balance', 'commission_rate']");
+        && str_contains($customersApi, "['type', 'tier', 'status', 'credit_limit', 'outstanding_balance', 'commission_rate']")
+        && str_contains($action, "'error' => 'balance_requires_ledger'")
+        && !str_contains($action, "'outstanding_balance' => 'financial terms'");
 });
 
 run_test("Sec55.4r15: Customer exports require export permission, CSRF, and a confirmed non-PII audit record", function() {
@@ -5058,6 +5060,17 @@ run_test("Sec61.6: Customer API validates action, profile fields, IDs, and finan
         && $method['status'] === 405 && ($method['json']['error'] ?? '') === 'method_not_allowed';
 });
 
+run_test("Sec61.6e: Generic customer profile updates cannot bypass the credit receipt ledger", function() {
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin'], 'csrf_token' => 'test-csrf'];
+    $res = invoke_endpoint('api/customers.php', $session, [], [
+        'action' => 'update', 'id' => '1', 'outstanding_balance' => '0.00', 'csrf_token' => 'test-csrf',
+    ], [], ['ALTER TABLE customers ADD COLUMN outstanding_balance NUMERIC DEFAULT 1200.00'],
+        'SELECT outstanding_balance FROM customers WHERE id = 1');
+    return $res['status'] === 400
+        && ($res['json']['error'] ?? '') === 'balance_requires_ledger'
+        && (float)($res['inspect'][0]['outstanding_balance'] ?? -1) === 1200.00;
+});
+
 run_test("Sec61.6a: Trade-credit receipt action requires admin CSRF and validates positive INR paise amounts", function() {
     $anonymous = invoke_endpoint('api/customers.php', null, [], [
         'action' => 'record_credit_receipt', 'id' => '1', 'receipt_id' => 'receipt-test-0001',
@@ -5512,19 +5525,21 @@ run_test("Sec61.10b: Shipment tracking falls back to legacy status and does not 
         && ($cancelled['json']['current_status'] ?? '') === 'Cancelled';
 });
 
-run_test("Sec61.11: Carrier webhooks require POST and bounded signed payloads", function() {
+run_test("Sec61.11: Carrier webhooks require POST, bounded signatures, and canonical status mapping", function() {
     $files = [
-        'bluedart.php' => "'', 'BlueDart Express')",
-        'delhivery.php' => "'', 'Delhivery Express')",
-        'tci.php' => "'', 'TCI Freight Express')",
+        'bluedart.php' => ["'', 'BlueDart Express')", 'CarrierStatusMapper::blueDart'],
+        'delhivery.php' => ["'', 'Delhivery Express')", 'CarrierStatusMapper::delhivery'],
+        'tci.php' => ["'', 'TCI Freight Express')", 'CarrierStatusMapper::tci'],
     ];
-    foreach ($files as $file => $carrierGuard) {
+    foreach ($files as $file => [$carrierGuard, $statusMapper]) {
         $source = (string)file_get_contents(__DIR__ . '/../api/webhooks/' . $file);
         if (!str_contains($source, "!== 'POST'")
             || !str_contains($source, 'strlen($rawPayload) > 1048576')
             || !str_contains($source, 'is_string($rawProvidedSig)')
             || !str_contains($source, 'TRACKING_FIELDS_REQUIRED')
-            || !str_contains($source, $carrierGuard)) return false;
+            || !str_contains($source, $carrierGuard)
+            || !str_contains($source, "src/CarrierStatusMapper.php")
+            || !str_contains($source, $statusMapper)) return false;
     }
     return true;
 });
