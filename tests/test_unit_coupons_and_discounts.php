@@ -44,7 +44,7 @@ CREATE TABLE coupons (
     usage_limit INTEGER DEFAULT 1000,
     used_count INTEGER DEFAULT 0,
     times_used INTEGER DEFAULT 0,
-    per_user_limit INTEGER DEFAULT 1,
+    per_user_limit INTEGER DEFAULT 0,
     channel TEXT DEFAULT 'all',
     status TEXT DEFAULT 'active',
     starts_at TEXT DEFAULT NULL,
@@ -96,6 +96,7 @@ VALUES
 ('EXHAUSTED', 'Usage Limit Reached', 'percentage', 20, 500, 0, 10, 10, 'all', 'active', '{$yesterday}', '{$nextMonth}'),
 ('FUTURECOUPON', 'Upcoming Festival', 'percentage', 30, 500, 0, 100, 0, 'all', 'active', '{$tomorrow}', '{$nextMonth}'),
 ('PASTEXPIRED', 'Old Expired Promo', 'percentage', 25, 500, 0, 100, 20, 'all', 'active', '{$lastMonth}', '{$yesterday}');
+UPDATE coupons SET per_user_limit = 1 WHERE code = 'UNIVERSAL10';
 ");
 
 Database::setPdo($sqlite, false);
@@ -133,16 +134,21 @@ assertCondition($resFixed['valid'] === true && $resFixed['discount'] == 500.0, "
 
 $mainSchema = file_get_contents(__DIR__ . '/../database/schema.sql') ?: '';
 $couponMigration = file_get_contents(__DIR__ . '/../database/migrations/2026_09_17_000001_fix_coupons_missing_columns.sql') ?: '';
+$couponCreateMigration = file_get_contents(__DIR__ . '/../database/migrations/2026_09_12_000002_create_coupon_usages_and_audit.sql') ?: '';
+$couponLimitMigration = file_get_contents(__DIR__ . '/../database/migrations/2026_12_19_000007_set_coupon_per_user_default_unlimited.sql') ?: '';
 assertCondition((bool)preg_match("/discount_type`\\s+ENUM\\('percentage',\\s*'flat',\\s*'fixed'\\)/", $mainSchema), "Baseline schema reference accepts percentage, flat, and fixed coupon types");
 assertCondition(str_contains($mainSchema, '`min_order_value` DECIMAL(10,2)') && str_contains($mainSchema, '`min_order_amount` DECIMAL(10,2)'), "Baseline schema reference contains both minimum-order aliases used by the API and discount engine");
 assertCondition(str_contains($mainSchema, '`channel` VARCHAR(50) NOT NULL DEFAULT \'all\''), "Baseline schema reference allows the supported coupon channel names");
 assertCondition(str_contains($couponMigration, "ENUM('percentage', 'flat', 'fixed')"), "Upgrade migration expands the coupon enum without dropping legacy fixed values");
 assertCondition(str_contains($couponMigration, 'INSERT IGNORE INTO `coupons`') && !str_contains($couponMigration, 'ON DUPLICATE KEY UPDATE'), "Coupon defaults are inserted only when missing and do not overwrite admin-edited rows");
+assertCondition(str_contains($couponCreateMigration, '`per_user_limit` INT DEFAULT 0'), "Fresh coupon schemas use the documented zero-means-unlimited per-customer default");
+assertCondition(str_contains($couponLimitMigration, 'ALTER COLUMN `per_user_limit` SET DEFAULT 0') && !str_contains($couponLimitMigration, 'UPDATE `coupons`'), "Upgrade migration changes only the per-customer default and preserves existing coupon limits");
 assertCondition(str_contains($couponMigration, 'WHEN `min_order_amount` IS NULL OR `min_order_amount` = 0.00') && !str_contains($couponMigration, 'GREATEST(`used_count`'), "Coupon metadata backfill preserves configured minimums and never fabricates usage counters");
 $pricingAdmin = file_get_contents(__DIR__ . '/../admin/pricing/discounts.php') ?: '';
 assertCondition(!str_contains($pricingAdmin, "fetch('/api/coupons.php'") && substr_count($pricingAdmin, "window.dtAdminFetch('/api/coupons.php'") === 2, "Pricing coupon create and status actions use the CSRF-aware admin fetch helper");
 $couponApi = file_get_contents(__DIR__ . '/../api/coupons.php') ?: '';
 assertCondition(str_contains($couponApi, "in_array(\$action, ['create', 'update', 'delete', 'extend'], true)") && str_contains($couponApi, 'Coupon changes are unavailable while the database is offline.'), "Offline coupon writes return an unavailable error instead of false success");
+assertCondition(str_contains($couponApi, "\$_POST['per_user_limit']") && str_contains($couponApi, "? (int)\$_POST['per_user_limit'] : 0") && str_contains($couponApi, '`per_user_limit` = ?') && str_contains($couponApi, '`discount_type` = ?') && str_contains($couponApi, 'dt_coupon_write_audit'), "Coupon create defaults per-customer redemption to unlimited, edits persist the full rule set, and mutations require durable audit records");
 assertCondition(str_contains($couponApi, "'error' => 'coupon_storage_unavailable'") && strpos($couponApi, "if (\$action === 'validate')") < strpos($couponApi, "\$mock = [") && !str_contains($couponApi, 'DiscountEngine::applyCoupon($code, $subtotal, $mock, $channel)'), "Offline/demo coupon fixtures cannot authorize storefront discounts");
 $couponStudio = file_get_contents(__DIR__ . '/../admin/marketing/coupons.php') ?: '';
 $expiredStudio = file_get_contents(__DIR__ . '/../admin/marketing/expired.php') ?: '';
@@ -154,6 +160,11 @@ $discountEngineSource = file_get_contents(__DIR__ . '/../src/DiscountEngine.php'
 $cartManagerSource = file_get_contents(__DIR__ . '/../src/CartManager.php') ?: '';
 $orderManagerSource = file_get_contents(__DIR__ . '/../src/OrderManager.php') ?: '';
 assertCondition(str_contains($couponStudio, 'if (Database::isDemoMode())') && str_contains($expiredStudio, 'if (Database::isDemoMode())'), "Coupon admin examples require explicit demo mode and outage counts are unavailable");
+assertCondition(str_contains($couponStudio, 'newCouponPerUserLimit') && str_contains($couponStudio, 'function submitCouponEdit') && str_contains($couponStudio, 'openEditCouponModal') && str_contains($couponStudio, "'inactive' : 'active'"), "Coupon Studio exposes per-customer limits, full edit controls, and a real inactive state");
+assertCondition(str_contains($couponStudio, "checkCurrentPermission('coupons', 'create')") && str_contains($couponStudio, "checkCurrentPermission('coupons', 'edit')") && str_contains($couponStudio, "checkCurrentPermission('coupons', 'delete')") && str_contains($expiredStudio, "checkCurrentPermission('coupons', 'edit')"), "Coupon admin controls match the API's create, edit, and delete permission grants");
+assertCondition(str_contains($expiredStudio, 'Quota exhausted') && str_contains($expiredStudio, "'action', needsExtension ? 'extend' : 'update'") && str_contains($expiredStudio, 'Deactivated by an administrator'), "Expired coupon view distinguishes inactive, expired, and exhausted vouchers and reactivates without needless quota changes");
+$pricingCouponStudio = file_get_contents(__DIR__ . '/../admin/pricing/discounts.php') ?: '';
+assertCondition(str_contains($pricingCouponStudio, 'cpPerUserLimit') && str_contains($pricingCouponStudio, "'per_user_limit'") && str_contains($pricingCouponStudio, "? 'inactive' : 'active'"), "Pricing coupon form persists per-customer limits and deactivation does not mark a coupon expired");
 assertCondition(str_contains($usageStudio, 'Coupon usage export is unavailable until live ledger data can be read.') && str_contains($usageStudio, 'if (Database::isDemoMode())') && str_contains($usageStudio, 'Coupon redemption records are unavailable'), "Coupon usage examples require explicit demo mode and outage data cannot be exported or shown as empty");
 assertCondition(str_contains($auditStudio, 'if (Database::isDemoMode())') && str_contains($auditStudio, 'Demo audit events are shown;') && str_contains($auditStudio, 'Coupon audit records are unavailable'), "Coupon audit examples require explicit demo mode and database outages are reported");
 assertCondition(str_contains($marketingStudio, 'if (Database::isDemoMode())') && str_contains($marketingStudio, 'Delivery tracking is not connected') && str_contains($marketingStudio, 'Campaign attribution is not connected'), "Marketing hub separates demo coupon data from unavailable delivery and ROI metrics");
@@ -227,6 +238,9 @@ assertCondition($auditCount >= 1, "Audit log row inserted in coupon_audit_logs")
 $activeCoupons = DiscountEngine::getActiveCoupons(10, 'all');
 $activeCodes = array_column($activeCoupons, 'code');
 assertCondition(in_array('UNIVERSAL10', $activeCodes, true), "UNIVERSAL10 present in active coupons list");
+assertCondition(!in_array('EXHAUSTED', $activeCodes, true), "Quota-exhausted coupon is hidden from active coupon lists");
+$wholesaleActiveCodes = array_column(DiscountEngine::getActiveCoupons(10, 'wholesale'), 'code');
+assertCondition(in_array('WHOLESALE500', $wholesaleActiveCodes, true), "Wholesaler channel aliases normalize consistently in active coupon lists");
 assertCondition(!in_array('PASTEXPIRED', $activeCodes, true), "PASTEXPIRED filtered out from active coupons list");
 assertCondition(!in_array('FUTURECOUPON', $activeCodes, true), "FUTURECOUPON filtered out from active coupons list");
 

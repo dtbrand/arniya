@@ -13,6 +13,7 @@ require_once $__dtg;
  */
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/DiscountEngine.php';
+require_once __DIR__ . '/../../src/AdminSecurityManager.php';
 
 use DTBrand\Database;
 use DTBrand\DiscountEngine;
@@ -27,6 +28,9 @@ $activeCount = 0;
 $expiredCount = 0;
 $couponLoadError = false;
 $couponActionsAvailable = $pdo !== null && !Database::isMockMode();
+$canCreateCoupons = AdminSecurityManager::checkCurrentPermission('coupons', 'create');
+$canEditCoupons = AdminSecurityManager::checkCurrentPermission('coupons', 'edit');
+$canDeleteCoupons = AdminSecurityManager::checkCurrentPermission('coupons', 'delete');
 
 if ($pdo !== null && !Database::isMockMode()) {
     try {
@@ -177,7 +181,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
                         <span>Marketing Hub</span>
                     </a>
-                    <button type="button" class="dt-btn dt-btn-gold" style="height:34px; font-size:12.5px; font-weight:800; display:inline-flex; align-items:center; gap:6px;" onclick="openCreateCouponModal()" <?= $couponActionsAvailable ? '' : 'disabled aria-disabled="true" title="Coupon changes require a live database connection"' ?>>
+                    <button type="button" class="dt-btn dt-btn-gold" style="height:34px; font-size:12.5px; font-weight:800; display:inline-flex; align-items:center; gap:6px;" onclick="openCreateCouponModal()" <?= $couponActionsAvailable && $canCreateCoupons ? '' : 'disabled aria-disabled="true" title="Coupon creation requires create permission and a live database connection"' ?>>
                         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#111827" stroke-width="2.8"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
                         <span>+ Create Coupon</span>
                     </button>
@@ -277,6 +281,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                                 $maxCap = (float)($c['max_discount'] ?? 0);
                                 $limit = (int)($c['usage_limit'] ?? 0);
                                 $used = (int)($c['used_count'] ?? $c['times_used'] ?? 0);
+                                $perUserLimit = (int)($c['per_user_limit'] ?? 0);
                                 $status = strtolower((string)($c['status'] ?? 'active'));
                                 $channel = strtolower((string)($c['channel'] ?? 'all'));
                             ?>
@@ -313,7 +318,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                                     <td>
                                         <div style="display:flex; flex-direction:column; gap:2px;">
                                             <span style="font-size:12px; font-weight:700; color:#181512;"><?= number_format($used) ?> redeemed</span>
-                                            <span style="font-size:10.5px; color:#64748B;"><?= $limit > 0 ? ('Limit: ' . number_format($limit)) : 'Unlimited' ?></span>
+                                            <span style="font-size:10.5px; color:#64748B;">Total: <?= $limit > 0 ? number_format($limit) : 'Unlimited' ?> · Per customer: <?= $perUserLimit > 0 ? number_format($perUserLimit) : 'Unlimited' ?></span>
                                         </div>
                                     </td>
                                     <td>
@@ -333,10 +338,20 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                                     </td>
                                     <td style="text-align:right;">
                                         <div style="display:inline-flex; gap:6px;">
-                                            <button type="button" class="dt-btn dt-btn-pale" style="height:26px; padding:0 8px; font-size:11px;" onclick="toggleCouponStatus(<?= $c['id'] ?>, <?php echo htmlspecialchars(json_encode((string)($status === 'active' ? 'expired' : 'active'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)" <?= $couponActionsAvailable ? '' : 'disabled aria-disabled="true" title="Coupon changes require a live database connection"' ?>>
+                                            <button type="button" class="dt-btn dt-btn-pale" style="height:26px; padding:0 8px; font-size:11px;" onclick='openEditCouponModal(<?= htmlspecialchars(json_encode([
+                                                'id' => (int)($c['id'] ?? 0), 'title' => (string)($c['title'] ?? ''),
+                                                'discount_type' => $type, 'discount_value' => $val,
+                                                'min_order_value' => $minSpend, 'max_discount' => $maxCap,
+                                                'usage_limit' => $limit, 'per_user_limit' => $perUserLimit,
+                                                'channel' => $channel, 'status' => $status,
+                                                'starts_at' => (string)($c['starts_at'] ?? ''), 'expires_at' => (string)($c['expires_at'] ?? '')
+                                            ], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>)' <?= $couponActionsAvailable && $canEditCoupons ? '' : 'disabled aria-disabled="true" title="Coupon editing requires edit permission and a live database connection"' ?>>
+                                                Edit
+                                            </button>
+                                            <button type="button" class="dt-btn dt-btn-pale" style="height:26px; padding:0 8px; font-size:11px;" onclick="toggleCouponStatus(<?= $c['id'] ?>, <?php echo htmlspecialchars(json_encode((string)($status === 'active' ? 'inactive' : 'active'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)" <?= $couponActionsAvailable && $canEditCoupons ? '' : 'disabled aria-disabled="true" title="Coupon editing requires edit permission and a live database connection"' ?>>
                                                 <?= $status === 'active' ? 'Deactivate' : 'Activate' ?>
                                             </button>
-                                            <button type="button" class="dt-btn dt-btn-pale" style="height:26px; padding:0 8px; font-size:11px; color:#DC2626;" onclick="deleteCoupon(<?= $c['id'] ?>, <?php echo htmlspecialchars(json_encode((string)($c['code'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)" <?= $couponActionsAvailable ? '' : 'disabled aria-disabled="true" title="Coupon changes require a live database connection"' ?>>
+                                            <button type="button" class="dt-btn dt-btn-pale" style="height:26px; padding:0 8px; font-size:11px; color:#DC2626;" onclick="deleteCoupon(<?= $c['id'] ?>, <?php echo htmlspecialchars(json_encode((string)($c['code'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)" <?= $couponActionsAvailable && $canDeleteCoupons ? '' : 'disabled aria-disabled="true" title="Coupon deletion requires delete permission and a live database connection"' ?>>
                                                 Delete
                                             </button>
                                         </div>
@@ -417,6 +432,11 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                     </div>
                 </div>
 
+                <div>
+                    <label style="font-size:0.75rem; font-weight:700; color:#181512; display:block; margin-bottom:4px;">Per-Customer Redemption Limit (0 = unlimited)</label>
+                    <input type="number" id="newCouponPerUserLimit" min="0" max="2147483647" value="0" style="width:100%; height:36px; border:1.5px solid #EAE5D9; border-radius:6px; padding:0 10px; font-weight:600; box-sizing:border-box;">
+                </div>
+
                 <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
                     <div>
                         <label style="font-size:0.75rem; font-weight:700; color:#181512; display:block; margin-bottom:4px;">Valid From Date</label>
@@ -430,10 +450,38 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
             </div>
             <div style="margin-top:20px; display:flex; justify-content:flex-end; gap:8px;">
                 <button type="button" class="dt-btn dt-btn-pale" onclick="closeCreateCouponModal()">Cancel</button>
-                <button type="submit" class="dt-btn dt-btn-gold" <?= $couponActionsAvailable ? '' : 'disabled aria-disabled="true" title="Coupon changes require a live database connection"' ?>>+ Save Coupon Voucher</button>
+                <button type="submit" class="dt-btn dt-btn-gold" <?= $couponActionsAvailable && $canCreateCoupons ? '' : 'disabled aria-disabled="true" title="Coupon creation requires create permission and a live database connection"' ?>>+ Save Coupon Voucher</button>
             </div>
         </form>
     </div>
+</div>
+
+<!-- Edit Coupon Modal -->
+<div id="editCouponModal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.65); z-index:99999; align-items:center; justify-content:center; backdrop-filter:blur(4px); padding:16px;">
+    <form onsubmit="submitCouponEdit(event)" style="background:#FFFFFF; border-radius:12px; width:100%; max-width:540px; padding:22px; box-shadow:0 12px 36px rgba(0,0,0,0.28); border:1.5px solid #D4AF37; max-height:92vh; overflow-y:auto;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; border-bottom:1px solid #EAE5D9; padding-bottom:10px;">
+            <h3 style="margin:0; font-size:1.1rem; font-weight:800; color:#181512;">Edit Coupon Rules</h3>
+            <button type="button" class="dt-btn dt-btn-pale" onclick="closeEditCouponModal()" aria-label="Close edit coupon">Close</button>
+        </div>
+        <input type="hidden" id="editCouponId">
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+            <label>Campaign Title<input id="editCouponTitle" maxlength="150" required style="width:100%;height:36px;box-sizing:border-box;"></label>
+            <label>Status<select id="editCouponStatus" style="width:100%;height:36px;"><option value="active">Active</option><option value="inactive">Inactive</option><option value="expired">Expired</option></select></label>
+            <label>Discount Type<select id="editCouponType" style="width:100%;height:36px;"><option value="percentage">Percentage (%)</option><option value="flat">Flat Amount (₹)</option></select></label>
+            <label>Discount Value<input id="editCouponValue" type="number" min="0.01" max="99999999.99" step="0.01" required style="width:100%;height:36px;box-sizing:border-box;"></label>
+            <label>Minimum Order (₹)<input id="editCouponMin" type="number" min="0" max="99999999.99" step="0.01" style="width:100%;height:36px;box-sizing:border-box;"></label>
+            <label>Maximum Discount (₹)<input id="editCouponMax" type="number" min="0" max="99999999.99" step="0.01" style="width:100%;height:36px;box-sizing:border-box;"></label>
+            <label>Total Usage Limit (0 = unlimited)<input id="editCouponLimit" type="number" min="0" max="2147483647" style="width:100%;height:36px;box-sizing:border-box;"></label>
+            <label>Per-Customer Limit (0 = unlimited)<input id="editCouponPerUserLimit" type="number" min="0" max="2147483647" style="width:100%;height:36px;box-sizing:border-box;"></label>
+            <label>Eligible Channel<select id="editCouponChannel" style="width:100%;height:36px;"><option value="all">All</option><option value="customer">Customer</option><option value="retail">Retail</option><option value="retailer">Retailer</option><option value="reseller">Reseller</option><option value="wholesale">Wholesale</option><option value="wholesaler">Wholesaler</option></select></label>
+            <label>Valid From<input id="editCouponStart" type="date" required style="width:100%;height:36px;box-sizing:border-box;"></label>
+            <label>Expires On (blank = never)<input id="editCouponExpiry" type="date" style="width:100%;height:36px;box-sizing:border-box;"></label>
+        </div>
+        <div style="margin-top:18px;display:flex;justify-content:flex-end;gap:8px;">
+            <button type="button" class="dt-btn dt-btn-pale" onclick="closeEditCouponModal()">Cancel</button>
+            <button type="submit" class="dt-btn dt-btn-gold" <?= $couponActionsAvailable && $canEditCoupons ? '' : 'disabled aria-disabled="true"' ?>>Save Changes</button>
+        </div>
+    </form>
 </div>
 
 <script>
@@ -448,6 +496,35 @@ function openCreateCouponModal() {
 function closeCreateCouponModal() {
     const m = document.getElementById('createCouponModal');
     if (m) m.style.display = 'none';
+}
+
+function closeEditCouponModal() {
+    const modal = document.getElementById('editCouponModal');
+    if (modal) modal.style.display = 'none';
+}
+
+function openEditCouponModal(coupon) {
+    if (!coupon || !coupon.id) return;
+    const setValue = (id, value) => {
+        const input = document.getElementById(id);
+        if (input) input.value = value == null ? '' : String(value);
+    };
+    setValue('editCouponId', coupon.id);
+    setValue('editCouponTitle', coupon.title);
+    setValue('editCouponStatus', coupon.status || 'active');
+    setValue('editCouponType', coupon.discount_type === 'flat' || coupon.discount_type === 'fixed' ? 'flat' : 'percentage');
+    setValue('editCouponValue', coupon.discount_value);
+    setValue('editCouponMin', coupon.min_order_value);
+    setValue('editCouponMax', coupon.max_discount);
+    setValue('editCouponLimit', coupon.usage_limit);
+    setValue('editCouponPerUserLimit', coupon.per_user_limit);
+    setValue('editCouponChannel', coupon.channel || 'all');
+    const today = new Date();
+    today.setMinutes(today.getMinutes() - today.getTimezoneOffset());
+    setValue('editCouponStart', String(coupon.starts_at || '').slice(0, 10) || today.toISOString().slice(0, 10));
+    setValue('editCouponExpiry', String(coupon.expires_at || '').slice(0, 10));
+    const modal = document.getElementById('editCouponModal');
+    if (modal) modal.style.display = 'flex';
 }
 
 function dtCouponToast(message, type) {
@@ -485,6 +562,7 @@ function submitNewCoupon(e) {
     const max = document.getElementById('newCouponMax').value;
     const channel = document.getElementById('newCouponChannel').value;
     const limit = document.getElementById('newCouponLimit').value;
+    const perUserLimit = document.getElementById('newCouponPerUserLimit').value;
     const start = document.getElementById('newCouponStart').value;
     const expiry = document.getElementById('newCouponExpiry').value;
 
@@ -498,6 +576,7 @@ function submitNewCoupon(e) {
     params.append('max_discount', max);
     params.append('channel', channel);
     params.append('usage_limit', limit);
+    params.append('per_user_limit', perUserLimit);
     params.append('starts_at', start ? start + ' 00:00:00' : '');
     params.append('expires_at', expiry ? expiry + ' 23:59:59' : '');
 
@@ -515,6 +594,39 @@ function submitNewCoupon(e) {
         .catch(() => {
             dtCouponToast(`Network error — coupon "${code}" was NOT saved.`);
         });
+}
+
+function submitCouponEdit(e) {
+    e.preventDefault();
+    const params = new URLSearchParams();
+    params.append('action', 'update');
+    params.append('id', document.getElementById('editCouponId').value);
+    params.append('title', document.getElementById('editCouponTitle').value.trim());
+    params.append('status', document.getElementById('editCouponStatus').value);
+    params.append('discount_type', document.getElementById('editCouponType').value);
+    params.append('discount_value', document.getElementById('editCouponValue').value);
+    params.append('min_order_value', document.getElementById('editCouponMin').value || '0');
+    params.append('max_discount', document.getElementById('editCouponMax').value || '0');
+    params.append('usage_limit', document.getElementById('editCouponLimit').value || '0');
+    params.append('per_user_limit', document.getElementById('editCouponPerUserLimit').value || '0');
+    params.append('channel', document.getElementById('editCouponChannel').value);
+    const start = document.getElementById('editCouponStart').value;
+    const expiry = document.getElementById('editCouponExpiry').value;
+    params.append('starts_at', start ? start + ' 00:00:00' : '');
+    params.append('expires_at', expiry ? expiry + ' 23:59:59' : '');
+
+    window.dtAdminFetch('/api/coupons.php', { method: 'POST', body: params })
+        .then(res => res.json())
+        .then(data => {
+            if (data && data.success) {
+                closeEditCouponModal();
+                dtCouponToast(data.message || 'Coupon rules updated.');
+                setTimeout(() => { window.location.reload(); }, 500);
+            } else {
+                dtCouponToast((data && data.message) || 'Coupon changes were not saved.');
+            }
+        })
+        .catch(() => dtCouponToast('Network error — coupon changes were not saved.'));
 }
 
 function toggleCouponStatus(id, newStatus) {

@@ -25,6 +25,7 @@ $active_subnav = "pending";
 
 $pdo = Database::getConnection();
 $pendingTransactions = [];
+$pendingReadStatus = 'unavailable';
 $canApprovePayments = AdminSecurityManager::checkCurrentPermission('payments', 'approve');
 $pageCsrfToken = function_exists('dt_csrf_token') ? dt_csrf_token() : (string)($_SESSION['csrf_token'] ?? '');
 
@@ -94,7 +95,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     }
 }
 
-if ($pdo !== null && !Database::isMockMode()) {
+if (Database::isDemoMode() && ($pdo === null || Database::isMockMode())) {
+    $pendingReadStatus = 'demo';
+} elseif ($pdo !== null && !Database::isMockMode()) {
     try {
         $stmt = $pdo->query("
             SELECT * FROM `payment_transactions` 
@@ -103,7 +106,11 @@ if ($pdo !== null && !Database::isMockMode()) {
             LIMIT 50
         ");
         $pendingTransactions = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    } catch (\Throwable $e) {}
+        $pendingReadStatus = 'database';
+    } catch (\Throwable $e) {
+        $pendingReadStatus = 'query_error';
+        error_log('Pending payment queue read failed: ' . $e->getMessage());
+    }
 }
 
 $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px; display:inline-block;"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>';
@@ -129,7 +136,7 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title">
                         <span>Pending Payments &amp; UTR Verification</span>
-                        <span class="adm-badge gold"><?= count($pendingTransactions) ?> Pending</span>
+                        <span class="adm-badge gold"><?= $pendingReadStatus === 'database' ? count($pendingTransactions) : '—' ?> Pending</span>
                     </h1>
                     <p class="adm-page-subtitle">Verify customer-submitted 12-digit UPI UTR references, NEFT Bank Wire, and pending online gateways.</p>
                 </div>
@@ -154,6 +161,17 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
             <?php if (!empty($errorMsg)): ?>
                 <div role="alert" style="background:#FEF2F2; border:1px solid #DC2626; color:#991B1B; padding:12px 16px; border-radius:8px; margin-bottom:16px; font-weight:700;">
                     <?= htmlspecialchars($errorMsg, ENT_QUOTES, 'UTF-8') ?>
+                </div>
+            <?php endif; ?>
+            <?php if ($pendingReadStatus !== 'database'): ?>
+                <div role="status" style="background:#FFFBEB; border:1px solid #F59E0B; color:#92400E; padding:12px 16px; border-radius:8px; margin-bottom:16px; font-weight:600;">
+                    <?php if ($pendingReadStatus === 'demo'): ?>
+                        Demo mode is active. This page is not connected to the live payment queue.
+                    <?php elseif ($pendingReadStatus === 'query_error'): ?>
+                        Pending payment records could not be loaded. The queue status is unknown; retry after the database issue is resolved.
+                    <?php else: ?>
+                        The live payment database is unavailable. Pending payment status cannot be confirmed.
+                    <?php endif; ?>
                 </div>
             <?php endif; ?>
 
@@ -221,7 +239,15 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                             <?php else: ?>
                                 <tr>
                                     <td colspan="8" style="text-align:center; padding:35px; color:#64748B;">
-                                        All payments verified! Zero pending items in queue.
+                                        <?php if ($pendingReadStatus === 'database'): ?>
+                                            All payments verified! Zero pending items in queue.
+                                        <?php elseif ($pendingReadStatus === 'demo'): ?>
+                                            No live payment queue is available in demo mode.
+                                        <?php elseif ($pendingReadStatus === 'query_error'): ?>
+                                            Payment records are temporarily unavailable. No all-clear status is being reported.
+                                        <?php else: ?>
+                                            Connect the live database to view pending payments. No all-clear status is being reported.
+                                        <?php endif; ?>
                                     </td>
                                 </tr>
                             <?php endif; ?>

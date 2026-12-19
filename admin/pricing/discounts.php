@@ -157,6 +157,10 @@ $amSuper = strtolower((string)($_SESSION['admin_user']['role'] ?? '')) === 'supe
                     <input type="number" min="0" id="cpMax" class="dt-u-input" value="0">
                 </div>
             </div>
+            <div>
+                <label style="display:block; font-size:12px; font-weight:700; margin-bottom:4px;">Per-Customer Redemption Limit (0 = unlimited)</label>
+                <input type="number" min="0" max="2147483647" id="cpPerUserLimit" class="dt-u-input" value="0">
+            </div>
         </div>
         <div style="background:#f6f7f7; padding:12px 18px; border-top:1px solid #e2e8f0; display:flex; justify-content:flex-end; gap:8px;">
             <button class="adm-btn-secondary" onclick="closeCouponModal()">Cancel</button>
@@ -181,6 +185,7 @@ function submitCoupon() {
     params.append('discount_value', value);
     params.append('min_order_value', document.getElementById('cpMin').value || 0);
     params.append('max_discount', document.getElementById('cpMax').value || 0);
+    params.append('per_user_limit', document.getElementById('cpPerUserLimit').value || 0);
     window.dtAdminFetch('/api/coupons.php', { method: 'POST', body: params, credentials: 'same-origin' })
         .then(function (r) { return r.json(); })
         .then(function (d) {
@@ -191,7 +196,7 @@ function submitCoupon() {
 }
 
 function toggleCoupon(id, current, btn) {
-    var next = current === 'active' ? 'expired' : 'active';
+    var next = current === 'active' ? 'inactive' : 'active';
     var params = new URLSearchParams();
     params.append('action', 'update');
     params.append('id', id);

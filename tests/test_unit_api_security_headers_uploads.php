@@ -76,6 +76,7 @@ function invoke_endpoint(string $scriptRelativePath, ?array $session = null, arr
     $code .= "\$testPdo->exec(\"INSERT INTO users (id,name,email,role,status) VALUES (1,'Test Owner','owner@example.test','super_admin','active'),(2,'Test Admin','admin@example.test','admin','active'),(3,'Test Catalog','catalog@example.test','catalog_staff','active'),(4,'Test Staff','staff@example.test','staff','active'),(5,'Test Support','support@example.test','support_staff','active')\");\n";
     $code .= "\$testPdo->exec(\"CREATE TABLE admin_sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT UNIQUE, user_id INTEGER, user_name TEXT, role TEXT, ip_address TEXT, user_agent TEXT, device_type TEXT, status TEXT, last_activity TEXT, created_at TEXT)\");\n";
     $code .= "\$testPdo->exec(\"CREATE TABLE admin_role_permissions (role_slug TEXT, module TEXT, action TEXT)\");\n";
+    $code .= "\$testPdo->exec(\"CREATE TABLE security_events (id INTEGER PRIMARY KEY AUTOINCREMENT, category TEXT, severity TEXT, actor_id INTEGER, actor_name TEXT, description TEXT, metadata_json TEXT, ip_address TEXT, user_agent TEXT, created_at TEXT)\");\n";
     $code .= "\$testPdo->exec(\"CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, phone TEXT, type TEXT, status TEXT, kyc_status TEXT DEFAULT 'unverified', lifetime_spend NUMERIC, password_hash TEXT)\");\n";
     $code .= "\$testPdo->exec(\"INSERT INTO customers VALUES (1,'Wholesale Test','919100000001','wholesale','active','verified',1000,'api-test-password-1'),(2,'Retail Test','919100000002','retail','active','unverified',500,'api-test-password-2'),(3,'Reseller Test','919100000003','reseller','active','verified',750,'api-test-password-3'),(5,'Wishlist Customer','919100000005','retail','active','unverified',0,'api-test-password-5')\");\n";
     foreach ($setupSql as $setupStatement) {
@@ -3478,6 +3479,72 @@ run_test("Sec55.4z14c: Coupon delete rolls back when its audit record cannot be 
         && (int)($successfulDelete['inspect'][0]['coupon_count'] ?? -1) === 0
         && (int)($successfulDelete['inspect'][0]['audit_count'] ?? -1) === 1;
 });
+run_test("Sec55.4z14d: Coupon creation defaults per-customer limit to unlimited and edit saves all rule fields", function() {
+    $admin = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'name' => 'Test Owner', 'role' => 'super_admin'], 'csrf_token' => 'coupon-edit-csrf'];
+    $schema = [
+        "CREATE TABLE coupons (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL UNIQUE, title TEXT, discount_type TEXT, discount_value REAL, min_order_value REAL, min_order_amount REAL, max_discount REAL, usage_limit INTEGER, used_count INTEGER DEFAULT 0, per_user_limit INTEGER DEFAULT 0, channel TEXT, starts_at TEXT, expires_at TEXT, status TEXT)",
+        "CREATE TABLE coupon_audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, coupon_id INTEGER, coupon_code TEXT NOT NULL, action TEXT NOT NULL, actor TEXT, ip_address TEXT, details TEXT)",
+    ];
+    $created = invoke_endpoint('api/coupons.php', $admin, [], [
+        'action' => 'create', 'csrf_token' => 'coupon-edit-csrf', 'code' => 'OPENLIMIT', 'discount_value' => '15',
+        'usage_limit' => '50', 'starts_at' => '2026-12-19 00:00:00', 'expires_at' => '2027-03-19 23:59:59',
+    ], [], $schema, 'SELECT coupons.per_user_limit, coupon_audit_logs.action AS audit_action FROM coupons LEFT JOIN coupon_audit_logs ON coupon_audit_logs.coupon_id = coupons.id WHERE coupons.code = \'OPENLIMIT\'');
+    $seed = array_merge($schema, [
+        "INSERT INTO coupons (id,code,title,discount_type,discount_value,min_order_value,min_order_amount,max_discount,usage_limit,used_count,per_user_limit,channel,starts_at,expires_at,status) VALUES (1,'EDITME','Before','percentage',10,100,100,200,300,4,0,'customer','2026-12-01 00:00:00','2027-01-31 23:59:59','inactive')",
+    ]);
+    $updated = invoke_endpoint('api/coupons.php', $admin, [], [
+        'action' => 'update', 'csrf_token' => 'coupon-edit-csrf', 'id' => '1', 'title' => 'After', 'status' => 'active',
+        'discount_type' => 'flat', 'discount_value' => '250', 'min_order_value' => '1200', 'max_discount' => '250',
+        'usage_limit' => '80', 'per_user_limit' => '2', 'channel' => 'wholesaler',
+        'starts_at' => '2026-12-20 00:00:00', 'expires_at' => '2027-06-30 23:59:59',
+    ], [], $seed, 'SELECT title,status,discount_type,discount_value,min_order_value,max_discount,usage_limit,per_user_limit,channel,starts_at,expires_at FROM coupons WHERE id = 1');
+    $row = $updated['inspect'][0] ?? [];
+    return $created['status'] === 200 && (int)($created['inspect'][0]['per_user_limit'] ?? -1) === 0 && ($created['inspect'][0]['audit_action'] ?? '') === 'created'
+        && $updated['status'] === 200 && ($updated['json']['success'] ?? false) === true
+        && ($row['title'] ?? '') === 'After' && ($row['status'] ?? '') === 'active'
+        && ($row['discount_type'] ?? '') === 'flat' && (float)($row['discount_value'] ?? 0) === 250.0
+        && (float)($row['min_order_value'] ?? 0) === 1200.0 && (float)($row['max_discount'] ?? 0) === 250.0
+        && (int)($row['usage_limit'] ?? -1) === 80 && (int)($row['per_user_limit'] ?? -1) === 2
+        && ($row['channel'] ?? '') === 'wholesaler' && ($row['expires_at'] ?? '') === '2027-06-30 23:59:59';
+});
+run_test("Sec55.4z14e: Coupon create and edit roll back when audit persistence fails", function() {
+    $admin = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'name' => 'Test Owner', 'role' => 'super_admin'], 'csrf_token' => 'coupon-write-audit-csrf'];
+    $schema = [
+        "CREATE TABLE coupons (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL UNIQUE, title TEXT, discount_type TEXT, discount_value REAL, min_order_value REAL, min_order_amount REAL, max_discount REAL, usage_limit INTEGER, used_count INTEGER DEFAULT 0, per_user_limit INTEGER DEFAULT 0, channel TEXT, starts_at TEXT, expires_at TEXT, status TEXT)",
+        "CREATE TABLE coupon_audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, coupon_id INTEGER, coupon_code TEXT NOT NULL, action TEXT NOT NULL, actor TEXT, ip_address TEXT, details TEXT)",
+        "INSERT INTO coupons (id,code,title,discount_type,discount_value,min_order_value,min_order_amount,max_discount,usage_limit,used_count,per_user_limit,channel,starts_at,expires_at,status) VALUES (1,'AUDITME','Before','percentage',10,100,100,0,100,0,0,'all','2026-12-01 00:00:00',NULL,'inactive')",
+    ];
+    $rejectCreate = array_merge($schema, ["CREATE TRIGGER reject_coupon_create_audit BEFORE INSERT ON coupon_audit_logs WHEN NEW.action = 'created' BEGIN SELECT RAISE(FAIL, 'audit rejected'); END"]);
+    $create = invoke_endpoint('api/coupons.php', $admin, [], [
+        'action' => 'create', 'csrf_token' => 'coupon-write-audit-csrf', 'code' => 'NOAUDIT', 'discount_value' => '10',
+    ], [], $rejectCreate, 'SELECT COUNT(*) AS coupon_count FROM coupons WHERE code = \'NOAUDIT\'');
+    $rejectUpdate = array_merge($schema, ["CREATE TRIGGER reject_coupon_update_audit BEFORE INSERT ON coupon_audit_logs WHEN NEW.action = 'updated' BEGIN SELECT RAISE(FAIL, 'audit rejected'); END"]);
+    $update = invoke_endpoint('api/coupons.php', $admin, [], [
+        'action' => 'update', 'csrf_token' => 'coupon-write-audit-csrf', 'id' => '1', 'title' => 'Changed', 'status' => 'active',
+    ], [], $rejectUpdate, 'SELECT title,status FROM coupons WHERE id = 1');
+    $duplicate = invoke_endpoint('api/coupons.php', $admin, [], [
+        'action' => 'create', 'csrf_token' => 'coupon-write-audit-csrf', 'code' => 'AUDITME', 'discount_value' => '10',
+    ], [], $schema, 'SELECT COUNT(*) AS coupon_count FROM coupons WHERE code = \'AUDITME\'');
+    $rejectExtend = array_merge($schema, ["CREATE TRIGGER reject_coupon_extend_audit BEFORE INSERT ON coupon_audit_logs WHEN NEW.action = 'extended' BEGIN SELECT RAISE(FAIL, 'audit rejected'); END"]);
+    $extend = invoke_endpoint('api/coupons.php', $admin, [], [
+        'action' => 'extend', 'csrf_token' => 'coupon-write-audit-csrf', 'id' => '1', 'days' => '30', 'add_limit' => '500',
+    ], [], $rejectExtend, 'SELECT status,usage_limit,expires_at FROM coupons WHERE id = 1');
+    $extended = invoke_endpoint('api/coupons.php', $admin, [], [
+        'action' => 'extend', 'csrf_token' => 'coupon-write-audit-csrf', 'id' => '1', 'days' => '30', 'add_limit' => '500',
+    ], [], $schema, 'SELECT coupons.status,coupons.usage_limit,coupons.expires_at,coupon_audit_logs.action AS audit_action FROM coupons LEFT JOIN coupon_audit_logs ON coupon_audit_logs.coupon_id = coupons.id WHERE coupons.id = 1');
+    return $create['status'] === 503 && ($create['json']['error'] ?? '') === 'coupon_write_unavailable'
+        && (int)($create['inspect'][0]['coupon_count'] ?? -1) === 0
+        && $update['status'] === 503 && ($update['json']['error'] ?? '') === 'coupon_write_unavailable'
+        && ($update['inspect'][0]['title'] ?? '') === 'Before' && ($update['inspect'][0]['status'] ?? '') === 'inactive'
+        && $duplicate['status'] === 409 && ($duplicate['json']['error'] ?? '') === 'duplicate_coupon_code'
+        && (int)($duplicate['inspect'][0]['coupon_count'] ?? -1) === 1
+        && $extend['status'] === 503 && ($extend['json']['error'] ?? '') === 'coupon_write_unavailable'
+        && ($extend['inspect'][0]['status'] ?? '') === 'inactive' && (int)($extend['inspect'][0]['usage_limit'] ?? -1) === 100
+        && ($extend['inspect'][0]['expires_at'] ?? null) === null
+        && $extended['status'] === 200 && ($extended['json']['success'] ?? false) === true
+        && ($extended['inspect'][0]['status'] ?? '') === 'active' && (int)($extended['inspect'][0]['usage_limit'] ?? -1) === 600
+        && ($extended['inspect'][0]['expires_at'] ?? '') !== '' && ($extended['inspect'][0]['audit_action'] ?? '') === 'extended';
+});
 run_test("Sec55.4z15: Review API rejects malformed IDs, pagination, and filters", function() {
     $id = invoke_endpoint('api/reviews.php', null, ['action' => 'inspect', 'id' => ['1']]);
     $limit = invoke_endpoint('api/reviews.php', null, ['action' => 'audit', 'limit' => ['50']]);
@@ -3691,6 +3758,19 @@ run_test("Sec55.4f1b: Role-permission saves accept valid and explicitly empty ma
         && $empty['status'] === 200
         && ($empty['json']['success'] ?? false) === true
         && ($empty['json']['count'] ?? -1) === 0;
+});
+run_test("Sec55.4f1c: Role-permission updates roll back when their security event is rejected", function() {
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin'], 'csrf_token' => 'test-csrf'];
+    $res = invoke_endpoint('api/admin_security.php', $session, [], [
+        'action' => 'save_permissions', 'role' => 'manager', 'permissions' => '{"orders":["view"]}', 'csrf_token' => 'test-csrf',
+    ], [], [
+        "INSERT INTO admin_role_permissions (role_slug,module,action) VALUES ('manager','system','manage_settings')",
+        "CREATE TRIGGER reject_role_policy_audit BEFORE INSERT ON security_events WHEN NEW.category = 'security_policy' BEGIN SELECT RAISE(FAIL, 'audit rejected'); END",
+    ], "SELECT (SELECT COUNT(*) FROM admin_role_permissions WHERE role_slug = 'manager') AS grant_count, (SELECT module FROM admin_role_permissions WHERE role_slug = 'manager' LIMIT 1) AS module, (SELECT COUNT(*) FROM security_events WHERE category = 'security_policy') AS audit_count");
+    return $res['status'] === 503 && ($res['json']['error'] ?? '') === 'persistence_failed'
+        && (int)($res['inspect'][0]['grant_count'] ?? -1) === 1
+        && ($res['inspect'][0]['module'] ?? '') === 'system'
+        && (int)($res['inspect'][0]['audit_count'] ?? -1) === 0;
 });
 
 run_test("Sec55.4f2: Ordinary admin can access admin security read APIs", function() {

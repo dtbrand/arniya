@@ -12,8 +12,10 @@ require_once $__dtg;
  * DT Brand's & Jai Hanuman Tex — Section 26 Master Architecture
  */
 require_once __DIR__ . '/../../src/Database.php';
+require_once __DIR__ . '/../../src/AdminSecurityManager.php';
 
 use DTBrand\Database;
+use DTBrand\AdminSecurityManager;
 
 $page_title = "Expired & Inactive Coupons";
 $active_nav = "marketing";
@@ -22,6 +24,7 @@ $pdo = Database::getConnection();
 $expiredCoupons = [];
 $expiredLoadError = false;
 $couponActionsAvailable = $pdo !== null && !Database::isMockMode();
+$canEditCoupons = AdminSecurityManager::checkCurrentPermission('coupons', 'edit');
 
 if ($pdo !== null && !Database::isMockMode()) {
     try {
@@ -167,6 +170,20 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                                 $val = (float)($c['discount_value'] ?? 0);
                                 $used = (int)($c['used_count'] ?? $c['times_used'] ?? 0);
                                 $limit = (int)($c['usage_limit'] ?? 0);
+                                $status = strtolower((string)($c['status'] ?? 'inactive'));
+                                $quotaExhausted = $limit > 0 && $used >= $limit;
+                                $expiryTimestamp = !empty($c['expires_at']) ? strtotime((string)$c['expires_at']) : false;
+                                $expiryPassed = $expiryTimestamp !== false && $expiryTimestamp < time();
+                                $needsExtension = $quotaExhausted || $expiryPassed;
+                                $statusLabel = $status === 'inactive' && !$needsExtension ? 'Inactive' : ($quotaExhausted ? 'Quota exhausted' : 'Expired');
+                                $statusClass = $statusLabel === 'Inactive' ? 'warning' : 'danger';
+                                $statusReason = $status === 'inactive' && !$needsExtension
+                                    ? 'Deactivated by an administrator'
+                                    : ($quotaExhausted
+                                        ? 'Total redemption quota reached'
+                                        : ($expiryPassed
+                                            ? 'Ended ' . date('d M Y', $expiryTimestamp)
+                                            : ($status === 'expired' ? 'Marked expired by an administrator' : 'Promotion window ended')));
                             ?>
                                 <tr id="expiredRow_<?= $c['id'] ?>">
                                     <td>
@@ -185,13 +202,13 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                                     </td>
                                     <td>
                                         <div style="display:flex; flex-direction:column; gap:2px;">
-                                            <span class="adm-badge danger" style="font-size:10.5px; font-weight:700; width:fit-content;">Expired</span>
-                                            <span style="font-size:11px; color:#64748B;">Ended: <?= !empty($c['expires_at']) ? htmlspecialchars(date('d M Y', strtotime($c['expires_at']))) : 'Limit Reached' ?></span>
+                                            <span class="adm-badge <?= $statusClass ?>" style="font-size:10.5px; font-weight:700; width:fit-content;"><?= htmlspecialchars($statusLabel) ?></span>
+                                            <span style="font-size:11px; color:#64748B;"><?= htmlspecialchars($statusReason) ?></span>
                                         </div>
                                     </td>
                                     <td style="text-align:right;">
-                                        <button type="button" class="dt-btn dt-btn-gold" style="height:28px; padding:0 10px; font-size:11.5px; font-weight:800;" onclick="reactivateCoupon(<?= $c['id'] ?>, <?php echo htmlspecialchars(json_encode((string)($c['code'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)" <?= $couponActionsAvailable ? '' : 'disabled aria-disabled="true" title="Coupon changes require a live database connection"' ?>>
-                                            + Extend (+30 Days)
+                                        <button type="button" class="dt-btn dt-btn-gold" style="height:28px; padding:0 10px; font-size:11.5px; font-weight:800;" onclick="reactivateCoupon(<?= $c['id'] ?>, <?php echo htmlspecialchars(json_encode((string)($c['code'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?= $needsExtension ? 'true' : 'false' ?>)" <?= $couponActionsAvailable && $canEditCoupons ? '' : 'disabled aria-disabled="true" title="Coupon reactivation requires edit permission and a live database connection"' ?>>
+                                            <?= $needsExtension ? '+ Extend (+30 Days)' : 'Reactivate' ?>
                                         </button>
                                     </td>
                                 </tr>
@@ -214,13 +231,20 @@ function dtCouponToast(message, type) {
     }
 }
 
-function reactivateCoupon(id, code) {
-    window.dtRunConfirmedAdminAction(`Reactivate coupon "${code}" by extending it by 30 days and adding 500 quota?`, function () {
+function reactivateCoupon(id, code, needsExtension) {
+    const prompt = needsExtension
+        ? `Reactivate coupon "${code}" by extending it 30 days and adding 500 uses?`
+        : `Reactivate coupon "${code}" without changing its dates or redemption limits?`;
+    window.dtRunConfirmedAdminAction(prompt, function () {
         const params = new URLSearchParams();
-        params.append('action', 'extend');
+        params.append('action', needsExtension ? 'extend' : 'update');
         params.append('id', id);
-        params.append('days', 30);
-        params.append('add_limit', 500);
+        if (needsExtension) {
+            params.append('days', 30);
+            params.append('add_limit', 500);
+        } else {
+            params.append('status', 'active');
+        }
 
         window.dtAdminFetch('/api/coupons.php', { method: 'POST', body: params })
             .then(res => res.json())

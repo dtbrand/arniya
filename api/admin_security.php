@@ -325,7 +325,7 @@ try {
                 break;
             }
             $res = $manager->saveRolePermissions($roleSlug, $rawMatrix, $adminName);
-            if (($res['error'] ?? '') === 'storage_unavailable') {
+            if (in_array(($res['error'] ?? ''), ['storage_unavailable', 'persistence_failed'], true)) {
                 http_response_code(503);
             } elseif (empty($res['success'])) {
                 http_response_code(400);

@@ -462,10 +462,21 @@ class DiscountEngine
                         continue;
                     }
                 }
+                $usageLimit = max(0, (int)($c['usage_limit'] ?? 0));
+                $usedCount = max(0, (int)($c['used_count'] ?? 0), (int)($c['times_used'] ?? 0));
+                if ($usageLimit > 0 && $usedCount >= $usageLimit) {
+                    continue;
+                }
                 // Channel check
                 if ($channel !== 'all' && !empty($c['channel']) && $c['channel'] !== 'all') {
-                    $nc = ($c['channel'] === 'retail') ? 'customer' : $c['channel'];
-                    $nu = ($channel === 'retail' || $channel === 'guest') ? 'customer' : $channel;
+                    $normalizeChannel = static function (string $value): string {
+                        $value = strtolower(trim($value));
+                        if (in_array($value, ['retail', 'guest'], true)) return 'customer';
+                        if ($value === 'wholesaler') return 'wholesale';
+                        return $value;
+                    };
+                    $nc = $normalizeChannel((string)$c['channel']);
+                    $nu = $normalizeChannel($channel);
                     if ($nc !== $nu) {
                         continue;
                     }

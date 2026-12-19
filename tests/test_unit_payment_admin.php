@@ -848,6 +848,9 @@ class PaymentAdminTestSuite
         }
 
         $pendingSource = (string)file_get_contents(__DIR__ . '/../admin/payments/pending.php');
+        $allClearPosition = strpos($pendingSource, 'All payments verified! Zero pending items in queue.');
+        $databaseStatusPosition = strpos($pendingSource, "if (\$pendingReadStatus === 'database')", $allClearPosition === false ? 0 : $allClearPosition - 180);
+        $this->assert('Pending payment all-clear is shown only after a successful live database read', str_contains($pendingSource, "\$pendingReadStatus = 'query_error'") && str_contains($pendingSource, "\$pendingReadStatus = 'unavailable'") && str_contains($pendingSource, 'No all-clear status is being reported') && $allClearPosition !== false && $databaseStatusPosition !== false);
         $this->assert("Manual pending-payment approval enforces CSRF", str_contains($pendingSource, 'dt_csrf_validate($submittedCsrf)'));
         $this->assert("Manual approval is restricted to Direct UPI transactions", str_contains($pendingSource, 'strtolower((string)$transaction[\'gateway\']) !== \'direct_upi\''));
         $this->assert("Manual approval validates matching saved UTR and order amount", str_contains($pendingSource, '$transaction[\'utr_reference\']') && str_contains($pendingSource, 'round((float)$transaction[\'amount\'] * 100)'));

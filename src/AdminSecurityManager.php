@@ -446,16 +446,20 @@ class AdminSecurityManager
                     $ins->execute([$role, '__none__', '__none__']);
                 }
 
-                $this->pdo->commit();
-
-                $this->recordSecurityEvent(
+                // Keep the policy change and its audit record atomic. A role
+                // grant must never commit if its security event cannot persist.
+                if (!$this->recordSecurityEvent(
                     'security_policy',
                     'info',
                     "Updated permissions for role '{$role}' ({$count} actions assigned)",
                     ['role' => $role, 'count' => $count],
                     null,
                     $updatedBy
-                );
+                )) {
+                    throw new \RuntimeException('Security policy audit event could not be persisted.');
+                }
+
+                $this->pdo->commit();
 
                 return ['success' => true, 'message' => "Successfully updated {$count} permissions for role '{$role}'.", 'count' => $count];
             } catch (\Throwable $e) {
@@ -463,7 +467,7 @@ class AdminSecurityManager
                     $this->pdo->rollBack();
                 }
                 error_log('Admin role permission update failed: ' . $e->getMessage());
-                return ['success' => false, 'message' => 'Permissions could not be saved. Please retry.'];
+                return ['success' => false, 'error' => 'persistence_failed', 'message' => 'Permissions and their audit record could not be saved. Please retry.'];
             }
         }
 
@@ -1589,7 +1593,7 @@ class AdminSecurityManager
         ?int $actorId = null,
         ?string $actorName = null,
         ?string $ip = null
-    ): void {
+    ): bool {
         $ip = $ip ?? ($_SERVER['REMOTE_ADDR'] ?? '127.0.0.1');
         $userAgent = $_SERVER['HTTP_USER_AGENT'] ?? 'CLI / System Engine';
         $metaJson = $meta !== null ? json_encode($meta, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) : null;
@@ -1602,10 +1606,15 @@ class AdminSecurityManager
                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, {$createdAt})"
                 );
                 $stmt->execute([$category, $severity, $actorId, $actorName ?? 'system', $description, $metaJson, $ip, $userAgent]);
+                return true;
             } catch (\Throwable $e) {
-                // Non-blocking
+                // Callers that protect a security-sensitive mutation can fail
+                // closed when its durable audit row is required.
+                return false;
             }
         }
+
+        return false;
     }
 
     /**

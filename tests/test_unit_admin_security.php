@@ -71,10 +71,12 @@ it("Restricted Staff starts with no module access", $manager->hasPermission('sta
 if (in_array('sqlite', PDO::getAvailableDrivers(), true)) {
     $permissionPdo = new PDO('sqlite::memory:');
     $permissionPdo->exec('CREATE TABLE admin_role_permissions (role_slug TEXT, module TEXT, action TEXT)');
+    $permissionPdo->exec('CREATE TABLE security_events (id INTEGER PRIMARY KEY AUTOINCREMENT, category TEXT, severity TEXT, actor_id INTEGER, actor_name TEXT, description TEXT, metadata_json TEXT, ip_address TEXT, user_agent TEXT, created_at TEXT)');
     Database::setPdo($permissionPdo, false);
     $permissionManager = new AdminSecurityManager($permissionPdo);
     $emptyMatrixSaved = $permissionManager->saveRolePermissions('manager', []);
     it("Saving an empty role matrix succeeds", $emptyMatrixSaved['success'] === true);
+    it("Role permission save records its security event before commit", (int)$permissionPdo->query("SELECT COUNT(*) FROM security_events WHERE category = 'security_policy'")->fetchColumn() === 1);
     it("An explicitly empty role matrix revokes baseline permissions", !$permissionManager->hasPermission('manager', 'orders', 'view'));
     it("An explicitly empty role matrix renders with no permissions", $permissionManager->getRolePermissions('manager') === []);
     $badMatrix = $permissionManager->saveRolePermissions('manager', ['unknown_module' => ['view']]);
@@ -83,6 +85,10 @@ if (in_array('sqlite', PDO::getAvailableDrivers(), true)) {
     it("The Super Admin permission matrix is immutable", ($superMatrix['success'] ?? true) === false && $permissionManager->hasPermission('super_admin', 'system', 'manage_settings'));
     $settingsGrant = $permissionManager->saveRolePermissions('manager', ['system' => ['view_logs', 'manage_settings']]);
     it("A custom settings grant is honored for a non-admin staff role", ($settingsGrant['success'] ?? false) === true && $permissionManager->hasPermission('manager', 'system', 'manage_settings'));
+    $permissionPdo->exec("CREATE TRIGGER reject_role_audit BEFORE INSERT ON security_events WHEN NEW.category = 'security_policy' BEGIN SELECT RAISE(FAIL, 'audit rejected'); END");
+    $auditRejectedSave = $permissionManager->saveRolePermissions('manager', ['orders' => ['view']]);
+    $retainedGrantCount = (int)$permissionPdo->query("SELECT COUNT(*) FROM admin_role_permissions WHERE role_slug = 'manager'")->fetchColumn();
+    it("Role matrix is rolled back when its security event cannot be persisted", ($auditRejectedSave['success'] ?? true) === false && ($auditRejectedSave['error'] ?? '') === 'persistence_failed' && $retainedGrantCount === 2 && $permissionManager->hasPermission('manager', 'system', 'manage_settings'));
 }
 
 $adminPerms = $manager->getRolePermissions('admin');

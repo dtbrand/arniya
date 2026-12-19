@@ -22,6 +22,17 @@ require_once __DIR__ . '/_guard.php';
 use DTBrand\Database;
 use DTBrand\DiscountEngine;
 
+/** Persist coupon mutation evidence in the same transaction as the mutation. */
+function dt_coupon_write_audit(PDO $pdo, ?int $couponId, string $code, string $action, string $details): void
+{
+    $actor = (string)($_SESSION['admin_user']['name'] ?? ($_SESSION['admin_user']['email'] ?? 'Admin'));
+    $stmt = $pdo->prepare('INSERT INTO coupon_audit_logs (coupon_id, coupon_code, action, actor, ip_address, details) VALUES (?, ?, ?, ?, ?, ?)');
+    $stmt->execute([$couponId, strtoupper(trim($code)), $action, $actor, $_SERVER['REMOTE_ADDR'] ?? null, $details]);
+    if ($stmt->rowCount() !== 1) {
+        throw new \RuntimeException('Coupon audit event was not persisted.');
+    }
+}
+
 $rawAction = $_REQUEST['action'] ?? 'get_all';
 if (!is_string($rawAction)) {
     http_response_code(400);
@@ -61,7 +72,12 @@ $fieldRules = [
         'discount_value' => ['money', 99999999.99], 'min_order_value' => ['money', 99999999.99], 'min_order_amount' => ['money', 99999999.99],
         'max_discount' => ['money', 99999999.99], 'max_discount_amount' => ['money', 99999999.99], 'usage_limit' => ['integer', 10], 'per_user_limit' => ['integer', 10],
     ],
-    'update' => ['id' => ['integer', 10], 'status' => ['text', 20], 'title' => ['text', 150], 'usage_limit' => ['integer', 10], 'expires_at' => ['text', 40]],
+    'update' => [
+        'id' => ['integer', 10], 'status' => ['text', 20], 'title' => ['text', 150], 'discount_type' => ['text', 20],
+        'channel' => ['text', 32], 'starts_at' => ['text', 40], 'expires_at' => ['text', 40],
+        'discount_value' => ['money', 99999999.99], 'min_order_value' => ['money', 99999999.99],
+        'max_discount' => ['money', 99999999.99], 'usage_limit' => ['integer', 10], 'per_user_limit' => ['integer', 10],
+    ],
     'delete' => ['id' => ['integer', 10]],
     'extend' => ['id' => ['integer', 10], 'days' => ['integer', 4], 'add_limit' => ['integer', 7]],
 ];
@@ -258,7 +274,7 @@ try {
         $min = (float)($_POST['min_order_value'] ?? $_POST['min_order_amount'] ?? 0);
         $maxDiscount = (float)($_POST['max_discount'] ?? $_POST['max_discount_amount'] ?? 0);
         $usageLimit = isset($_POST['usage_limit']) ? (int)$_POST['usage_limit'] : 1000;
-        $perUserLimit = isset($_POST['per_user_limit']) ? (int)$_POST['per_user_limit'] : 1;
+        $perUserLimit = isset($_POST['per_user_limit']) ? (int)$_POST['per_user_limit'] : 0;
         $channel = trim($_POST['channel'] ?? 'all');
         $startsAt = !empty($_POST['starts_at']) ? trim($_POST['starts_at']) : date('Y-m-d H:i:s');
         $expiresAt = !empty($_POST['expires_at']) ? trim($_POST['expires_at']) : null;
@@ -272,7 +288,7 @@ try {
             || !in_array($rawType, ['percentage', 'flat', 'fixed'], true)
             || !is_finite($val) || $val <= 0 || (($rawType === 'percentage') && $val > 100)
             || !is_finite($min) || $min < 0 || !is_finite($maxDiscount) || $maxDiscount < 0
-            || $usageLimit < 0 || $perUserLimit < 0
+            || $usageLimit < 0 || $usageLimit > 2147483647 || $perUserLimit < 0 || $perUserLimit > 2147483647
             || !in_array($channel, $validChannels, true)
             || !in_array($status, ['active', 'inactive', 'expired'], true)
             || strtotime($startsAt) === false || !$validExpiry
@@ -282,26 +298,41 @@ try {
             exit;
         }
 
-        $stmt = $pdo->prepare("
-            INSERT INTO `coupons` 
-            (`code`, `title`, `discount_type`, `discount_value`, `min_order_value`, `min_order_amount`, `max_discount`, `usage_limit`, `per_user_limit`, `channel`, `starts_at`, `expires_at`, `status`)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ");
         try {
+            $pdo->beginTransaction();
+            $stmt = $pdo->prepare("
+                INSERT INTO `coupons`
+                (`code`, `title`, `discount_type`, `discount_value`, `min_order_value`, `min_order_amount`, `max_discount`, `usage_limit`, `per_user_limit`, `channel`, `starts_at`, `expires_at`, `status`)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ");
             $stmt->execute([
                 $code, $title, $type, $val, $min, $min, $maxDiscount, $usageLimit, $perUserLimit, $channel, $startsAt, $expiresAt, $status
             ]);
+            $couponId = (int)$pdo->lastInsertId();
+            dt_coupon_write_audit($pdo, $couponId > 0 ? $couponId : null, $code, 'created', "Created promo code with value {$val} ({$type})");
+            $pdo->commit();
         } catch (\PDOException $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
             $driverError = (int)($e->errorInfo[1] ?? 0);
-            if ((string)$e->getCode() === '23000' || in_array($driverError, [19, 1062], true)) {
+            $driverMessage = (string)($e->errorInfo[2] ?? '');
+            $duplicateCode = $driverError === 1062
+                || ($driverError === 19 && preg_match('/UNIQUE constraint failed:\s*coupons\.code\b/i', $driverMessage) === 1);
+            if ($duplicateCode) {
                 http_response_code(409);
                 echo json_encode(['success' => false, 'error' => 'duplicate_coupon_code', 'message' => 'This coupon code already exists. Choose another code or update the existing coupon.']);
                 exit;
             }
-            throw $e;
+            error_log('Coupon creation was rolled back because persistence failed: ' . $e->getMessage());
+            http_response_code(503);
+            echo json_encode(['success' => false, 'error' => 'coupon_write_unavailable', 'message' => 'Coupon was not created because its audit record could not be confirmed.']);
+            exit;
+        } catch (\Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            error_log('Coupon creation was rolled back because persistence failed: ' . $e->getMessage());
+            http_response_code(503);
+            echo json_encode(['success' => false, 'error' => 'coupon_write_unavailable', 'message' => 'Coupon was not created because its audit record could not be confirmed.']);
+            exit;
         }
-
-        DiscountEngine::logAudit($code, 'created', 'Admin', "Created promo code {$code} with value {$val} ({$type})");
 
         echo json_encode(['success' => true, 'message' => "Coupon {$code} successfully created in live database!"]);
         exit;
@@ -331,23 +362,53 @@ try {
         if ($title === '') {
             $title = 'Coupon ' . (string)$existing['code'];
         }
+        $rawType = strtolower(trim((string)($_POST['discount_type'] ?? ($existing['discount_type'] ?? 'percentage'))));
+        $type = ($rawType === 'flat' || $rawType === 'fixed') ? 'flat' : 'percentage';
+        $value = isset($_POST['discount_value']) ? (float)$_POST['discount_value'] : (float)($existing['discount_value'] ?? 0);
+        $storedMinOrder = (float)($existing['min_order_value'] ?? 0);
+        if ($storedMinOrder <= 0) $storedMinOrder = (float)($existing['min_order_amount'] ?? 0);
+        $storedMaxDiscount = (float)($existing['max_discount'] ?? 0);
+        if ($storedMaxDiscount <= 0) $storedMaxDiscount = (float)($existing['max_discount_amount'] ?? 0);
+        $minOrder = isset($_POST['min_order_value']) ? (float)$_POST['min_order_value'] : $storedMinOrder;
+        $maxDiscount = isset($_POST['max_discount']) ? (float)$_POST['max_discount'] : $storedMaxDiscount;
         $usageLimit = isset($_POST['usage_limit']) ? (int)$_POST['usage_limit'] : (int)($existing['usage_limit'] ?? 1000);
-        $expiresAt = isset($_POST['expires_at']) ? trim($_POST['expires_at']) : ($existing['expires_at'] ?? null);
+        $perUserLimit = isset($_POST['per_user_limit']) ? (int)$_POST['per_user_limit'] : (int)($existing['per_user_limit'] ?? 0);
+        $channel = isset($_POST['channel']) ? trim((string)$_POST['channel']) : (string)($existing['channel'] ?? 'all');
+        $startsAt = isset($_POST['starts_at']) ? trim((string)$_POST['starts_at']) : trim((string)($existing['starts_at'] ?? ''));
+        if ($startsAt === '') $startsAt = date('Y-m-d H:i:s');
+        $expiresAt = isset($_POST['expires_at']) ? trim((string)$_POST['expires_at']) : ($existing['expires_at'] ?? null);
 
         $titleLength = function_exists('mb_strlen') ? mb_strlen($title, 'UTF-8') : strlen($title);
+        $validChannels = ['all', 'customer', 'retail', 'wholesale', 'wholesaler', 'retailer', 'reseller'];
+        $validExpiry = $expiresAt === null || $expiresAt === '' || strtotime($expiresAt) !== false;
         if (!in_array($status, ['active', 'inactive', 'expired'], true)
-            || $title === '' || $titleLength > 150 || $usageLimit < 0
-            || ($expiresAt !== null && $expiresAt !== '' && strtotime($expiresAt) === false)) {
+            || $title === '' || $titleLength > 150 || $usageLimit < 0 || $usageLimit > 2147483647
+            || $perUserLimit < 0 || $perUserLimit > 2147483647
+            || !in_array($rawType, ['percentage', 'flat', 'fixed'], true)
+            || !is_finite($value) || $value <= 0 || ($rawType === 'percentage' && $value > 100)
+            || !is_finite($minOrder) || $minOrder < 0 || !is_finite($maxDiscount) || $maxDiscount < 0
+            || !in_array($channel, $validChannels, true)
+            || strtotime($startsAt) === false || !$validExpiry
+            || ($expiresAt !== null && $expiresAt !== '' && strtotime($expiresAt) < strtotime($startsAt))) {
             http_response_code(422);
             echo json_encode(['success' => false, 'message' => 'Coupon update details are invalid.']);
             exit;
         }
         $expiresAt = $expiresAt === '' ? null : $expiresAt;
 
-        $updateStmt = $pdo->prepare("UPDATE `coupons` SET `status` = ?, `title` = ?, `usage_limit` = ?, `expires_at` = ? WHERE `id` = ?");
-        $updateStmt->execute([$status, $title, $usageLimit, $expiresAt, $id]);
-
-        DiscountEngine::logAudit($existing['code'], 'updated', 'Admin', "Updated status to {$status}, usage limit to {$usageLimit}", $id);
+        try {
+            $pdo->beginTransaction();
+            $updateStmt = $pdo->prepare("UPDATE `coupons` SET `status` = ?, `title` = ?, `discount_type` = ?, `discount_value` = ?, `min_order_value` = ?, `min_order_amount` = ?, `max_discount` = ?, `usage_limit` = ?, `per_user_limit` = ?, `channel` = ?, `starts_at` = ?, `expires_at` = ? WHERE `id` = ?");
+            $updateStmt->execute([$status, $title, $type, $value, $minOrder, $minOrder, $maxDiscount, $usageLimit, $perUserLimit, $channel, $startsAt, $expiresAt === '' ? null : $expiresAt, $id]);
+            dt_coupon_write_audit($pdo, $id, (string)$existing['code'], 'updated', "Updated coupon rules; status {$status}; total limit {$usageLimit}; per-customer limit {$perUserLimit}");
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            error_log('Coupon update was rolled back because persistence failed: ' . $e->getMessage());
+            http_response_code(503);
+            echo json_encode(['success' => false, 'error' => 'coupon_write_unavailable', 'message' => 'Coupon changes were not saved because their audit record could not be confirmed.']);
+            exit;
+        }
 
         echo json_encode(['success' => true, 'id' => $id, 'status' => $status, 'message' => "Coupon {$existing['code']} updated successfully!"]);
         exit;
@@ -479,16 +540,27 @@ try {
             exit;
         }
 
-        $stmt = $pdo->prepare("
-            UPDATE `coupons` 
-            SET `status` = 'active',
-                `expires_at` = DATE_ADD(GREATEST(COALESCE(expires_at, NOW()), NOW()), INTERVAL ? DAY),
-                `usage_limit` = COALESCE(usage_limit, 0) + ?
-            WHERE `id` = ?
-        ");
-        $stmt->execute([$days, $addLimit, $id]);
-
-        DiscountEngine::logAudit((string)$couponCode, 'extended', 'Admin', "Extended by {$days} days and added {$addLimit} uses", $id);
+        try {
+            $pdo->beginTransaction();
+            if ($pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+                $stmt = $pdo->prepare("UPDATE `coupons` SET `status` = 'active', `expires_at` = CASE WHEN `expires_at` IS NULL OR `expires_at` < CURRENT_TIMESTAMP THEN datetime(CURRENT_TIMESTAMP, '+' || ? || ' days') ELSE datetime(`expires_at`, '+' || ? || ' days') END, `usage_limit` = COALESCE(`usage_limit`, 0) + ? WHERE `id` = ?");
+                $stmt->execute([$days, $days, $addLimit, $id]);
+            } else {
+                $stmt = $pdo->prepare("UPDATE `coupons` SET `status` = 'active', `expires_at` = DATE_ADD(GREATEST(COALESCE(`expires_at`, NOW()), NOW()), INTERVAL ? DAY), `usage_limit` = COALESCE(`usage_limit`, 0) + ? WHERE `id` = ?");
+                $stmt->execute([$days, $addLimit, $id]);
+            }
+            if ($stmt->rowCount() !== 1) {
+                throw new \RuntimeException('Coupon extension did not change the expected row.');
+            }
+            dt_coupon_write_audit($pdo, $id, (string)$couponCode, 'extended', "Extended by {$days} days and added {$addLimit} uses");
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            error_log('Coupon extension was rolled back because persistence failed: ' . $e->getMessage());
+            http_response_code(503);
+            echo json_encode(['success' => false, 'error' => 'coupon_write_unavailable', 'message' => 'Coupon extension was not saved because its audit record could not be confirmed.']);
+            exit;
+        }
 
         echo json_encode(['success' => true, 'message' => "Coupon extended by {$days} days and +{$addLimit} usage quota."]);
         exit;

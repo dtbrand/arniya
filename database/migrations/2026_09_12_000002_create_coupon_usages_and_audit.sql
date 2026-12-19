@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS `coupons` (
     `max_discount` DECIMAL(10,2) DEFAULT NULL,
     `usage_limit` INT DEFAULT 1000,
     `used_count` INT DEFAULT 0,
-    `per_user_limit` INT DEFAULT 1,
+    `per_user_limit` INT DEFAULT 0,
     `channel` VARCHAR(50) DEFAULT 'all',
     `status` ENUM('active', 'inactive', 'expired') DEFAULT 'active',
     `starts_at` DATETIME DEFAULT CURRENT_TIMESTAMP,
