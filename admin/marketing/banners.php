@@ -112,6 +112,7 @@ $banners = ContentManager::getBanners(false, $selectedPlacement !== '' ? $select
 
 // Metric calculations
 $allBanners = ContentManager::getBanners(false);
+$contentReadStatus = ContentManager::getReadStatus('banners');
 $totalBanners = count($allBanners);
 $activeBanners = 0;
 $heroBanners = 0;
@@ -435,6 +436,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php dt_content_read_status_notice('promotional banners', $contentReadStatus); ?>
             <!-- Alert Notifications -->
             <?php if (!empty($message)): ?>
                 <div style="background:#DCFCE7; border:1px solid #86EFAC; color:#15803D; padding:10px 14px; border-radius:8px; margin-bottom:14px; font-weight:700; font-size:13px; display:flex; align-items:center; gap:8px;">
@@ -528,8 +530,8 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                 <?php if (empty($banners)): ?>
                     <div style="grid-column: 1 / -1; background:#FFFFFF; border:1.5px dashed var(--dt-border); border-radius:12px; padding:36px; text-align:center; color:#64748B;">
                         <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#94A3B8" stroke-width="1.8" style="margin-bottom:8px;"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg>
-                        <h4 style="margin:0 0 4px 0; color:#1E293B;">No banners found for this placement.</h4>
-                        <p style="margin:0; font-size:13px;">Click "+ Add New Banner" to create your first visual campaign.</p>
+                        <h4 style="margin:0 0 4px 0; color:#1E293B;"><?php echo $contentReadStatus === 'connected' ? 'No saved banners match this placement.' : 'Banner records could not be confirmed.'; ?></h4>
+                        <p style="margin:0; font-size:13px;"><?php echo $contentReadStatus === 'connected' ? 'Add a banner to create a visual campaign.' : 'Check the database status above before treating this as an empty list.'; ?></p>
                     </div>
                 <?php else: ?>
                     <?php foreach ($banners as $b): ?>

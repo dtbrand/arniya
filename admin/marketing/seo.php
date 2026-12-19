@@ -73,13 +73,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $seo = ContentManager::getSeoMetadata($currentRoute);
-$metaTitle = $seo['meta_title'] ?? 'DT Brand\'s & Jai Hanuman Tex — Direct Loom Pure Silk Sarees Wholesale';
-$metaDesc = $seo['meta_description'] ?? 'Wholesale manufacturer & direct loom exporter of authentic Paithani, Banarasi, Kanjivaram and South Silk sarees. Surat, India.';
-$metaKeywords = $seo['meta_keywords'] ?? 'silk sarees, wholesale sarees surat, paithani saree, banarasi silk, direct loom';
-$canonicalUrl = $seo['canonical_url'] ?? 'https://jaihanumantex.in' . $currentRoute;
-$ogTitle = $seo['og_title'] ?? $metaTitle;
-$ogDesc = $seo['og_description'] ?? $metaDesc;
-$ogImage = $seo['og_image_url'] ?? '/assets/images/hero-banner.png';
+$contentReadStatus = ContentManager::getReadStatus('seo');
+$metaTitle = trim((string)($seo['meta_title'] ?? ''));
+$metaDesc = trim((string)($seo['meta_description'] ?? ''));
+$metaKeywords = trim((string)($seo['meta_keywords'] ?? ''));
+$canonicalUrl = trim((string)($seo['canonical_url'] ?? ''));
+$ogTitle = trim((string)($seo['og_title'] ?? ''));
+$ogDesc = trim((string)($seo['og_description'] ?? ''));
+$ogImage = trim((string)($seo['og_image_url'] ?? ''));
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -182,6 +183,7 @@ $ogImage = $seo['og_image_url'] ?? '/assets/images/hero-banner.png';
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php dt_content_read_status_notice('SEO metadata for this route', $contentReadStatus); ?>
             <?php if (!empty($message)): ?>
                 <div style="background:#DCFCE7; border:1px solid #86EFAC; color:#15803D; padding:10px 14px; border-radius:8px; margin-bottom:14px; font-weight:700; font-size:13px; display:flex; align-items:center; gap:8px;">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
@@ -220,10 +222,10 @@ $ogImage = $seo['og_image_url'] ?? '/assets/images/hero-banner.png';
                     <span><?php echo ltrim($currentRoute, '/') ?: 'home'; ?></span>
                 </div>
                 <a href="#" class="dt-serp-title" id="serpPreviewTitle" onclick="return false;">
-                    <?php echo htmlspecialchars($metaTitle); ?>
+                    <?php echo $metaTitle !== '' ? htmlspecialchars($metaTitle) : 'No saved title for this route'; ?>
                 </a>
                 <div class="dt-serp-desc" id="serpPreviewDesc">
-                    <?php echo htmlspecialchars($metaDesc); ?>
+                    <?php echo $metaDesc !== '' ? htmlspecialchars($metaDesc) : 'No saved description for this route'; ?>
                 </div>
             </div>
 

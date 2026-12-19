@@ -19,6 +19,18 @@ class ContentManager
     private static array $mockSeo = [];
     private static array $mockTemplates = [];
     private static array $mockSocial = [];
+    private static array $readStatuses = [];
+
+    private static function recordReadStatus(string $resource, string $status): void
+    {
+        self::$readStatuses[$resource] = $status;
+    }
+
+    /** Return the state of the most recent read for a content resource. */
+    public static function getReadStatus(string $resource): string
+    {
+        return self::$readStatuses[$resource] ?? 'not_read';
+    }
 
     private static function demoContentAllowed(): bool
     {
@@ -56,7 +68,11 @@ class ContentManager
 
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
-            if (!self::demoContentAllowed()) return [];
+            if (!self::demoContentAllowed()) {
+                self::recordReadStatus('banners', 'unavailable');
+                return [];
+            }
+            self::recordReadStatus('banners', 'demo');
             $rows = !empty(self::$mockBanners) ? array_values(self::$mockBanners) : self::getFallbackBanners(null, false);
             $rows = array_values(array_filter($rows, static function (array $row) use ($mappedType, $onlyActive): bool {
                 $rowType = self::normalizeBannerType((string)($row['placement'] ?? ($row['banner_type'] ?? '')));
@@ -84,6 +100,7 @@ class ContentManager
             $statusWhere = $onlyActive ? "WHERE `status` = 'active'" : '';
             $stmt = $db->query("SELECT * FROM `banners` {$statusWhere} ORDER BY `display_order` ASC, `id` DESC");
             $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+            self::recordReadStatus('banners', 'connected');
             if (!empty($rows)) {
                 $filteredRows = [];
                 foreach ($rows as &$r) {
@@ -108,6 +125,7 @@ class ContentManager
             return [];
         } catch (\Throwable $e) {
             error_log("ContentManager::getBanners error: " . $e->getMessage());
+            self::recordReadStatus('banners', 'error');
             return [];
         }
     }
@@ -292,7 +310,11 @@ class ContentManager
     {
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
-            if (!self::demoContentAllowed()) return [];
+            if (!self::demoContentAllowed()) {
+                self::recordReadStatus('homepage_sections', 'unavailable');
+                return [];
+            }
+            self::recordReadStatus('homepage_sections', 'demo');
             $sections = !empty(self::$mockSections) ? array_values(self::$mockSections) : self::getFallbackHomepageSections($onlyActive);
             if ($onlyActive) {
                 $sections = array_filter($sections, fn($s) => (int)($s['is_active'] ?? 1) === 1);
@@ -305,9 +327,11 @@ class ContentManager
             $sql = "SELECT * FROM `homepage_sections` " . ($onlyActive ? "WHERE `is_active` = 1 " : "") . "ORDER BY `display_order` ASC";
             $stmt = $db->query($sql);
             $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+            self::recordReadStatus('homepage_sections', 'connected');
             return $rows;
         } catch (\Throwable $e) {
             error_log("ContentManager::getHomepageSections error: " . $e->getMessage());
+            self::recordReadStatus('homepage_sections', 'error');
             return [];
         }
     }
@@ -459,7 +483,11 @@ class ContentManager
     {
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
-            if (!self::demoContentAllowed()) return [];
+            if (!self::demoContentAllowed()) {
+                self::recordReadStatus('collections', 'unavailable');
+                return [];
+            }
+            self::recordReadStatus('collections', 'demo');
             $cols = !empty(self::$mockCollections) ? array_values(self::$mockCollections) : self::getFallbackCollections($onlyActive);
             if ($onlyActive) {
                 $cols = array_filter($cols, fn($c) => ($c['status'] ?? 'active') === 'active' || (int)($c['is_active'] ?? 1) === 1);
@@ -471,6 +499,7 @@ class ContentManager
             $sql = "SELECT * FROM `curated_collections` " . ($onlyActive ? "WHERE `is_active` = 1 " : "") . "ORDER BY `display_order` ASC";
             $stmt = $db->query($sql);
             $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+            self::recordReadStatus('collections', 'connected');
             // A connected database with no saved rows is authoritative. Showing
             // demo collections here made storefront and API results look real.
             foreach ($rows as &$row) {
@@ -488,6 +517,7 @@ class ContentManager
             return $rows;
         } catch (\Throwable $e) {
             // Do not disguise schema or connection failures as live content.
+            self::recordReadStatus('collections', 'error');
             return [];
         }
     }
@@ -637,7 +667,11 @@ class ContentManager
     {
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
-            if (!self::demoContentAllowed()) return [];
+            if (!self::demoContentAllowed()) {
+                self::recordReadStatus('curated_product_ids:' . $listType, 'unavailable');
+                return [];
+            }
+            self::recordReadStatus('curated_product_ids:' . $listType, 'demo');
             return self::$mockCuratedLists[$listType] ?? [1, 2, 3];
         }
 
@@ -645,9 +679,11 @@ class ContentManager
             $stmt = $db->prepare("SELECT `product_id` FROM `curated_product_lists` WHERE `list_type` = :lt AND `is_active` = 1 ORDER BY `sort_order` ASC");
             $stmt->execute([':lt' => $listType]);
             $ids = $stmt->fetchAll(PDO::FETCH_COLUMN);
+            self::recordReadStatus('curated_product_ids:' . $listType, 'connected');
             return array_map('intval', $ids ?: []);
         } catch (\Throwable $e) {
             error_log("ContentManager::getCuratedProductIds error: " . $e->getMessage());
+            self::recordReadStatus('curated_product_ids:' . $listType, 'error');
             return [];
         }
     }
@@ -745,7 +781,11 @@ class ContentManager
 
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
-            if (!self::demoContentAllowed()) return [];
+            if (!self::demoContentAllowed()) {
+                self::recordReadStatus('announcements', 'unavailable');
+                return [];
+            }
+            self::recordReadStatus('announcements', 'demo');
             $anns = !empty(self::$mockAnnouncements) ? array_values(self::$mockAnnouncements) : self::getFallbackAnnouncements();
             if ($onlyActive) {
                 $anns = array_filter($anns, fn($a) => ($a['status'] ?? 'active') === 'active' || (int)($a['is_active'] ?? 1) === 1);
@@ -771,6 +811,7 @@ class ContentManager
             $stmt = $db->prepare($sql);
             $stmt->execute($params);
             $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+            self::recordReadStatus('announcements', 'connected');
             foreach ($rows as &$row) {
                 $row['status'] = ((int)($row['is_active'] ?? 1) === 1) ? 'active' : 'inactive';
                 $row['is_marquee'] = (int)($row['is_marquee'] ?? 1);
@@ -779,6 +820,7 @@ class ContentManager
             return $rows;
         } catch (\Throwable $e) {
             error_log("ContentManager::getAnnouncements error: " . $e->getMessage());
+            self::recordReadStatus('announcements', 'error');
             return [];
         }
     }
@@ -907,7 +949,11 @@ class ContentManager
     {
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
-            if (!self::demoContentAllowed()) return [];
+            if (!self::demoContentAllowed()) {
+                self::recordReadStatus('seo', 'unavailable');
+                return [];
+            }
+            self::recordReadStatus('seo', 'demo');
             return self::$mockSeo[$pageRoute] ?? self::getFallbackSeo($pageRoute);
         }
 
@@ -915,9 +961,16 @@ class ContentManager
             $stmt = $db->prepare("SELECT * FROM `seo_metadata` WHERE `page_route` = :route LIMIT 1");
             $stmt->execute([':route' => $pageRoute]);
             $row = $stmt->fetch(PDO::FETCH_ASSOC);
-            return $row ?: (self::demoContentAllowed() ? self::getFallbackSeo($pageRoute) : []);
+            if ($row) {
+                self::recordReadStatus('seo', 'connected');
+                return $row;
+            }
+            $fallback = self::demoContentAllowed();
+            self::recordReadStatus('seo', $fallback ? 'demo' : 'connected');
+            return $fallback ? self::getFallbackSeo($pageRoute) : [];
         } catch (\Throwable $e) {
             error_log("ContentManager::getSeoMetadata error: " . $e->getMessage());
+            self::recordReadStatus('seo', 'error');
             return self::demoContentAllowed() ? self::getFallbackSeo($pageRoute) : [];
         }
     }
@@ -973,7 +1026,11 @@ class ContentManager
     {
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
-            if (!self::demoContentAllowed()) return [];
+            if (!self::demoContentAllowed()) {
+                self::recordReadStatus('share_templates', 'unavailable');
+                return [];
+            }
+            self::recordReadStatus('share_templates', 'demo');
             $all = !empty(self::$mockTemplates) ? array_values(self::$mockTemplates) : self::getFallbackTemplates();
             if (!empty($channel)) {
                 $all = array_filter($all, fn($t) => ($t['channel'] ?? '') === $channel);
@@ -998,9 +1055,11 @@ class ContentManager
                 }
                 unset($r);
             }
+            self::recordReadStatus('share_templates', 'connected');
             return $rows;
         } catch (\Throwable $e) {
             error_log("ContentManager::getShareTemplates error: " . $e->getMessage());
+            self::recordReadStatus('share_templates', 'error');
             return [];
         }
     }
@@ -1148,7 +1207,11 @@ class ContentManager
     {
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
-            if (!self::demoContentAllowed()) return [];
+            if (!self::demoContentAllowed()) {
+                self::recordReadStatus('social_channels', 'unavailable');
+                return [];
+            }
+            self::recordReadStatus('social_channels', 'demo');
             $channels = !empty(self::$mockSocial) ? array_values(self::$mockSocial) : self::getFallbackSocial();
             if ($onlyActive) {
                 $channels = array_filter($channels, static fn($c) => array_key_exists('is_active', $c)
@@ -1172,9 +1235,11 @@ class ContentManager
                 $row['status'] = ((int)($row['is_active'] ?? 1) === 1) ? 'active' : 'inactive';
             }
             unset($row);
+            self::recordReadStatus('social_channels', 'connected');
             return $rows;
         } catch (\Throwable $e) {
             error_log("ContentManager::getSocialChannels error: " . $e->getMessage());
+            self::recordReadStatus('social_channels', 'error');
             return [];
         }
     }

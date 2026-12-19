@@ -85,6 +85,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $sections = ContentManager::getHomepageSections(false);
+$contentReadStatus = ContentManager::getReadStatus('homepage_sections');
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -195,6 +196,7 @@ $sections = ContentManager::getHomepageSections(false);
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php dt_content_read_status_notice('homepage sections', $contentReadStatus); ?>
             <?php if (!empty($message)): ?>
                 <div style="background:#DCFCE7; border:1px solid #86EFAC; color:#15803D; padding:10px 14px; border-radius:8px; margin-bottom:14px; font-weight:700; font-size:13px; display:flex; align-items:center; gap:8px;">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
@@ -226,6 +228,11 @@ $sections = ContentManager::getHomepageSections(false);
                 </div>
             </div>
 
+            <?php if (empty($sections)): ?>
+                <div class="adm-card" role="status" style="padding:18px;margin-bottom:16px;color:#64748B;">
+                    <?php echo $contentReadStatus === 'connected' ? 'No homepage sections are saved yet.' : 'Homepage sections could not be confirmed; check the database status above.'; ?>
+                </div>
+            <?php endif; ?>
             <form method="POST">
             <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(dt_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                 <input type="hidden" name="action" value="save_orders">

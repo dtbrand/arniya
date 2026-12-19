@@ -80,6 +80,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $heroSlides = ContentManager::getHeroSliders(false);
+$contentReadStatus = ContentManager::getReadStatus('banners');
 $activeSlides = array_filter($heroSlides, fn($s) => ($s['status'] ?? 'active') === 'active');
 ?>
 <!DOCTYPE html>
@@ -262,6 +263,7 @@ $activeSlides = array_filter($heroSlides, fn($s) => ($s['status'] ?? 'active') =
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php dt_content_read_status_notice('hero slides', $contentReadStatus); ?>
             <?php if (!empty($message)): ?>
                 <div style="background:#DCFCE7; border:1px solid #86EFAC; color:#15803D; padding:10px 14px; border-radius:8px; margin-bottom:14px; font-weight:700; font-size:13px; display:flex; align-items:center; gap:8px;">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
@@ -312,7 +314,7 @@ $activeSlides = array_filter($heroSlides, fn($s) => ($s['status'] ?? 'active') =
                     </button>
 
                     <?php if (empty($heroSlides)): ?>
-                        <div style="color:#FFF; text-align:center;">No hero slides active. Click "+ Add Hero Slide" below.</div>
+                        <div style="color:#FFF; text-align:center;"><?php echo $contentReadStatus === 'connected' ? 'No saved hero slides are available to preview.' : 'Hero slide records could not be confirmed; check the database status above.'; ?></div>
                     <?php else: ?>
                         <?php $sIdx = 0; foreach ($heroSlides as $slide): ?>
                             <?php
@@ -366,7 +368,7 @@ $activeSlides = array_filter($heroSlides, fn($s) => ($s['status'] ?? 'active') =
                         <tbody>
                             <?php if (empty($heroSlides)): ?>
                                 <tr>
-                                    <td colspan="6" style="padding:24px; text-align:center; color:#64748B;">No slides configured.</td>
+                                    <td colspan="6" style="padding:24px; text-align:center; color:#64748B;"><?php echo $contentReadStatus === 'connected' ? 'No saved slides are configured.' : 'Slide records could not be confirmed; check the database status above.'; ?></td>
                                 </tr>
                             <?php else: ?>
                                 <?php foreach ($heroSlides as $slide): ?>
