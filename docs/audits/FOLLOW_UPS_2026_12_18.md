@@ -377,3 +377,9 @@
 - The deploy ZIP and deploy-folder builders omitted live root-level route targets and public web metadata, including administrator/customer password-reset pages, the CMS and collection renderers, tracking, the sitemap generator, `manifest.json`, and `robots.txt`. Deploying these packages could leave links broken even though the local tree was complete.
 - Both builders now include the root pages used by the site's rewrite rules and the `.user.ini` runtime settings file. New manifest tests check required route files; CI runs both checks for every candidate commit.
 - Validation: deploy ZIP/folder manifest checks (6/6 each) passed. A generated deploy ZIP contained all eleven required pages/metadata files, passed `unzip -t`, and excluded `.env`, `vendor/`, and `node_modules/`. The artifact contained 2,318 files (19.04 MB). No production files were uploaded.
+
+## 392. Serialize the storefront product catalogue once
+
+- The shop page assigned the same complete role-filtered product list to `window.allProducts` and then encoded the full list again to overwrite `window.shopProductsData`. The initial bootstrap already aliases `shopProductsData` to `allProducts`; the second JSON payload was redundant transfer and parse work.
+- Removed the second serialization and added a PHPUnit regression that protects the single bootstrap and shared alias.
+- Validation: ProductCatalog PHPUnit suite (41 tests, 262 assertions), PHP syntax checks for both changed PHP files, and `git diff --check` passed.

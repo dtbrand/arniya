@@ -1971,7 +1971,9 @@ run_test("Sec55.4s18: Shop page encodes every inline bootstrap value for HTML sc
         if (str_contains($line, 'json_encode(') && !str_contains($line, '$safeJsonFlags')) return false;
     }
     return str_contains($shop, '$safeJsonFlags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE;')
-        && str_contains($shop, 'json_encode(array_values($products), $safeJsonFlags | JSON_UNESCAPED_UNICODE)')
+        && str_contains($shop, 'window.allProducts = <?php echo json_encode(isset($products) ? array_values($products) : [], $safeJsonFlags | JSON_UNESCAPED_UNICODE); ?>;')
+        && str_contains($shop, 'window.shopProductsData = window.allProducts;')
+        && !str_contains($shop, 'window.shopProductsData = <?= json_encode(array_values($products)')
         && str_contains($shop, 'json_encode($categoriesDetails, $safeJsonFlags | JSON_UNESCAPED_UNICODE)')
         && str_contains($shop, 'json_encode($subcategoriesList, $safeJsonFlags | JSON_UNESCAPED_UNICODE)')
         && is_string($encodedAttack) && !str_contains($encodedAttack, '</script>') && str_contains($encodedAttack, '\\u003C');

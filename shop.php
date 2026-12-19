@@ -720,9 +720,6 @@ $safeJsonFlags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | J
 <?php include_once __DIR__ . '/includes/shopbottomfotoer.php'; ?>
 
 <!-- ════════════ MASTER SCRIPT ENGINE ════════════ -->
-<script>
-        window.shopProductsData = <?= json_encode(array_values($products), $safeJsonFlags | JSON_UNESCAPED_UNICODE) ?>;
-    </script>
     <script src="/assets/js/shop.js?v=1787019062"></script>
 
 <!-- ════════════ INSTAGRAM REELS VIDEO FEED PARTIAL ════════════ -->
