@@ -49,6 +49,12 @@ if (array_key_exists('format', $_GET)) {
     exit;
 }
 
+// P&L is a supported export alias for the Revenue & P&L catalog entry. Keep
+// page views on that same report instead of silently showing the Sales default.
+if ($reportType === 'pnl') {
+    $reportType = 'revenue';
+}
+
 $reportTypes = ['sales', 'orders', 'revenue', 'products', 'categories', 'inventory', 'customers', 'roles', 'payments', 'shipping', 'coupons', 'returns'];
 if (!in_array($reportType, $reportTypes, true)) {
     $reportType = 'sales';

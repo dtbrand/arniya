@@ -274,6 +274,12 @@ assertTest(str_contains($reportsApiSource, 'invalid_export_options') && str_cont
 assertTest(str_contains($reportManagerSource, '$customersExport = self::getCustomersReport') && str_contains($reportManagerSource, '$rolesExport = self::getRoleDistributionReport'), "Customer and role CSV exports preflight their data sources");
 assertTest(str_contains($exportStudioPage, 'Excel-readable CSV (.csv)') && !str_contains($exportStudioPage, 'PDF sheets') && str_contains($exportStudioPage, 'Export restricted'), "Export Studio describes actual file formats and permission state");
 assertTest(str_contains($exportStudioPage, 'invalid_export_options') && str_contains($exportStudioPage, 'dt_reports_normalize_filter(') && str_contains($exportStudioPage, 'This Calendar Year (YTD)'), "Export Studio rejects invalid download options and labels calendar-year filters accurately");
+assertTest(
+    str_contains($exportStudioPage, "if (\$reportType === 'pnl')")
+        && str_contains($exportStudioPage, "\$reportType = 'revenue';")
+        && str_contains($exportStudioPage, "'revenue'    => ['name' => 'Revenue & P&L Statement'"),
+    "Export Studio maps the valid P&L page alias to its Revenue & P&L catalog entry"
+);
 $supportedExportRanges = [];
 $exportRangeOptions = [];
 $rangeSourcePrefix = "dt_reports_normalize_filter(\$_GET['range'] ?? null, [";

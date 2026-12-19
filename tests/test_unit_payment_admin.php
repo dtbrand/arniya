@@ -716,6 +716,10 @@ class PaymentAdminTestSuite
             $partialRefundMissingRecord = $findRefundRecord('DT-PARTIAL-REFUND-MISSING-LEDGER');
             $refundDuplicateCaptureRecord = $findRefundRecord('DT-REFUND-DUPLICATE-CAPTURE');
             $refundLateCaptureRecord = $findRefundRecord('DT-REFUND-LATE-CAPTURE');
+            $filteredRefundRecon = PaymentManager::reconcileOrders([
+                'order_numbers' => ['DT-FULL-REFUND', 'DT-REFUND-AMOUNT-MISMATCH', 'DT-FULL-REFUND'],
+            ]);
+            $emptyFilteredRecon = PaymentManager::reconcileOrders(['order_numbers' => []]);
             $this->assert(
                 'A fully refunded order with a matching refund ledger is recorded, not called pending unpaid',
                 ($fullRefundRecord['status'] ?? '') === 'refunded_recorded'
@@ -734,6 +738,16 @@ class PaymentAdminTestSuite
                 'A full refund amount mismatch is flagged with its measured variance',
                 ($refundMismatchRecord['status'] ?? '') === 'refund_amount_mismatch'
                     && abs((float)($refundMismatchRecord['discrepancy_amount'] ?? 0) - 100.0) < 0.01
+            );
+            $this->assert(
+                'Reconciliation can safely target a deduplicated list of order numbers for admin queues',
+                ($filteredRefundRecon['available'] ?? false)
+                    && count($filteredRefundRecon['records'] ?? []) === 2
+                    && array_column($filteredRefundRecon['records'], 'order_number') === ['DT-REFUND-AMOUNT-MISMATCH', 'DT-FULL-REFUND']
+            );
+            $this->assert(
+                'An explicitly empty reconciliation order filter returns no orders instead of falling back to a full scan',
+                ($emptyFilteredRecon['available'] ?? false) && ($emptyFilteredRecon['records'] ?? null) === []
             );
             $this->assert(
                 'A full refund with no refund ledger entry is flagged instead of pending unpaid',
@@ -909,10 +923,10 @@ class PaymentAdminTestSuite
         $this->assert(
             'Refund page marks settlement totals and evidence unknown when ledger reads fail',
             str_contains($refundPage, '$refundLedgerAvailable = false')
-                && str_contains($refundPage, "'Ledger Unavailable'")
+                && str_contains($refundPage, "'Reconciliation Unavailable'")
                 && str_contains($refundPage, "'—'")
                 && !str_contains($refundPage, '100% Audited')
-                && str_contains($refundPage, 'payout evidence is unknown')
+                && str_contains($refundPage, 'settlement evidence is unknown')
                 && str_contains($refundJs, 'Refund ledger unavailable; settlement status is unknown')
         );
         $this->assert(
@@ -925,9 +939,20 @@ class PaymentAdminTestSuite
                 && str_contains($refundJs, "followupGroup === 'gateway'")
         );
         $this->assert(
-            'Unverified order refund status remains follow-up until ledger evidence exists',
-            str_contains($refundPage, '$refundLedgerCount > 0')
+            'Only a fully reconciled refund is settled; partial and mismatched amounts remain follow-up',
+            str_contains($refundPage, "\$reconciliationStatus === 'refunded_recorded'")
+                && str_contains($refundPage, "\$reconciliationStatus === 'partial_refund_recorded'")
+                && str_contains($refundPage, 'Remaining follow-up: ₹')
+                && str_contains($refundPage, 'PaymentManager::reconcileOrders')
                 && str_contains($refundPage, 'Refund Follow-up Required')
+                && str_contains($refundPage, 'Refund Fully Reconciled')
+        );
+        $this->assert(
+            'Refund transactions on orders still marked paid are included in queue follow-up',
+            str_contains($refundPage, 'OR EXISTS (')
+                && str_contains($refundPage, 'refund_tx.order_number = o.order_number')
+                && str_contains($refundPage, '$requiresRefundReview')
+                && str_contains($refundPage, "'refund_order_status_mismatch'")
         );
         $this->assert(
             'Refund payout control stays disabled without a server workflow',
@@ -949,15 +974,16 @@ class PaymentAdminTestSuite
                 && str_contains($refundPage, 'if (!$ledgerStmt instanceof \\PDOStatement)')
         );
         $this->assert(
-            'Refund rows use the real order reference and separate order totals from recorded refund amounts',
+            'Refund rows show actual ledger amounts separately from order totals and use the real order reference',
             str_contains($refundPage, '$refId = (string)($ro[\'order_number\'] ?: (\'DTB-\' . $ro[\'id\']));')
-                && str_contains($refundPage, 'Refund recorded:')
+                && str_contains($refundPage, 'Refund ledger:')
                 && str_contains($refundPage, "'Not recorded'")
                 && !str_contains($refundPage, '\'REF-\' . (4000 + (int)$ro[\'id\'])')
         );
         $this->assert(
-            'Refund statements and sharing controls require recorded refund evidence and avoid tax voucher claims',
+            'Refund statements and sharing controls require a full matching reconciliation and avoid tax voucher claims',
             str_contains($refundPage, '$isSettled ? \'\' : \'disabled\'')
+                && str_contains($refundPage, 'A full matching refund and clear reconciliation are required')
                 && str_contains($refundPanel, 'Print Status Statement')
                 && !str_contains($refundPanel, 'Download Voucher')
                 && !str_contains($refundJs, '24AAECJ1928K1Z5')

@@ -1574,11 +1574,39 @@ class PaymentManager
         }
 
         try {
-            $limit = max(1, min(1000, (int)($filters['limit'] ?? 100)));
+            $hasOrderNumberFilter = array_key_exists('order_numbers', $filters);
+            $orderNumbers = [];
+            if ($hasOrderNumberFilter) {
+                if (!is_array($filters['order_numbers'])) {
+                    throw new \InvalidArgumentException('Reconciliation order-number filter must be an array.');
+                }
+                foreach ($filters['order_numbers'] as $orderNumber) {
+                    if (!is_scalar($orderNumber)) continue;
+                    $orderNumber = trim((string)$orderNumber);
+                    if ($orderNumber !== '') $orderNumbers[$orderNumber] = $orderNumber;
+                }
+                $orderNumbers = array_values($orderNumbers);
+                if (count($orderNumbers) > 1000) {
+                    throw new \InvalidArgumentException('Reconciliation order-number filter is too large.');
+                }
+            }
+
+            $limit = max(1, min(1000, (int)($filters['limit'] ?? ($hasOrderNumberFilter ? max(1, count($orderNumbers)) : 100))));
             $offset = max(0, (int)($filters['offset'] ?? 0));
-            $orderSql = "SELECT `id`, `order_number`, `customer_id`, `total_amount`, `payment_status`, `payment_gateway`, `gateway_payment_id`, `notes`, `created_at`
-                         FROM `orders` ORDER BY `id` DESC LIMIT {$limit} OFFSET {$offset}";
-            $orders = $db->query($orderSql)->fetchAll(PDO::FETCH_ASSOC);
+            $orderSql = "SELECT `id`, `order_number`, `customer_id`, `total_amount`, `payment_status`, `payment_gateway`, `gateway_payment_id`, `notes`, `created_at` FROM `orders`";
+            if ($hasOrderNumberFilter) {
+                if ($orderNumbers === []) {
+                    $orderSql .= ' WHERE 1 = 0';
+                    $orderStmt = $db->query($orderSql . " ORDER BY `id` DESC LIMIT {$limit} OFFSET {$offset}");
+                } else {
+                    $placeholders = implode(',', array_fill(0, count($orderNumbers), '?'));
+                    $orderStmt = $db->prepare($orderSql . " WHERE `order_number` IN ({$placeholders}) ORDER BY `id` DESC LIMIT {$limit} OFFSET {$offset}");
+                    $orderStmt->execute($orderNumbers);
+                }
+            } else {
+                $orderStmt = $db->query($orderSql . " ORDER BY `id` DESC LIMIT {$limit} OFFSET {$offset}");
+            }
+            $orders = $orderStmt->fetchAll(PDO::FETCH_ASSOC);
 
             $creditCustomerIds = [];
             foreach ($orders as $order) {

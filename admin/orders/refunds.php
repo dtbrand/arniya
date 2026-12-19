@@ -12,6 +12,7 @@ require_once $__dtg;
  * DT Brand's & Jai Hanuman Tex — Live Database Wiring
  */
 require_once __DIR__ . '/../../src/Database.php';
+require_once __DIR__ . '/../../src/PaymentManager.php';
 
 $page_title = "Refund Management & Credit Notes";
 $active_nav = "orders";
@@ -19,6 +20,7 @@ $active_subnav = "refunds";
 
 $refundOrders = [];
 $refundLedgerByOrder = [];
+$refundReconciliationByOrder = [];
 $totalSettled = 0;
 $settledCount = 0;
 $pendingCount = 0;
@@ -28,8 +30,17 @@ $gatewayFollowupValue = 0.0;
 $creditFollowupCount = 0;
 $creditFollowupValue = 0.0;
 $refundLedgerAvailable = false;
+$refundReconciliationAvailable = false;
 $refundDataAvailable = false;
 $refundLoadError = false;
+$refundReviewStatuses = [
+    'refund_ledger_missing',
+    'refund_amount_mismatch',
+    'refund_order_status_mismatch',
+    'duplicate_capture_review',
+    'late_payment_refund_review',
+    'duplicate_utr_review',
+];
 
 try {
     $pdo = \DTBrand\Database::getConnection();
@@ -51,13 +62,21 @@ try {
             $refundLedgerByOrder = [];
             error_log('Refund settlement ledger unavailable: ' . $ledgerError->getMessage());
         }
+        $refundOrderFilter = "o.payment_status IN ('refunded', 'partially_refunded')
+               OR COALESCE(o.notes, '') LIKE '%[paid_order_cancel_refund_required]%'
+               OR COALESCE(o.notes, '') LIKE '%[late_payment_after_cancel_refund_required]%'";
+        if ($refundLedgerAvailable) {
+            $refundOrderFilter .= " OR EXISTS (
+                   SELECT 1 FROM payment_transactions refund_tx
+                   WHERE refund_tx.order_number = o.order_number
+                     AND refund_tx.status = 'refunded'
+               )";
+        }
         $stmt = $pdo->query("
             SELECT o.*, c.name as buyer_name, c.phone as buyer_phone, c.type as buyer_type, c.city as buyer_city 
             FROM orders o 
             LEFT JOIN customers c ON o.customer_id = c.id 
-            WHERE o.payment_status IN ('refunded', 'partially_refunded')
-               OR COALESCE(o.notes, '') LIKE '%[paid_order_cancel_refund_required]%'
-               OR COALESCE(o.notes, '') LIKE '%[late_payment_after_cancel_refund_required]%'
+            WHERE ({$refundOrderFilter})
             ORDER BY o.id DESC
         ");
         if (!$stmt instanceof \PDOStatement) {
@@ -65,27 +84,67 @@ try {
         }
         $refundOrders = $stmt->fetchAll(\PDO::FETCH_ASSOC);
         $refundDataAvailable = true;
+
+        // Settlement controls rely on the shared payment reconciliation rules:
+        // a refund row alone does not prove that the full order was refunded.
+        $refundReconciliationAvailable = $refundLedgerAvailable;
+        if ($refundReconciliationAvailable && $refundOrders !== []) {
+            $orderNumbers = [];
+            foreach ($refundOrders as $refundOrder) {
+                $orderNumber = trim((string)($refundOrder['order_number'] ?? ''));
+                if ($orderNumber !== '') $orderNumbers[$orderNumber] = $orderNumber;
+            }
+            foreach (array_chunk(array_values($orderNumbers), 500) as $orderNumberChunk) {
+                $reconciliation = \DTBrand\PaymentManager::reconcileOrders([
+                    'order_numbers' => $orderNumberChunk,
+                    'limit' => count($orderNumberChunk),
+                ]);
+                if (empty($reconciliation['available'])) {
+                    $refundReconciliationAvailable = false;
+                    $refundReconciliationByOrder = [];
+                    break;
+                }
+                foreach (($reconciliation['records'] ?? []) as $record) {
+                    $orderNumber = (string)($record['order_number'] ?? '');
+                    if ($orderNumber !== '') $refundReconciliationByOrder[$orderNumber] = $record;
+                }
+            }
+            if ($refundReconciliationAvailable && count($refundReconciliationByOrder) !== count($orderNumbers)) {
+                $refundReconciliationAvailable = false;
+                $refundReconciliationByOrder = [];
+            }
+            if (!$refundReconciliationAvailable) $refundLoadError = true;
+        }
         
         foreach ($refundOrders as $ro) {
             $amt = (float)($ro['total_amount'] ?? 0);
             $paySt = strtolower($ro['payment_status'] ?? '');
             $orderRefundLedger = $refundLedgerByOrder[(string)($ro['order_number'] ?? '')] ?? null;
+            $orderReconciliation = $refundReconciliationByOrder[(string)($ro['order_number'] ?? '')] ?? null;
+            $reconciliationStatus = strtolower((string)($orderReconciliation['status'] ?? ''));
+            $requiresRefundReview = in_array($reconciliationStatus, $refundReviewStatuses, true);
             $needsRefund = strpos((string)($ro['notes'] ?? ''), '[paid_order_cancel_refund_required]') !== false
                 || strpos((string)($ro['notes'] ?? ''), '[late_payment_after_cancel_refund_required]') !== false;
             $hasRefundLedger = (int)($orderRefundLedger['refund_count'] ?? 0) > 0;
-            if (in_array($paySt, ['refunded', 'partially_refunded'], true) && $hasRefundLedger) {
+            if ($reconciliationStatus === 'refunded_recorded') {
                 $totalSettled += (float)($orderRefundLedger['refund_amount'] ?? 0);
                 $settledCount++;
-            } elseif ($needsRefund || ($refundLedgerAvailable && in_array($paySt, ['refunded', 'partially_refunded'], true))) {
-                $pendingApproval += $amt;
+            } elseif ($needsRefund || ($refundLedgerAvailable && in_array($paySt, ['refunded', 'partially_refunded'], true)) || $requiresRefundReview) {
+                $pendingValue = $amt;
+                if ($reconciliationStatus === 'partial_refund_recorded') {
+                    $pendingValue = max(0.0, $amt - (float)($orderRefundLedger['refund_amount'] ?? 0));
+                } elseif ((float)($orderReconciliation['discrepancy_amount'] ?? 0) > 0) {
+                    $pendingValue = (float)$orderReconciliation['discrepancy_amount'];
+                }
+                $pendingApproval += $pendingValue;
                 $pendingCount++;
                 $method = strtolower((string)($ro['payment_method'] ?? ''));
                 if (strpos($method, 'credit') !== false || strpos($method, 'ledger') !== false) {
                     $creditFollowupCount++;
-                    $creditFollowupValue += $amt;
+                    $creditFollowupValue += $pendingValue;
                 } elseif (strpos($method, 'razorpay') !== false || strpos($method, 'cashfree') !== false || strpos($method, 'upi') !== false) {
                     $gatewayFollowupCount++;
-                    $gatewayFollowupValue += $amt;
+                    $gatewayFollowupValue += $pendingValue;
                 }
             }
         }
@@ -94,7 +153,9 @@ try {
     $refundOrders = [];
     $refundDataAvailable = false;
     $refundLedgerAvailable = false;
+    $refundReconciliationAvailable = false;
     $refundLedgerByOrder = [];
+    $refundReconciliationByOrder = [];
     $totalSettled = 0;
     $settledCount = 0;
     $pendingCount = 0;
@@ -137,10 +198,10 @@ try {
                             <span>Refunds &amp; Credit Notes Ledger</span>
                             <span class="dt-title-counter-badge">
                                 <span class="dt-counter-dot" style="background:#8A681F; box-shadow:0 0 0 2px rgba(138,104,31,0.2);"></span>
-                                <strong style="display:inline-flex; align-items:center;"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px; margin-right:2px;" aria-hidden="true"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg><?php echo $refundLedgerAvailable ? number_format($totalSettled) : '—'; ?></strong> <?= $refundLedgerAvailable ? 'Settled' : 'Settlement unavailable' ?>
+                                <strong style="display:inline-flex; align-items:center;"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px; margin-right:2px;" aria-hidden="true"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg><?php echo ($refundLedgerAvailable && $refundReconciliationAvailable) ? number_format($totalSettled) : '—'; ?></strong> <?= ($refundLedgerAvailable && $refundReconciliationAvailable) ? 'Fully reconciled' : 'Settlement unavailable' ?>
                             </span>
                         </h1>
-                        <p class="dt-orders-subtitle">Track gateway payouts, UPI chargeback reversals, and B2B wholesale credit ledger balances.</p>
+                        <p class="dt-orders-subtitle">Review saved refund statuses against payment transaction records. This queue does not issue payouts.</p>
                     </div>
                     <div class="dt-orders-actions">
                         <a href="/admin/orders/index.php" class="dt-btn dt-btn-pale">
@@ -166,9 +227,9 @@ try {
                         <div class="dt-kpi-number-wrap">
                             <span class="dt-kpi-main-number" style="display:inline-flex; align-items:center; gap:2px;">
                                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
-                                <span><?php echo $refundLedgerAvailable ? number_format($totalSettled) : '—'; ?></span>
+                                <span><?php echo ($refundLedgerAvailable && $refundReconciliationAvailable) ? number_format($totalSettled) : '—'; ?></span>
                             </span>
-                            <span class="dt-kpi-trend-pill <?= $refundLedgerAvailable ? 'up' : 'amber' ?>"><?= $refundLedgerAvailable ? 'Ledger Available' : 'Ledger Unavailable' ?></span>
+                            <span class="dt-kpi-trend-pill <?= ($refundLedgerAvailable && $refundReconciliationAvailable) ? 'up' : 'amber' ?>"><?= ($refundLedgerAvailable && $refundReconciliationAvailable) ? 'Reconciliation Available' : 'Reconciliation Unavailable' ?></span>
                         </div>
                         <div class="dt-kpi-footer">
                             <span><?php echo $refundDataAvailable ? count($refundOrders) : '—'; ?> Total Records</span>
@@ -178,7 +239,7 @@ try {
 
                     <div class="dt-master-kpi-card">
                         <div class="dt-kpi-header">
-                            <span class="dt-kpi-tag">PENDING APPROVAL</span>
+                            <span class="dt-kpi-tag">PENDING REFUND FOLLOW-UP</span>
                             <div class="dt-kpi-icon-pill amber">
                                 <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.3"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
                             </div>
@@ -191,7 +252,7 @@ try {
                             <span class="dt-kpi-trend-pill amber"><?= $refundDataAvailable ? 'Order Records Loaded' : 'Data Unavailable' ?></span>
                         </div>
                         <div class="dt-kpi-footer">
-                            <span>Claims &amp; Return Reviews</span>
+                            <span>Value requiring order and ledger review</span>
                             <span class="dt-kpi-arrow"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg></span>
                         </div>
                     </div>
@@ -211,7 +272,7 @@ try {
                             <span class="dt-kpi-trend-pill blue"><?php echo $gatewayFollowupCount; ?> Cases</span>
                         </div>
                         <div class="dt-kpi-footer">
-                            <span>Gateway-method order value awaiting review</span>
+                            <span>Gateway-method value requiring follow-up</span>
                             <span class="dt-kpi-arrow"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg></span>
                         </div>
                     </div>
@@ -239,7 +300,7 @@ try {
 
                 <?php if ($refundLoadError): ?>
                 <div role="status" style="margin:10px 0;padding:10px 14px;border:1px solid #F59E0B;border-radius:8px;background:#FFFBEB;color:#713F12;font-size:12px;font-weight:700;">
-                    Refund information is partially unavailable. Settlement is marked only when the payment ledger can be read; unknown evidence is not counted as a settled or confirmed unpaid refund.
+                    Refund evidence is partially unavailable. A case is marked settled only when the recorded refund total matches the order and reconciliation has no review flags. Check unknown cases in All Refunds.
                 </div>
                 <?php endif; ?>
 
@@ -248,7 +309,7 @@ try {
                     <button type="button" onclick="window.DT_REFUNDS.filterByStatus('all', this)" class="dt-refund-subnav-pill active">All Refunds <small><?php echo $refundDataAvailable ? count($refundOrders) : '—'; ?></small></button>
                     <button type="button" onclick="window.DT_REFUNDS.filterByStatus('pending', this)" class="dt-refund-subnav-pill">Pending Follow-up <small><?php echo $refundDataAvailable ? $pendingCount : '—'; ?></small></button>
                     <button type="button" onclick="window.DT_REFUNDS.filterByStatus('processing', this)" class="dt-refund-subnav-pill">Gateway Follow-up <small><?php echo $refundDataAvailable ? $gatewayFollowupCount : '—'; ?></small></button>
-                    <button type="button" onclick="window.DT_REFUNDS.filterByStatus('settled', this)" class="dt-refund-subnav-pill">Refund Ledger Recorded <small><?php echo $refundLedgerAvailable ? $settledCount : '—'; ?></small></button>
+                    <button type="button" onclick="window.DT_REFUNDS.filterByStatus('settled', this)" class="dt-refund-subnav-pill">Refund Fully Reconciled <small><?php echo ($refundLedgerAvailable && $refundReconciliationAvailable) ? $settledCount : '—'; ?></small></button>
                 </div>
 
                 <!-- Toolbar & Debounced Live Search -->
@@ -345,12 +406,16 @@ try {
                                         $amount = (float)($ro['total_amount'] ?? 0);
                                         $payStatus = strtolower($ro['payment_status'] ?? '');
                                         $orderRefundLedger = $refundLedgerByOrder[(string)($ro['order_number'] ?? '')] ?? null;
+                                        $orderReconciliation = $refundReconciliationByOrder[(string)($ro['order_number'] ?? '')] ?? null;
+                                        $reconciliationStatus = strtolower((string)($orderReconciliation['status'] ?? ''));
+                                        $requiresRefundReview = in_array($reconciliationStatus, $refundReviewStatuses, true);
                                         $refundLedgerCount = (int)($orderRefundLedger['refund_count'] ?? 0);
                                         $refundLedgerAmount = (float)($orderRefundLedger['refund_amount'] ?? 0);
-                                        $isSettled = (in_array($payStatus, ['refunded', 'partially_refunded'], true) && $refundLedgerCount > 0);
-                                        $evidenceUnavailable = !$refundLedgerAvailable;
+                                        $isSettled = $reconciliationStatus === 'refunded_recorded';
+                                        $isPartialRefund = $reconciliationStatus === 'partial_refund_recorded';
+                                        $evidenceUnavailable = !$refundLedgerAvailable || !$refundReconciliationAvailable || $orderReconciliation === null;
                                         $notes = (string)($ro['notes'] ?? '');
-                                        $refundRequired = !$isSettled && (in_array($payStatus, ['refunded', 'partially_refunded'], true) ||
+                                        $refundRequired = !$isSettled && ($requiresRefundReview || in_array($payStatus, ['refunded', 'partially_refunded'], true) ||
                                             strpos($notes, '[paid_order_cancel_refund_required]') !== false
                                             || strpos($notes, '[late_payment_after_cancel_refund_required]') !== false
                                         );
@@ -361,11 +426,15 @@ try {
                                                 : ((strpos($paymentMethodKey, 'razorpay') !== false || strpos($paymentMethodKey, 'cashfree') !== false || strpos($paymentMethodKey, 'upi') !== false) ? 'gateway' : 'other'))
                                             : 'none';
                                         $statusClass = $isSettled ? 'delivered' : 'pending';
-                                        $statusLabel = $evidenceUnavailable ? 'Ledger Unavailable' : ($isSettled ? 'Refund Ledger Recorded' : ($refundRequired ? 'Refund Follow-up Required' : 'Partial Refund'));
+                                        $statusLabel = $evidenceUnavailable ? 'Reconciliation Unavailable' : ($isSettled ? 'Refund Fully Reconciled' : ($isPartialRefund ? 'Partial Refund — Follow-up' : ($refundRequired ? 'Refund Follow-up Required' : 'Review Required')));
                                         $dateStr = !empty($ro['created_at']) && strtotime((string)$ro['created_at']) !== false ? date('d M Y', strtotime((string)$ro['created_at'])) : 'Not recorded';
                                         $refundDateStr = !empty($orderRefundLedger['refund_date']) ? date('d M Y', strtotime($orderRefundLedger['refund_date'])) : 'Not recorded';
                                         $utrStr = htmlspecialchars('Not recorded', ENT_QUOTES, 'UTF-8');
-                                        $rowReason = $evidenceUnavailable ? 'Payment ledger could not be read; payout evidence is unknown.' : ($isSettled ? 'A refunded transaction row is recorded in the payment ledger.' : ($refundRequired ? 'Refund follow-up is required; no payout reference is recorded.' : 'Partial refund status is recorded; verify settlement details in the payment ledger.'));
+                                        $rowReason = $evidenceUnavailable
+                                            ? 'Payment ledger reconciliation is unavailable or no matching order record was returned; settlement evidence is unknown.'
+                                            : ($isSettled
+                                                ? 'The recorded refund total matches the order total and no reconciliation review flag remains.'
+                                                : (string)($orderReconciliation['notes'] ?? ($refundRequired ? 'Refund follow-up is required; settlement is not fully reconciled.' : 'Refund status requires review.')));
                                     ?>
                                     <tr data-refund-id="<?php echo htmlspecialchars($refId, ENT_QUOTES, 'UTF-8'); ?>"
                                         data-order-id="<?php echo htmlspecialchars((string)($ro['order_number'] ?: ('DTB-' . $ro['id'])), ENT_QUOTES, 'UTF-8'); ?>"
@@ -397,7 +466,8 @@ try {
                                                 <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
                                                 <span>Order: <?php echo number_format($amount, 2); ?></span>
                                             </span>
-                                            <span style="font-size:10.5px;color:<?php echo $isSettled ? '#15803D' : '#64748B'; ?>;">Refund recorded: <?php echo $isSettled ? '₹' . number_format($refundLedgerAmount, 2) : 'Not recorded'; ?></span>
+                                            <span style="font-size:10.5px;color:<?php echo $isSettled ? '#15803D' : ($refundLedgerCount > 0 ? '#B45309' : '#64748B'); ?>;">Refund ledger: <?php echo $refundLedgerCount > 0 ? '₹' . number_format($refundLedgerAmount, 2) : 'Not recorded'; ?></span>
+                                            <?php if ($isPartialRefund): ?><span style="font-size:10px;color:#B45309;">Remaining follow-up: ₹<?php echo number_format(max(0.0, $amount - $refundLedgerAmount), 2); ?></span><?php endif; ?>
                                             </div>
                                         </td>
                                         <td class="col-ref-status" style="white-space:nowrap;"><span class="dt-status-badge <?php echo $statusClass; ?>"><span class="dt-status-dot"></span><span><?php echo $statusLabel; ?></span></span></td>
@@ -411,11 +481,11 @@ try {
                                                     <svg viewBox="0 0 24 24" width="11.5" height="11.5" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
                                                     <span>View</span>
                                                 </button>
-                                                <button type="button" <?php echo $isSettled ? '' : 'disabled'; ?> onclick="window.DT_REFUNDS.downloadCreditNotePDF(<?php echo htmlspecialchars(json_encode((string)($refId), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($ordNum), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($refundLedgerAmount), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($custName), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)" class="dt-btn dt-btn-pale" style="height:28px; padding:0 9px; font-size:11px;" title="<?php echo $isSettled ? 'Recorded Refund Statement' : 'A matching refunded payment ledger row is required'; ?>">
+                                                <button type="button" <?php echo $isSettled ? '' : 'disabled'; ?> onclick="window.DT_REFUNDS.downloadCreditNotePDF(<?php echo htmlspecialchars(json_encode((string)($refId), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($ordNum), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($refundLedgerAmount), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($custName), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)" class="dt-btn dt-btn-pale" style="height:28px; padding:0 9px; font-size:11px;" title="<?php echo $isSettled ? 'Recorded Refund Statement' : 'A full matching refund and clear reconciliation are required'; ?>">
                                                     <svg viewBox="0 0 24 24" width="11.5" height="11.5" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
                                                     <span>Statement</span>
                                                 </button>
-                                                <button type="button" <?php echo $isSettled ? '' : 'disabled'; ?> onclick="window.DT_REFUNDS.shareWhatsApp(<?php echo htmlspecialchars(json_encode((string)($refId), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($refundLedgerAmount), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($custName), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)" class="dt-btn dt-btn-emerald" style="height:28px; padding:0 9px; font-size:11px; display:inline-flex; align-items:center; gap:4px;" title="<?php echo $isSettled ? 'Share recorded refund status' : 'A matching refunded payment ledger row is required'; ?>">
+                                                <button type="button" <?php echo $isSettled ? '' : 'disabled'; ?> onclick="window.DT_REFUNDS.shareWhatsApp(<?php echo htmlspecialchars(json_encode((string)($refId), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($refundLedgerAmount), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($custName), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)" class="dt-btn dt-btn-emerald" style="height:28px; padding:0 9px; font-size:11px; display:inline-flex; align-items:center; gap:4px;" title="<?php echo $isSettled ? 'Share fully reconciled refund status' : 'A full matching refund and clear reconciliation are required'; ?>">
                                                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
                                                     <span>WhatsApp</span>
                                                 </button>

@@ -486,3 +486,18 @@
 - The primary customer profile API forwarded arbitrary request fields to `Auth::updateProfile()`, allowing a signed-in customer with CSRF to set `gst_verified`. It now rejects that privileged field, passes only an explicit customer-editable allowlist, and returns a client error when a profile save fails.
 - Profile writes no longer accept `gst_verified` as a writable value. When a customer changes their GSTIN, the previous verification is cleared atomically; resubmitting the same GSTIN retains the existing state. An administrator's audited trade KYC approval sets the GST flag only when a valid GSTIN is present, and withdrawing/rejecting that KYC clears it. The audit records the previous and saved verification state.
 - Validation: full PHPUnit (262 tests, 1,632 assertions), report admin suite (267/267), API security suite (346/346), including a customer forgery attempt, ordinary profile-save control, and admin KYC approval path; PHP syntax checks for all changed PHP files; and `git diff --check` passed. Tests used isolated SQLite fixtures; no live customer or tax records were changed.
+
+## 407. Keep the P&L export alias on its matching report page
+
+- Export Studio accepts `pnl` as a supported direct-export type, while its page catalog intentionally presents P&L under the `revenue` report. A page request with `type=pnl` therefore passed validation but silently selected Sales. Page views now map the P&L alias to Revenue; direct P&L exports keep their existing type and download behavior.
+- Added a regression that checks the alias resolves to the Revenue & P&L catalog entry.
+- Validation: report admin suite, PHP syntax lint for the changed PHP files, and `git diff --check` passed. No report data was changed.
+
+## 408. Require amount-matched reconciliation before marking refunds settled
+
+- The refund queue previously treated any `refunded` transaction row as proof that a `refunded` or `partially_refunded` order was settled. A small refund could therefore enable a customer statement/share action and disappear from follow-up even when most of the order amount remained unpaid. It also omitted a saved refund transaction when its order still said `paid`.
+- Added a parameterized order-number filter to the shared reconciliation engine and wired the refund queue to use its canonical result. Only `refunded_recorded` counts as settled; partial refunds show the remaining follow-up amount, while amount mismatches and review flags remain pending. Statement and WhatsApp actions stay disabled unless the full amount reconciles without review flags. Reconciliation lookup failures fail closed and display an unknown-evidence notice.
+- Corrected the queue's KPI and descriptive text to report saved ledger reconciliation and follow-up values, not payout processing or unverified gateway/credit balances.
+- Refund rows now include orders with a saved refund transaction even when the order status disagrees, and that mismatch remains visible in the follow-up count.
+- Added isolated SQLite regressions for filtered reconciliation and strengthened refund-page checks for full, partial, mismatched, and unavailable evidence. The P&L alias regression was corrected to match the report catalog source.
+- Validation: PHPUnit (262 tests, 1,632 assertions), comprehensive application suite (388/388), API security suite (346/346), payment admin suite (176/176), report admin suite (268/268), full PHP syntax lint (2,223 files, 0 errors), and `git diff --check` passed. Reconciliation changes used isolated SQLite fixtures; no production order or payment data was changed.
