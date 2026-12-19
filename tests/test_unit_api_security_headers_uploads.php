@@ -1957,13 +1957,58 @@ run_test("Sec55.4s15: Quick view escapes catalog fields and restricts media sour
     $quickview = (string)file_get_contents(__DIR__ . '/../Shared/quickview.php');
     return str_contains($quickview, 'function escapeQvHtml(value)')
         && str_contains($quickview, 'function safeQvImage(value)')
-        && str_contains($quickview, "var productName = escapeQvHtml(p.name || p.title || 'Ethnic Attire')")
+        && str_contains($quickview, 'var productName = escapeQvHtml(savedName);')
         && str_contains($quickview, "var badgeText = escapeQvHtml(p.badge || '')")
         && str_contains($quickview, 'escapeQvHtml(s)')
         && str_contains($quickview, 'safeQvImage(p.image ||')
         && str_contains($quickview, "Object.prototype.hasOwnProperty.call(colorHexMap, colorName)")
         && str_contains($quickview, "escapeQvHtml('https://api.whatsapp.com/send?")
         && !str_contains($quickview, "'<h2 class=\"modal-name\">' + p.name");
+});
+run_test("Sec55.4s15a: Quick view never invents missing product details, options, or photos", function() {
+    $quickview = (string)file_get_contents(__DIR__ . '/../Shared/quickview.php');
+    $quickViewStart = strpos($quickview, 'window.openQV = function(id)');
+    $quickViewEnd = $quickViewStart === false ? false : strpos($quickview, 'window.openQuickView = window.openQV;', $quickViewStart);
+    $quickViewController = ($quickViewStart !== false && $quickViewEnd !== false)
+        ? substr($quickview, $quickViewStart, $quickViewEnd - $quickViewStart)
+        : '';
+    return $quickViewController !== ''
+        && str_contains($quickViewController, 'window.currentQVProduct = null;')
+        && str_contains($quickViewController, "window.showToast('This product is no longer available.', 'error')")
+        && str_contains($quickViewController, 'No size information listed')
+        && str_contains($quickViewController, 'No colour information listed')
+        && str_contains($quickview, 'return [safeQvImage(p.image || p.primary_image || \'\')];')
+        && str_contains($quickViewController, 'Number.isFinite(productPrice) && productPrice > 0')
+        && str_contains($quickViewController, 'Price on request')
+        && !str_contains($quickViewController, 'x.name == lookup')
+        && !str_contains($quickViewController, 'Fallback product if not in array')
+        && !str_contains($quickViewController, '/assets/images/product1.png')
+        && !str_contains($quickViewController, "['Free Size']")
+        && !str_contains($quickViewController, "['Standard']");
+});
+run_test("Sec55.4s15b: Product details modal uses only saved attributes and neutral unknown states", function() {
+    $quickview = (string)file_get_contents(__DIR__ . '/../Shared/quickview.php');
+    $controllerStart = strpos($quickview, 'window.openProductDetails = function(id)');
+    $controllerEnd = $controllerStart === false ? false : strpos($quickview, 'window.closeProductDetails = function()', $controllerStart);
+    $controller = ($controllerStart !== false && $controllerEnd !== false)
+        ? substr($quickview, $controllerStart, $controllerEnd - $controllerStart)
+        : '';
+    return $controller !== ''
+        && str_contains($controller, 'var p = hasLookup ? products.find(function(x)')
+        && str_contains($controller, 'window.closeProductDetails();')
+        && str_contains($controller, 'p.description || p.short_description')
+        && str_contains($controller, 'p.fabric || p.material || \'Not specified\'')
+        && str_contains($controller, "savedStock === true || savedStock === 1 || savedStock === '1'")
+        && str_contains($controller, 'Not listed')
+        && str_contains($controller, 'Price on request')
+        && !str_contains($controller, 'x.name == lookup')
+        && !str_contains($controller, "p = id;")
+        && !str_contains($controller, "'/assets/images/product1.png'")
+        && !str_contains($controller, "['Free Size']")
+        && !str_contains($controller, "['Standard']")
+        && !str_contains($quickview, '<span class="pd-size-pill">Free Size</span>')
+        && !str_contains($quickview, '<span class="pd-size-pill">Maroon</span>')
+        && !str_contains($quickview, 'Handcrafted luxury ethnic wear from DT Brand');
 });
 
 run_test("Sec55.4s16: Shoppable reels restrict media kinds, protocols, and embed hosts", function() {

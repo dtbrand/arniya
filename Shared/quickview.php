@@ -453,6 +453,11 @@ body.qv-modal-open #dtMobileBottomNav {
     align-items: center;
     padding: 2px 0;
 }
+.qv-no-option {
+    color: #64748B;
+    font-size: 0.76rem;
+    font-weight: 600;
+}
 .pdp-size-btn {
     min-width: 44px;
     height: 33px;
@@ -545,6 +550,12 @@ body.qv-modal-open #dtMobileBottomNav {
 .pdp-buy-btn:hover, .pdp-buy-btn:active {
     background: linear-gradient(135deg, #7A5C1B 0%, #4D390E 100%);
     transform: scale(0.98);
+}
+.pdp-atc-btn:disabled, .pdp-buy-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+    transform: none;
+    box-shadow: none;
 }
 .pdp-buy-btn svg {
     width: 14px; height: 14px; fill: currentColor; stroke: currentColor; stroke-width: 1; flex-shrink: 0;
@@ -710,20 +721,20 @@ body.qv-modal-open #dtMobileBottomNav {
                     <div class="pd-meta-row">
                         <span class="pd-meta-label">Available Sizes:</span>
                         <div class="pd-size-pills" id="pdSizesWrap">
-                            <span class="pd-size-pill">Free Size</span>
+                            <span class="pd-size-pill">Not listed</span>
                         </div>
                     </div>
 
                     <div class="pd-meta-row">
                         <span class="pd-meta-label">Available Colours:</span>
                         <div class="pd-size-pills" id="pdColorsWrap">
-                            <span class="pd-size-pill">Maroon</span>
+                            <span class="pd-size-pill">Not listed</span>
                         </div>
                     </div>
 
                     <div class="pd-meta-row">
                         <span class="pd-meta-label">Fabric:</span>
-                        <span id="pdFabricVal" style="font-weight:700; color:var(--dark-text);">Pure Silk</span>
+                        <span id="pdFabricVal" style="font-weight:700; color:var(--dark-text);">Not specified</span>
                     </div>
                 </div>
             </div>
@@ -732,7 +743,7 @@ body.qv-modal-open #dtMobileBottomNav {
             <div class="pd-desc-box">
                 <h4 class="pd-section-title"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-2px;margin-right:5px;"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>Full Product Description</h4>
                 <p class="pd-full-desc" id="pdFullDesc">
-                    Handcrafted luxury ethnic wear from DT Brand's Heritage Collection. Features premium fabric draping, authentic hand-finished weave, and timeless royal elegance.
+                    No saved product description is available.
                 </p>
             </div>
 
@@ -742,23 +753,23 @@ body.qv-modal-open #dtMobileBottomNav {
                 <div class="pd-specs-grid">
                     <div class="pd-spec-item">
                         <span class="pd-spec-label">Fabric</span>
-                        <span class="pd-spec-val" id="pdSpecFabric">Pure Silk</span>
+                        <span class="pd-spec-val" id="pdSpecFabric">Not specified</span>
                     </div>
                     <div class="pd-spec-item">
                         <span class="pd-spec-label">Available Colours</span>
-                        <span class="pd-spec-val" id="pdSpecColor">Maroon</span>
+                        <span class="pd-spec-val" id="pdSpecColor">Not listed</span>
                     </div>
                     <div class="pd-spec-item">
                         <span class="pd-spec-label">Category</span>
-                        <span class="pd-spec-val" id="pdSpecCategory">Sarees</span>
+                        <span class="pd-spec-val" id="pdSpecCategory">Not specified</span>
                     </div>
                     <div class="pd-spec-item">
                         <span class="pd-spec-label">Stock Status</span>
-                        <span class="pd-spec-val" id="pdStockVal">In Stock</span>
+                        <span class="pd-spec-val" id="pdStockVal">Not specified</span>
                     </div>
                     <div class="pd-spec-item">
                         <span class="pd-spec-label">Care Instructions</span>
-                        <span class="pd-spec-val">Dry Clean Only</span>
+                        <span class="pd-spec-val">Refer to the saved product care information.</span>
                     </div>
                     <div class="pd-spec-item">
                         <span class="pd-spec-label">Delivery</span>
@@ -771,11 +782,11 @@ body.qv-modal-open #dtMobileBottomNav {
             <div class="pd-assurance-box">
                 <div class="pd-assure-item">
                     <svg viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
-                    <span>100% Original Product</span>
+                    <span>Product details are shown as saved by the store.</span>
                 </div>
                 <div class="pd-assure-item">
                     <svg viewBox="0 0 24 24"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>
-                    <span>Fast Express Delivery & 7-Day Fast Exchange</span>
+                    <span>Delivery and return options are shown at checkout.</span>
                 </div>
             </div>
         </div>
@@ -831,21 +842,13 @@ body.qv-modal-open #dtMobileBottomNav {
         }
     }
 
-    // Helper to generate photo variations for catalog items
+    // Use only media saved for this product; unrelated stock photos can
+    // misrepresent the item when its gallery contains one image.
     function getProductImages(p) {
         if (p.gallery && Array.isArray(p.gallery) && p.gallery.length > 0) {
-            return p.gallery.map(safeQvImage).filter(Boolean);
+            return Array.from(new Set(p.gallery.map(safeQvImage).filter(Boolean)));
         }
-        var baseImg = safeQvImage(p.image || '/assets/images/product1.png');
-        var list = [baseImg];
-        var pid = parseInt(String(p.id).replace(/[^0-9]/g, ''), 10) || 1;
-        var p1 = ((pid) % 8) + 1;
-        var p2 = ((pid + 1) % 8) + 1;
-        var p3 = ((pid + 2) % 8) + 1;
-        list.push('/assets/images/product' + p1 + '.png');
-        list.push('/assets/images/product' + p2 + '.png');
-        list.push('/assets/images/product' + p3 + '.png');
-        return Array.from(new Set(list));
+        return [safeQvImage(p.image || p.primary_image || '')];
     }
 
     window.qvSliderInterval = null;
@@ -856,47 +859,40 @@ body.qv-modal-open #dtMobileBottomNav {
         if (!overlay || !content) return;
 
         var products = window.allProducts || window.catalogProducts || window.products || window.shopProductsData || [];
-        var p = null;
-        if (typeof id === 'object' && id !== null) {
-            p = id;
-        } else {
-            p = products.find(function(x) { 
-                return x && (x.id == id || String(x.id) === String(id) || String(x.sku) === String(id) || (x.name && x.name == id)); 
-            });
-        }
-        if (!p) {
-            // Fallback product if not in array
-            p = {
-                id: id,
-                name: "DT Brand's Ethnic Saree",
-                price: 4999,
-                old_price: 6999,
-                image: '/assets/images/product1.png',
-                category: 'Sarees',
-                fabric: 'Pure Silk',
-                color: 'Gold'
-            };
+        var lookup = (typeof id === 'object' && id !== null) ? (id.id || id.sku) : id;
+        var hasLookup = lookup !== undefined && lookup !== null && String(lookup).trim() !== '';
+        var p = hasLookup ? products.find(function(x) {
+            return x && (x.id == lookup || String(x.id) === String(lookup) || String(x.sku) === String(lookup));
+        }) : null;
+        var savedName = p ? String(p.name || p.title || '').trim() : '';
+        if (!p || !savedName) {
+            window.currentQVProduct = null;
+            window.closeQV();
+            if (typeof window.showToast === 'function') {
+                window.showToast('This product is no longer available.', 'error');
+            }
+            return;
         }
 
         window.currentQVProduct = p;
 
         /* Sizes list */
-        var sizeArr = (Array.isArray(p.size) ? p.size : ['Free Size']).slice(0, 30);
-        var sizeBtnsHtml = sizeArr.map(function(s, idx) {
+        var sizeArr = (Array.isArray(p.size) ? p.size : []).filter(function(value) { return String(value || '').trim() !== ''; }).slice(0, 30);
+        var sizeBtnsHtml = sizeArr.length ? sizeArr.map(function(s, idx) {
             var sizeLabel = escapeQvHtml(s);
             return '<button type="button" class="pdp-size-btn ' + (idx === 0 ? 'active' : '') + '" data-sz="' + sizeLabel + '">' + sizeLabel + '</button>';
-        }).join('');
+        }).join('') : '<span class="qv-no-option">No size information listed</span>';
 
         /* Colours list */
-        var colorArr = (Array.isArray(p.colors) ? p.colors : (p.color ? [p.color] : ['Standard'])).slice(0, 30);
-        var defaultColor = escapeQvHtml(colorArr[0] || 'Standard');
+        var colorArr = (Array.isArray(p.colors) ? p.colors : (p.color ? [p.color] : [])).filter(function(value) { return String(value || '').trim() !== ''; }).slice(0, 30);
+        var defaultColor = escapeQvHtml(colorArr[0] || 'Not specified');
 
-        var colorSwatchesHtml = colorArr.map(function(c, idx) {
+        var colorSwatchesHtml = colorArr.length ? colorArr.map(function(c, idx) {
             var colorName = String(c == null ? '' : c);
             var hex = Object.prototype.hasOwnProperty.call(colorHexMap, colorName) ? colorHexMap[colorName] : '#8A681F';
             var safeColorName = escapeQvHtml(colorName);
             return '<button type="button" class="pdp-color-btn ' + (idx === 0 ? 'active' : '') + '" data-color="' + safeColorName + '" style="background-color: ' + hex + ';" title="' + safeColorName + '" aria-label="' + safeColorName + '"><span class="pdp-color-inner-dot"></span></button>';
-        }).join('');
+        }).join('') : '<span class="qv-no-option">No colour information listed</span>';
 
         var isWish = false;
         if (Array.isArray(window.wishlistState)) {
@@ -906,9 +902,13 @@ body.qv-modal-open #dtMobileBottomNav {
         // Get multiple photos for this product
         var imagesList = getProductImages(p).slice(0, 12);
         if (!imagesList.length) imagesList = ['/assets/images/no-image.svg'];
-        var productName = escapeQvHtml(p.name || p.title || 'Ethnic Attire');
+        var productName = escapeQvHtml(savedName);
         var badgeText = escapeQvHtml(p.badge || '');
         var discountValue = Number(p.discount);
+        var productPrice = Number(p.price);
+        var hasValidPrice = Number.isFinite(productPrice) && productPrice > 0;
+        var formattedProductPrice = hasValidPrice ? productPrice.toLocaleString('en-IN') : '';
+        var whatsappPriceText = hasValidPrice ? ' (₹' + formattedProductPrice + ')' : ' (price on request)';
         var maxSlides = imagesList.length;
         var currentSlideIndex = 0;
 
@@ -954,11 +954,11 @@ body.qv-modal-open #dtMobileBottomNav {
                 '<!-- Exact PDP Matching Price Card -->' +
                 '<div class="qv-price-card">' +
                     '<div class="qv-price-main-row">' +
-                        '<span class="qv-price-val">₹' + Number(p.price).toLocaleString('en-IN') + '</span>' +
-                        (p.old_price ? '<span class="qv-mrp-val">MRP ₹' + Number(p.old_price).toLocaleString('en-IN') + '</span>' : '') +
+                        '<span class="qv-price-val">' + (hasValidPrice ? '₹' + formattedProductPrice : 'Price on request') + '</span>' +
+                        (Number.isFinite(Number(p.old_price)) && Number(p.old_price) > 0 ? '<span class="qv-mrp-val">MRP ₹' + Number(p.old_price).toLocaleString('en-IN') + '</span>' : '') +
                         (Number.isFinite(discountValue) && discountValue > 0 && discountValue <= 100 ? '<span class="qv-discount-badge">' + discountValue + '% OFF</span>' : '') +
                     '</div>' +
-                    '<span class="qv-tax-line">Inclusive of all taxes &bull; 100% Authentic Silk Craftsmanship</span>' +
+                    '<span class="qv-tax-line">' + (hasValidPrice ? 'Taxes and delivery charges are shown at checkout.' : 'Contact us on WhatsApp for pricing.') + '</span>' +
                 '</div>' +
 
                 '<!-- Single Piece Mode: Colour Swatches -->' +
@@ -988,11 +988,11 @@ body.qv-modal-open #dtMobileBottomNav {
                 '<!-- Exact PDP Matching Action Buttons -->' +
                 '<div class="pdp-actions-container">' +
                     '<div class="pdp-btn-row">' +
-                        '<button type="button" class="pdp-atc-btn" id="qvAtc">' +
+                        '<button type="button" class="pdp-atc-btn" id="qvAtc"' + (hasValidPrice ? '' : ' disabled aria-disabled="true" title="Price is available on request"') + '>' +
                             '<svg viewBox="0 0 24 24"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>' +
                             '<span>ADD TO BAG</span>' +
                         '</button>' +
-                        '<button type="button" class="pdp-buy-btn" id="qvBuyNow">' +
+                        '<button type="button" class="pdp-buy-btn" id="qvBuyNow"' + (hasValidPrice ? '' : ' disabled aria-disabled="true" title="Price is available on request"') + '>' +
                             '<svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>' +
                             '<span>BUY NOW</span>' +
                         '</button>' +
@@ -1002,7 +1002,7 @@ body.qv-modal-open #dtMobileBottomNav {
                             '<svg viewBox="0 0 24 24"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>' +
                             '<span>WISHLIST</span>' +
                         '</button>' +
-                        '<a href="' + escapeQvHtml('https://api.whatsapp.com/send?phone=917046363528&text=' + encodeURIComponent('Hi DT Brand, I am interested in ' + (p.name || 'this product') + ' (₹' + (p.price || 0) + '). Please share details.')) + '" target="_blank" rel="noopener noreferrer" class="pdp-wa-order-btn" id="qvWaBtn">' +
+                        '<a href="' + escapeQvHtml('https://api.whatsapp.com/send?phone=917046363528&text=' + encodeURIComponent('Hi DT Brand, I am interested in ' + savedName + whatsappPriceText + '. Please share details.')) + '" target="_blank" rel="noopener noreferrer" class="pdp-wa-order-btn" id="qvWaBtn">' +
                             '<svg viewBox="0 0 24 24"><path d="M12.04 2c-5.46 0-9.91 4.45-9.91 9.91 0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.816 9.816 0 0 0 12.04 2z"/></svg>' +
                             '<span>WHATSAPP ORDER</span>' +
                         '</a>' +
@@ -1012,11 +1012,11 @@ body.qv-modal-open #dtMobileBottomNav {
                 '<div class="modal-perks">' +
                     '<div class="m-perk-item">' +
                         '<svg viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>' +
-                        '<span>100% Original Authentic Product</span>' +
+                        '<span>Product details are shown as saved by the store.</span>' +
                     '</div>' +
                     '<div class="m-perk-item">' +
                         '<svg viewBox="0 0 24 24"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>' +
-                        '<span>Fast Express Delivery & Fast Exchange</span>' +
+                        '<span>Delivery and return options are shown at checkout.</span>' +
                     '</div>' +
                 '</div>' +
             '</div>';
@@ -1287,17 +1287,29 @@ body.qv-modal-open #dtMobileBottomNav {
         if (!modal) return;
 
         var products = window.allProducts || window.catalogProducts || window.products || [];
-        var p = products.find(function(x) { return x.id == id || String(x.id) === String(id) || String(x.sku) === String(id); });
-        if (!p && typeof id === 'object' && id !== null) p = id;
-        if (!p) return;
+        var lookup = (typeof id === 'object' && id !== null) ? (id.id || id.sku) : id;
+        var hasLookup = lookup !== undefined && lookup !== null && String(lookup).trim() !== '';
+        var p = hasLookup ? products.find(function(x) {
+            return x && (x.id == lookup || String(x.id) === String(lookup) || String(x.sku) === String(lookup));
+        }) : null;
+        var savedName = p ? String(p.name || p.title || '').trim() : '';
+        if (!p || !savedName) {
+            window.closeProductDetails();
+            if (typeof window.showToast === 'function') {
+                window.showToast('This product is no longer available.', 'error');
+            }
+            return;
+        }
 
-        document.getElementById('pdTitle').textContent = p.name;
-        document.getElementById('pdCategory').textContent = (p.category || 'Ethnic Wear') + ' &bull; DT Brand\'s Luxury';
-        document.getElementById('pdImg').src = safeQvImage(p.image || '/assets/images/product1.png');
-        document.getElementById('pdPrice').textContent = '₹' + Number(p.price).toLocaleString('en-IN');
+        document.getElementById('pdTitle').textContent = savedName;
+        document.getElementById('pdCategory').textContent = (p.category || 'Not specified') + ' · DT Brand\'s';
+        document.getElementById('pdImg').src = safeQvImage(p.image || p.primary_image || '');
+        var pdPrice = Number(p.price);
+        document.getElementById('pdPrice').textContent = (Number.isFinite(pdPrice) && pdPrice > 0) ? '₹' + pdPrice.toLocaleString('en-IN') : 'Price on request';
+        document.getElementById('pdFullDesc').textContent = p.description || p.short_description || 'No saved product description is available.';
         
         var oldPriceEl = document.getElementById('pdOldPrice');
-        if (p.old_price) {
+        if (Number.isFinite(Number(p.old_price)) && Number(p.old_price) > 0) {
             oldPriceEl.textContent = '₹' + Number(p.old_price).toLocaleString('en-IN');
             oldPriceEl.style.display = 'inline';
         } else {
@@ -1305,8 +1317,9 @@ body.qv-modal-open #dtMobileBottomNav {
         }
 
         var discountEl = document.getElementById('pdDiscountVal');
-        if (p.discount) {
-            discountEl.textContent = p.discount + '% OFF';
+        var pdDiscount = Number(p.discount);
+        if (Number.isFinite(pdDiscount) && pdDiscount > 0 && pdDiscount <= 100) {
+            discountEl.textContent = pdDiscount + '% OFF';
             discountEl.style.display = 'inline-block';
         } else {
             discountEl.textContent = 'Best Luxury Price';
@@ -1315,26 +1328,29 @@ body.qv-modal-open #dtMobileBottomNav {
         /* Sizes */
         var sizesWrap = document.getElementById('pdSizesWrap');
         if (sizesWrap) {
-            var szs = Array.isArray(p.size) ? p.size : ['Free Size'];
-            sizesWrap.innerHTML = szs.slice(0, 30).map(function(s) { return '<span class="pd-size-pill">' + escapeQvHtml(s) + '</span>'; }).join('');
+            var szs = (Array.isArray(p.size) ? p.size : []).filter(function(value) { return String(value || '').trim() !== ''; }).slice(0, 30);
+            sizesWrap.innerHTML = szs.length ? szs.map(function(s) { return '<span class="pd-size-pill">' + escapeQvHtml(s) + '</span>'; }).join('') : '<span class="pd-size-pill">Not listed</span>';
         }
 
         /* Colours */
         var colorsWrap = document.getElementById('pdColorsWrap');
         if (colorsWrap) {
-            var cols = Array.isArray(p.colors) ? p.colors : (p.color ? [p.color] : ['Standard']);
-            colorsWrap.innerHTML = cols.map(function(c) {
+            var cols = (Array.isArray(p.colors) ? p.colors : (p.color ? [p.color] : [])).filter(function(value) { return String(value || '').trim() !== ''; }).slice(0, 30);
+            colorsWrap.innerHTML = cols.length ? cols.map(function(c) {
                 var colorName = String(c == null ? '' : c);
                 var hex = Object.prototype.hasOwnProperty.call(colorHexMap, colorName) ? colorHexMap[colorName] : '#8A681F';
                 return '<span class="pd-size-pill" style="display:inline-flex; align-items:center; gap:5px;"><span style="width:8px; height:8px; border-radius:50%; background:' + hex + '; display:inline-block; border:1px solid rgba(0,0,0,0.2);"></span>' + escapeQvHtml(colorName) + '</span>';
-            }).slice(0, 30).join('');
+            }).join('') : '<span class="pd-size-pill">Not listed</span>';
         }
 
-        document.getElementById('pdFabricVal').textContent = p.fabric || 'Pure Silk';
-        document.getElementById('pdSpecFabric').textContent = p.fabric || 'Pure Silk';
-        document.getElementById('pdSpecColor').textContent = (Array.isArray(p.colors) ? p.colors.join(', ') : (p.color || 'Standard'));
-        document.getElementById('pdSpecCategory').textContent = p.category || 'Ethnic Wear';
-        document.getElementById('pdStockVal').textContent = (p.in_stock !== false ? 'In Stock (Ready to Ship)' : 'Made to Order');
+        document.getElementById('pdFabricVal').textContent = p.fabric || p.material || 'Not specified';
+        document.getElementById('pdSpecFabric').textContent = p.fabric || p.material || 'Not specified';
+        document.getElementById('pdSpecColor').textContent = (Array.isArray(p.colors) ? p.colors.filter(Boolean).join(', ') : (p.color || 'Not listed')) || 'Not listed';
+        document.getElementById('pdSpecCategory').textContent = p.category || 'Not specified';
+        var savedStock = p.in_stock;
+        document.getElementById('pdStockVal').textContent = (savedStock === true || savedStock === 1 || savedStock === '1')
+            ? 'In Stock'
+            : (savedStock === false || savedStock === 0 || savedStock === '0' ? 'Out of Stock' : 'Not specified');
 
         modal.removeAttribute('inert');
         modal.classList.add('active');

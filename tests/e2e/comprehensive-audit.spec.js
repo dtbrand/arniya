@@ -39,6 +39,47 @@ test.describe('DT Brand\'s Master Comprehensive E2E & Real-World UI Audit', () =
     }
   });
 
+  test('1a. Quick view refuses missing products and unknown price or option data', async ({ page }) => {
+    await page.goto('/shop.php', { waitUntil: 'domcontentloaded' });
+    await page.evaluate(() => {
+      window.allProducts = [];
+      window.catalogProducts = [];
+      window.products = [];
+      window.shopProductsData = [];
+      window.openQV({ id: 999999999, name: 'Invented product', price: 1, image: '/invented.jpg' });
+      window.openProductDetails({ id: 999999999, name: 'Invented product', price: 1, image: '/invented.jpg' });
+    });
+
+    await expect(page.locator('#quickViewOverlay')).not.toHaveClass(/open/);
+    await expect(page.locator('#quickModalContent')).not.toContainText('Invented product');
+    await expect(page.locator('#productDetailsModal')).not.toHaveClass(/active/);
+    await expect(page.locator('#toastContainer')).toContainText('This product is no longer available.');
+    await expect.poll(() => page.evaluate(() => window.currentQVProduct)).toBeNull();
+
+    await page.evaluate(() => {
+      const savedCatalogItem = { id: 987654321, name: 'Saved catalog item', price: null };
+      window.allProducts = [savedCatalogItem];
+      window.catalogProducts = [savedCatalogItem];
+      window.products = [savedCatalogItem];
+      window.shopProductsData = [savedCatalogItem];
+      window.openQV(savedCatalogItem.id);
+    });
+    await expect(page.locator('.qv-price-val')).toHaveText('Price on request');
+    await expect(page.locator('#qvAtc')).toBeDisabled();
+    await expect(page.locator('#qvBuyNow')).toBeDisabled();
+    await expect(page.locator('#quickModalContent')).not.toContainText('₹NaN');
+
+    await page.evaluate(() => {
+      window.closeQV();
+      window.openProductDetails(987654321);
+    });
+    await expect(page.locator('#productDetailsModal')).toHaveClass(/active/);
+    await expect(page.locator('#pdPrice')).toHaveText('Price on request');
+    await expect(page.locator('#pdSizesWrap')).toHaveText('Not listed');
+    await expect(page.locator('#pdStockVal')).toHaveText('Not specified');
+    await expect(page.locator('#productDetailsModal')).not.toContainText('₹NaN');
+  });
+
   test('2. Product Detail Page (PDP): Gallery, Pricing, and Actions', async ({ page }) => {
     await page.goto('/shop.php', { waitUntil: 'domcontentloaded' });
     const firstProduct = page.locator('.product-card a, .product-card').first();
