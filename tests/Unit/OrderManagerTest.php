@@ -795,6 +795,7 @@ class OrderManagerTest extends TestCase
         // Client attempts to claim 3,000 discount — server ignores and grants authoritative 1,600
         $order1 = OrderManager::createOrder([
             'customer_name' => 'Coupon Hunter',
+            'customer_phone' => '9825012345',
             'coupon_code' => 'DIWALI10',
             'discount' => 3000.00, // Tampered client value
             'items' => [['id' => 501, 'quantity' => 2]]
@@ -808,6 +809,7 @@ class OrderManagerTest extends TestCase
         // B. Flat coupon FLAT500 on 1 unit = 8,000 subtotal
         $order2 = OrderManager::createOrder([
             'customer_name' => 'Flat Coupon User',
+            'customer_phone' => '9825012346',
             'coupon_code' => 'FLAT500',
             'items' => [['id' => 501, 'quantity' => 1]]
         ]);

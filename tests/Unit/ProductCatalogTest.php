@@ -313,6 +313,15 @@ class ProductCatalogTest extends TestCase
         return $data;
     }
 
+    private function createInventoryLedger(PDO $pdo): void
+    {
+        $pdo->exec('CREATE TABLE inventory_ledger (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER NOT NULL, variant_id INTEGER,
+            sku TEXT, movement_type TEXT, previous_qty INTEGER, adjustment_qty INTEGER, new_qty INTEGER,
+            reason TEXT, reference_id TEXT, operator TEXT, created_at TEXT
+        )');
+    }
+
     // ─── Offline Empty-Grid Resilience Tests ─────────────────────────────────
 
     public function testGetAllReturnsEmptyWhenDatabaseUnreachable(): void
@@ -1021,6 +1030,7 @@ class ProductCatalogTest extends TestCase
     {
         $pdo = $this->createSqliteCatalog();
         $this->seedCatalog($pdo);
+        $this->createInventoryLedger($pdo);
         Database::setPdo($pdo, false);
 
         $belowExisting = ProductCatalog::update(1, $this->withStockSnapshot($pdo, 1, ['stock_qty' => 34]));
@@ -1075,6 +1085,7 @@ class ProductCatalogTest extends TestCase
     {
         $pdo = $this->createSqliteCatalog();
         $this->seedCatalog($pdo);
+        $this->createInventoryLedger($pdo);
         Database::setPdo($pdo, false);
 
         $result = ProductCatalog::update(1, $this->withStockSnapshot($pdo, 1, [
@@ -1187,6 +1198,27 @@ class ProductCatalogTest extends TestCase
         $this->assertTrue($safeArchive['success']);
         $this->assertTrue($safeArchive['archived'], 'A variant referenced by order and ledger history remains stored as inactive.');
         $this->assertSame(2, (int)$pdo->query('SELECT COUNT(*) FROM product_variants WHERE product_id = 1')->fetchColumn());
+    }
+
+    public function testVariantStockEditRollsBackWhenInventoryLedgerIsUnavailable(): void
+    {
+        $pdo = $this->createSqliteCatalog();
+        $this->seedCatalog($pdo);
+        Database::setPdo($pdo, false);
+
+        $result = ProductCatalog::update(1, $this->withStockSnapshot($pdo, 1, [
+            'title' => 'This edit must roll back',
+            'variants' => [
+                ['id' => 1, 'color' => 'Royal Crimson', 'size' => 'Free Size', 'sku' => 'DT-KANJI-01-CRIMSON', 'stock_qty' => 21],
+                ['id' => 2, 'color' => 'Peacock Blue', 'size' => 'Free Size', 'sku' => 'DT-KANJI-01-BLUE', 'stock_qty' => 15],
+            ],
+        ]));
+
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('inventory ledger is unavailable or incomplete', strtolower((string)($result['message'] ?? '')));
+        $this->assertSame('Kanjivaram Pure Zari Bridal Saree', $pdo->query('SELECT title FROM products WHERE id = 1')->fetchColumn());
+        $this->assertSame(35, (int)$pdo->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn());
+        $this->assertSame(20, (int)$pdo->query('SELECT stock_qty FROM product_variants WHERE id = 1')->fetchColumn());
     }
 
     public function testVariantPayloadCannotClaimAnotherProductsVariantId(): void

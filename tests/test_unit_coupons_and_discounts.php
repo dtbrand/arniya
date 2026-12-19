@@ -210,7 +210,7 @@ assertCondition(!empty($usageRow), "Row inserted in coupon_usages ledger");
 assertCondition((float)$usageRow['discount_amount'] == 200.0, "Discount amount matches 200.00 in ledger");
 assertCondition($usageRow['customer_phone'] === '9876543210', "Customer phone recorded in ledger");
 $sqlite->exec("CREATE TRIGGER reject_coupon_usage BEFORE INSERT ON coupon_usages BEGIN SELECT RAISE(ABORT, 'test usage ledger failure'); END");
-$failedRedemption = DiscountEngine::recordRedemption('UNIVERSAL10', 991, 'DT-ORD-FAIL-LEDGER', 42, '9876543210', 'Test Customer', 200.0, 2000.0, 'customer');
+$failedRedemption = DiscountEngine::recordRedemption('UNIVERSAL10', 991, 'DT-ORD-FAIL-LEDGER', 43, '9825012346', 'Test Customer', 200.0, 2000.0, 'customer');
 $afterFailedRedemptionCount = (int)$sqlite->query("SELECT used_count FROM coupons WHERE code = 'UNIVERSAL10'")->fetchColumn();
 $sqlite->exec('DROP TRIGGER reject_coupon_usage');
 assertCondition($failedRedemption === false && $afterFailedRedemptionCount === 6, "Coupon counter rolls back when usage history insert fails");

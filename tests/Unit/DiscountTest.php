@@ -40,8 +40,41 @@ class DiscountTest extends TestCase
                 discount_value REAL NOT NULL,
                 min_order_value REAL DEFAULT 0,
                 max_discount REAL DEFAULT 0,
-                status TEXT DEFAULT 'active'
+                status TEXT DEFAULT 'active',
+                usage_limit INTEGER DEFAULT 1000,
+                used_count INTEGER DEFAULT 0,
+                times_used INTEGER DEFAULT 0,
+                per_user_limit INTEGER DEFAULT 0,
+                channel TEXT DEFAULT 'all',
+                starts_at TEXT DEFAULT NULL,
+                expires_at TEXT DEFAULT NULL
             )
+        ");
+        $pdo->exec("
+            CREATE TABLE coupon_usages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                coupon_id INTEGER NULL,
+                coupon_code TEXT NOT NULL,
+                order_id INTEGER NULL,
+                order_number TEXT NULL,
+                customer_id INTEGER NULL,
+                customer_phone TEXT NULL,
+                customer_name TEXT NULL,
+                order_subtotal REAL DEFAULT 0,
+                discount_amount REAL DEFAULT 0,
+                channel TEXT DEFAULT 'customer',
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE coupon_audit_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                coupon_id INTEGER NULL,
+                coupon_code TEXT NOT NULL,
+                action TEXT NOT NULL,
+                actor TEXT DEFAULT 'Admin',
+                ip_address TEXT NULL,
+                details TEXT NULL,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            );
         ");
         $pdo->exec("
             INSERT INTO coupons (code, discount_type, discount_value, min_order_value, max_discount, status) VALUES
@@ -155,6 +188,45 @@ class DiscountTest extends TestCase
         $this->assertContains('FLAT500', $codes);
         $this->assertContains('MEGA50CAP', $codes);
         $this->assertNotContains('EXPIRED20', $codes);
+    }
+
+    public function testRedemptionRechecksGlobalAndPerUserLimitsInsideTheTransaction(): void
+    {
+        Database::setPdo($this->testPdo);
+        $this->testPdo->exec("INSERT INTO coupons (code, discount_type, discount_value, usage_limit, per_user_limit) VALUES
+            ('LOCKED-OUT', 'flat', 100, 1, 10),
+            ('USER-ONCE', 'flat', 100, 10, 1)");
+
+        $globalPreviewA = DiscountEngine::applyCoupon('LOCKED-OUT', 1000.0, null, 'customer', '9825012345', 10);
+        $globalPreviewB = DiscountEngine::applyCoupon('LOCKED-OUT', 1000.0, null, 'customer', '9825098765', 11);
+        self::assertTrue($globalPreviewA['valid']);
+        self::assertTrue($globalPreviewB['valid'], 'Both previews can be valid before either checkout commits.');
+        self::assertTrue(DiscountEngine::recordRedemption('LOCKED-OUT', 1, 'ORDER-LIMIT-A', 10, '9825012345', 'A', 100.0, 1000.0));
+        self::assertFalse(DiscountEngine::recordRedemption('LOCKED-OUT', 2, 'ORDER-LIMIT-B', 11, '9825098765', 'B', 100.0, 1000.0));
+        self::assertSame(1, (int)$this->testPdo->query("SELECT used_count FROM coupons WHERE code = 'LOCKED-OUT'")->fetchColumn());
+        self::assertSame(1, (int)$this->testPdo->query("SELECT COUNT(*) FROM coupon_usages WHERE coupon_code = 'LOCKED-OUT'")->fetchColumn());
+
+        $userPreviewA = DiscountEngine::applyCoupon('USER-ONCE', 1000.0, null, 'customer', '9825012345', 10);
+        $userPreviewB = DiscountEngine::applyCoupon('USER-ONCE', 1000.0, null, 'customer', '9825012345', 10);
+        self::assertTrue($userPreviewA['valid']);
+        self::assertTrue($userPreviewB['valid'], 'Concurrent/stale previews can both pass before redemption is recorded.');
+        self::assertTrue(DiscountEngine::recordRedemption('USER-ONCE', 3, 'ORDER-USER-A', 10, '9825012345', 'A', 100.0, 1000.0));
+        self::assertFalse(DiscountEngine::recordRedemption('USER-ONCE', 4, 'ORDER-USER-B', 10, '9825012345', 'A', 100.0, 1000.0));
+        self::assertSame(1, (int)$this->testPdo->query("SELECT used_count FROM coupons WHERE code = 'USER-ONCE'")->fetchColumn());
+        self::assertSame(1, (int)$this->testPdo->query("SELECT COUNT(*) FROM coupon_usages WHERE coupon_code = 'USER-ONCE'")->fetchColumn());
+    }
+
+    public function testPerUserCouponLookupFailsClosedWhenUsageLedgerCannotBeRead(): void
+    {
+        Database::setPdo($this->testPdo);
+        $this->testPdo->exec("INSERT INTO coupons (code, discount_type, discount_value, per_user_limit) VALUES ('LEDGER-DOWN', 'flat', 100, 1)");
+        $this->testPdo->exec('DROP TABLE coupon_usages');
+
+        $result = DiscountEngine::applyCoupon('LEDGER-DOWN', 1000.0, null, 'customer', '9825012345', 10);
+
+        self::assertFalse($result['valid']);
+        self::assertSame(0.0, $result['discount']);
+        self::assertStringContainsString('unavailable', strtolower((string)$result['message']));
     }
 
     public function testFormatDiscountBadge(): void

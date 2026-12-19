@@ -306,15 +306,23 @@ try {
             exit;
         }
         $id = (int)($data['id'] ?? ($_GET['id'] ?? 0));
-        if ($pdo !== null && !Database::isMockMode()) {
-            if ($id > 0) {
-                $stmt = $pdo->prepare("UPDATE notifications SET is_read = 1 WHERE id = ?");
-                $stmt->execute([$id]);
-            } else {
-                $pdo->exec("UPDATE notifications SET is_read = 1 WHERE is_read = 0");
+        if ($id <= 0) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_id', 'field' => 'id', 'message' => 'A positive notification ID is required.']);
+            exit;
+        }
+        $stmt = $pdo->prepare('UPDATE notifications SET is_read = 1 WHERE id = ?');
+        $updated = $stmt->execute([$id]) && $stmt->rowCount() === 1;
+        if (!$updated) {
+            $check = $pdo->prepare('SELECT id FROM notifications WHERE id = ? LIMIT 1');
+            $check->execute([$id]);
+            if ($check->fetchColumn() === false) {
+                http_response_code(404);
+                echo json_encode(['success' => false, 'error' => 'not_found', 'message' => 'Notification record not found.']);
+                exit;
             }
         }
-        echo json_encode(['success' => true, 'message' => 'Notifications marked as read']);
+        echo json_encode(['success' => true, 'message' => 'Notification marked as read']);
         exit;
     }
 

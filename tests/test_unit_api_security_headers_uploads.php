@@ -210,6 +210,32 @@ run_test("Sec55.2e: Notification actions reject malformed IDs, text, pagination,
         && $logIds['status'] === 400;
 });
 
+run_test("Sec55.2f: Mark-read requires one notification ID and cannot clear every recipient's unread state", function() {
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 2, 'role' => 'admin'], 'csrf_token' => 'test-csrf'];
+    $setup = [
+        'CREATE TABLE notifications (id INTEGER PRIMARY KEY, user_id INTEGER NULL, customer_id INTEGER NULL, type TEXT, title TEXT, message TEXT, link TEXT, is_read INTEGER DEFAULT 0, created_at TEXT)',
+        "INSERT INTO notifications (id,user_id,title,message,is_read) VALUES (1,2,'Admin notice','Admin message',0),(2,99,'Other recipient notice','Other message',0)",
+    ];
+    $missingId = invoke_endpoint('api/notifications.php', $session, [], [
+        'action' => 'mark_read', 'csrf_token' => 'test-csrf',
+    ], [], $setup, 'SELECT id, user_id, is_read FROM notifications ORDER BY id');
+    if ($missingId['status'] !== 400
+        || ($missingId['json']['error'] ?? '') !== 'invalid_id'
+        || count($missingId['inspect'] ?? []) !== 2
+        || (int)($missingId['inspect'][0]['is_read'] ?? 1) !== 0
+        || (int)($missingId['inspect'][1]['is_read'] ?? 1) !== 0) {
+        return false;
+    }
+    $singleId = invoke_endpoint('api/notifications.php', $session, [], [
+        'action' => 'mark_read', 'id' => 1, 'csrf_token' => 'test-csrf',
+    ], [], $setup, 'SELECT id, user_id, is_read FROM notifications ORDER BY id');
+    return $singleId['status'] === 200
+        && ($singleId['json']['success'] ?? false) === true
+        && count($singleId['inspect'] ?? []) === 2
+        && (int)($singleId['inspect'][0]['is_read'] ?? 0) === 1
+        && (int)($singleId['inspect'][1]['is_read'] ?? 1) === 0;
+});
+
 run_test("Sec55.2a: Notification destructive GET actions are rejected before execution", function() {
     $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin']];
     $deleteTemplate = invoke_endpoint('api/notifications.php', $session, ['action' => 'delete_template', 'id' => 1]);

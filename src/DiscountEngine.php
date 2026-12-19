@@ -187,7 +187,7 @@ class DiscountEngine
 
         // 5. Total Usage Limit Check
         $usageLimit = isset($dbCoupon['usage_limit']) ? (int)$dbCoupon['usage_limit'] : 0;
-        $usedCount = (int)($dbCoupon['used_count'] ?? $dbCoupon['times_used'] ?? 0);
+        $usedCount = max(0, (int)($dbCoupon['used_count'] ?? 0), (int)($dbCoupon['times_used'] ?? 0));
         if ($usageLimit > 0 && $usedCount >= $usageLimit) {
             return [
                 'valid' => false,
@@ -196,7 +196,8 @@ class DiscountEngine
             ];
         }
 
-        // 6. Per-User Limit Check (if customer info provided and table exists)
+        // 6. Per-User Limit Check. If the ledger read fails, a configured limit
+        // cannot be confirmed, so do not show or authorize the discount.
         $perUserLimit = isset($dbCoupon['per_user_limit']) ? (int)$dbCoupon['per_user_limit'] : 0;
         if ($perUserLimit > 0 && (!empty($customerPhone) || !empty($customerId))) {
             try {
@@ -226,7 +227,12 @@ class DiscountEngine
                     ];
                 }
             } catch (\Throwable $e) {
-                // Table might not be populated or offline, allow fallback
+                error_log('[DiscountEngine] per-user coupon usage lookup failed: ' . $e->getMessage());
+                return [
+                    'valid' => false,
+                    'discount' => 0.0,
+                    'message' => 'Coupon service is currently unavailable. Please try again later.'
+                ];
             }
         }
 
@@ -301,11 +307,57 @@ class DiscountEngine
 
             // Lock and confirm the coupon row so the counter and usage ledger
             // either commit together or are both rolled back by the caller.
-            $stmt = $pdo->prepare("SELECT id FROM coupons WHERE code = ? LIMIT 1" . ($pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : ''));
+            $stmt = $pdo->prepare("SELECT id, usage_limit, used_count, times_used, per_user_limit FROM coupons WHERE code = ? LIMIT 1" . ($pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : ''));
             $stmt->execute([$code]);
-            $couponId = (int)$stmt->fetchColumn();
+            $coupon = $stmt->fetch(\PDO::FETCH_ASSOC);
+            if (!is_array($coupon)) {
+                throw new \RuntimeException('Coupon no longer exists.');
+            }
+            $couponId = (int)($coupon['id'] ?? 0);
             if ($couponId <= 0) {
                 throw new \RuntimeException('Coupon no longer exists.');
+            }
+
+            // Checkout validation can become stale while another order is
+            // committing. Recheck both global and buyer-specific limits while
+            // holding the coupon row lock, in the same transaction as the
+            // counter increment and usage-ledger insert.
+            $usageLimit = max(0, (int)($coupon['usage_limit'] ?? 0));
+            $currentUseCount = max(0, (int)($coupon['used_count'] ?? 0), (int)($coupon['times_used'] ?? 0));
+            if ($usageLimit > 0 && $currentUseCount >= $usageLimit) {
+                throw new \RuntimeException('Coupon redemption limit was reached before this order could be finalized.');
+            }
+
+            $perUserLimit = max(0, (int)($coupon['per_user_limit'] ?? 0));
+            if ($perUserLimit > 0) {
+                $identityClauses = [];
+                $identityParams = [$code];
+                if ($customerId !== null && $customerId > 0) {
+                    $identityClauses[] = '(customer_id IS NOT NULL AND customer_id = ?)';
+                    $identityParams[] = $customerId;
+                }
+                if ($phoneKey !== null) {
+                    $identityClauses[] = '(customer_phone IS NOT NULL AND ' . PhoneNumber::sqlDigitsExpression('customer_phone') . ' LIKE ?)';
+                    $identityParams[] = '%' . $phoneKey;
+                }
+                if ($identityClauses === []) {
+                    throw new \RuntimeException('A valid customer identity is required to enforce this coupon limit.');
+                }
+                $userStmt = $pdo->prepare('SELECT customer_id, customer_phone FROM coupon_usages WHERE coupon_code = ? AND (' . implode(' OR ', $identityClauses) . ')');
+                $userStmt->execute($identityParams);
+                $userUsed = 0;
+                foreach ($userStmt->fetchAll(\PDO::FETCH_ASSOC) ?: [] as $usage) {
+                    if ($customerId !== null && $customerId > 0 && (int)($usage['customer_id'] ?? 0) === $customerId) {
+                        $userUsed++;
+                        continue;
+                    }
+                    if ($phoneKey === null) continue;
+                    $usedPhoneKey = PhoneNumber::normalizeIndianMobile((string)($usage['customer_phone'] ?? ''));
+                    if ($usedPhoneKey !== null && hash_equals($phoneKey, $usedPhoneKey)) $userUsed++;
+                }
+                if ($userUsed >= $perUserLimit) {
+                    throw new \RuntimeException('This customer has already reached the coupon usage limit.');
+                }
             }
 
             // 2. Increment used_count & times_used

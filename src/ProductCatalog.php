@@ -1887,18 +1887,23 @@ class ProductCatalog
         return false;
     }
 
-    /** Write an auditable variant stock edit when the inventory ledger exists. */
+    /** Write an auditable variant stock edit; stock cannot change without its ledger row. */
     private static function recordVariantStockEdit(\PDO $pdo, int $pid, int $variantId, string $sku, int $before, int $after): void
     {
-        if ($before === $after || !self::tableHasColumn($pdo, 'inventory_ledger', 'variant_id')) return;
-        foreach (['product_id', 'sku', 'movement_type', 'previous_qty', 'adjustment_qty', 'new_qty', 'reason', 'reference_id', 'operator', 'created_at'] as $column) {
-            if (!self::tableHasColumn($pdo, 'inventory_ledger', $column)) return;
+        if ($before === $after) return;
+        foreach (['product_id', 'variant_id', 'sku', 'movement_type', 'previous_qty', 'adjustment_qty', 'new_qty', 'reason', 'reference_id', 'operator', 'created_at'] as $column) {
+            if (!self::tableHasColumn($pdo, 'inventory_ledger', $column)) {
+                throw new \RuntimeException('Variant stock changed but the inventory ledger is unavailable or incomplete. No stock was saved.');
+            }
         }
         $nowExpr = $pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? "datetime('now')" : 'NOW()';
         $stmt = $pdo->prepare("INSERT INTO inventory_ledger
             (product_id, variant_id, sku, movement_type, previous_qty, adjustment_qty, new_qty, reason, reference_id, operator, created_at)
             VALUES (?, ?, ?, 'adjustment', ?, ?, ?, 'Product variant edit', ?, 'Admin', {$nowExpr})");
         $stmt->execute([$pid, $variantId, $sku, $before, $after - $before, $after, 'PRODUCT-EDIT-' . $pid]);
+        if ($stmt->rowCount() !== 1) {
+            throw new \RuntimeException('Variant stock movement could not be recorded. No stock was saved.');
+        }
     }
 
     /**
