@@ -35,9 +35,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     } elseif ($action === 'delete' && isset($_POST['id'])) {
         $delId = (int)$_POST['id'];
         $msgOk = ProductCatalog::delete($delId);
-        $msg = $msgOk
-            ? 'Product #' . $delId . ' deleted.'
-            : 'Product #' . $delId . ' could not be deleted - it may already be gone, or the database is unreachable.';
+        if ($msgOk) {
+            $msg = 'Product #' . $delId . ' deleted.';
+        } elseif (ProductCatalog::hasPendingInventoryReservation($delId)) {
+            $msg = ProductCatalog::PENDING_PRODUCT_DELETE_LOCK_MESSAGE;
+        } else {
+            $msg = 'Product #' . $delId . ' could not be deleted - it may already be gone, or the database is unreachable.';
+        }
     }
 }
 

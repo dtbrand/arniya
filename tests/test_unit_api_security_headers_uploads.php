@@ -4636,6 +4636,31 @@ run_test("Sec61.7: Product API bounds write actions, prices, media lists, and bu
         && $method['status'] === 405 && ($method['json']['error'] ?? '') === 'method_not_allowed';
 });
 
+run_test("Sec61.7a: Product delete APIs reject pending reservations without partial bulk deletion", function() {
+    $admin = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin'], 'csrf_token' => 'test-csrf'];
+    $setup = [
+        "CREATE TABLE products (id INTEGER PRIMARY KEY, sku TEXT)",
+        "INSERT INTO products (id, sku) VALUES (1, 'DT-DELETE-1'), (2, 'DT-DELETE-2')",
+        "CREATE TABLE orders (id INTEGER PRIMARY KEY, payment_status TEXT, fulfillment_status TEXT, order_status TEXT, stock_decremented INTEGER DEFAULT 0, notes TEXT)",
+        "INSERT INTO orders VALUES (1, 'pending', 'processing', 'processing', 1, '[stock_reserved]')",
+        "CREATE TABLE order_items (id INTEGER PRIMARY KEY, order_id INTEGER, product_id INTEGER, selling_type TEXT)",
+        "INSERT INTO order_items VALUES (1, 1, 1, 'single_piece')"
+    ];
+    $single = invoke_endpoint('api/products.php', $admin, [], [
+        'action' => 'delete', 'id' => 1, 'csrf_token' => 'test-csrf'
+    ], [], $setup, 'SELECT COUNT(*) AS product_count FROM products');
+    $bulk = invoke_endpoint('api/products.php', $admin, [], [
+        'action' => 'bulk_delete', 'ids' => ['1', '2'], 'csrf_token' => 'test-csrf'
+    ], [], $setup, 'SELECT COUNT(*) AS product_count FROM products');
+    $message = 'This product cannot be deleted while an unpaid order still reserves its stock. Cancel or finish that order first.';
+    return $single['status'] === 409 && ($single['json']['error'] ?? '') === 'product_stock_reserved'
+        && ($single['json']['message'] ?? '') === $message
+        && (int)($single['inspect'][0]['product_count'] ?? 0) === 2
+        && $bulk['status'] === 409 && ($bulk['json']['error'] ?? '') === 'product_stock_reserved'
+        && str_contains((string)($bulk['json']['message'] ?? ''), $message)
+        && (int)($bulk['inspect'][0]['product_count'] ?? 0) === 2;
+});
+
 run_test("Sec61.8: Orders API validates actions, bulk IDs, order items, fees, and methods", function() {
     $action = invoke_endpoint('api/orders.php', null, [], ['action' => ['delete']]);
     $unknown = invoke_endpoint('api/orders.php', null, [], ['action' => 'force_paid']);
