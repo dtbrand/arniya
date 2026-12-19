@@ -16,6 +16,9 @@ class ProductCatalog
     /** Statuses a customer-facing listing may show. 'draft' is deliberately absent. */
     private const PUBLIC_STATUSES = "'in_stock','low_stock','out_of_stock'";
 
+    /** Variant membership cannot change while an unpaid full-set order reserves stock. */
+    public const PENDING_FULL_SET_VARIANT_LOCK_MESSAGE = 'Full-set variants are locked while an unpaid order can still be cancelled. Cancel or finish that order before changing the active variant set.';
+
     /** Per-request memo: one page render calls getAll() many times over. */
     private static array $memo = [];
 
@@ -25,15 +28,15 @@ class ProductCatalog
     /** Resolved brand labels for the current request, indexed by brand ID. */
     private static ?array $brandNameMap = null;
 
-    /** Schema introspection cache scoped to the active PDO connection. */
-    private static array $columnPresenceCache = [];
+    /** Schema introspection cache scoped to live PDO objects without object-ID reuse. */
+    private static ?\WeakMap $columnPresenceCache = null;
 
     /** Every write path calls this so the next read re-queries the database. */
     public static function invalidateCache(): void
     {
         self::$memo = [];
         self::$productTableColumns = null;
-        self::$columnPresenceCache = [];
+        self::$columnPresenceCache = new \WeakMap();
         self::$brandNameMap = null;
     }
 
@@ -1650,8 +1653,10 @@ class ProductCatalog
         if (!preg_match('/^[a-z_][a-z0-9_]*$/iD', $table) || !preg_match('/^[a-z_][a-z0-9_]*$/iD', $column)) {
             return false;
         }
-        $cacheKey = spl_object_id($pdo) . ':' . strtolower($table . '.' . $column);
-        if (array_key_exists($cacheKey, self::$columnPresenceCache)) return self::$columnPresenceCache[$cacheKey];
+        $cache = self::$columnPresenceCache ??= new \WeakMap();
+        $pdoColumns = $cache[$pdo] ?? [];
+        $cacheKey = strtolower($table . '.' . $column);
+        if (array_key_exists($cacheKey, $pdoColumns)) return $pdoColumns[$cacheKey];
         $found = false;
         if ($pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite') {
             $stmt = $pdo->query('PRAGMA table_info("' . $table . '")');
@@ -1663,8 +1668,65 @@ class ProductCatalog
             $stmt->execute([$table, $column]);
             $found = (int)$stmt->fetchColumn() > 0;
         }
-        self::$columnPresenceCache[$cacheKey] = $found;
+        $pdoColumns[$cacheKey] = $found;
+        $cache[$pdo] = $pdoColumns;
         return $found;
+    }
+
+    /**
+     * Whether a stock-reserved full-set order remains eligible for cancellation.
+     * Missing legacy columns mean the schema cannot represent that condition;
+     * introspection or query failures fail closed so a variant edit cannot make
+     * a later inventory restoration ambiguous.
+     */
+    public static function hasPendingFullSetReservation(int $productId): bool
+    {
+        if ($productId <= 0) return false;
+        $pdo = Database::getConnection();
+        if ($pdo === null || Database::isMockMode()) return false;
+
+        try {
+            foreach (['order_id', 'product_id', 'selling_type'] as $column) {
+                if (!self::tableHasColumn($pdo, 'order_items', $column)) return false;
+            }
+            if (!self::tableHasColumn($pdo, 'orders', 'id')) return false;
+
+            $reservation = [];
+            if (self::tableHasColumn($pdo, 'orders', 'stock_decremented')) {
+                $reservation[] = 'COALESCE(o.stock_decremented, 0) = 1';
+            }
+            if (self::tableHasColumn($pdo, 'orders', 'notes')) {
+                $reservation[] = "(INSTR(COALESCE(o.notes, ''), '[stock_reserved]') > 0 AND INSTR(COALESCE(o.notes, ''), '[stock_released]') = 0)";
+            }
+            if (!$reservation) return false;
+
+            $conditions = [
+                'oi.product_id = ?',
+                "LOWER(TRIM(COALESCE(oi.selling_type, ''))) = 'full_set'",
+                '(' . implode(' OR ', $reservation) . ')'
+            ];
+            if (self::tableHasColumn($pdo, 'orders', 'payment_status')) {
+                $conditions[] = "LOWER(TRIM(COALESCE(o.payment_status, 'pending'))) <> 'paid'";
+            }
+            $nonCancellableStatuses = "'cancelled','dispatched','shipped','out_for_delivery','delivered','return_initiated','returned'";
+            $statusExpressions = [];
+            foreach (['fulfillment_status', 'order_status', 'status'] as $statusColumn) {
+                if (self::tableHasColumn($pdo, 'orders', $statusColumn)) {
+                    $statusExpressions[] = "NULLIF(TRIM(o.{$statusColumn}), '')";
+                }
+            }
+            if ($statusExpressions) {
+                $statusValue = 'LOWER(TRIM(COALESCE(' . implode(', ', $statusExpressions) . ", 'pending')))";
+                $conditions[] = "{$statusValue} NOT IN ({$nonCancellableStatuses})";
+            }
+
+            $stmt = $pdo->prepare('SELECT 1 FROM order_items oi INNER JOIN orders o ON o.id = oi.order_id WHERE ' . implode(' AND ', $conditions) . ' LIMIT 1');
+            $stmt->execute([$productId]);
+            return $stmt->fetchColumn() !== false;
+        } catch (\Throwable $e) {
+            error_log('[ProductCatalog::hasPendingFullSetReservation] ' . $e->getMessage());
+            return true;
+        }
     }
 
     /** A variant with saved order, cart, wishlist, or stock history must keep its ID. */
@@ -1706,6 +1768,27 @@ class ProductCatalog
         $stmt = $pdo->prepare('SELECT * FROM product_variants WHERE product_id = ? ORDER BY id ASC');
         $stmt->execute([$pid]);
         $existingRows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+        $hasStatus = self::tableHasColumn($pdo, 'product_variants', 'status');
+        if (self::hasPendingFullSetReservation($pid)) {
+            $activePairs = [];
+            foreach ($existingRows as $row) {
+                if ($hasStatus && strtolower(trim((string)($row['status'] ?? 'active'))) !== 'active') continue;
+                $activePairs[] = strtolower(trim((string)($row['color_name'] ?? '')) . '|' . trim((string)($row['size_name'] ?? '')));
+            }
+            $submittedPairs = [];
+            foreach ($variants as $variant) {
+                if (!is_array($variant)) continue;
+                $color = trim((string)($variant['color'] ?? $variant['color_name'] ?? ''));
+                $size = trim((string)($variant['size'] ?? $variant['size_name'] ?? ''));
+                if ($color === '' && $size === '') continue;
+                $submittedPairs[] = strtolower($color . '|' . $size);
+            }
+            sort($activePairs, SORT_STRING);
+            sort($submittedPairs, SORT_STRING);
+            if ($activePairs !== $submittedPairs) {
+                throw new \RuntimeException(self::PENDING_FULL_SET_VARIANT_LOCK_MESSAGE);
+            }
+        }
         $existingById = [];
         $existingByPair = [];
         foreach ($existingRows as $row) {
@@ -1714,7 +1797,6 @@ class ProductCatalog
             if (!isset($existingByPair[$pair])) $existingByPair[$pair] = $row;
         }
 
-        $hasStatus = self::tableHasColumn($pdo, 'product_variants', 'status');
         $written = 0;
         $seen = [];
         $retained = [];
@@ -2721,6 +2803,25 @@ class ProductCatalog
             else $pdo->exec('SAVEPOINT ' . $savepoint);
 
             $lock = $pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
+            // All product/variant writers lock the parent first. Keeping this
+            // order consistent avoids deadlocks with checkout stock reservations.
+            $productLookup = $pdo->prepare('SELECT product_id FROM product_variants WHERE id = ? LIMIT 1');
+            $productLookup->execute([$variantId]);
+            $productId = $productLookup->fetchColumn();
+            if ($productId === false) {
+                if ($ownsTransaction) $pdo->rollBack(); else { $pdo->exec('ROLLBACK TO SAVEPOINT ' . $savepoint); $pdo->exec('RELEASE SAVEPOINT ' . $savepoint); }
+                return ['success' => false, 'message' => 'Variant not found.'];
+            }
+            $productLock = $pdo->prepare('SELECT id FROM products WHERE id = ? LIMIT 1' . $lock);
+            $productLock->execute([(int)$productId]);
+            if (!$productLock->fetchColumn()) {
+                if ($ownsTransaction) $pdo->rollBack(); else { $pdo->exec('ROLLBACK TO SAVEPOINT ' . $savepoint); $pdo->exec('RELEASE SAVEPOINT ' . $savepoint); }
+                return ['success' => false, 'message' => 'Product not found.'];
+            }
+            if (self::hasPendingFullSetReservation((int)$productId)) {
+                if ($ownsTransaction) $pdo->rollBack(); else { $pdo->exec('ROLLBACK TO SAVEPOINT ' . $savepoint); $pdo->exec('RELEASE SAVEPOINT ' . $savepoint); }
+                return ['success' => false, 'message' => self::PENDING_FULL_SET_VARIANT_LOCK_MESSAGE];
+            }
             $stmt = $pdo->prepare('SELECT id, product_id, sku, stock_qty FROM product_variants WHERE id = ? LIMIT 1' . $lock);
             $stmt->execute([$variantId]);
             $variant = $stmt->fetch(\PDO::FETCH_ASSOC);

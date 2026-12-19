@@ -224,6 +224,9 @@ try {
                 $productStmt->execute([$productId]);
                 $pRow = $productStmt->fetch(PDO::FETCH_ASSOC);
                 if (!$pRow) throw new RuntimeException('Product not found.');
+                if (ProductCatalog::hasPendingFullSetReservation($productId)) {
+                    throw new RuntimeException(ProductCatalog::PENDING_FULL_SET_VARIANT_LOCK_MESSAGE);
+                }
                 $baseSku = $pRow['sku'] ?? 'PROD' . $productId;
 
                 $stmt = $pdo->prepare("
@@ -267,7 +270,11 @@ try {
                     if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
                     error_log('[Variant matrix generation] ' . $e->getMessage());
                     http_response_code(409);
-                    echo json_encode(['success' => false, 'error' => 'matrix_generation_failed', 'message' => 'Variant matrix generation failed. No changes were saved.']);
+                    $isVariantSetLocked = $e->getMessage() === ProductCatalog::PENDING_FULL_SET_VARIANT_LOCK_MESSAGE;
+                    $message = $isVariantSetLocked
+                        ? ProductCatalog::PENDING_FULL_SET_VARIANT_LOCK_MESSAGE
+                        : 'Variant matrix generation failed. No changes were saved.';
+                    echo json_encode(['success' => false, 'error' => 'matrix_generation_failed', 'message' => $message]);
                     exit;
                 }
             }
@@ -318,11 +325,20 @@ try {
                 if (!$productStmt->fetchColumn()) throw new RuntimeException('Product not found.');
 
                 if ($id > 0) {
-                    $existingStmt = $pdo->prepare('SELECT id, product_id, sku, stock_qty FROM product_variants WHERE id = ? LIMIT 1' . $lock);
+                    $existingStmt = $pdo->prepare('SELECT id, product_id, sku, stock_qty, color_name, size_name, status FROM product_variants WHERE id = ? LIMIT 1' . $lock);
                     $existingStmt->execute([$id]);
                     $existing = $existingStmt->fetch(PDO::FETCH_ASSOC);
                     if (!$existing || (int)$existing['product_id'] !== $productId) {
                         throw new RuntimeException('Variant does not belong to the selected product.');
+                    }
+                    if (ProductCatalog::hasPendingFullSetReservation($productId)) {
+                        $wasActive = strtolower(trim((string)($existing['status'] ?? 'active'))) === 'active';
+                        $willBeActive = $status === 'active';
+                        $oldPair = strtolower(trim((string)($existing['color_name'] ?? '')) . '|' . trim((string)($existing['size_name'] ?? '')));
+                        $newPair = strtolower($colorName . '|' . $sizeName);
+                        if ($wasActive !== $willBeActive || ($wasActive && $oldPair !== $newPair)) {
+                            throw new RuntimeException(ProductCatalog::PENDING_FULL_SET_VARIANT_LOCK_MESSAGE);
+                        }
                     }
                     $stockDelta = $stockQty - (int)($existing['stock_qty'] ?? 0);
                     if ($stockDelta !== 0) {
@@ -335,6 +351,9 @@ try {
                         WHERE id = ? AND product_id = ?");
                     $stmt->execute([$colorId, $colorName, $sizeId, $sizeName, $sku, $mrp, $price, $wholesalePrice, $resellerPrice, $image, $status, $id, $productId]);
                 } else {
+                    if ($status === 'active' && ProductCatalog::hasPendingFullSetReservation($productId)) {
+                        throw new RuntimeException(ProductCatalog::PENDING_FULL_SET_VARIANT_LOCK_MESSAGE);
+                    }
                     if ($sku === '') $sku = 'VAR-' . $productId . '-' . strtoupper(bin2hex(random_bytes(3)));
                     $stmt = $pdo->prepare("INSERT INTO product_variants
                         (product_id, color_id, color_name, size_id, size_name, sku, stock_qty, mrp, price, wholesale_price, reseller_price, image, status)
@@ -353,7 +372,11 @@ try {
                 if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
                 error_log('[Variant save] ' . $e->getMessage());
                 http_response_code(409);
-                echo json_encode(['success' => false, 'error' => 'variant_save_failed', 'message' => 'Variant could not be saved. Check the selected product, SKU, and stock, then retry.']);
+                $isVariantSetLocked = $e->getMessage() === ProductCatalog::PENDING_FULL_SET_VARIANT_LOCK_MESSAGE;
+                $message = $isVariantSetLocked
+                    ? ProductCatalog::PENDING_FULL_SET_VARIANT_LOCK_MESSAGE
+                    : 'Variant could not be saved. Check the selected product, SKU, and stock, then retry.';
+                echo json_encode(['success' => false, 'error' => 'variant_save_failed', 'message' => $message]);
             }
             exit;
         }

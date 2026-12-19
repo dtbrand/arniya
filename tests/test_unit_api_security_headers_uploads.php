@@ -2535,7 +2535,8 @@ run_test("Sec55.4x12: Catalog, customer, shipping, and admin APIs do not return 
     foreach ($files as $file) {
         $source = file_get_contents(__DIR__ . '/../api/' . $file);
         foreach (preg_split('/\R/', $source) as $line) {
-            if (str_contains($line, '$e->getMessage()') && !str_contains($line, 'error_log(')) return false;
+            $exactSafeVariantLock = str_contains($line, 'ProductCatalog::PENDING_FULL_SET_VARIANT_LOCK_MESSAGE');
+            if (str_contains($line, '$e->getMessage()') && !str_contains($line, 'error_log(') && !$exactSafeVariantLock) return false;
         }
     }
     return true;
@@ -4231,6 +4232,44 @@ run_test("Sec61.3: Variant API validates write amounts, matrices, bulk rows, and
         && $bulkOverflow['status'] === 400 && ($bulkOverflow['json']['field'] ?? '') === 'price'
         && $bulkPrecision['status'] === 400 && ($bulkPrecision['json']['field'] ?? '') === 'price'
         && $export['status'] === 400 && ($export['json']['error'] ?? '') === 'invalid_selection';
+});
+
+run_test("Sec61.3a: Variant API blocks full-set membership edits while stock is reserved", function() {
+    $admin = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin'], 'csrf_token' => 'test-csrf'];
+    $setup = [
+        "CREATE TABLE products (id INTEGER PRIMARY KEY, sku TEXT, stock_qty INTEGER DEFAULT 0)",
+        "INSERT INTO products (id, sku, stock_qty) VALUES (1, 'DT-LOCK', 2)",
+        "CREATE TABLE product_variants (id INTEGER PRIMARY KEY, product_id INTEGER, color_id INTEGER, color_name TEXT, size_id INTEGER, size_name TEXT, sku TEXT, stock_qty INTEGER DEFAULT 0, mrp NUMERIC DEFAULT 0, price NUMERIC DEFAULT 0, wholesale_price NUMERIC DEFAULT 0, reseller_price NUMERIC DEFAULT 0, image TEXT DEFAULT '', status TEXT DEFAULT 'active')",
+        "INSERT INTO product_variants (id, product_id, color_name, size_name, sku, stock_qty, mrp, price, status) VALUES (1, 1, 'Ruby', 'Free Size', 'DT-LOCK-RUBY', 0, 100, 80, 'active')",
+        "CREATE TABLE product_colors (id INTEGER PRIMARY KEY, name TEXT)",
+        "INSERT INTO product_colors (id, name) VALUES (1, 'Ruby')",
+        "CREATE TABLE product_sizes (id INTEGER PRIMARY KEY, name TEXT)",
+        "INSERT INTO product_sizes (id, name) VALUES (1, 'Free Size')",
+        "CREATE TABLE orders (id INTEGER PRIMARY KEY, payment_status TEXT, fulfillment_status TEXT, order_status TEXT, stock_decremented INTEGER DEFAULT 0, notes TEXT)",
+        "INSERT INTO orders VALUES (1, 'pending', 'processing', 'processing', 1, '[stock_reserved]')",
+        "CREATE TABLE order_items (id INTEGER PRIMARY KEY, order_id INTEGER, product_id INTEGER, variant_id INTEGER, selling_type TEXT)",
+        "INSERT INTO order_items VALUES (1, 1, 1, NULL, 'full_set')"
+    ];
+    $save = invoke_endpoint('api/variants.php', $admin, [], [
+        'action' => 'save', 'id' => 1, 'product_id' => 1, 'color_name' => 'Changed Ruby',
+        'size_name' => 'Free Size', 'sku' => 'DT-LOCK-RUBY', 'stock_qty' => 0,
+        'price' => 80, 'mrp' => 100, 'wholesale_price' => 0, 'reseller_price' => 0,
+        'image' => '', 'status' => 'active', 'csrf_token' => 'test-csrf'
+    ], [], $setup, 'SELECT color_name FROM product_variants WHERE id = 1');
+    $matrix = invoke_endpoint('api/variants.php', $admin, [], [
+        'action' => 'generate_matrix', 'product_id' => 1, 'color_ids' => [1], 'size_ids' => [1],
+        'base_price' => 80, 'base_mrp' => 100, 'base_stock' => 0, 'csrf_token' => 'test-csrf'
+    ], [], $setup, 'SELECT COUNT(*) AS variant_count FROM product_variants');
+    $delete = invoke_endpoint('api/variants.php', $admin, [], [
+        'action' => 'delete', 'id' => 1, 'csrf_token' => 'test-csrf'
+    ], [], $setup, 'SELECT COUNT(*) AS variant_count FROM product_variants');
+    $lockMessage = "Full-set variants are locked while an unpaid order can still be cancelled. Cancel or finish that order before changing the active variant set.";
+    return $save['status'] === 409 && ($save['json']['message'] ?? '') === $lockMessage
+        && ($save['inspect'][0]['color_name'] ?? '') === 'Ruby'
+        && $matrix['status'] === 409 && ($matrix['json']['message'] ?? '') === $lockMessage
+        && (int)($matrix['inspect'][0]['variant_count'] ?? 0) === 1
+        && $delete['status'] === 409 && ($delete['json']['message'] ?? '') === $lockMessage
+        && (int)($delete['inspect'][0]['variant_count'] ?? 0) === 1;
 });
 
 run_test("Sec61.4: Brand API rejects malformed actions, IDs, text, and status", function() {
