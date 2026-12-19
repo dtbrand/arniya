@@ -699,26 +699,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 <h3 class="adm-modal-title">Reset Admin Password</h3>
                 <button type="button" class="adm-modal-close" onclick="closeForgotModal()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
             </div>
-            <p style="font-size:0.82rem; color:#7A7266; line-height:1.4;">
-                Enter your registered admin email or WhatsApp number. A secure recovery link/OTP will be transmitted instantly.
-            </p>
-            <form onsubmit="handleForgotSubmit(event)" style="display:flex; flex-direction:column; gap:14px;">
-                <div class="adm-field-group">
-                    <label class="adm-field-label">Admin Email or WhatsApp Number</label>
-                    <div class="adm-input-wrapper">
-                        <svg class="adm-input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>
-                        <input type="text" id="forgotInput" class="adm-form-input" placeholder="admin@dtbrand.in or +91 7046363528" required>
-                    </div>
-                </div>
-
-                <div id="forgotStatusMsg" style="display:none; padding:10px; border-radius:8px; font-size:0.8rem; background:#DCFCE7; color:#15803D; border:1px solid #BBF7D0;">
-                    <span style="display:inline-flex;align-items:center;gap:6px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg> <strong>OTP Sent!</strong></span> A verification code has been dispatched to your WhatsApp/Email.
-                </div>
-
-                <button type="submit" class="adm-submit-btn dt-btn dt-btn-gold" id="forgotSubmitBtn">
-                    <span>Send Password Reset OTP</span>
-                </button>
-            </form>
+            <div role="status" aria-live="polite" style="padding:12px;border:1px solid #FDE68A;border-radius:10px;background:#FFFBEB;color:#713F12;font-size:0.84rem;line-height:1.5;">
+                Automated admin password recovery is not configured. Ask another authorized super administrator or the hosting account owner to restore access through the staff security controls. Never share your password, login codes, or session cookies.
+            </div>
+            <button type="button" class="adm-submit-btn dt-btn dt-btn-gold" onclick="closeForgotModal()">Close</button>
         </div>
     </div>
 
@@ -740,30 +724,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         function openForgotModal() {
             document.getElementById('admForgotModal').classList.add('open');
-            document.getElementById('forgotStatusMsg').style.display = 'none';
-            document.getElementById('forgotInput').value = document.getElementById('adminEmail').value;
         }
 
         function closeForgotModal() {
             document.getElementById('admForgotModal').classList.remove('open');
-        }
-
-        function handleForgotSubmit(e) {
-            e.preventDefault();
-            const btn = document.getElementById('forgotSubmitBtn');
-            const msg = document.getElementById('forgotStatusMsg');
-            btn.innerHTML = '<span>Transmitting OTP...</span>';
-            btn.disabled = true;
-
-            setTimeout(() => {
-                btn.innerHTML = '<span>OTP Sent Successfully</span>';
-                msg.style.display = 'block';
-                setTimeout(() => {
-                    closeForgotModal();
-                    btn.innerHTML = '<span>Send Password Reset OTP</span>';
-                    btn.disabled = false;
-                }, 2200);
-            }, 800);
         }
     </script>
 </body>
