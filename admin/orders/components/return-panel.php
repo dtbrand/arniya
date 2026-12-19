@@ -23,58 +23,58 @@ if ($tab_filter !== 'all' && in_array($tab_filter, ['requested', 'approved', 're
 <div class="dt-master-kpi-grid" style="margin-bottom:14px;">
     <div class="dt-master-kpi-card active">
         <div class="dt-kpi-header">
-            <span class="dt-kpi-tag">Total RMA Volume</span>
+            <span class="dt-kpi-tag">Recorded Claim Value</span>
             <div class="dt-kpi-icon-pill gold">
                 <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.3"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
             </div>
         </div>
         <div class="dt-kpi-number-wrap">
-            <span class="dt-kpi-main-number">₹<?php echo number_format((float)($returnAmounts['all'] ?? 0)); ?></span>
+            <span class="dt-kpi-main-number"><?php echo (int)($returnAmountCounts['all'] ?? 0) > 0 ? $returnRupeeSvg . number_format((float)($returnAmounts['all'] ?? 0)) : 'N/A'; ?></span>
             <span class="dt-kpi-trend-pill gold"><?php echo (int)($returnCounts['all'] ?? 0); ?> recorded claims</span>
         </div>
-        <div style="font-size:11px; color:#64748B; margin-top:2px;">Customer Returns + RTO Packages</div>
+        <div style="font-size:11px; color:#64748B; margin-top:2px;">Saved positive amounts only; no recorded amount is shown as N/A.</div>
     </div>
 
     <div class="dt-master-kpi-card">
         <div class="dt-kpi-header">
-            <span class="dt-kpi-tag">Pending Review</span>
+            <span class="dt-kpi-tag">Pending Claim Value</span>
             <div class="dt-kpi-icon-pill amber">
                 <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.3"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
             </div>
         </div>
         <div class="dt-kpi-number-wrap">
-            <span class="dt-kpi-main-number">₹<?php echo number_format((float)($returnAmounts['pending'] ?? 0)); ?></span>
+            <span class="dt-kpi-main-number"><?php echo (int)($returnAmountCounts['pending'] ?? 0) > 0 ? $returnRupeeSvg . number_format((float)($returnAmounts['pending'] ?? 0)) : 'N/A'; ?></span>
             <span class="dt-kpi-trend-pill amber"><?php echo (int)($returnCounts['requested'] ?? 0); ?> action required</span>
         </div>
-        <div style="font-size:11px; color:#64748B; margin-top:2px;">Saved return records</div>
+        <div style="font-size:11px; color:#64748B; margin-top:2px;">Saved monetary amount for requests awaiting review.</div>
     </div>
 
     <div class="dt-master-kpi-card">
         <div class="dt-kpi-header">
-            <span class="dt-kpi-tag">Approved / Pickup Details</span>
+            <span class="dt-kpi-tag">Approved Claim Value</span>
             <div class="dt-kpi-icon-pill blue">
                 <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.3"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>
             </div>
         </div>
         <div class="dt-kpi-number-wrap">
-            <span class="dt-kpi-main-number">₹<?php echo number_format((float)($returnAmounts['approved'] ?? 0)); ?></span>
+            <span class="dt-kpi-main-number"><?php echo (int)($returnAmountCounts['approved'] ?? 0) > 0 ? $returnRupeeSvg . number_format((float)($returnAmounts['approved'] ?? 0)) : 'N/A'; ?></span>
             <span class="dt-kpi-trend-pill blue"><?php echo (int)($returnCounts['approved'] ?? 0); ?> approved cases</span>
         </div>
-        <div style="font-size:11px; color:#64748B; margin-top:2px;">Approved returns and saved pickup references</div>
+        <div style="font-size:11px; color:#64748B; margin-top:2px;">Saved monetary amount for approved return cases.</div>
     </div>
 
     <div class="dt-master-kpi-card">
         <div class="dt-kpi-header">
-            <span class="dt-kpi-tag">Refund / Replacement Value Marked</span>
+            <span class="dt-kpi-tag">Refund / Replacement Amount</span>
             <div class="dt-kpi-icon-pill emerald">
                 <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
             </div>
         </div>
         <div class="dt-kpi-number-wrap">
-            <span class="dt-kpi-main-number">₹<?php echo number_format((float)($returnAmounts['settled'] ?? 0)); ?></span>
+            <span class="dt-kpi-main-number"><?php echo (int)($returnAmountCounts['settled'] ?? 0) > 0 ? $returnRupeeSvg . number_format((float)($returnAmounts['settled'] ?? 0)) : 'N/A'; ?></span>
             <span class="dt-kpi-trend-pill emerald"><?php echo (int)($returnCounts['completed'] ?? 0); ?> closed cases</span>
         </div>
-        <div style="font-size:11px; color:#64748B; margin-top:2px;">RMA status amount only; payout is not verified in the payment ledger</div>
+        <div style="font-size:11px; color:#64748B; margin-top:2px;">Saved case amount only; payment-ledger payout is not verified.</div>
     </div>
 </div>
 
@@ -188,7 +188,7 @@ if ($tab_filter !== 'all' && in_array($tab_filter, ['requested', 'approved', 're
                         <span class="dt-return-reason-pill"><?php echo htmlspecialchars($r['reason']); ?></span>
                     </td>
                     <td class="col-rma-amount" style="font-weight:800; color:#DC2626; font-size:12.5px; white-space:nowrap;">
-                        <?php echo $r['amount'] !== null ? '₹' . number_format($r['amount']) : 'Not recorded'; ?>
+                        <?php echo $r['amount'] !== null ? $returnRupeeSvg . number_format($r['amount']) : 'Not recorded'; ?>
                     </td>
                     <td class="col-rma-status" style="white-space:nowrap;">
                         <span class="dt-status-badge <?= htmlspecialchars($returnStatusClass, ENT_QUOTES, 'UTF-8') ?>">
