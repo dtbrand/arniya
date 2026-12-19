@@ -119,6 +119,8 @@ if (isset($active_subnav) && !empty($active_subnav)) {
     $current_subnav = 'activity-logs';
 } elseif (strpos($req_uri, '/whatsapp/broadcast.php') !== false) {
     $current_subnav = 'broadcast';
+} elseif (strpos($req_uri, '/whatsapp/inbox.php') !== false) {
+    $current_subnav = 'inbox';
 } elseif (strpos($req_uri, '/whatsapp/leads.php') !== false) {
     $current_subnav = 'leads';
 } elseif (strpos($req_uri, '/whatsapp/templates.php') !== false) {
@@ -466,6 +468,12 @@ if (isset($active_subnav) && !empty($active_subnav)) {
                             <a href="/admin/whatsapp/" class="adm-nav-subitem <?php echo ($current_nav === 'whatsapp' && ($current_subnav === 'chat' || empty($current_subnav))) ? 'active' : ''; ?>">
                                 <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
                                 <span>Live Concierge &amp; Chat</span>
+                            </a>
+                        </li>
+                        <li>
+                            <a href="/admin/whatsapp/inbox.php" class="adm-nav-subitem <?php echo ($current_nav === 'whatsapp' && $current_subnav === 'inbox') ? 'active' : ''; ?>">
+                                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
+                                <span>Inbound Inbox</span>
                             </a>
                         </li>
                         <li>

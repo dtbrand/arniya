@@ -41,8 +41,10 @@ if (!headers_sent()) {
 }
 
 require_once __DIR__ . '/../../src/Database.php';
+require_once __DIR__ . '/../../src/WhatsAppInboxManager.php';
 
 use DTBrand\Database;
+use DTBrand\WhatsAppInboxManager;
 
 $rawPayload = file_get_contents('php://input');
 if (!is_string($rawPayload) || $rawPayload === '') {
@@ -78,25 +80,35 @@ if ($pdo === null || Database::isMockMode()) {
     exit;
 }
 
-if ($rawPayload !== '') {
-    $eventId = 'wa_evt_' . substr(hash('sha256', $rawPayload), 0, 56);
-    try {
-        $stmt = $pdo->prepare("
-            INSERT INTO webhook_events
-                (provider, event_id, event_type, direction, source_gateway, payload, payload_json, signature, signature_valid, status, attempts, received_at, created_at, updated_at)
-            VALUES ('whatsapp', ?, 'whatsapp.callback', 'inbound', 'whatsapp', ?, ?, ?, 1, 'received', 1, NOW(), NOW(), NOW())
-            ON DUPLICATE KEY UPDATE attempts = attempts + 1, updated_at = NOW()
-        ");
-        $stmt->execute([$eventId, $rawPayload, $rawPayload, $signature]);
-    } catch (\Throwable $e) {
-        error_log('WhatsApp webhook persistence failed: ' . $e->getMessage());
-        http_response_code(500);
-        echo json_encode(['error' => 'webhook_persistence_failed']);
-        exit;
+$eventId = 'wa_evt_' . substr(hash('sha256', $rawPayload), 0, 56);
+try {
+    $pdo->beginTransaction();
+    $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+    $eventInsert = $driver === 'sqlite'
+        ? "INSERT INTO webhook_events
+            (provider, event_id, event_type, direction, source_gateway, payload, payload_json, signature, signature_valid, status, attempts, received_at, created_at, updated_at)
+           VALUES ('whatsapp', ?, 'whatsapp.callback', 'inbound', 'whatsapp', ?, ?, ?, 1, 'received', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+           ON CONFLICT(event_id) DO UPDATE SET attempts = attempts + 1, updated_at = CURRENT_TIMESTAMP"
+        : "INSERT INTO webhook_events
+            (provider, event_id, event_type, direction, source_gateway, payload, payload_json, signature, signature_valid, status, attempts, received_at, created_at, updated_at)
+           VALUES ('whatsapp', ?, 'whatsapp.callback', 'inbound', 'whatsapp', ?, ?, ?, 1, 'received', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+           ON DUPLICATE KEY UPDATE attempts = attempts + 1, updated_at = CURRENT_TIMESTAMP";
+    $stmt = $pdo->prepare($eventInsert);
+    $stmt->execute([$eventId, $rawPayload, $rawPayload, $signature]);
+
+    // Keep the searchable inbox and signed raw-event ledger atomic. Returning a
+    // provider success while only one write succeeded would lose messages.
+    if (WhatsAppInboxManager::persistInboundPayload($eventData) === null) {
+        throw new RuntimeException('WhatsApp inbox projection could not be persisted.');
     }
-} else {
-    http_response_code(400);
-    echo json_encode(['error' => 'empty_webhook_payload']);
+    $pdo->commit();
+} catch (\Throwable $e) {
+    if ($pdo->inTransaction()) {
+        try { $pdo->rollBack(); } catch (\Throwable $rollbackError) {}
+    }
+    error_log('WhatsApp webhook persistence failed: ' . $e->getMessage());
+    http_response_code(500);
+    echo json_encode(['error' => 'webhook_persistence_failed']);
     exit;
 }
 

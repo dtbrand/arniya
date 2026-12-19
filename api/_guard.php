@@ -90,7 +90,7 @@ if (!function_exists('dt_api_require_admin')) {
             'payments/upi_verify.php' => 'payments', 'reviews.php' => 'reviews',
             'payment/admin_save.php' => 'integrations', 'payment/test_webhook.php' => 'payments',
             'content.php' => 'marketing', 'notifications.php' => 'notifications', 'notifications/index.php' => 'notifications', 'whatsapp.php' => 'notifications', 'whatsapp/index.php' => 'notifications',
-            'whatsapp/audience.php' => 'customers', 'integrations.php' => 'integrations',
+            'whatsapp/audience.php' => 'customers', 'whatsapp/inbox.php' => 'customers', 'integrations.php' => 'integrations',
             'reports.php' => 'reports', 'settings.php' => 'system', 'system.php' => 'system',
             'audit.php' => 'system',
             'system/backup.php' => 'system', 'backup_download.php' => 'system',

@@ -44,10 +44,13 @@ $waFiles = [
     'admin/whatsapp/broadcast.php',
     'admin/whatsapp/leads.php',
     'admin/whatsapp/templates.php',
+    'admin/whatsapp/inbox.php',
+    'admin/whatsapp/inbox.js',
     'admin/whatsapp/whatsapp.css',
     'admin/whatsapp/whatsapp.js',
     'api/whatsapp.php',
     'api/whatsapp/audience.php',
+    'api/whatsapp/inbox.php',
     'api/whatsapp/index.php'
 ];
 
@@ -184,6 +187,7 @@ assertWaTest("WhatsApp suite has zero raw alert() dialogs", !$rawAlertFound);
 // 4. Sidebar Consolidation Check
 $sidebar = file_get_contents(__DIR__ . '/../admin/includes/adminsidebar.php');
 assertWaTest("Sidebar includes WhatsApp CRM master menu", strpos($sidebar, 'id="navItem-whatsapp"') !== false);
+assertWaTest("Sidebar includes the inbound WhatsApp inbox", strpos($sidebar, '/admin/whatsapp/inbox.php') !== false && strpos($sidebar, 'Inbound Inbox') !== false);
 assertWaTest("Sidebar includes Broadcast Studio subitem", strpos($sidebar, '/admin/whatsapp/broadcast.php') !== false);
 assertWaTest("Sidebar includes Lead Pipeline subitem", strpos($sidebar, '/admin/whatsapp/leads.php') !== false);
 assertWaTest("Sidebar includes Message Templates subitem", strpos($sidebar, '/admin/whatsapp/templates.php') !== false);

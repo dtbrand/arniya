@@ -421,6 +421,48 @@ run_test("Sec55.3d: WhatsApp audience endpoint supports all contact tiers", func
         && $wrongMethod['status'] === 405 && ($wrongMethod['json']['error'] ?? '') === 'method_not_allowed';
 });
 
+run_test("Sec55.3d1: WhatsApp inbox is admin-gated, bounded, and serves stored threads", function() {
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin']];
+    $setup = [
+        "CREATE TABLE whatsapp_inbound_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, message_id TEXT UNIQUE NOT NULL, sender_wa_id TEXT NOT NULL, sender_name TEXT, message_type TEXT NOT NULL, message_text TEXT NOT NULL, provider_timestamp TEXT, received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+        "INSERT INTO whatsapp_inbound_messages (message_id,sender_wa_id,sender_name,message_type,message_text,provider_timestamp) VALUES ('wamid.inbox-1','919100000001','Inbox Customer','text','Later provider message','2025-01-01 10:01:00'),('wamid.inbox-2','919100000001','Inbox Customer','text','Earlier provider message','2025-01-01 10:00:00'),('wamid.inbox-3','919100000001','Inbox Customer','text','Oldest provider message','2025-01-01 09:00:00'),('wamid.inbox-4','919100000002','Second Customer','image','Image message','2025-01-01 10:02:00')",
+    ];
+    $unauthorized = invoke_endpoint('api/whatsapp/inbox.php', null, ['view' => 'conversations'], [], [], $setup);
+    $conversations = invoke_endpoint('api/whatsapp/inbox.php', $session, ['view' => 'conversations', 'limit' => '1'], [], [], $setup);
+    $secondConversationPage = invoke_endpoint('api/whatsapp/inbox.php', $session, ['view' => 'conversations', 'limit' => '1', 'offset' => '1'], [], [], $setup);
+    $thread = invoke_endpoint('api/whatsapp/inbox.php', $session, ['view' => 'messages', 'sender' => '919100000001', 'limit' => '2'], [], [], $setup);
+    $older = invoke_endpoint('api/whatsapp/inbox.php', $session, ['view' => 'messages', 'sender' => '919100000001', 'before_id' => '2'], [], [], $setup);
+    $badSender = invoke_endpoint('api/whatsapp/inbox.php', $session, ['view' => 'messages', 'sender' => ['919100000001']], [], [], $setup);
+    $wrongMethod = invoke_endpoint('api/whatsapp/inbox.php', $session, [], ['view' => 'conversations'], [], $setup);
+
+    return $unauthorized['status'] === 401
+        && $conversations['status'] === 200
+        && ($conversations['json']['total'] ?? 0) === 2
+        && count($conversations['json']['conversations'] ?? []) === 1
+        && ($conversations['json']['has_more'] ?? false) === true
+        && ($conversations['json']['conversations'][0]['sender_wa_id'] ?? '') === '919100000002'
+        && ($secondConversationPage['json']['conversations'][0]['message_text'] ?? '') === 'Later provider message'
+        && ($secondConversationPage['json']['conversations'][0]['message_count'] ?? 0) === 3
+        && ($thread['json']['messages'][0]['message_id'] ?? '') === 'wamid.inbox-2'
+        && ($thread['json']['messages'][1]['message_id'] ?? '') === 'wamid.inbox-1'
+        && ($thread['json']['has_more'] ?? false) === true
+        && ($older['json']['messages'][0]['message_id'] ?? '') === 'wamid.inbox-3'
+        && ($older['json']['has_more'] ?? true) === false
+        && $badSender['status'] === 400
+        && ($badSender['json']['error'] ?? '') === 'invalid_sender'
+        && $wrongMethod['status'] === 405
+        && ($wrongMethod['json']['error'] ?? '') === 'method_not_allowed';
+});
+
+run_test("Sec55.3d2: WhatsApp inbox returns unavailable rather than fabricated empty data", function() {
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin']];
+    $res = invoke_endpoint('api/whatsapp/inbox.php', $session, ['view' => 'conversations']);
+    return $res['status'] === 503
+        && ($res['json']['success'] ?? true) === false
+        && ($res['json']['error'] ?? '') === 'inbox_unavailable'
+        && !array_key_exists('conversations', $res['json'] ?? []);
+});
+
 run_test("Sec55.3e: WhatsApp customer data reads and status updates use customer grants", function() {
     $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 5, 'role' => 'support_staff'], 'csrf_token' => 'test-csrf'];
     $audience = invoke_endpoint('api/whatsapp.php', $session, ['action' => 'get_audience', 'type' => 'retail']);
