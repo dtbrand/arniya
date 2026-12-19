@@ -1062,4 +1062,16 @@ class ProductCatalogTest extends TestCase
         $this->assertSame(2, ProductCatalog::bulkDelete([2, 3]));
         $this->assertSame(0, (int)$pdo->query('SELECT COUNT(*) FROM products')->fetchColumn());
     }
+
+    public function testStatusUpdateRejectsMissingProductsAndAcceptsIdempotentRetries(): void
+    {
+        $pdo = $this->createSqliteCatalog();
+        $this->seedCatalog($pdo);
+        Database::setPdo($pdo, false);
+
+        $this->assertFalse(ProductCatalog::updateStatus(99999, 'draft'), 'A successful SQL execution with no matching product must not be reported as an update.');
+        $this->assertTrue(ProductCatalog::updateStatus(1, 'in_stock'));
+        $this->assertTrue(ProductCatalog::updateStatus(1, 'in_stock'), 'Repeating the already-saved status must remain successful.');
+        $this->assertSame('in_stock', $pdo->query('SELECT status FROM products WHERE id = 1')->fetchColumn());
+    }
 }

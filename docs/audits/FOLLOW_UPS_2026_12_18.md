@@ -217,3 +217,10 @@
 - Product delete APIs now return HTTP 409 with a clear reservation reason instead of reporting a successful zero-row bulk delete. The legacy admin delete page also reports why a reserved product remains.
 - Added SQLite coverage for single deletion, atomic mixed-product bulk deletion, successful deletes after cancellation, and API conflict responses with no partial writes.
 - Validation: ProductCatalog PHPUnit (33 tests, 233 assertions), full PHPUnit (183 tests, 1,184 assertions), API security (307/307), inventory ledger (47/47), Admin Comprehensive (181/181), comprehensive app suite (386/386), syntax lint for 637 tracked PHP files (0 errors), and `git diff --check` passed. All deletion checks used isolated SQLite fixtures; no production catalog or orders were changed.
+
+## 368. Report product status updates only for saved rows
+
+- `ProductCatalog::updateStatus()` returned success whenever PDO executed the `UPDATE`, even if a stale product ID matched no row. Admin status controls could therefore report a successful change after a product had already been removed.
+- The manager now confirms row existence when a driver reports zero changed rows. Missing products return failure, while retrying the current status remains idempotently successful across PDO drivers.
+- Added a SQLite regression for missing product IDs, an existing product, and an identical-status retry.
+- Validation: ProductCatalog PHPUnit (34 tests, 237 assertions), PHP syntax checks for the implementation and test, and `git diff --check` passed.

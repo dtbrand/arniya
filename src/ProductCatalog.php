@@ -3075,11 +3075,24 @@ class ProductCatalog
         }
         try {
             $stmt = $pdo->prepare("UPDATE products SET status = ? WHERE id = ?");
-            $ok = $stmt->execute([$st, $id]);
-            if ($ok) {
+            if (!$stmt->execute([$st, $id])) {
+                return false;
+            }
+
+            // PDO drivers disagree about whether updating a row to its current
+            // value reports one affected row or zero. Confirm existence on the
+            // zero-change path so retries stay idempotent without claiming a
+            // stale product ID was updated.
+            $exists = $stmt->rowCount() > 0;
+            if (!$exists) {
+                $check = $pdo->prepare('SELECT 1 FROM products WHERE id = ? LIMIT 1');
+                $check->execute([$id]);
+                $exists = $check->fetchColumn() !== false;
+            }
+            if ($exists) {
                 self::invalidateCache();
             }
-            return $ok;
+            return $exists;
         } catch (\Exception $e) {
             return false;
         }
