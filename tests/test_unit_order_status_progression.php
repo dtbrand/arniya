@@ -93,6 +93,17 @@ $savedRetryTracking = $pdo->query('SELECT tracking_number FROM orders WHERE id =
 if ($savedRetryTracking !== 'VRL-REAL-1203') {
     $failures[] = 'Placeholder values in a status retry must not overwrite a previously saved issued tracking number.';
 }
+$pdo->exec("INSERT INTO orders VALUES (9, 'ORDER-CARRIER-GUARD', 'dispatched', 'dispatched', 'paid', 'CROSS-CARRIER-AWB', 'CROSS-CARRIER-AWB', 'BlueDart Express', 'BlueDart Express')");
+if (OrderManager::updateStatus('CROSS-CARRIER-AWB', 'delivered', 'CROSS-CARRIER-AWB', 'Delhivery Express', 'Delhivery Webhook', '', 'Delhivery Express')) {
+    $failures[] = 'A carrier callback must not update an AWB assigned to a different carrier.';
+}
+$crossCarrierState = $pdo->query("SELECT fulfillment_status,courier_name FROM orders WHERE id = 9")->fetch(PDO::FETCH_ASSOC);
+if (($crossCarrierState['fulfillment_status'] ?? '') !== 'dispatched' || ($crossCarrierState['courier_name'] ?? '') !== 'BlueDart Express') {
+    $failures[] = 'A mismatched carrier callback must leave shipment status and saved carrier unchanged.';
+}
+if (!OrderManager::updateStatus('CROSS-CARRIER-AWB', 'delivered', 'CROSS-CARRIER-AWB', 'BlueDart Express', 'BlueDart Webhook', '', 'Blue Dart')) {
+    $failures[] = 'A callback from the assigned carrier should update its shipment despite provider display-name spacing.';
+}
 if (OrderManager::updateStatus('ORDER-2', 'returned')) {
     $failures[] = 'An order cannot skip delivery and return initiation to become returned.';
 }

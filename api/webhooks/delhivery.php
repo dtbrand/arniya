@@ -133,7 +133,7 @@ try {
         $newOrderStatus = 'returned';
     }
     if ($newOrderStatus !== null) {
-        $statusUpdated = OrderManager::updateStatus($awb, $newOrderStatus, $awb, 'Delhivery Express', 'Delhivery Webhook');
+        $statusUpdated = OrderManager::updateStatus($awb, $newOrderStatus, $awb, 'Delhivery Express', 'Delhivery Webhook', '', 'Delhivery Express');
         if (!$statusUpdated) {
             throw new \RuntimeException('Delhivery shipment status was not persisted.');
         }

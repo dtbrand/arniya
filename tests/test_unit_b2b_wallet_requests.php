@@ -27,5 +27,14 @@ $withdrawalTx = (int)$pdo->query("SELECT id FROM wallet_transactions WHERE custo
 $rejected = dt_b2b_settle_wallet_request($pdo, $withdrawalTx, 'reject');
 $assert(!empty($rejected['success']) && (float)$rejected['balance'] === 5000.25 && (float)$rejected['pending_payout'] === 0.0, 'rejected withdrawal releases funds without debiting wallet');
 
-echo (5 - $failed) . ' passed / 5 total\n';
+$pdo->exec("INSERT INTO wallets (customer_id,balance,pending_payout,lifetime_earned) VALUES (20,1000,0,0)");
+$pdo->exec("CREATE TRIGGER ignore_wallet_reservation BEFORE UPDATE ON wallets WHEN OLD.customer_id = 20 BEGIN SELECT RAISE(IGNORE); END");
+$ignoredReservation = dt_b2b_submit_wallet_request($pdo, 20, 'withdraw', 600.00, 'Ignored reservation test');
+$ignoredWallet = $pdo->query('SELECT balance,pending_payout FROM wallets WHERE customer_id=20')->fetch(PDO::FETCH_ASSOC);
+$ignoredLedgerCount = (int)$pdo->query("SELECT COUNT(*) FROM wallet_transactions WHERE customer_id=20 AND transaction_type='payout'")->fetchColumn();
+$assert(empty($ignoredReservation['success']) && (float)$ignoredWallet['balance'] === 1000.0
+    && (float)$ignoredWallet['pending_payout'] === 0.0 && $ignoredLedgerCount === 0,
+    'an ignored payout reservation rolls back and does not create a pending ledger request');
+
+echo (6 - $failed) . ' passed / 6 total\n';
 exit($failed === 0 ? 0 : 1);
