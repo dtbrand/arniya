@@ -164,6 +164,7 @@ class OrderManager
         }
 
         $out = [];
+        $activeVariantFilter = self::activeVariantFilter($pdo);
         foreach ($rows as $row) {
             $sellingType = trim((string)($row['selling_type'] ?? 'single_piece')) ?: 'single_piece';
             $saleDisc = (float)($row['sale_price'] ?? 0);
@@ -239,7 +240,7 @@ class OrderManager
             // Fetch active variants for this product
             $vRows = [];
             try {
-                $vStmt = $pdo->prepare("SELECT * FROM product_variants WHERE product_id = ? ORDER BY id ASC");
+                $vStmt = $pdo->prepare("SELECT * FROM product_variants WHERE product_id = ?{$activeVariantFilter} ORDER BY id ASC");
                 $vStmt->execute([(int)$row['id']]);
                 $vRows = $vStmt->fetchAll(\PDO::FETCH_ASSOC);
             } catch (\Throwable $ve) {
@@ -863,10 +864,11 @@ class OrderManager
                     WHERE product_id = ? AND LOWER(color_name) = LOWER(?) AND LOWER(size_name) = LOWER(?) AND stock_qty >= ?
                 ");
 
+                $activeVariantFilter = self::activeVariantFilter($pdo);
                 $variantAllStockStmt = $pdo->prepare("
                     UPDATE product_variants
                     SET stock_qty = {$safeStockExpr}
-                    WHERE product_id = ? AND stock_qty >= ?
+                    WHERE product_id = ? AND stock_qty >= ?{$activeVariantFilter}
                 ");
 
                 foreach ($items as $it) {
@@ -1061,6 +1063,14 @@ class OrderManager
         return self::tableHasColumn($pdo, 'orders', $column);
     }
 
+    /** Only active catalog variants belong to a sellable full set. */
+    private static function activeVariantFilter(\PDO $pdo): string
+    {
+        return self::tableHasColumn($pdo, 'product_variants', 'status')
+            ? " AND LOWER(COALESCE(status, 'active')) = 'active'"
+            : '';
+    }
+
     /** Verify that a persisted order is an exact match for an idempotent retry. */
     private static function idempotencyPayloadMatches(
         \PDO $pdo,
@@ -1121,13 +1131,23 @@ class OrderManager
      */
     private static function tableHasColumn(\PDO $pdo, string $table, string $column): bool
     {
-        static $cache = [];
-        $key = $table . '.' . $column;
-        if (array_key_exists($key, $cache)) {
-            return $cache[$key];
+        static $cache = null;
+        if (!$cache instanceof \WeakMap) {
+            $cache = new \WeakMap();
         }
+        $key = $table . '.' . $column;
+        $connectionCache = $cache[$pdo] ?? [];
+        if (array_key_exists($key, $connectionCache)) {
+            return $connectionCache[$key];
+        }
+        $remember = static function (bool $found) use (&$cache, $pdo, $key): bool {
+            $connectionCache = $cache[$pdo] ?? [];
+            $connectionCache[$key] = $found;
+            $cache[$pdo] = $connectionCache;
+            return $found;
+        };
         if (!preg_match('/^[A-Za-z0-9_]+$/', $table)) {
-            return $cache[$key] = false;
+            return $remember(false);
         }
         try {
             if ($pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite') {
@@ -1140,7 +1160,7 @@ class OrderManager
                         break;
                     }
                 }
-                return $cache[$key] = $found;
+                return $remember($found);
             }
 
             // Standard ANSI / MariaDB / MySQL information_schema check
@@ -1157,11 +1177,10 @@ class OrderManager
                     }
                 }
             }
-            return $cache[$key] = $found;
+            return $remember($found);
         } catch (\Throwable $e) {
-            $cache[$key] = false;
+            return $remember(false);
         }
-        return $cache[$key];
     }
 
     /**
@@ -1822,7 +1841,8 @@ class OrderManager
             $sellingType = $hasSellingType ? strtolower((string)($item['selling_type'] ?? 'single_piece')) : 'single_piece';
             $variantCount = 0;
             if ($sellingType === 'full_set') {
-                $countStmt = $db->prepare('SELECT COUNT(*) FROM product_variants WHERE product_id = ?');
+                $activeVariantFilter = self::activeVariantFilter($db);
+                $countStmt = $db->prepare('SELECT COUNT(*) FROM product_variants WHERE product_id = ?' . $activeVariantFilter);
                 $countStmt->execute([$productId]);
                 $variantCount = (int)$countStmt->fetchColumn();
                 if ($variantCount <= 0) $variantCount = 1;
@@ -1835,7 +1855,7 @@ class OrderManager
 
             if ($sellingType === 'full_set') {
                 if ($variantCount > 0) {
-                    $restoreVariants = $db->prepare('UPDATE product_variants SET stock_qty = stock_qty + ? WHERE product_id = ?');
+                    $restoreVariants = $db->prepare('UPDATE product_variants SET stock_qty = stock_qty + ? WHERE product_id = ?' . $activeVariantFilter);
                     $restoreVariants->execute([$quantity, $productId]);
                     if ($restoreVariants->rowCount() !== $variantCount) {
                         throw new \RuntimeException("Could not restore all variant stock for full-set product #{$productId}.");
