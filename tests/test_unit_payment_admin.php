@@ -827,6 +827,24 @@ class PaymentAdminTestSuite
         $pendingMethodGuard = strpos($pendingPaymentPage, "\$tx['order_payment_method'] ?? ''");
         $pendingApprovalButton = strpos($pendingPaymentPage, 'Approve &amp; Mark Paid');
         $this->assert('Pending UPI queue blocks approval for paid, missing, or non-UPI orders', $pendingOrderJoin !== false && $pendingPaidGuard !== false && $pendingMissingOrderGuard !== false && $pendingMethodGuard !== false && $pendingApprovalButton !== false && $pendingPaidGuard < $pendingApprovalButton && $pendingMissingOrderGuard < $pendingApprovalButton && $pendingMethodGuard < $pendingApprovalButton && str_contains($pendingPaymentPage, 'Order already paid; review payment ledger'));
+        $this->assert('Pending payment queue reports the full count and uses bounded integer pagination', str_contains($pendingPaymentPage, 'SELECT COUNT(*) FROM `payment_transactions`') && str_contains($pendingPaymentPage, 'LIMIT :limit OFFSET :offset') && str_contains($pendingPaymentPage, "bindValue(':limit', \$pendingPageSize, PDO::PARAM_INT)") && str_contains($pendingPaymentPage, "bindValue(':offset', \$pendingOffset, PDO::PARAM_INT)") && str_contains($pendingPaymentPage, 'Showing <?= number_format($pendingFirstRow)') && str_contains($pendingPaymentPage, 'aria-label="Next pending payment page"') && str_contains($pendingPaymentPage, 'The queue changed while loading this page'));
+        $pendingPaginationDb = new PDO('sqlite::memory:');
+        $pendingPaginationDb->exec('CREATE TABLE orders (order_number TEXT PRIMARY KEY, payment_status TEXT, payment_method TEXT)');
+        $pendingPaginationDb->exec('CREATE TABLE payment_transactions (id INTEGER PRIMARY KEY, order_number TEXT, gateway TEXT, status TEXT)');
+        $pendingOrderInsert = $pendingPaginationDb->prepare('INSERT INTO orders (order_number, payment_status, payment_method) VALUES (?, ?, ?)');
+        $pendingTransactionInsert = $pendingPaginationDb->prepare('INSERT INTO payment_transactions (id, order_number, gateway, status) VALUES (?, ?, ?, ?)');
+        for ($pendingTestId = 1; $pendingTestId <= 53; $pendingTestId++) {
+            $pendingTestOrder = 'PAGE-' . $pendingTestId;
+            $pendingOrderInsert->execute([$pendingTestOrder, 'pending', 'direct_upi']);
+            $pendingTransactionInsert->execute([$pendingTestId, $pendingTestOrder, 'direct_upi', 'pending']);
+        }
+        $pendingTestTotal = (int)$pendingPaginationDb->query("SELECT COUNT(*) FROM `payment_transactions` WHERE `status` IN ('pending', 'authorized')")->fetchColumn();
+        $pendingTestQuery = $pendingPaginationDb->prepare("SELECT p.*, o.`payment_status` AS `order_payment_status`, o.`payment_method` AS `order_payment_method` FROM `payment_transactions` AS p LEFT JOIN `orders` AS o ON o.`order_number` = p.`order_number` WHERE p.`status` IN ('pending', 'authorized') ORDER BY p.`id` DESC LIMIT :limit OFFSET :offset");
+        $pendingTestQuery->bindValue(':limit', 50, PDO::PARAM_INT);
+        $pendingTestQuery->bindValue(':offset', 50, PDO::PARAM_INT);
+        $pendingTestQuery->execute();
+        $pendingTestRows = $pendingTestQuery->fetchAll(PDO::FETCH_ASSOC);
+        $this->assert('Pending payment page 2 returns the remaining rows and preserves order-state joins', $pendingTestTotal === 53 && count($pendingTestRows) === 3 && (int)($pendingTestRows[0]['id'] ?? 0) === 3 && (int)($pendingTestRows[2]['id'] ?? 0) === 1 && ($pendingTestRows[0]['order_payment_status'] ?? '') === 'pending' && ($pendingTestRows[0]['order_payment_method'] ?? '') === 'direct_upi');
         $upiVerifySource = (string)file_get_contents(__DIR__ . '/../api/payments/upi_verify.php');
         $this->assert('Manual UPI payment verification does not overwrite the independent fulfillment status or claim WhatsApp was sent', !str_contains($upiVerifySource, 'OrderManager::updateStatus') && !str_contains($upiVerifySource, 'OrderManager::isOrderCancelled') && !str_contains($upiVerifySource, '$waSent = true') && !str_contains($upiVerifySource, '$fulfillmentOk'));
         $this->assert('Manual UPI retries and concurrent same-order approvals reuse a matching transaction while rejecting conflicts', str_contains($upiVerifySource, 'SELECT id, order_number, gateway, amount FROM payment_transactions WHERE utr_reference = ?') && str_contains($upiVerifySource, "(string)\$existingUtr['order_number'] !== \$orderNumber") && str_contains($upiVerifySource, "(int)round((float)\$existingUtr['amount'] * 100)") && str_contains($upiVerifySource, "(int)(\$existingUtr['id'] ?? 0)") && str_contains($upiVerifySource, '$raceCheck = $db->prepare('));
@@ -876,9 +894,9 @@ class PaymentAdminTestSuite
         }
 
         $pendingSource = (string)file_get_contents(__DIR__ . '/../admin/payments/pending.php');
-        $allClearPosition = strpos($pendingSource, 'All payments verified! Zero pending items in queue.');
-        $databaseStatusPosition = strpos($pendingSource, "if (\$pendingReadStatus === 'database')", $allClearPosition === false ? 0 : $allClearPosition - 180);
-        $this->assert('Pending payment all-clear is shown only after a successful live database read', str_contains($pendingSource, "\$pendingReadStatus = 'query_error'") && str_contains($pendingSource, "\$pendingReadStatus = 'unavailable'") && str_contains($pendingSource, 'No all-clear status is being reported') && $allClearPosition !== false && $databaseStatusPosition !== false);
+        $emptyQueuePosition = strpos($pendingSource, 'No pending transaction rows were found in the live queue.');
+        $databaseStatusPosition = strpos($pendingSource, "if (\$pendingReadStatus === 'database' && \$pendingCount === 0)", $emptyQueuePosition === false ? 0 : $emptyQueuePosition - 180);
+        $this->assert('Pending queue reports empty transaction rows only after a successful live database read', str_contains($pendingSource, "\$pendingReadStatus = 'query_error'") && str_contains($pendingSource, "\$pendingReadStatus = 'unavailable'") && str_contains($pendingSource, 'No all-clear status is being reported') && $emptyQueuePosition !== false && $databaseStatusPosition !== false && !str_contains($pendingSource, 'All payments verified'));
         $manualUpiApiSource = (string)file_get_contents(__DIR__ . '/../api/payments/upi_verify.php');
         $this->assert('Pending-payment form sends its CSRF token to the protected verification API', str_contains($pendingSource, 'name="csrf_token"') && str_contains($manualUpiApiSource, 'dt_api_require_csrf($data[\'csrf_token\'] ?? null, $data)'));
         $this->assert('Pending-payment queue only renders approval for Direct UPI rows with a 12-digit UTR', str_contains($pendingSource, "\$tx['gateway'] ?? '') === 'direct_upi'") && str_contains($pendingSource, "preg_match('/^\\d{12}$/', (string)(\$tx['utr_reference'] ?? ''))"));

@@ -555,3 +555,10 @@
 - The queue now joins each pending transaction to its order. It shows a specific review/block message for paid, missing, non-pending, or non-UPI orders and renders the approval form only for an existing unpaid Direct UPI order with a valid 12-digit UTR. The API remains the final authority and rechecks these conditions on submission.
 - Added an admin regression that verifies the order join and that each blocking state is checked before the approval button.
 - Validation: payment admin suite (180/180), PHPStan (0 errors), PHP syntax lint, admin page smoke check (167 pages, 0 fatals), and `git diff --check` passed.
+
+## 417. Paginate the full pending-payment queue
+
+- The queue limited reads to the newest 50 transactions with no page navigation, so older pending payment attempts were invisible and the badge counted only the loaded slice. Its empty-state copy also implied all payments were verified based only on an empty transaction queue.
+- The page now reads the total count, binds a bounded page limit and offset, clamps invalid/out-of-range page requests, shows previous/next navigation and the visible row range, and reports only that no pending transaction rows were found. If the queue changes between the count and row reads, it asks the admin to refresh instead of showing an empty-result claim.
+- Added a SQLite regression with 53 pending rows proving page two returns the remaining three rows, keeps descending order, and joins order status for approval guards.
+- Validation: payment admin suite (182/182), PHPStan (0 errors), PHP syntax lint, admin page smoke check (167 pages, 0 fatals), Prettier audit-log check, and `git diff --check` passed.

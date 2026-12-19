@@ -23,6 +23,17 @@ $active_subnav = "pending";
 
 $pdo = Database::getConnection();
 $pendingTransactions = [];
+$pendingCount = 0;
+$pendingPageSize = 50;
+$pendingPage = 1;
+$pendingTotalPages = 1;
+$pageValue = $_GET['page'] ?? '1';
+$validatedPage = (is_string($pageValue) || is_int($pageValue))
+    ? filter_var($pageValue, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])
+    : false;
+if ($validatedPage !== false) {
+    $pendingPage = (int)$validatedPage;
+}
 $pendingReadStatus = 'unavailable';
 $canApprovePayments = AdminSecurityManager::checkCurrentPermission('payments', 'approve');
 $pageCsrfToken = function_exists('dt_csrf_token') ? dt_csrf_token() : (string)($_SESSION['csrf_token'] ?? '');
@@ -36,14 +47,23 @@ if (Database::isDemoMode() && ($pdo === null || Database::isMockMode())) {
     $pendingReadStatus = 'demo';
 } elseif ($pdo !== null && !Database::isMockMode()) {
     try {
-        $stmt = $pdo->query("
+        $countStmt = $pdo->query("SELECT COUNT(*) FROM `payment_transactions` WHERE `status` IN ('pending', 'authorized')");
+        $pendingCount = (int)$countStmt->fetchColumn();
+        $pendingTotalPages = max(1, (int)ceil($pendingCount / $pendingPageSize));
+        $pendingPage = min($pendingPage, $pendingTotalPages);
+        $pendingOffset = ($pendingPage - 1) * $pendingPageSize;
+
+        $stmt = $pdo->prepare("
             SELECT p.*, o.`payment_status` AS `order_payment_status`, o.`payment_method` AS `order_payment_method`
             FROM `payment_transactions` AS p
             LEFT JOIN `orders` AS o ON o.`order_number` = p.`order_number`
             WHERE p.`status` IN ('pending', 'authorized')
             ORDER BY p.`id` DESC
-            LIMIT 50
+            LIMIT :limit OFFSET :offset
         ");
+        $stmt->bindValue(':limit', $pendingPageSize, PDO::PARAM_INT);
+        $stmt->bindValue(':offset', $pendingOffset, PDO::PARAM_INT);
+        $stmt->execute();
         $pendingTransactions = $stmt->fetchAll(PDO::FETCH_ASSOC);
         $pendingReadStatus = 'database';
     } catch (\Throwable $e) {
@@ -75,7 +95,7 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title">
                         <span>Pending Payments &amp; UTR Verification</span>
-                        <span class="adm-badge gold"><?= $pendingReadStatus === 'database' ? count($pendingTransactions) : '—' ?> Pending</span>
+                        <span class="adm-badge gold"><?= $pendingReadStatus === 'database' ? number_format($pendingCount) : '—' ?> Pending</span>
                     </h1>
                     <p class="adm-page-subtitle">Verify customer-submitted 12-digit UPI UTR references, NEFT Bank Wire, and pending online gateways.</p>
                 </div>
@@ -175,8 +195,10 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                             <?php else: ?>
                                 <tr>
                                     <td colspan="8" style="text-align:center; padding:35px; color:#64748B;">
-                                        <?php if ($pendingReadStatus === 'database'): ?>
-                                            All payments verified! Zero pending items in queue.
+                                        <?php if ($pendingReadStatus === 'database' && $pendingCount === 0): ?>
+                                            No pending transaction rows were found in the live queue.
+                                        <?php elseif ($pendingReadStatus === 'database'): ?>
+                                            The queue changed while loading this page. Refresh to see the latest pending transactions.
                                         <?php elseif ($pendingReadStatus === 'demo'): ?>
                                             No live payment queue is available in demo mode.
                                         <?php elseif ($pendingReadStatus === 'query_error'): ?>
@@ -190,6 +212,21 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                         </tbody>
                     </table>
                 </div>
+                <?php if ($pendingReadStatus === 'database' && $pendingCount > 0 && !empty($pendingTransactions)): ?>
+                    <?php $pendingFirstRow = ($pendingPage - 1) * $pendingPageSize + 1; ?>
+                    <?php $pendingLastRow = min($pendingFirstRow + count($pendingTransactions) - 1, $pendingCount); ?>
+                    <nav aria-label="Pending payment pages" style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; padding:14px 16px; border-top:1px solid #E2E8F0;">
+                        <span style="color:#64748B; font-size:0.8rem; font-weight:600;">Showing <?= number_format($pendingFirstRow) ?>–<?= number_format($pendingLastRow) ?> of <?= number_format($pendingCount) ?> pending transactions</span>
+                        <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                            <?php if ($pendingPage > 1): ?>
+                                <a class="dt-btn dt-btn-pale" href="?page=<?= $pendingPage - 1 ?>" aria-label="Previous pending payment page">Previous</a>
+                            <?php endif; ?>
+                            <?php if ($pendingPage < $pendingTotalPages): ?>
+                                <a class="dt-btn dt-btn-pale" href="?page=<?= $pendingPage + 1 ?>" aria-label="Next pending payment page">Next</a>
+                            <?php endif; ?>
+                        </div>
+                    </nav>
+                <?php endif; ?>
             </div>
             
         </main>
