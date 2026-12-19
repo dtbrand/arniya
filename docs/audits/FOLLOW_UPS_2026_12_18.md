@@ -246,3 +246,10 @@
 - Persistent wishlist mutations now fail closed when storage is unavailable or a statement fails. Toggle compares the selected variant as well as the product, and duplicate adds are idempotent. Guest wishlist changes remain session-based.
 - The API now returns a failure response for failed writes and only syncs session items after a successful operation. Added SQLite manager regressions and an API test proving failed clear leaves the saved row intact.
 - Validation: WishlistManager PHPUnit (7 tests, 24 assertions), API security suite (308/308), plus PHP syntax and `git diff --check` passed.
+
+## 372. Distinguish account wishlist read failures from empty lists
+
+- Registered wishlist reads previously returned a successful empty or session-merged result when the wishlist table could not be read. Customers could mistake a database outage or missing migration for a genuinely empty saved list.
+- WishlistManager now reports whether a read came from the database, guest session, or failed storage. Account reads stop on unavailable storage or query errors, and the API returns HTTP 503 with a generic message instead of a false successful item list. Guest session reads remain session-based.
+- Added manager tests for query failure, unavailable storage, and guest source status, plus an API regression proving a missing persistent table is not reported as an empty account wishlist.
+- Validation: WishlistManager PHPUnit (10 tests, 30 assertions), API security suite (309/309), PHP syntax checks, and `git diff --check` passed. Test reads used isolated SQLite fixtures; no customer wishlist data was changed.

@@ -161,6 +161,18 @@ try {
     if ($userRole === '' || $userRole === 'retail') { $userRole = 'customer'; }
 
     $items = WishlistManager::getWishlist($effectiveCustomerId, $userRole, $_SESSION['wishlist_items']);
+    $readStatus = WishlistManager::getLastReadStatus();
+    if ($effectiveCustomerId > 0 && $readStatus !== 'database') {
+        http_response_code(503);
+        echo json_encode([
+            'success' => false,
+            'status' => 'failed',
+            'error' => 'wishlist_storage_unavailable',
+            'storage_status' => $readStatus,
+            'message' => 'Your saved wishlist could not be loaded. Please try again shortly.'
+        ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+        exit;
+    }
 
     echo json_encode([
         'success'     => true,

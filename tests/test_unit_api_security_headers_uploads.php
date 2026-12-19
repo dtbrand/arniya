@@ -2059,6 +2059,24 @@ run_test("Sec55.4x1a: Wishlist API preserves storage and reports failed register
         && str_contains($api, 'if ($cleared) $_SESSION[\'wishlist_items\'] = []');
 });
 
+run_test("Sec55.4x1b: Wishlist API reports failed registered-customer reads instead of an empty list", function() {
+    $session = [
+        'user' => ['id' => 5, 'name' => 'Wishlist Customer', 'type' => 'retail', 'status' => 'active'],
+        'wishlist_items' => [1],
+    ];
+    $response = invoke_endpoint(
+        'api/wishlist.php',
+        $session,
+        ['action' => 'view', 'customer_id' => '5']
+    );
+
+    return $response['status'] === 503
+        && ($response['json']['success'] ?? true) === false
+        && ($response['json']['error'] ?? '') === 'wishlist_storage_unavailable'
+        && ($response['json']['storage_status'] ?? '') === 'query_error'
+        && !array_key_exists('items', $response['json'] ?? []);
+});
+
 run_test("Sec55.4x2: Cart writes require POST and strict CSRF even for fresh sessions", function() {
     $api = file_get_contents(__DIR__ . '/../api/cart.php');
     $getMutation = invoke_endpoint('api/cart.php', [], ['action' => 'clear']);
