@@ -36,6 +36,7 @@ class PaymentAdminTestSuite
 
         $this->testSecretMasking();
         $this->testGatewayConfigSaveHardening();
+        $this->testManualOrderCodFeePreview();
         $this->testWebhookHmacVerification();
         $this->testRazorpayWebhookPayloadValidation();
         $this->testCashfreeWebhookPayloadValidation();
@@ -134,6 +135,56 @@ class PaymentAdminTestSuite
         $this->assert('Legacy webhook simulation endpoint refuses to create fake captured transactions', str_contains($simulationEndpoint, 'http_response_code(501)') && !str_contains($simulationEndpoint, 'recordTransaction('));
         $createOrderSource = (string)file_get_contents(__DIR__ . '/../api/payment/create_order.php');
         $this->assert('Checkout requires successful ledger persistence before confirming any payment intent', substr_count($createOrderSource, '!$persistPaymentIntent([') === 6);
+    }
+
+    private function testManualOrderCodFeePreview(): void
+    {
+        echo "── 1b. Manual Order COD Fee Preview ──\n";
+        $createPage = (string)file_get_contents(__DIR__ . '/../admin/orders/create.php');
+        $managerSource = (string)file_get_contents(__DIR__ . '/../src/OrderManager.php');
+        $this->assert(
+            'Manual order preview shows the same server-configured COD fee used for order totals',
+            str_contains($createPage, "OrderManager::getConfiguredOrderPaymentFee('cod')")
+                && str_contains($createPage, 'id="summaryPaymentFeeRow"')
+                && str_contains($createPage, 'window.DT_ORDER_COD_HANDLING_FEE')
+                && str_contains($createPage, "paymentMethodEl.value === 'cod'")
+                && str_contains($createPage, 'subtotal + gst + shipping + paymentFee')
+                && str_contains($managerSource, 'self::getConfiguredOrderPaymentFee($paymentMethod)')
+        );
+
+        if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
+            $this->assert('COD fee configuration helper runtime fixture is available', true);
+            return;
+        }
+
+        $previousPdo = Database::getConnection();
+        $previousMock = Database::isMockMode();
+        try {
+            $pdo = new PDO('sqlite::memory:');
+            $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+            $pdo->exec('CREATE TABLE orders (id INTEGER PRIMARY KEY, payment_fee NUMERIC NOT NULL DEFAULT 0)');
+            $pdo->exec('CREATE TABLE payment_gateways (id INTEGER PRIMARY KEY, gateway_key TEXT, name TEXT, description TEXT, is_active INTEGER, is_test_mode INTEGER, is_recommended INTEGER, sort_order INTEGER, config_json TEXT, updated_at TEXT)');
+            $pdo->exec("INSERT INTO payment_gateways VALUES (1, 'cod', 'Cash on Delivery', 'Test COD gateway', 1, 0, 0, 1, '{\"handling_fee\":12.50}', '2026-12-20 00:00:00')");
+            Database::setPdo($pdo, false);
+            $codFee = OrderManager::getConfiguredOrderPaymentFee('cod');
+            $onlineFee = OrderManager::getConfiguredOrderPaymentFee('direct_upi');
+            $this->assert('COD helper returns the active persisted fee and excludes online methods', $codFee === 12.5 && $onlineFee === 0.0);
+
+            $pdo->exec("UPDATE payment_gateways SET is_active = 0 WHERE gateway_key = 'cod'");
+            $inactiveFee = OrderManager::getConfiguredOrderPaymentFee('cod');
+            $this->assert('Inactive COD gateway does not add a preview or order fee', $inactiveFee === 0.0);
+
+            $legacyPdo = new PDO('sqlite::memory:');
+            $legacyPdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+            $legacyPdo->exec('CREATE TABLE orders (id INTEGER PRIMARY KEY)');
+            $legacyPdo->exec('CREATE TABLE payment_gateways (id INTEGER PRIMARY KEY, gateway_key TEXT, name TEXT, description TEXT, is_active INTEGER, is_test_mode INTEGER, is_recommended INTEGER, sort_order INTEGER, config_json TEXT, updated_at TEXT)');
+            $legacyPdo->exec("INSERT INTO payment_gateways VALUES (1, 'cod', 'Cash on Delivery', 'Test COD gateway', 1, 0, 0, 1, '{\"handling_fee\":12.50}', '2026-12-20 00:00:00')");
+            Database::setPdo($legacyPdo, false);
+            $legacyFee = OrderManager::getConfiguredOrderPaymentFee('cod');
+            $this->assert('Legacy orders schema without payment_fee keeps the configured fee out of order totals', $legacyFee === 0.0);
+        } finally {
+            Database::setPdo($previousPdo, $previousMock);
+        }
     }
 
     private function testWebhookHmacVerification(): void

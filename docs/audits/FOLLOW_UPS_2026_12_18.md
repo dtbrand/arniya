@@ -569,3 +569,10 @@
 - Added 25-row client-side pagination after all existing search/status/payment/advanced filters. First/Previous/Next/Last controls and the visible row range now reflect the filtered result set. Changing pages collapses off-page detail rows and preserves selected matching orders for bulk actions; changing filters resets to page one and clears only selections that no longer match. Pagination controls follow the pale-gold button style and meet a 36px minimum height.
 - Added order lifecycle regressions for wired controls and bulk-selection behavior, plus a runtime JavaScript check with 53 rows covering the last page, filtered pages, and selection retained across navigation.
 - Validation: order status progression suite, JavaScript runtime check, `node --check` for changed scripts, PHP lint, PHPStan (0 errors), admin page smoke check (167 pages, 0 fatals), and `git diff --check` passed.
+
+## 419. Include configured COD fees in the manual-order preview
+
+- The manual order form calculated its estimate from item subtotal, GST, and shipping only. The server adds the active COD handling fee when the installed orders schema has `payment_fee`, so COD orders could show a lower preview than the saved total.
+- Centralized the COD fee lookup in `OrderManager::getConfiguredOrderPaymentFee()` and reused it both for order persistence and the create-order page. The preview now shows the fee and includes it in the estimate only for COD; inactive COD and legacy schemas without `payment_fee` keep the fee at zero.
+- Added SQLite coverage for active COD configuration, non-COD methods, inactive COD, and a legacy orders schema without the fee column.
+- Validation: payment admin suite (186/186), API security suite (353/353), PHPStan (0 errors), PHP syntax lint, manual-order JavaScript parse, admin page smoke check (167 pages, 0 fatals), and `git diff --check` passed.

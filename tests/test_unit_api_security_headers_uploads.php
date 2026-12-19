@@ -1375,7 +1375,7 @@ run_test("Sec55.4r4: COD handling fee is shown and comes from persisted server-s
     return str_contains($checkout, 'id="coPaymentFeeRow"')
         && substr_count($checkout, 'window.paymentGatewaysConfig?.cod?.config?.handling_fee') >= 2
         && str_contains($orderManager, "PaymentManager::getGateway('cod')")
-        && str_contains($orderManager, "ordersHasColumn(\$pdo, 'payment_fee')")
+        && str_contains($orderManager, "ordersHasColumn(\$db, 'payment_fee')")
         && str_contains($schema, '`payment_fee` DECIMAL(10,2) NOT NULL DEFAULT 0.00')
         && str_contains($createOrder, "'payment_fee'")
         && str_contains($createOrder, '$totalWithFee = $amount;');

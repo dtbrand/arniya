@@ -27,6 +27,31 @@ class OrderManager
         return self::$lastGetAllReadAvailable;
     }
 
+    /** Return the server-configured fee that applies to a saved order payment method. */
+    public static function getConfiguredOrderPaymentFee(string $paymentMethod): float
+    {
+        if (strtolower(trim($paymentMethod)) !== 'cod') {
+            return 0.0;
+        }
+
+        $db = Database::getConnection();
+        if ($db === null || Database::isMockMode() || !self::ordersHasColumn($db, 'payment_fee')) {
+            return 0.0;
+        }
+
+        $gateway = PaymentManager::getGateway('cod');
+        if (empty($gateway['is_active'])) {
+            return 0.0;
+        }
+
+        $rawFee = $gateway['config']['handling_fee'] ?? 0;
+        if (!is_numeric($rawFee) || !is_finite((float)$rawFee)) {
+            return 0.0;
+        }
+
+        return max(0.0, round((float)$rawFee, 2));
+    }
+
     /**
      * In-memory cache for idempotency keys when in mock/offline mode or testing
      */
@@ -483,13 +508,7 @@ class OrderManager
         // Handling fee is sourced from the server-side gateway config and
         // persisted separately so checkout, payment ledger, and order totals agree.
         $paymentMethod = strtolower(trim((string)($orderData['payment_method'] ?? 'direct_upi')));
-        $paymentFee = 0.0;
-        if ($paymentMethod === 'cod' && $liveDb && self::ordersHasColumn($pdo, 'payment_fee')) {
-            $codGateway = PaymentManager::getGateway('cod');
-            if (!empty($codGateway['is_active'])) {
-                $paymentFee = max(0.0, round((float)($codGateway['config']['handling_fee'] ?? 0), 2));
-            }
-        }
+        $paymentFee = $liveDb ? self::getConfiguredOrderPaymentFee($paymentMethod) : 0.0;
 
         $calc = PricingCalculator::calculateOrderTotal($subtotal, $discount, $shipping, $gstRate);
         $grandTotal = round((float)($calc['grand_total'] ?? $subtotal) + $paymentFee, 2);

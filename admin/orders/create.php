@@ -20,11 +20,14 @@ $active_subnav = 'create';
 require_once __DIR__ . '/../../src/ProductCatalog.php';
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/PricingCalculator.php';
+require_once __DIR__ . '/../../src/OrderManager.php';
 
 use DTBrand\ProductCatalog;
+use DTBrand\OrderManager;
 
 $products = ProductCatalog::getAll(true);
 $configuredGstRate = \DTBrand\PricingCalculator::getConfiguredGstRate();
+$codHandlingFee = OrderManager::getConfiguredOrderPaymentFee('cod');
 $productPayload = array_map(static function (array $p): array {
     return [
         'id' => (int)($p['id'] ?? 0),
@@ -290,6 +293,10 @@ $productPayload = array_map(static function (array $p): array {
                         <span>Shipping</span>
                         <strong class="dt-money-cell"><svg viewBox="0 0 24 24"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg><span id="summaryShipping">0</span></strong>
                     </div>
+                    <div class="dt-summary-row" id="summaryPaymentFeeRow" hidden>
+                        <span>COD Handling Fee</span>
+                        <strong class="dt-money-cell"><svg viewBox="0 0 24 24"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg><span id="summaryPaymentFee">0</span></strong>
+                    </div>
                     <div class="dt-summary-row" style="border-bottom:0;">
                         <span>Estimated Total</span>
                         <strong class="dt-money-cell" style="font-size:18px; color:#8A681F;"><svg viewBox="0 0 24 24"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg><span id="summaryTotal">0</span></strong>
@@ -321,6 +328,7 @@ $productPayload = array_map(static function (array $p): array {
 
 <script>
 window.DT_ORDER_PRODUCTS = <?php echo json_encode($productPayload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE); ?>;
+window.DT_ORDER_COD_HANDLING_FEE = <?= json_encode($codHandlingFee, JSON_PRESERVE_ZERO_FRACTION) ?>;
 
 (function() {
     'use strict';
@@ -332,6 +340,7 @@ window.DT_ORDER_PRODUCTS = <?php echo json_encode($productPayload, JSON_UNESCAPE
     const channelEl = document.getElementById('orderChannel');
     const shippingEl = document.getElementById('shippingFee');
     const gstEl = document.getElementById('gstRate');
+    const paymentMethodEl = document.getElementById('paymentMethod');
     const alertEl = document.getElementById('dtCreateOrderAlert');
     let lineSeq = 0;
 
@@ -425,12 +434,15 @@ window.DT_ORDER_PRODUCTS = <?php echo json_encode($productPayload, JSON_UNESCAPE
         const shipping = Math.max(0, Number(shippingEl.value || 0));
         const gstRate = Math.max(0, Number(gstEl.value || 0));
         const gst = subtotal * gstRate / 100;
-        const total = subtotal + gst + shipping;
+        const paymentFee = paymentMethodEl.value === 'cod' ? Math.max(0, Number(window.DT_ORDER_COD_HANDLING_FEE || 0)) : 0;
+        const total = subtotal + gst + shipping + paymentFee;
 
         document.getElementById('summaryItems').textContent = String(itemCount);
         document.getElementById('summarySubtotal').textContent = money(subtotal);
         document.getElementById('summaryGst').textContent = money(gst);
         document.getElementById('summaryShipping').textContent = money(shipping);
+        document.getElementById('summaryPaymentFee').textContent = money(paymentFee);
+        document.getElementById('summaryPaymentFeeRow').hidden = paymentFee <= 0;
         document.getElementById('summaryTotal').textContent = money(total);
     }
 
@@ -525,7 +537,7 @@ window.DT_ORDER_PRODUCTS = <?php echo json_encode($productPayload, JSON_UNESCAPE
         });
     });
 
-    [channelEl, shippingEl, gstEl].forEach(function(el) { el.addEventListener('input', recalc); el.addEventListener('change', recalc); });
+    [channelEl, shippingEl, gstEl, paymentMethodEl].forEach(function(el) { el.addEventListener('input', recalc); el.addEventListener('change', recalc); });
     addLineBtn.addEventListener('click', addLine);
     addLine();
 })();
