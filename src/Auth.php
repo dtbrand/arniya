@@ -1395,26 +1395,18 @@ class Auth
         $pdo = Database::getConnection();
         if ($pdo !== null && !Database::isMockMode()) {
             try {
-                // Find user with valid token
-                $stmt = $pdo->prepare("
-                    SELECT id FROM customers 
-                    WHERE reset_token = ? AND reset_expires > NOW()
-                    LIMIT 1
-                ");
-                $stmt->execute([$token]);
-                $user = $stmt->fetch(\PDO::FETCH_ASSOC);
-
-                if (!$user) {
-                    return ['success' => false, 'message' => 'Invalid or expired reset token. Please request a new one.'];
-                }
-
                 $newHash = password_hash($newPassword, PASSWORD_BCRYPT);
                 $upd = $pdo->prepare("
                     UPDATE customers 
                     SET password_hash = ?, reset_token = NULL, reset_expires = NULL 
-                    WHERE id = ?
+                    WHERE reset_token = ? AND reset_expires > NOW()
                 ");
-                $upd->execute([$newHash, (int)$user['id']]);
+                // Consume and apply the token in one statement so concurrent
+                // replays cannot reuse it and stale tokens cannot report success.
+                $upd->execute([$newHash, $token]);
+                if ($upd->rowCount() !== 1) {
+                    return ['success' => false, 'message' => 'Invalid or expired reset token. Please request a new one.'];
+                }
 
                 return ['success' => true, 'message' => 'Password has been reset successfully. You can now sign in with your new password.'];
             } catch (\Exception $e) {
