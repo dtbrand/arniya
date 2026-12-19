@@ -2468,7 +2468,7 @@ HTML;
     {
         $this->healthHistoryWriteStatus = 'unavailable';
         if (!$this->databaseAvailable()) {
-            $this->healthHistoryWriteStatus = Database::isMockMode() ? 'demo' : 'unavailable';
+            $this->healthHistoryWriteStatus = Database::isDemoMode() ? 'demo' : 'unavailable';
             return false;
         }
 
@@ -2533,7 +2533,7 @@ HTML;
     {
         $this->healthHistoryReadStatus = 'unavailable';
         if (!$this->databaseAvailable()) {
-            $this->healthHistoryReadStatus = Database::isMockMode() ? 'demo' : 'unavailable';
+            $this->healthHistoryReadStatus = Database::isDemoMode() ? 'demo' : 'unavailable';
             return [];
         }
 

@@ -122,4 +122,49 @@ final class SystemHealthHistoryTest extends TestCase
         $this->assertSame([], $manager->getHealthHistory());
         $this->assertSame('demo', $manager->getHealthHistoryReadStatus());
     }
+
+    public function testConnectionFailureIsUnavailableRatherThanDemo(): void
+    {
+        $databaseEnv = ['DB_HOST', 'DB_PORT', 'DB_DATABASE', 'DB_NAME', 'DB_USERNAME', 'DB_USER', 'DB_PASSWORD', 'DB_PASS'];
+        $originalEnv = [];
+        foreach ($databaseEnv as $name) {
+            $originalEnv[$name] = getenv($name);
+        }
+
+        try {
+            putenv('DB_HOST=127.0.0.1');
+            putenv('DB_PORT=1');
+            putenv('DB_DATABASE=dt_health_outage_test');
+            putenv('DB_NAME=dt_health_outage_test');
+            putenv('DB_USERNAME=dt_health_outage_test');
+            putenv('DB_USER=dt_health_outage_test');
+            putenv('DB_PASSWORD=invalid');
+            putenv('DB_PASS=invalid');
+            Database::reset();
+
+            $this->assertNull(Database::getConnection());
+            $this->assertTrue(Database::isMockMode());
+            $this->assertFalse(Database::isDemoMode());
+
+            SystemManager::resetInstance();
+            $manager = SystemManager::getInstance();
+            $this->assertFalse($manager->recordHealthSnapshot([
+                'overall' => 'pass',
+                'pillars' => [['name' => 'php', 'status' => 'pass']],
+            ]));
+            $this->assertSame('unavailable', $manager->getHealthHistoryWriteStatus());
+            $this->assertSame([], $manager->getHealthHistory());
+            $this->assertSame('unavailable', $manager->getHealthHistoryReadStatus());
+        } finally {
+            foreach ($originalEnv as $name => $value) {
+                if ($value === false) {
+                    putenv($name);
+                } else {
+                    putenv($name . '=' . $value);
+                }
+            }
+            Database::setPdo($this->pdo, false);
+            SystemManager::resetInstance();
+        }
+    }
 }
