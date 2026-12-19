@@ -329,13 +329,21 @@ if (!function_exists('dt_api_get_active_customer')) {
         $userId = is_array($user) ? (int)($user['id'] ?? 0) : 0;
         if ($userId <= 0) return null;
         require_once __DIR__ . '/../src/Database.php';
+        require_once __DIR__ . '/../src/Auth.php';
         $pdo = \DTBrand\Database::getConnection();
         if ($pdo === null || \DTBrand\Database::isMockMode()) return null;
         try {
-            $stmt = $pdo->prepare("SELECT id, type, status, kyc_status, phone FROM customers WHERE id = ? LIMIT 1");
+            $stmt = $pdo->prepare("SELECT id, type, status, kyc_status, phone, password_hash FROM customers WHERE id = ? LIMIT 1");
             $stmt->execute([$userId]);
             $row = $stmt->fetch(\PDO::FETCH_ASSOC);
-            if (!$row || !dt_api_customer_can_access_account($row)) return null;
+            if (!$row || !\DTBrand\Auth::customerSessionCredentialMatches($user, (string)($row['password_hash'] ?? ''))
+                || !dt_api_customer_can_access_account($row)) {
+                if (is_array($_SESSION['user'] ?? null) && (int)($_SESSION['user']['id'] ?? 0) === $userId) {
+                    unset($_SESSION['user'], $_SESSION['user_type'], $_SESSION['customer_credential_fingerprint']);
+                }
+                return null;
+            }
+            unset($row['password_hash']);
             return array_merge($user, $row);
         } catch (\Throwable $e) {
             error_log('Active customer session check failed: ' . $e->getMessage());
@@ -387,18 +395,24 @@ if (!function_exists('dt_api_require_customer')) {
         };
 
         require_once __DIR__ . '/../src/Database.php';
+        require_once __DIR__ . '/../src/Auth.php';
         $pdo = \DTBrand\Database::getConnection();
         if ($pdo === null || \DTBrand\Database::isMockMode()) {
             $respond(503, 'customer_store_unavailable', 'Customer account status could not be verified. Please try again shortly.');
         }
 
         try {
-            $stmt = $pdo->prepare("SELECT id, name, business_name, phone, email, type, city, state, tier, gstin, gst_verified, pan, kyc_status, credit_limit, outstanding_balance, commission_rate, status FROM customers WHERE id = ? LIMIT 1");
+            $stmt = $pdo->prepare("SELECT id, name, business_name, phone, email, type, city, state, tier, gstin, gst_verified, pan, kyc_status, credit_limit, outstanding_balance, commission_rate, status, password_hash FROM customers WHERE id = ? LIMIT 1");
             $stmt->execute([$userId]);
             $row = $stmt->fetch(\PDO::FETCH_ASSOC);
             if (!$row) {
                 $respond(401, 'account_not_found', 'Account session is no longer valid. Please sign in again.', true);
             }
+            if (!\DTBrand\Auth::customerSessionCredentialMatches($user, (string)($row['password_hash'] ?? ''))) {
+                unset($_SESSION['customer_credential_fingerprint']);
+                $respond(401, 'session_revoked', 'Your password changed after this session was created. Sign in again to continue.', true);
+            }
+            unset($row['password_hash']);
             if ($requireActive && strtolower((string)($row['status'] ?? '')) !== 'active') {
                 $respond(403, 'account_inactive', 'Your account is currently ' . ($row['status'] ?? 'inactive') . '. Contact support to reactivate.', true);
             }

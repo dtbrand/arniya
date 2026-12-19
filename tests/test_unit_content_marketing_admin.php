@@ -280,6 +280,30 @@ assertTest($newSecId > 0, "ContentManager::createHomepageSection creates section
 $reorderOk = ContentManager::reorderHomepageSections([$newSecId => 15]);
 assertTest($reorderOk, "ContentManager::reorderHomepageSections reorders successfully");
 
+$previousReorderPdo = Database::getConnection();
+$previousReorderMock = Database::isMockMode();
+$reorderFixture = new \PDO('sqlite::memory:');
+$reorderFixture->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
+$reorderFixture->exec("CREATE TABLE homepage_sections (id INTEGER PRIMARY KEY, display_order INTEGER NOT NULL, updated_at TEXT);
+    INSERT INTO homepage_sections (id, display_order) VALUES (1, 1), (2, 2);
+    CREATE TRIGGER reject_second_homepage_reorder BEFORE UPDATE ON homepage_sections WHEN OLD.id = 2
+    BEGIN SELECT RAISE(ABORT, 'homepage section write rejected'); END;");
+Database::setPdo($reorderFixture, false);
+$partialReorderRejected = !ContentManager::reorderHomepageSections([1 => 10])
+    && (int)$reorderFixture->query('SELECT display_order FROM homepage_sections WHERE id = 1')->fetchColumn() === 1
+    && (int)$reorderFixture->query('SELECT display_order FROM homepage_sections WHERE id = 2')->fetchColumn() === 2;
+assertTest($partialReorderRejected, 'Homepage section reorder rejects a stale incomplete section map without writing rows');
+$failedReorderIsAtomic = !ContentManager::reorderHomepageSections([1 => 10, 2 => 20])
+    && $reorderFixture->query('SELECT display_order FROM homepage_sections WHERE id = 1')->fetchColumn() === 1
+    && $reorderFixture->query('SELECT display_order FROM homepage_sections WHERE id = 2')->fetchColumn() === 2;
+assertTest($failedReorderIsAtomic, 'Homepage section reorder rolls back earlier rows when a later row write fails');
+$reorderFixture->exec('DROP TRIGGER reject_second_homepage_reorder');
+$successfulReorderUpdatesEveryRow = ContentManager::reorderHomepageSections([1 => 10, 2 => 20])
+    && (int)$reorderFixture->query('SELECT display_order FROM homepage_sections WHERE id = 1')->fetchColumn() === 10
+    && (int)$reorderFixture->query('SELECT display_order FROM homepage_sections WHERE id = 2')->fetchColumn() === 20;
+assertTest($successfulReorderUpdatesEveryRow, 'Homepage section reorder commits every requested row together');
+Database::setPdo($previousReorderPdo, $previousReorderMock);
+
 
 // ── TEST GROUP 3: Curated Collections Studio ──
 echo "\n--- Group 3: Curated Collections Studio ---\n";

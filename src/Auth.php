@@ -13,6 +13,8 @@ require_once __DIR__ . '/../config/session.php';
  */
 class Auth
 {
+    private const CUSTOMER_SESSION_FINGERPRINT_KEY = 'customer_credential_fingerprint';
+
     /**
      * Start secure session if not already active
      */
@@ -43,6 +45,35 @@ class Auth
     private static function registrationString($value): string
     {
         return is_scalar($value) ? trim((string)$value) : '';
+    }
+
+    /** Replace the customer session after authentication and bind it to the current password hash. */
+    private static function establishCustomerSession(array $user, string $passwordHash): void
+    {
+        try {
+            if (session_status() === PHP_SESSION_ACTIVE) session_regenerate_id(true);
+        } catch (\Throwable $error) {
+            error_log('Customer session ID rotation failed: ' . $error->getMessage());
+        }
+        $_SESSION['user'] = $user;
+        $_SESSION[self::CUSTOMER_SESSION_FINGERPRINT_KEY] = hash('sha256', $passwordHash);
+        $_SESSION['user_type'] = (string)($user['type'] ?? 'retail');
+    }
+
+    /** Confirm a live customer row still has the credential that created this session. */
+    public static function customerSessionCredentialMatches(array $user, string $passwordHash): bool
+    {
+        $sessionUser = $_SESSION['user'] ?? null;
+        $expectedFingerprint = $_SESSION[self::CUSTOMER_SESSION_FINGERPRINT_KEY] ?? '';
+        if (!is_array($sessionUser)
+            || (int)($sessionUser['id'] ?? 0) <= 0
+            || (int)($sessionUser['id'] ?? 0) !== (int)($user['id'] ?? 0)
+            || !is_string($expectedFingerprint)
+            || !preg_match('/^[a-f0-9]{64}$/D', $expectedFingerprint)
+            || $passwordHash === '') {
+            return false;
+        }
+        return hash_equals($expectedFingerprint, hash('sha256', $passwordHash));
     }
 
     /**
@@ -186,9 +217,7 @@ class Auth
                                 'status' => 'active'
                             ];
 
-                            try { session_regenerate_id(true); } catch (\Throwable $ex) {}
-                            $_SESSION['user'] = $user;
-                            $_SESSION['user_type'] = $effectiveType;
+                            self::establishCustomerSession($user, (string)$existing['password_hash']);
 
                             return [
                                 'success' => true,
@@ -232,9 +261,7 @@ class Auth
                     'status' => 'active'
                 ];
 
-                try { session_regenerate_id(true); } catch (\Throwable $ex) {}
-                $_SESSION['user'] = $user;
-                $_SESSION['user_type'] = $grantType;
+                self::establishCustomerSession($user, $passwordHash);
 
                 return ['success' => true, 'message' => 'Registration successful! Welcome to DT Brand\'s.', 'user' => $user];
             } catch (\Throwable $e) {
@@ -259,9 +286,7 @@ class Auth
                                 'state' => $dupRow['state'] ?? $state,
                                 'status' => 'active'
                             ];
-                            try { session_regenerate_id(true); } catch (\Throwable $ex) {}
-                            $_SESSION['user'] = $user;
-                            $_SESSION['user_type'] = $user['type'];
+                            self::establishCustomerSession($user, (string)$dupRow['password_hash']);
                             return ['success' => true, 'message' => 'Welcome back! You are logged in.', 'user' => $user, 'already_registered' => true];
                         }
                     } catch (\Throwable $ex) {}
@@ -366,9 +391,7 @@ class Auth
                             'status' => $customer['status'] ?? 'active'
                         ];
 
-                        session_regenerate_id(true);
-                        $_SESSION['user'] = $user;
-                        $_SESSION['user_type'] = $user['type'];
+                        self::establishCustomerSession($user, (string)$hash);
 
                         \RateLimiter::clear('login', $rateKey);
 
@@ -694,6 +717,7 @@ class Auth
         self::initSession();
         unset($_SESSION['user']);
         unset($_SESSION['user_type']);
+        unset($_SESSION[self::CUSTOMER_SESSION_FINGERPRINT_KEY]);
     }
 
     /**
@@ -733,7 +757,29 @@ class Auth
     public static function getCurrentUser(): ?array
     {
         self::initSession();
-        return $_SESSION['user'] ?? null;
+        $user = $_SESSION['user'] ?? null;
+        $userId = is_array($user) ? (int)($user['id'] ?? 0) : 0;
+        if ($userId <= 0) return null;
+
+        $pdo = Database::getConnection();
+        if ($pdo === null || Database::isMockMode()) {
+            self::logout();
+            return null;
+        }
+        try {
+            $stmt = $pdo->prepare('SELECT password_hash FROM customers WHERE id = ? LIMIT 1');
+            $stmt->execute([$userId]);
+            $passwordHash = $stmt->fetchColumn();
+            if (!is_string($passwordHash) || !self::customerSessionCredentialMatches($user, $passwordHash)) {
+                self::logout();
+                return null;
+            }
+            return $user;
+        } catch (\Throwable $error) {
+            error_log('Customer session credential check failed: ' . $error->getMessage());
+            self::logout();
+            return null;
+        }
     }
 
     /**
@@ -796,8 +842,7 @@ class Auth
      */
     public static function isLoggedIn(): bool
     {
-        self::initSession();
-        return isset($_SESSION['user']) && !empty($_SESSION['user']['id']);
+        return self::getCurrentUser() !== null;
     }
 
     /**
@@ -1344,6 +1389,7 @@ class Auth
      */
     public static function changePassword(int $customerId, string $currentPassword, string $newPassword): array
     {
+        self::initSession();
         $passwordError = self::passwordLengthError($newPassword);
         if ($passwordError !== null) {
             $passwordError['message'] = str_replace('Password', 'New password', $passwordError['message']);
@@ -1357,15 +1403,20 @@ class Auth
                 $stmt->execute([$customerId]);
                 $row = $stmt->fetch(\PDO::FETCH_ASSOC);
 
-                if ($row && !empty($row['password_hash'])) {
-                    if (!password_verify($currentPassword, $row['password_hash'])) {
-                        return ['success' => false, 'message' => 'Current password does not match.'];
-                    }
+                if (!$row || !is_string($row['password_hash'] ?? null) || $row['password_hash'] === '') {
+                    return ['success' => false, 'message' => 'The account password could not be verified. Please contact customer support.'];
+                }
+                if (!password_verify($currentPassword, $row['password_hash'])) {
+                    return ['success' => false, 'message' => 'Current password does not match.'];
                 }
 
                 $newHash = password_hash($newPassword, PASSWORD_BCRYPT);
                 $upStmt = $pdo->prepare("UPDATE customers SET password_hash = ? WHERE id = ?");
                 $upStmt->execute([$newHash, $customerId]);
+                if ($upStmt->rowCount() !== 1) {
+                    return ['success' => false, 'message' => 'Your password could not be changed right now. Please try again shortly.'];
+                }
+                if ((int)($_SESSION['user']['id'] ?? 0) === $customerId) self::logout();
 
                 return ['success' => true, 'message' => 'Password updated successfully!'];
             } catch (\Exception $e) {

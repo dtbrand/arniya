@@ -554,7 +554,7 @@ $runner->run('Auth - Logged In Checks', function() use ($runner) {
     $runner->assertFalse(Auth::isAdminLoggedIn());
     
     $_SESSION['user'] = ['id' => 1];
-    $runner->assertTrue(Auth::isLoggedIn());
+    $runner->assertFalse(Auth::isLoggedIn(), 'A customer session without a live password credential must fail closed.');
     $runner->assertFalse(Auth::isAdminLoggedIn());
     
     unset($_SESSION['user']);
@@ -570,9 +570,7 @@ $runner->run('Auth - Get Current User', function() use ($runner) {
     
     $_SESSION['user'] = ['id' => 5, 'name' => 'Test User'];
     $user = Auth::getCurrentUser();
-    $runner->assertNotNull($user);
-    $runner->assertEquals(5, $user['id']);
-    $runner->assertEquals('Test User', $user['name']);
+    $runner->assertNull($user, 'A session without a live credential fingerprint and customer row is not authenticated.');
 });
 
 // ---- CUSTOMER MANAGER TESTS ----

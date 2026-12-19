@@ -8,6 +8,8 @@ use DTBrand\Database;
 use DTBrand\MailService;
 use PDO;
 
+require_once __DIR__ . '/../../api/_guard.php';
+
 /**
  * AuthTest — Enterprise Authentication & Role Management Unit Test Suite.
  *
@@ -172,11 +174,13 @@ class AuthTest extends TestCase
     {
         $pdo = $this->createSqliteAuthDb();
         Database::setPdo($pdo, false);
+        $storedPasswordHash = password_hash('Partner@123', PASSWORD_BCRYPT);
         $pdo->prepare("INSERT INTO customers (name, phone, password_hash, type, status, kyc_status) VALUES ('Live Partner', '9876500001', ?, 'reseller', 'active', 'verified')")
-            ->execute([password_hash('Partner@123', PASSWORD_BCRYPT)]);
+            ->execute([$storedPasswordHash]);
         $customerId = (int)$pdo->lastInsertId();
 
         $_SESSION['user'] = ['id' => $customerId, 'name' => 'Stale Name', 'type' => 'retail'];
+        $_SESSION['customer_credential_fingerprint'] = hash('sha256', $storedPasswordHash);
         $activeUser = Auth::getVerifiedCurrentUser();
         $this->assertSame('Live Partner', $activeUser['name']);
         $this->assertSame('reseller', $activeUser['type']);
@@ -187,6 +191,7 @@ class AuthTest extends TestCase
         $this->assertFalse(Auth::isLoggedIn());
         $pdo->exec("UPDATE customers SET kyc_status = 'verified' WHERE id = " . $customerId);
         $_SESSION['user'] = ['id' => $customerId, 'name' => 'Stale Name', 'type' => 'reseller'];
+        $_SESSION['customer_credential_fingerprint'] = hash('sha256', $storedPasswordHash);
 
         $pdo->exec("UPDATE customers SET status = 'pending' WHERE id = " . $customerId);
         $this->assertNull(Auth::getVerifiedCurrentUser());
@@ -202,9 +207,7 @@ class AuthTest extends TestCase
     {
         $_SESSION['user'] = ['id' => 42, 'name' => 'Meera Patel', 'type' => 'wholesale'];
         $_SESSION['user_type'] = 'wholesale';
-
-        $this->assertTrue(Auth::isLoggedIn());
-        $this->assertNotNull(Auth::getCurrentUser());
+        $_SESSION['customer_credential_fingerprint'] = str_repeat('a', 64);
 
         Auth::logout();
 
@@ -212,6 +215,65 @@ class AuthTest extends TestCase
         $this->assertNull(Auth::getCurrentUser());
         $this->assertArrayNotHasKey('user', $_SESSION);
         $this->assertArrayNotHasKey('user_type', $_SESSION);
+        $this->assertArrayNotHasKey('customer_credential_fingerprint', $_SESSION);
+    }
+
+    public function testPasswordResetRevokesPreviouslyAuthenticatedCustomerSessions(): void
+    {
+        $pdo = $this->createSqliteAuthDb();
+        Database::setPdo($pdo, false);
+        $oldHash = password_hash('OldPass@123', PASSWORD_BCRYPT);
+        $rawToken = bin2hex(random_bytes(32));
+        $pdo->prepare('INSERT INTO customers (name, phone, password_hash, reset_token, reset_expires, type, status) VALUES (?, ?, ?, ?, ?, ?, ?)')
+            ->execute(['Session Reset Buyer', '9876543214', $oldHash, hash('sha256', $rawToken), date('Y-m-d H:i:s', time() + 300), 'retail', 'active']);
+        $customerId = (int)$pdo->lastInsertId();
+        $_SESSION['user'] = ['id' => $customerId, 'name' => 'Session Reset Buyer', 'type' => 'retail'];
+        $_SESSION['customer_credential_fingerprint'] = hash('sha256', $oldHash);
+        $sessionIssuedBeforeReset = $_SESSION;
+
+        $reset = Auth::resetPassword($rawToken, 'NewPass@123');
+        $_SESSION = $sessionIssuedBeforeReset;
+
+        $this->assertTrue($reset['success']);
+        $this->assertNull(Auth::getCurrentUser(), 'An older login session must be rejected once the password hash changes.');
+        $this->assertArrayNotHasKey('customer_credential_fingerprint', $_SESSION);
+    }
+
+    public function testPasswordChangeRevokesOtherCustomerSessions(): void
+    {
+        $pdo = $this->createSqliteAuthDb();
+        Database::setPdo($pdo, false);
+        $oldHash = password_hash('OldPass@123', PASSWORD_BCRYPT);
+        $pdo->prepare('INSERT INTO customers (name, phone, password_hash, type, status, kyc_status) VALUES (?, ?, ?, ?, ?, ?)')
+            ->execute(['Session Change Buyer', '9876543215', $oldHash, 'retail', 'active', 'unverified']);
+        $customerId = (int)$pdo->lastInsertId();
+        $_SESSION['user'] = ['id' => $customerId, 'name' => 'Session Change Buyer', 'type' => 'retail'];
+        $_SESSION['customer_credential_fingerprint'] = hash('sha256', $oldHash);
+        $sessionIssuedBeforeChange = $_SESSION;
+
+        $changed = Auth::changePassword($customerId, 'OldPass@123', 'NewPass@456');
+        $_SESSION = $sessionIssuedBeforeChange;
+
+        $this->assertTrue($changed['success']);
+        $this->assertNull(Auth::getCurrentUser(), 'A second customer session must be rejected after a password change.');
+        $this->assertArrayNotHasKey('customer_credential_fingerprint', $_SESSION);
+    }
+
+    public function testApiCustomerGuardRejectsSessionAfterPasswordReset(): void
+    {
+        $pdo = $this->createSqliteAuthDb();
+        Database::setPdo($pdo, false);
+        $oldHash = password_hash('OldPass@123', PASSWORD_BCRYPT);
+        $pdo->prepare('INSERT INTO customers (name, phone, password_hash, type, status, kyc_status) VALUES (?, ?, ?, ?, ?, ?)')
+            ->execute(['Guard Reset Buyer', '9876543216', $oldHash, 'retail', 'active', 'unverified']);
+        $customerId = (int)$pdo->lastInsertId();
+        $_SESSION['user'] = ['id' => $customerId, 'name' => 'Guard Reset Buyer', 'type' => 'retail'];
+        $_SESSION['customer_credential_fingerprint'] = hash('sha256', $oldHash);
+        $pdo->prepare('UPDATE customers SET password_hash = ? WHERE id = ?')->execute([password_hash('NewPass@123', PASSWORD_BCRYPT), $customerId]);
+
+        $this->assertNull(\dt_api_get_active_customer($_SESSION['user']));
+        $this->assertArrayNotHasKey('user', $_SESSION);
+        $this->assertArrayNotHasKey('customer_credential_fingerprint', $_SESSION);
     }
 
     public function testAdminLogoutClearsAdminSession(): void

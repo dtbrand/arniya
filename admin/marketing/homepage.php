@@ -73,13 +73,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     } elseif ($action === 'save_orders') {
         $orders = $_POST['order'] ?? [];
-        if (is_array($orders)) {
+        if (is_array($orders) && count($orders) <= 500) {
             $orderMap = [];
+            $validOrderMap = true;
             foreach ($orders as $secId => $ordVal) {
-                $orderMap[(int)$secId] = (int)$ordVal;
+                $sectionId = (string)$secId;
+                if (!preg_match('/^[1-9][0-9]*$/D', $sectionId)
+                    || !is_string($ordVal) && !is_int($ordVal)
+                    || !preg_match('/^(?:0|[1-9][0-9]?)$/D', (string)$ordVal)) {
+                    $validOrderMap = false;
+                    break;
+                }
+                $orderMap[(int)$sectionId] = (int)$ordVal;
             }
-            if (ContentManager::reorderHomepageSections($orderMap)) $message = "Homepage section layout order saved!";
-            else $error = "Homepage section layout order could not be saved.";
+            if ($validOrderMap && ContentManager::reorderHomepageSections($orderMap)) $message = "Homepage section layout order saved!";
+            else $error = "Homepage section layout order could not be saved. Check the order values and try again.";
+        } else {
+            $error = "Homepage section layout order could not be saved. Reload the page and try again.";
         }
     }
 }
