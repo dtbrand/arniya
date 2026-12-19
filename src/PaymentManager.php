@@ -391,8 +391,12 @@ class PaymentManager
         $db = Database::getConnection();
         if ($db) {
             try {
-                $stmt = $db->prepare("SELECT gateway_order_id, amount FROM `payment_transactions` WHERE `order_number` = :ord AND `gateway` = 'cashfree' ORDER BY id DESC LIMIT 1");
-                $stmt->execute([':ord' => $orderNumber]);
+                $stmt = $cfOrderId !== ''
+                    ? $db->prepare("SELECT gateway_order_id, amount FROM `payment_transactions` WHERE `order_number` = :ord AND `gateway` = 'cashfree' AND `gateway_order_id` = :gateway_order_id ORDER BY id DESC LIMIT 1")
+                    : $db->prepare("SELECT gateway_order_id, amount FROM `payment_transactions` WHERE `order_number` = :ord AND `gateway` = 'cashfree' ORDER BY id DESC LIMIT 1");
+                $params = [':ord' => $orderNumber];
+                if ($cfOrderId !== '') $params[':gateway_order_id'] = $cfOrderId;
+                $stmt->execute($params);
                 $tx = $stmt->fetch(\PDO::FETCH_ASSOC);
                 if ($tx) {
                     if ($lookupOrderId === '' && !empty($tx['gateway_order_id'])) {
@@ -460,7 +464,8 @@ class PaymentManager
                         'error'    => 'Cashfree payment amount mismatch.'
                     ];
                 }
-                if (!self::verifyStoredCapture($orderNumber, 'cashfree', $lookupOrderId, $amt, 'INR')) {
+                if (!self::verifyStoredCapture($orderNumber, 'cashfree', $lookupOrderId, $amt, 'INR')
+                    && !self::verifyStoredDuplicateCapture($orderNumber, 'cashfree', $lookupOrderId, $amt, 'INR')) {
                     return [
                         'success' => false,
                         'verified' => false,
@@ -750,6 +755,160 @@ class PaymentManager
     }
 
     /**
+     * Verify a second provider capture against its exact saved gateway attempt.
+     * This deliberately applies only after the order is already paid: it allows
+     * reconciliation when the order total changed between payment attempts,
+     * without allowing an old amount to settle an unpaid order.
+     */
+    public static function verifyStoredDuplicateCapture(string $orderNumber, string $gateway, string $gatewayOrderId, float $capturedAmount, string $currency = 'INR'): bool
+    {
+        $orderNumber = trim($orderNumber);
+        $gateway = strtolower(trim($gateway));
+        $gatewayOrderId = trim($gatewayOrderId);
+        if ($orderNumber === '' || $gatewayOrderId === ''
+            || !in_array($gateway, ['razorpay', 'cashfree'], true)
+            || strtoupper(trim($currency)) !== 'INR'
+            || !is_finite($capturedAmount) || $capturedAmount <= 0) {
+            return false;
+        }
+
+        $db = Database::getConnection();
+        if ($db === null || Database::isMockMode()) return false;
+
+        try {
+            $orderStmt = $db->prepare("SELECT payment_status FROM orders WHERE order_number = ? LIMIT 1");
+            $orderStmt->execute([$orderNumber]);
+            if (strtolower((string)$orderStmt->fetchColumn()) !== 'paid') return false;
+
+            $txStmt = $db->prepare("SELECT amount, currency FROM payment_transactions WHERE order_number = ? AND gateway = ? AND gateway_order_id = ? ORDER BY id DESC LIMIT 1");
+            $txStmt->execute([$orderNumber, $gateway, $gatewayOrderId]);
+            $transaction = $txStmt->fetch(PDO::FETCH_ASSOC);
+            if (!$transaction || strtoupper((string)($transaction['currency'] ?? 'INR')) !== 'INR') return false;
+
+            $ledgerPaise = (int)round((float)$transaction['amount'] * 100);
+            $capturedPaise = (int)round($capturedAmount * 100);
+            return $ledgerPaise > 0 && $ledgerPaise === $capturedPaise;
+        } catch (\Throwable $e) {
+            error_log('Stored duplicate payment capture verification failed: ' . $e->getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Atomically persist a provider-verified capture and reconcile order state.
+     * A second payment ID on one provider order gets its own ledger row; captured
+     * financial evidence is never overwritten by a later callback.
+     *
+     * @return array{success: bool, already_paid?: bool, duplicate_capture?: bool, refund_review_required?: bool}
+     */
+    public static function commitVerifiedCapture(
+        string $orderNumber,
+        string $gateway,
+        string $gatewayOrderId,
+        string $paymentId,
+        float $capturedAmount,
+        string $currency = 'INR',
+        ?string $signature = null
+    ): array {
+        $orderNumber = trim($orderNumber);
+        $gateway = strtolower(trim($gateway));
+        $gatewayOrderId = trim($gatewayOrderId);
+        $paymentId = trim($paymentId);
+        $currency = strtoupper(trim($currency));
+        if ($orderNumber === '' || !in_array($gateway, ['razorpay', 'cashfree'], true)
+            || $gatewayOrderId === '' || $paymentId === '' || $currency !== 'INR'
+            || !is_finite($capturedAmount) || $capturedAmount <= 0) {
+            return ['success' => false];
+        }
+
+        $db = Database::getConnection();
+        if ($db === null || Database::isMockMode()) return ['success' => false];
+
+        $ownsTransaction = false;
+        try {
+            if (!$db->inTransaction()) {
+                $db->beginTransaction();
+                $ownsTransaction = true;
+            }
+            $lock = $db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+            $orderStmt = $db->prepare('SELECT payment_status, payment_gateway, gateway_payment_id FROM orders WHERE order_number = ? LIMIT 1' . $lock);
+            $orderStmt->execute([$orderNumber]);
+            $order = $orderStmt->fetch(PDO::FETCH_ASSOC);
+            if (!$order) throw new \RuntimeException('Saved order was not found.');
+
+            $orderStatus = strtolower((string)($order['payment_status'] ?? ''));
+            if (!in_array($orderStatus, ['pending', 'paid'], true)) {
+                throw new \RuntimeException('Saved order is not awaiting payment or already paid.');
+            }
+            $attemptStmt = $db->prepare('SELECT * FROM payment_transactions WHERE order_number = ? AND gateway = ? AND gateway_order_id = ? ORDER BY id DESC LIMIT 1' . $lock);
+            $attemptStmt->execute([$orderNumber, $gateway, $gatewayOrderId]);
+            $attempt = $attemptStmt->fetch(PDO::FETCH_ASSOC);
+            if (!$attempt || strtoupper((string)($attempt['currency'] ?? 'INR')) !== $currency
+                || (int)round((float)($attempt['amount'] ?? 0) * 100) !== (int)round($capturedAmount * 100)) {
+                throw new \RuntimeException('Verified capture does not match its saved gateway attempt.');
+            }
+
+            $captureStmt = $db->prepare("SELECT id, order_number, gateway_order_id, amount, currency FROM payment_transactions WHERE gateway = ? AND gateway_payment_id = ? AND status = 'captured' ORDER BY id ASC LIMIT 1" . $lock);
+            $captureStmt->execute([$gateway, $paymentId]);
+            $existingCapture = $captureStmt->fetch(PDO::FETCH_ASSOC);
+            if ($existingCapture) {
+                $sameCapture = (string)$existingCapture['order_number'] === $orderNumber
+                    && (string)($existingCapture['gateway_order_id'] ?? '') === $gatewayOrderId
+                    && strtoupper((string)($existingCapture['currency'] ?? 'INR')) === $currency
+                    && (int)round((float)$existingCapture['amount'] * 100) === (int)round($capturedAmount * 100);
+                if (!$sameCapture) throw new \RuntimeException('Provider payment ID is already assigned to a different capture.');
+            } else {
+                $attemptPaymentId = trim((string)($attempt['gateway_payment_id'] ?? ''));
+                $attemptStatus = strtolower((string)($attempt['status'] ?? ''));
+                if ($attemptPaymentId === '' || hash_equals($attemptPaymentId, $paymentId)) {
+                    $update = $db->prepare("UPDATE payment_transactions SET status = 'captured', gateway_payment_id = ?, gateway_signature = ?, updated_at = NOW() WHERE id = ?");
+                    $update->execute([$paymentId, $gateway === 'razorpay' ? (string)$signature : (string)($attempt['gateway_signature'] ?? ''), (int)$attempt['id']]);
+                } elseif ($attemptStatus !== 'captured' || !hash_equals($attemptPaymentId, $paymentId)) {
+                    $newCaptureId = self::recordTransaction([
+                        'order_id' => $attempt['order_id'] ?? null,
+                        'order_number' => $orderNumber,
+                        'customer_id' => $attempt['customer_id'] ?? null,
+                        'customer_name' => $attempt['customer_name'] ?? null,
+                        'customer_phone' => $attempt['customer_phone'] ?? null,
+                        'gateway' => $gateway,
+                        'payment_method' => $attempt['payment_method'] ?? $gateway,
+                        'amount' => $capturedAmount,
+                        'currency' => $currency,
+                        'status' => 'captured',
+                        'gateway_order_id' => $gatewayOrderId,
+                        'gateway_payment_id' => $paymentId,
+                        'gateway_signature' => $gateway === 'razorpay' ? (string)$signature : null,
+                        'notes' => 'Additional provider capture recorded for refund review'
+                    ]);
+                    if ($newCaptureId <= 0) throw new \RuntimeException('Additional captured payment could not be recorded.');
+                }
+            }
+
+            $alreadyPaid = $orderStatus === 'paid';
+            $samePrimaryCapture = strtolower(trim((string)($order['payment_gateway'] ?? ''))) === $gateway
+                && trim((string)($order['gateway_payment_id'] ?? '')) !== ''
+                && hash_equals(trim((string)$order['gateway_payment_id']), $paymentId);
+            $duplicateCapture = $alreadyPaid && !$samePrimaryCapture;
+            if (!self::markOrderPaidAndAdjustStock($orderNumber, $gateway, $paymentId)) {
+                throw new \RuntimeException('Order payment or inventory reconciliation failed.');
+            }
+            if ($ownsTransaction && $db->inTransaction()) $db->commit();
+            return [
+                'success' => true,
+                'already_paid' => $alreadyPaid,
+                'duplicate_capture' => $duplicateCapture,
+                'refund_review_required' => $duplicateCapture
+            ];
+        } catch (\Throwable $e) {
+            if ($ownsTransaction && $db->inTransaction()) {
+                try { $db->rollBack(); } catch (\Throwable $rollbackError) {}
+            }
+            error_log('Verified payment capture commit failed: ' . $e->getMessage());
+            return ['success' => false];
+        }
+    }
+
+    /**
      * Mark Order as Paid & Decrement Stock in Database (Audit Safeguard)
      */
     public static function markOrderPaidAndAdjustStock(string $orderNumber, string $gateway, string $paymentRef = '', array $extraData = []): bool
@@ -786,11 +945,13 @@ class PaymentManager
                     || $incomingPaymentRef === ''
                     || !hash_equals($existingPaymentRef, $incomingPaymentRef)) {
                     $duplicateNote = '[duplicate_payment_capture_refund_required]';
-                    $notesSql = $driver === 'sqlite'
-                        ? "COALESCE(`notes`, '') || ' {$duplicateNote}'"
-                        : "CONCAT(COALESCE(`notes`, ''), ' {$duplicateNote}')";
-                    $noteUpdate = $db->prepare("UPDATE `orders` SET `notes` = {$notesSql} WHERE `order_number` = :ord");
-                    $noteUpdate->execute([':ord' => $orderNumber]);
+                    if (!str_contains((string)($currentOrder['notes'] ?? ''), $duplicateNote)) {
+                        $notesSql = $driver === 'sqlite'
+                            ? "COALESCE(`notes`, '') || ' {$duplicateNote}'"
+                            : "CONCAT(COALESCE(`notes`, ''), ' {$duplicateNote}')";
+                        $noteUpdate = $db->prepare("UPDATE `orders` SET `notes` = {$notesSql} WHERE `order_number` = :ord");
+                        $noteUpdate->execute([':ord' => $orderNumber]);
+                    }
                 }
                 if ($ownsTransaction) $db->commit();
                 return true;
