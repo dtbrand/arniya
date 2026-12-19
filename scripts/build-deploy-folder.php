@@ -50,14 +50,16 @@ $copyDirs = [
     'includes', 'src', 'Shared', 'public',
 ];
 $rootPhp = [
-    'about-us.php', 'account.php', 'admin.php',
+    'about-us.php', 'account.php', 'admin-reset-password.php', 'admin.php', 'adminlogin.php',
     'cart.php', 'checkout.php', 'contact.php', 'health.php',
-    'index.php', 'install.php', 'logout.php', 'privacy.php',
-    'product.php', 'reseller.php', 'retailer.php', 'shipping.php',
-    'shop.php', 'terms.php', 'wholesale.php', 'wishlist.php',
+    'cms-page.php', 'collection.php', 'index.php', 'install.php', 'logout.php',
+    'privacy.php', 'product.php', 'reset-password.php', 'reseller.php', 'retailer.php',
+    'shipping.php', 'shop.php', 'sitemap.php', 'terms.php', 'track.php',
+    'wholesale.php', 'wishlist.php',
 ];
 $rootFiles = [
-    '.env.example', '.htaccess', 'README.md', 'composer.json', 'composer.lock',
+    '.env.example', '.htaccess', '.user.ini', 'manifest.json', 'robots.txt',
+    'README.md', 'composer.json', 'composer.lock',
 ];
 $skipBasenames = [
     '.htaccess', // handled separately where meaningful (assets/images/uploads guard is created at runtime)
