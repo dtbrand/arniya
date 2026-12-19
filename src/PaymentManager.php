@@ -1431,13 +1431,25 @@ class PaymentManager
                     SELECT `id`, `amount`, `status`, `gateway`, `gateway_payment_id`, `utr_reference`, `created_at`
                     FROM `payment_transactions` 
                     WHERE `order_number` = :ord 
-                    ORDER BY `id` DESC LIMIT 1
+                    ORDER BY `id` DESC
                 ");
                 $txStmt->execute([':ord' => $orderNum]);
-                $tx = $txStmt->fetch(PDO::FETCH_ASSOC);
+                $transactions = $txStmt->fetchAll(PDO::FETCH_ASSOC);
+                $capturedTransactions = array_values(array_filter(
+                    $transactions,
+                    static fn(array $transaction): bool => strtolower((string)($transaction['status'] ?? '')) === 'captured'
+                ));
+                // A later failed retry must not hide an earlier successful capture.
+                // Prefer the newest captured row for reconciliation, falling back to
+                // the newest attempt only when no capture exists.
+                $tx = $capturedTransactions[0] ?? ($transactions[0] ?? null);
+                $failedAttemptCount = count(array_filter(
+                    $transactions,
+                    static fn(array $transaction): bool => strtolower((string)($transaction['status'] ?? '')) === 'failed'
+                ));
 
                 $txAmt = $tx ? (float)$tx['amount'] : 0.0;
-                $txStatus = $tx ? (string)$tx['status'] : 'none';
+                $txStatus = $tx ? strtolower((string)$tx['status']) : 'none';
                 $txGateway = $tx ? (string)$tx['gateway'] : ($ord['payment_gateway'] ?: 'unknown');
                 $txRef = $tx ? ($tx['gateway_payment_id'] ?: $tx['utr_reference'] ?: '-') : '-';
 
@@ -1446,7 +1458,10 @@ class PaymentManager
                 $recordDiscrepancyAmount = $diff;
                 $note = 'Financial ledger verified';
                 $duplicateCaptureMarker = '[duplicate_payment_capture_refund_required]';
-                $duplicateCaptureCount = substr_count((string)($ord['notes'] ?? ''), $duplicateCaptureMarker);
+                $duplicateCaptureCount = max(
+                    substr_count((string)($ord['notes'] ?? ''), $duplicateCaptureMarker),
+                    max(0, count($capturedTransactions) - 1)
+                );
                 $latePaymentMarker = '[late_payment_after_cancel_refund_required]';
                 $latePaymentCount = substr_count((string)($ord['notes'] ?? ''), $latePaymentMarker);
                 $duplicateUtrMarker = '[duplicate_utr_review_required]';
@@ -1483,6 +1498,10 @@ class PaymentManager
                     } else {
                         $reconciledCount++;
                         $matchedAmount += $orderAmt;
+                        if ($failedAttemptCount > 0) {
+                            $note = 'Financial ledger verified against the captured transaction; '
+                                . $failedAttemptCount . ' failed payment attempt(s) also recorded.';
+                        }
                     }
                 } else {
                     if ($tx && $txStatus === 'captured') {
@@ -1506,6 +1525,9 @@ class PaymentManager
                     'gateway_amount'     => $txAmt,
                     'gateway_status'     => $txStatus,
                     'gateway_ref'        => $txRef,
+                    'gateway_attempt_count' => count($transactions),
+                    'captured_attempt_count' => count($capturedTransactions),
+                    'failed_attempt_count' => $failedAttemptCount,
                     'discrepancy_amount' => $recordDiscrepancyAmount,
                     'status'             => $status,
                     'notes'              => $note,

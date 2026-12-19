@@ -414,12 +414,12 @@
     function slugify(s) {
         return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)+/g, '');
     }
-    /** Optional field: sent only when the input exists and the admin filled it. */
-    function addIf(payload, key, id) {
+    /** Omit missing fields; edits can include deliberate blank values to clear them. */
+    function addIf(payload, key, id, includeEmpty) {
         var el = document.getElementById(id);
         if (!el) { return; }
         var v = String(el.value == null ? '' : el.value).trim();
-        if (v !== '') { payload[key] = v; }
+        if (v !== '' || includeEmpty === true) { payload[key] = v; }
     }
 
     function checkedIf(payload, key, id) {
@@ -559,7 +559,7 @@
         var brandSelect = document.getElementById('pFormBrand');
         if (brandSelect) { payload.brand_id = parseInt(brandSelect.value, 10) || 0; }
         addIf(payload, 'category', 'pFormCat');
-        addIf(payload, 'subcategory', 'pFormSubCat');
+        addIf(payload, 'subcategory', 'pFormSubCat', isUpdate);
         var subCatEl = document.getElementById('pFormSubCat');
         if (subCatEl && subCatEl.selectedIndex >= 0) {
             var selectedSubOpt = subCatEl.options[subCatEl.selectedIndex];
@@ -567,14 +567,14 @@
                 payload.subcategory_id = parseInt(selectedSubOpt.getAttribute('data-id'), 10) || null;
             }
         }
-        addIf(payload, 'fabric', 'pFormFabric');
-        addIf(payload, 'weave', 'pFormWeave');
-        addIf(payload, 'description', 'pFormDesc');
-        addIf(payload, 'badge', 'pFormBadge');
-        addIf(payload, 'blouse_piece', 'pFormBlouse');
-        addIf(payload, 'pallu_style', 'pFormPallu');
-        addIf(payload, 'zari_type', 'pFormZari');
-        addIf(payload, 'occasion', 'pFormOccasion');
+        addIf(payload, 'fabric', 'pFormFabric', isUpdate);
+        addIf(payload, 'weave', 'pFormWeave', isUpdate);
+        addIf(payload, 'description', 'pFormDesc', isUpdate);
+        addIf(payload, 'badge', 'pFormBadge', isUpdate);
+        addIf(payload, 'blouse_piece', 'pFormBlouse', isUpdate);
+        addIf(payload, 'pallu_style', 'pFormPallu', isUpdate);
+        addIf(payload, 'zari_type', 'pFormZari', isUpdate);
+        addIf(payload, 'occasion', 'pFormOccasion', isUpdate);
         addIf(payload, 'moq_single', 'pFormMoqSingle');
         addIf(payload, 'moq_half_set', 'pFormMoqHalf');
         addIf(payload, 'moq_full_set', 'pFormMoqFull');

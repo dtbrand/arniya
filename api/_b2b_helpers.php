@@ -341,8 +341,13 @@ if (!function_exists('dt_b2b_settle_wallet_request')) {
                 if ($decision === 'approve') $newBalance = round($balance - $amount, 2);
             }
 
-            $walletUpdate = $pdo->prepare('UPDATE wallets SET balance = ?, pending_payout = ? WHERE id = ? AND customer_id = ?');
-            $walletUpdate->execute([$newBalance, $newPendingPayout, (int)$wallet['id'], (int)$tx['customer_id']]);
+            if ($newBalance !== $balance || $newPendingPayout !== $pendingPayout) {
+                $walletUpdate = $pdo->prepare('UPDATE wallets SET balance = ?, pending_payout = ? WHERE id = ? AND customer_id = ?');
+                $walletUpdate->execute([$newBalance, $newPendingPayout, (int)$wallet['id'], (int)$tx['customer_id']]);
+                if ($walletUpdate->rowCount() !== 1) {
+                    throw new \RuntimeException('Wallet balance update was not applied.');
+                }
+            }
             $status = $decision === 'approve' ? 'completed' : 'cancelled';
             $txUpdate = $pdo->prepare('UPDATE wallet_transactions SET status = ?, balance_after = ? WHERE id = ? AND status = \'pending\'');
             $txUpdate->execute([$status, $newBalance, $transactionId]);
