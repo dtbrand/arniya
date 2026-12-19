@@ -1068,17 +1068,20 @@ class AdminSecurityManager
             $record = $sessionStmt->fetch(\PDO::FETCH_ASSOC);
             if ($record && (strtolower((string)$record['status']) !== 'active' || strtolower((string)$record['role']) !== $role)) return false;
             if (!$record) {
-                $manager = self::getInstance();
-                $recorded = $manager->recordSession(
-                    $userId,
-                    (string)($admin['name'] ?? $user['name'] ?? 'Administrator'),
-                    $role,
-                    $sessionId,
-                    (string)($_SERVER['REMOTE_ADDR'] ?? '127.0.0.1'),
-                    (string)($_SERVER['HTTP_USER_AGENT'] ?? '')
-                );
-                if (!$recorded) return false;
+                // A periodic PHP session-ID rotation may have changed the
+                // session ID in this request. Move only the matching, active
+                // registry row; never create a replacement from session data.
+                $previousSessionId = $_SESSION['_dt_admin_rotated_from_session_id'] ?? '';
+                if (!is_string($previousSessionId) || $previousSessionId === '' || $previousSessionId === $sessionId) return false;
+                $rotate = $pdo->prepare("UPDATE `admin_sessions` SET `session_id` = ?, `last_activity` = CURRENT_TIMESTAMP WHERE `session_id` = ? AND `user_id` = ? AND `role` = ? AND `status` = 'active'");
+                $rotate->execute([$sessionId, $previousSessionId, $userId, $role]);
+                if ($rotate->rowCount() !== 1) return false;
+
+                $sessionStmt->execute([$sessionId, $userId]);
+                $record = $sessionStmt->fetch(\PDO::FETCH_ASSOC);
+                if (!$record || strtolower((string)$record['status']) !== 'active' || strtolower((string)$record['role']) !== $role) return false;
             }
+            unset($_SESSION['_dt_admin_rotated_from_session_id']);
 
             $touch = $pdo->prepare("UPDATE `admin_sessions` SET `last_activity` = CURRENT_TIMESTAMP WHERE `session_id` = ? AND `user_id` = ? AND `status` = 'active'");
             $touch->execute([$sessionId, $userId]);

@@ -259,6 +259,17 @@ class OrderManagerTest extends TestCase
         $this->assertStringContainsString('authentic handlooms! 🌸', $notice);
     }
 
+    public function testGenerateWhatsAppNoticeUsesTheSavedOrderGstRate(): void
+    {
+        $fractionalRateNotice = OrderManager::generateWhatsAppNotice('DT-ORD-100', 1125.00, 'Gautam', 12.5);
+        $zeroRateNotice = OrderManager::generateWhatsAppNotice('DT-ORD-101', 1000.00, 'Gautam', 0.0);
+        $invalidRateNotice = OrderManager::generateWhatsAppNotice('DT-ORD-102', 1050.00, 'Gautam', INF);
+
+        $this->assertStringContainsString('(GST 12.5% included)', $fractionalRateNotice);
+        $this->assertStringContainsString('(GST 0% included)', $zeroRateNotice);
+        $this->assertStringContainsString('(GST 5% included)', $invalidRateNotice);
+    }
+
     public function testOfflineCreateOrderClampsDiscountAboveSubtotal(): void
     {
         $orderData = [
@@ -325,6 +336,8 @@ class OrderManagerTest extends TestCase
     public function testInMemorySqliteOrderCreationAndStockDecrement(): void
     {
         $pdo = $this->createSqliteDatabase();
+        $pdo->exec("CREATE TABLE settings (key_name TEXT PRIMARY KEY, value TEXT NOT NULL)");
+        $pdo->prepare('INSERT INTO settings (key_name, value) VALUES (?, ?)')->execute(['tax_rate', '12.5']);
 
         // 1. Insert customer
         $pdo->exec("
@@ -346,10 +359,10 @@ class OrderManagerTest extends TestCase
             'channel' => 'retail',
             'shipping_address' => '12 Gandhi Road, Surat, Gujarat',
             'items' => [
-                ['id' => 201, 'quantity' => 5] // 5 * 4,800 = 24,000 -> 5% GST = 1,200 -> grand = 25,200
+                ['id' => 201, 'quantity' => 5] // 5 * 4,800 = 24,000 -> 12.5% GST = 3,000 -> grand = 27,000
             ],
             'shipping' => 0.0,
-            'gst_rate' => 5.0
+            'gst_rate' => 5.0 // Client value is ignored; saved store setting is authoritative.
         ];
 
         $order = OrderManager::createOrder($orderData);
@@ -357,8 +370,10 @@ class OrderManagerTest extends TestCase
         $this->assertTrue($order['success'], 'Order should succeed against in-memory SQLite');
         $this->assertGreaterThan(0, $order['id']);
         $this->assertEquals(24000.00, $order['pricing']['subtotal']);
-        $this->assertEquals(1200.00, $order['pricing']['gst']);
-        $this->assertEquals(25200.00, $order['total_amount']);
+        $this->assertEquals(12.5, $order['pricing']['gst_rate']);
+        $this->assertEquals(3000.00, $order['pricing']['gst']);
+        $this->assertEquals(27000.00, $order['total_amount']);
+        $this->assertStringContainsString('(GST 12.5% included)', $order['whatsapp_notice']);
 
         $retry = OrderManager::createOrder($orderData);
         $this->assertTrue($retry['success']);
@@ -380,7 +395,7 @@ class OrderManagerTest extends TestCase
         // Check customer total_orders and lifetime_spend incremented
         $cust = $pdo->query("SELECT total_orders, lifetime_spend FROM customers WHERE id = 101")->fetch();
         $this->assertEquals(1, (int)$cust['total_orders']);
-        $this->assertEquals(25200.00, (float)$cust['lifetime_spend']);
+        $this->assertEquals(27000.00, (float)$cust['lifetime_spend']);
 
         // Check order_items table row
         $itemRow = $pdo->query("SELECT * FROM order_items WHERE order_id = " . (int)$order['id'])->fetch();

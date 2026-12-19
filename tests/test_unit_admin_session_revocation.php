@@ -27,7 +27,29 @@ $recorded = $manager->recordSession(1, 'Owner', 'super_admin', session_id(), '12
 $checks = [
     'login creates a persistent session record' => $recorded,
     'active session validates' => AdminSecurityManager::validateCurrentAdminSession(),
-    'explicit revocation succeeds' => $manager->revokeSession(session_id(), 'Owner'),
+];
+require_once __DIR__ . '/../config/session.php';
+$previousSessionId = session_id();
+$_SESSION['_created'] = time() - 1801;
+dt_session_start();
+$rotatedSessionId = session_id();
+$checks['scheduled PHP session rotation changes the session ID and records its predecessor'] = $rotatedSessionId !== $previousSessionId
+    && ($_SESSION['_dt_admin_rotated_from_session_id'] ?? null) === $previousSessionId;
+$checks['valid periodic rotation moves the existing registry row and remains authenticated'] = AdminSecurityManager::validateCurrentAdminSession();
+$rotatedRecord = $pdo->prepare('SELECT status FROM admin_sessions WHERE session_id = ? AND user_id = ?');
+$rotatedRecord->execute([$rotatedSessionId, 1]);
+$checks['rotated registry row follows the new PHP session ID'] = $rotatedRecord->fetchColumn() === 'active';
+$checks['periodic rotation marker is cleared after registry validation'] = !isset($_SESSION['_dt_admin_rotated_from_session_id']);
+$pdo->prepare('DELETE FROM admin_sessions WHERE session_id = ? AND user_id = ?')->execute([session_id(), 1]);
+$checks['admin session without a registry row is denied'] = !AdminSecurityManager::validateCurrentAdminSession();
+$missingRegistryCount = $pdo->prepare('SELECT COUNT(*) FROM admin_sessions WHERE session_id = ? AND user_id = ?');
+$missingRegistryCount->execute([session_id(), 1]);
+$checks['validation does not recreate a missing admin session row'] = (int)$missingRegistryCount->fetchColumn() === 0;
+$recorded = $manager->recordSession(1, 'Owner', 'super_admin', session_id(), '127.0.0.1', 'Test Agent');
+$checks['fresh login can register a new active admin session'] = $recorded;
+$checks['freshly registered session validates'] = AdminSecurityManager::validateCurrentAdminSession();
+$checks['explicit revocation succeeds'] = $manager->revokeSession(session_id(), 'Owner');
+$checks += [
     'revoked session is denied' => !AdminSecurityManager::validateCurrentAdminSession(),
     'revoking a nonexistent or already revoked session reports false' => !$manager->revokeSession(session_id(), 'Owner'),
     'bulk revocation preserves zero as a valid count' => $manager->revokeAllOtherSessions(1, session_id(), 'Owner') === 0,
