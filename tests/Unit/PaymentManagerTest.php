@@ -409,6 +409,60 @@ class PaymentManagerTest extends TestCase
         $this->assertSame(0, $conflictId, 'A reused provider payment ID with different amount must not create or overwrite a ledger capture.');
     }
 
+    public function testStoredDuplicateCaptureVerificationRequiresPaidOrderAndExactSavedAttempt(): void
+    {
+        $pdo = $this->createSqliteDatabase();
+        $pdo->exec("INSERT INTO orders (order_number, payment_status) VALUES ('DT-DUP-VERIFY-01', 'paid')");
+        $pdo->exec("INSERT INTO payment_transactions (order_number, gateway, amount, currency, status, gateway_order_id) VALUES ('DT-DUP-VERIFY-01', 'cashfree', 1250.00, 'INR', 'pending', 'cf_order_saved_01')");
+
+        $this->assertTrue(PaymentManager::verifyStoredDuplicateCapture('DT-DUP-VERIFY-01', 'cashfree', 'cf_order_saved_01', 1250.00));
+        $this->assertFalse(PaymentManager::verifyStoredDuplicateCapture('DT-DUP-VERIFY-01', 'cashfree', 'cf_order_saved_01', 1250.01));
+        $this->assertFalse(PaymentManager::verifyStoredDuplicateCapture('DT-DUP-VERIFY-01', 'cashfree', 'cf_order_other_01', 1250.00));
+
+        $pdo->exec("INSERT INTO orders (order_number, payment_status) VALUES ('DT-DUP-VERIFY-02', 'pending')");
+        $pdo->exec("INSERT INTO payment_transactions (order_number, gateway, amount, currency, status, gateway_order_id) VALUES ('DT-DUP-VERIFY-02', 'cashfree', 1250.00, 'INR', 'pending', 'cf_order_saved_02')");
+        $this->assertFalse(PaymentManager::verifyStoredDuplicateCapture('DT-DUP-VERIFY-02', 'cashfree', 'cf_order_saved_02', 1250.00));
+        $this->assertFalse(PaymentManager::verifyStoredDuplicateCapture('DT-DUP-VERIFY-01', 'direct_upi', 'cf_order_saved_01', 1250.00));
+    }
+
+    public function testVerifiedDuplicateCaptureIsRecordedOnceWithoutOverwritingOrReducingStockAgain(): void
+    {
+        $pdo = $this->createSqliteDatabase();
+        $pdo->exec("INSERT INTO products (id, sku, title, stock_qty) VALUES (90, 'SKU-DUP-CAPTURE', 'Duplicate Capture Test', 5)");
+        $pdo->exec("INSERT INTO orders (id, order_number, payment_status) VALUES (90, 'DT-DUP-CAPTURE-01', 'pending')");
+        $pdo->exec("INSERT INTO order_items (order_id, product_id, quantity) VALUES (90, 90, 2)");
+        $pdo->exec("INSERT INTO payment_transactions (order_number, gateway, payment_method, amount, currency, status, gateway_order_id) VALUES ('DT-DUP-CAPTURE-01', 'razorpay', 'card', 100.00, 'INR', 'pending', 'rzp_order_01')");
+
+        $first = PaymentManager::commitVerifiedCapture('DT-DUP-CAPTURE-01', 'razorpay', 'rzp_order_01', 'pay_primary_01', 100.00, 'INR', 'signature-primary');
+        $this->assertTrue($first['success']);
+        $this->assertFalse($first['already_paid']);
+        $this->assertFalse($first['refund_review_required']);
+        $this->assertSame(3, (int)$pdo->query('SELECT stock_qty FROM products WHERE id = 90')->fetchColumn());
+
+        $pdo->exec("INSERT INTO payment_transactions (order_number, gateway, payment_method, amount, currency, status, gateway_order_id) VALUES ('DT-DUP-CAPTURE-01', 'cashfree', 'card', 100.00, 'INR', 'pending', 'cf_order_01')");
+        $second = PaymentManager::commitVerifiedCapture('DT-DUP-CAPTURE-01', 'cashfree', 'cf_order_01', 'cf_payment_extra_01', 100.00);
+        $this->assertTrue($second['success']);
+        $this->assertTrue($second['already_paid']);
+        $this->assertTrue($second['duplicate_capture']);
+        $this->assertTrue($second['refund_review_required']);
+
+        $pdo->exec("INSERT INTO payment_transactions (order_number, gateway, payment_method, amount, currency, status, gateway_order_id) VALUES ('DT-DUP-CAPTURE-01', 'cashfree', 'card', 100.00, 'INR', 'pending', 'cf_order_01')");
+        $third = PaymentManager::commitVerifiedCapture('DT-DUP-CAPTURE-01', 'cashfree', 'cf_order_01', 'cf_payment_extra_02', 100.00);
+        $this->assertTrue($third['success']);
+        $this->assertTrue($third['refund_review_required']);
+
+        $this->assertSame('pay_primary_01', (string)$pdo->query("SELECT gateway_payment_id FROM orders WHERE order_number = 'DT-DUP-CAPTURE-01'")->fetchColumn());
+        $this->assertSame(1, (int)$pdo->query("SELECT COUNT(*) FROM payment_transactions WHERE gateway = 'razorpay' AND gateway_payment_id = 'pay_primary_01' AND status = 'captured'")->fetchColumn());
+        $this->assertSame(1, (int)$pdo->query("SELECT COUNT(*) FROM payment_transactions WHERE gateway = 'cashfree' AND gateway_payment_id = 'cf_payment_extra_01' AND status = 'captured'")->fetchColumn());
+        $this->assertSame(1, (int)$pdo->query("SELECT COUNT(*) FROM payment_transactions WHERE gateway = 'cashfree' AND gateway_payment_id = 'cf_payment_extra_02' AND status = 'captured'")->fetchColumn());
+
+        $retry = PaymentManager::commitVerifiedCapture('DT-DUP-CAPTURE-01', 'cashfree', 'cf_order_01', 'cf_payment_extra_01', 100.00);
+        $this->assertTrue($retry['success']);
+        $this->assertSame(3, (int)$pdo->query('SELECT stock_qty FROM products WHERE id = 90')->fetchColumn());
+        $notes = (string)$pdo->query("SELECT notes FROM orders WHERE order_number = 'DT-DUP-CAPTURE-01'")->fetchColumn();
+        $this->assertSame(1, substr_count($notes, '[duplicate_payment_capture_refund_required]'));
+    }
+
     public function testInMemorySqliteMarkOrderPaidAndAdjustStock(): void
     {
         $pdo = $this->createSqliteDatabase();

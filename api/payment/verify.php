@@ -65,7 +65,7 @@ if ($db === null || Database::isMockMode()) {
 }
 
 try {
-    $orderStmt = $db->prepare("SELECT customer_id, customer_phone, payment_status, payment_method FROM orders WHERE order_number = ? LIMIT 1");
+    $orderStmt = $db->prepare("SELECT customer_id, customer_phone, payment_status, payment_method, payment_gateway, gateway_payment_id FROM orders WHERE order_number = ? LIMIT 1");
     $orderStmt->execute([$orderNumber]);
     $savedOrder = $orderStmt->fetch(\PDO::FETCH_ASSOC);
 } catch (\Throwable $e) {
@@ -104,51 +104,17 @@ if (!$isAdmin && !$isOwner && !$hasGuestSessionAccess) {
     echo json_encode(['success' => false, 'error' => 'You cannot verify payment for this order.']);
     exit;
 }
-if (strtolower((string)($savedOrder['payment_status'] ?? '')) === 'paid') {
-    echo json_encode(['success' => true, 'already_paid' => true, 'message' => 'Order is already paid.']);
+$orderAlreadyPaid = strtolower((string)($savedOrder['payment_status'] ?? '')) === 'paid';
+if ($orderAlreadyPaid && !in_array($gateway, ['razorpay', 'cashfree'], true)) {
+    http_response_code(409);
+    echo json_encode(['success' => false, 'already_paid' => true, 'error' => 'This order is already paid; manual payment references cannot be submitted again.']);
     exit;
 }
-if (strtolower((string)($savedOrder['payment_status'] ?? '')) !== 'pending') {
+if (!$orderAlreadyPaid && strtolower((string)($savedOrder['payment_status'] ?? '')) !== 'pending') {
     http_response_code(409);
     echo json_encode(['success' => false, 'error' => 'This order is not awaiting payment.']);
     exit;
 }
-
-// Keep the transaction ledger capture and the order/stock commit atomic. A
-// failed inventory reconciliation must leave the gateway attempt recoverable.
-$commitVerifiedCapture = static function (string $gatewayName, string $gatewayOrderId, string $paymentId, ?string $signature = null) use ($db, $orderNumber): bool {
-    $ownsTransaction = false;
-    try {
-        if (!$db->inTransaction()) {
-            $db->beginTransaction();
-            $ownsTransaction = true;
-        }
-        $lock = $db->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
-        $lookup = $db->prepare('SELECT id FROM payment_transactions WHERE order_number = ? AND gateway = ? AND gateway_order_id = ? ORDER BY id DESC LIMIT 1' . $lock);
-        $lookup->execute([$orderNumber, $gatewayName, $gatewayOrderId]);
-        $transactionId = (int)$lookup->fetchColumn();
-        if ($transactionId <= 0) throw new \RuntimeException('The verified payment transaction was not found.');
-
-        if ($gatewayName === 'razorpay') {
-            $update = $db->prepare("UPDATE payment_transactions SET status = 'captured', gateway_payment_id = ?, gateway_signature = ?, updated_at = NOW() WHERE id = ?");
-            $update->execute([$paymentId, (string)$signature, $transactionId]);
-        } else {
-            $update = $db->prepare("UPDATE payment_transactions SET status = 'captured', gateway_payment_id = ?, updated_at = NOW() WHERE id = ?");
-            $update->execute([$paymentId, $transactionId]);
-        }
-        if (!PaymentManager::markOrderPaidAndAdjustStock($orderNumber, $gatewayName, $paymentId)) {
-            throw new \RuntimeException('Verified payment could not be committed with inventory reconciliation.');
-        }
-        if ($ownsTransaction && $db->inTransaction()) $db->commit();
-        return true;
-    } catch (\Throwable $commitError) {
-        if ($ownsTransaction && $db->inTransaction()) {
-            try { $db->rollBack(); } catch (\Throwable $rollbackError) {}
-        }
-        error_log('Verified payment ledger/order commit failed: ' . $commitError->getMessage());
-        return false;
-    }
-};
 
 try {
     switch ($gateway) {
@@ -179,12 +145,15 @@ try {
                 }
                 $txStmt->execute([$orderNumber, $rzpOrderId]);
                 $expectedAmount = $txStmt->fetchColumn();
-                if ($expectedAmount === false || !PaymentManager::verifyStoredCapture($orderNumber, 'razorpay', $rzpOrderId, (float)$gatewayCheck['amount'], (string)$gatewayCheck['currency'])) {
+                $storedCaptureMatches = PaymentManager::verifyStoredCapture($orderNumber, 'razorpay', $rzpOrderId, (float)$gatewayCheck['amount'], (string)$gatewayCheck['currency']);
+                $storedDuplicateMatches = $orderAlreadyPaid && PaymentManager::verifyStoredDuplicateCapture($orderNumber, 'razorpay', $rzpOrderId, (float)$gatewayCheck['amount'], (string)$gatewayCheck['currency']);
+                if ($expectedAmount === false || (!$storedCaptureMatches && !$storedDuplicateMatches)) {
                     http_response_code(409);
                     echo json_encode(['success' => false, 'error' => 'Payment does not match the saved order.']);
                     exit;
                 }
-                if (!$commitVerifiedCapture('razorpay', $rzpOrderId, $rzpPaymentId, $rzpSignature)) {
+                $captureCommit = PaymentManager::commitVerifiedCapture($orderNumber, 'razorpay', $rzpOrderId, $rzpPaymentId, (float)$gatewayCheck['amount'], (string)$gatewayCheck['currency'], $rzpSignature);
+                if (empty($captureCommit['success'])) {
                     http_response_code(503);
                     echo json_encode(['success' => false, 'error' => 'Verified payment could not be committed to the order. Please retry.']);
                     exit;
@@ -192,7 +161,14 @@ try {
 
                 echo json_encode([
                     'success'            => true,
-                    'message'            => 'Razorpay payment verified, captured, and stock adjusted successfully',
+                    'already_paid'       => !empty($captureCommit['already_paid']),
+                    'duplicate_capture'  => !empty($captureCommit['duplicate_capture']),
+                    'refund_review_required' => !empty($captureCommit['refund_review_required']),
+                    'message'            => !empty($captureCommit['refund_review_required'])
+                        ? 'Additional verified capture recorded; refund review is required.'
+                        : (!empty($captureCommit['already_paid'])
+                            ? 'Razorpay capture confirmed; the order was already paid.'
+                            : 'Razorpay payment verified and stock adjusted successfully.'),
                     'gateway_payment_id' => $rzpPaymentId
                 ]);
             } else {
@@ -286,13 +262,16 @@ try {
             }
             $verifiedPaymentId = (string)($cfCheck['cf_payment_id'] ?? $cfPaymentId);
             $verifiedOrderId = $cfOrderId !== '' ? $cfOrderId : (string)($cfCheck['cf_order_id'] ?? '');
-            if (empty($cfCheck['payment_amount']) || !PaymentManager::verifyStoredCapture($orderNumber, 'cashfree', $verifiedOrderId, (float)$cfCheck['payment_amount'], 'INR')) {
+            $storedCaptureMatches = !empty($cfCheck['payment_amount']) && PaymentManager::verifyStoredCapture($orderNumber, 'cashfree', $verifiedOrderId, (float)$cfCheck['payment_amount'], 'INR');
+            $storedDuplicateMatches = $orderAlreadyPaid && !empty($cfCheck['payment_amount']) && PaymentManager::verifyStoredDuplicateCapture($orderNumber, 'cashfree', $verifiedOrderId, (float)$cfCheck['payment_amount'], 'INR');
+            if (!$storedCaptureMatches && !$storedDuplicateMatches) {
                 http_response_code(409);
                 echo json_encode(['success' => false, 'error' => 'Payment does not match the saved order.']);
                 exit;
             }
 
-            if (!$commitVerifiedCapture('cashfree', $verifiedOrderId, $verifiedPaymentId)) {
+            $captureCommit = PaymentManager::commitVerifiedCapture($orderNumber, 'cashfree', $verifiedOrderId, $verifiedPaymentId, (float)$cfCheck['payment_amount'], 'INR');
+            if (empty($captureCommit['success'])) {
                 http_response_code(503);
                 echo json_encode(['success' => false, 'error' => 'Verified payment could not be committed to the order. Please retry.']);
                 exit;
@@ -301,7 +280,14 @@ try {
             echo json_encode([
                 'success'            => true,
                 'gateway_payment_id' => $verifiedPaymentId,
-                'message'            => 'Cashfree payment verified and stock adjusted successfully'
+                'already_paid'       => !empty($captureCommit['already_paid']),
+                'duplicate_capture'  => !empty($captureCommit['duplicate_capture']),
+                'refund_review_required' => !empty($captureCommit['refund_review_required']),
+                'message'            => !empty($captureCommit['refund_review_required'])
+                    ? 'Additional verified capture recorded; refund review is required.'
+                    : (!empty($captureCommit['already_paid'])
+                        ? 'Cashfree capture confirmed; the order was already paid.'
+                        : 'Cashfree payment verified and stock adjusted successfully.')
             ]);
             break;
 
