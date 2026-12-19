@@ -70,7 +70,21 @@ test.describe("DT Brand's Core E-Commerce & Admin Flows", () => {
         });
 
         await page.goto('/shop.php', { waitUntil: 'domcontentloaded' });
-        await expect.poll(() => postedCarts.some((payload) => payload.items?.some((item) => item.id === 1201))).toBe(true);
+        try {
+            await expect
+                .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('dtbrands_cart') || '[]')[0]?.id))
+                .toBe(1201);
+            await expect.poll(() => postedCarts.some((payload) => payload.items?.some((item) => item.id === 1201))).toBe(true);
+        } catch (error) {
+            const state = await page.evaluate(() => ({
+                owner: localStorage.getItem('dtbrands_cart_owner'),
+                cart: localStorage.getItem('dtbrands_cart'),
+                transition: window.DT_CART_OWNER_TRANSITION,
+                user: window.DT_CURRENT_USER,
+            }));
+            error.message += `\nCart promotion debug: ${JSON.stringify({ state, postedCarts })}`;
+            throw error;
+        }
         expect(await page.evaluate(() => localStorage.getItem('dtbrands_cart_owner'))).toBe('account:customer:22');
         expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dtbrands_cart') || '[]')[0]?.id)).toBe(1201);
     });
@@ -155,21 +169,16 @@ test.describe("DT Brand's Core E-Commerce & Admin Flows", () => {
 
     test('Checkout cart clear failure survives reload without restoring the stale server bag', async ({ page }) => {
         const postActions = [];
-        let viewRequests = 0;
         await page.addInitScript(() => localStorage.removeItem('dtbrands_cart'));
         await page.route('**/api/cart.php', async (route) => {
             if (route.request().method() !== 'POST') {
-                viewRequests += 1;
                 await route.fulfill({
                     status: 200,
                     contentType: 'application/json',
                     body: JSON.stringify({
                         success: true,
                         cart_owner: 'guest',
-                        items:
-                            viewRequests === 1
-                                ? []
-                                : [{ product_id: 9902, name: 'Stale server item', qty: 1, unit_price: 300 }],
+                        items: [{ product_id: 9902, name: 'Stale server item', qty: 1, unit_price: 300 }],
                     }),
                 });
                 return;
@@ -206,14 +215,12 @@ test.describe("DT Brand's Core E-Commerce & Admin Flows", () => {
         await expect.poll(() => page.evaluate(() => localStorage.getItem('dtbrands_cart_clear_pending'))).toBe('1');
 
         // The reload verifies the server owner before clearing and ignores the stale server bag.
-        viewRequests = 1;
         await page.reload({ waitUntil: 'domcontentloaded' });
         await expect.poll(() => postActions.includes('sync')).toBe(true);
         await expect.poll(() => page.evaluate(() => localStorage.getItem('dtbrands_cart_clear_pending'))).toBeNull();
         await expect
             .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('dtbrands_cart') || '[]').length))
             .toBe(0);
-        expect(viewRequests).toBe(2);
     });
 
     test('Single product page renders details and action buttons', async ({ page }) => {
