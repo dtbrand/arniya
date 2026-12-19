@@ -119,6 +119,42 @@ final class WishlistManagerTest extends TestCase
         $this->assertSame('session', WishlistManager::getLastReadStatus());
     }
 
+    public function testRegisteredWishlistReadDoesNotMergeUnpersistedSessionItems(): void
+    {
+        $pdo = $this->createWishlistDatabase();
+        Database::setPdo($pdo, false);
+
+        $items = WishlistManager::getWishlist(5, 'customer', [1]);
+
+        $this->assertSame([], $items);
+        $this->assertSame('database', WishlistManager::getLastReadStatus());
+        $this->assertSame(0, (int)$pdo->query('SELECT COUNT(*) FROM wishlist_items')->fetchColumn());
+    }
+
+    public function testSessionWishlistImportPersistsItemsAndIsRetrySafe(): void
+    {
+        $pdo = $this->createWishlistDatabase();
+        Database::setPdo($pdo, false);
+
+        $first = WishlistManager::importSessionItems(5, [1]);
+        $retry = WishlistManager::importSessionItems(5, [1]);
+
+        $this->assertTrue($first['success']);
+        $this->assertTrue($retry['success']);
+        $this->assertSame(1, (int)$pdo->query('SELECT COUNT(*) FROM wishlist_items WHERE customer_id = 5 AND product_id = 1')->fetchColumn());
+    }
+
+    public function testSessionWishlistImportFailsWhenPersistentTableIsUnavailable(): void
+    {
+        $pdo = $this->createWishlistDatabase(false);
+        Database::setPdo($pdo, false);
+
+        $result = WishlistManager::importSessionItems(5, [1]);
+
+        $this->assertFalse($result['success']);
+        $this->assertSame('storage_error', $result['error']);
+    }
+
     public function testGuestWishlistOperationsRemainSessionBased(): void
     {
         $pdo = $this->createWishlistDatabase(false);

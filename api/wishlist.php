@@ -94,6 +94,25 @@ try {
         exit;
     }
 
+    // On a real sign-in, persist any guest session favorites before treating
+    // the customer's database wishlist as authoritative. Admin account views
+    // must never import an administrator's own session items into another user.
+    if ($authUserId > 0 && !$isAdmin && $effectiveCustomerId > 0 && $action !== 'clear' && $_SESSION['wishlist_items'] !== []) {
+        $importResult = WishlistManager::importSessionItems($effectiveCustomerId, $_SESSION['wishlist_items']);
+        if (empty($importResult['success'])) {
+            http_response_code(503);
+            echo json_encode([
+                'success' => false,
+                'status' => 'failed',
+                'error' => 'wishlist_storage_unavailable',
+                'storage_status' => (string)($importResult['error'] ?? 'storage_error'),
+                'message' => 'Your guest wishlist could not be saved to your account. Please try again shortly.'
+            ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+            exit;
+        }
+        $_SESSION['wishlist_items'] = [];
+    }
+
     $status = 'view';
     $result = null;
 
@@ -101,7 +120,7 @@ try {
         $result = WishlistManager::toggleItem($effectiveCustomerId, $productId, $variantId, $_SESSION['wishlist_items']);
         $status = $result['status'] ?? 'toggled';
 
-        if (!empty($result['success'])) {
+        if (!empty($result['success']) && $effectiveCustomerId === 0) {
             // Synchronize session state only after the authoritative operation succeeds.
             if ($status === 'removed') {
                 $_SESSION['wishlist_items'] = array_values(array_diff($_SESSION['wishlist_items'], [$productId]));
@@ -112,13 +131,13 @@ try {
     } elseif ($action === 'add' && $productId > 0) {
         $result = WishlistManager::addItem($effectiveCustomerId, $productId, $variantId);
         $status = 'added';
-        if (!empty($result['success']) && !in_array($productId, $_SESSION['wishlist_items'], true)) {
+        if (!empty($result['success']) && $effectiveCustomerId === 0 && !in_array($productId, $_SESSION['wishlist_items'], true)) {
             $_SESSION['wishlist_items'][] = $productId;
         }
     } elseif ($action === 'remove' && $productId > 0) {
         $result = WishlistManager::removeItem($effectiveCustomerId, $productId, $variantId);
         $status = 'removed';
-        if (!empty($result['success'])) {
+        if (!empty($result['success']) && $effectiveCustomerId === 0) {
             $_SESSION['wishlist_items'] = array_values(array_diff($_SESSION['wishlist_items'], [$productId]));
         }
     } elseif ($action === 'clear') {
@@ -160,7 +179,11 @@ try {
     if ($userRole === 'wholesaler') { $userRole = 'wholesale'; }
     if ($userRole === '' || $userRole === 'retail') { $userRole = 'customer'; }
 
-    $items = WishlistManager::getWishlist($effectiveCustomerId, $userRole, $_SESSION['wishlist_items']);
+    $items = WishlistManager::getWishlist(
+        $effectiveCustomerId,
+        $userRole,
+        $effectiveCustomerId === 0 ? $_SESSION['wishlist_items'] : []
+    );
     $readStatus = WishlistManager::getLastReadStatus();
     if ($effectiveCustomerId > 0 && $readStatus !== 'database') {
         http_response_code(503);

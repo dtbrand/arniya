@@ -133,16 +133,19 @@ class WishlistManager
             self::$lastReadStatus = 'session';
         }
 
-        // Merge session items if guest or if user has session items not yet in DB
-        foreach ($sessionItems as $sItem) {
-            $pid = is_array($sItem) ? (int)($sItem['product_id'] ?? $sItem['id'] ?? 0) : (int)$sItem;
-            $vid = is_array($sItem) && !empty($sItem['variant_id']) ? (int)$sItem['variant_id'] : null;
-            if ($pid > 0) {
-                if (!isset($productVariantsMap[$pid])) {
-                    $productVariantsMap[$pid] = [];
-                }
-                if ($vid !== null && !in_array($vid, $productVariantsMap[$pid], true)) {
-                    $productVariantsMap[$pid][] = $vid;
+        // A registered account list is database-authoritative. Guest session
+        // entries must be imported explicitly before an account read.
+        if ($customerId === 0) {
+            foreach ($sessionItems as $sItem) {
+                $pid = is_array($sItem) ? (int)($sItem['product_id'] ?? $sItem['id'] ?? 0) : (int)$sItem;
+                $vid = is_array($sItem) && !empty($sItem['variant_id']) ? (int)$sItem['variant_id'] : null;
+                if ($pid > 0) {
+                    if (!isset($productVariantsMap[$pid])) {
+                        $productVariantsMap[$pid] = [];
+                    }
+                    if ($vid !== null && !in_array($vid, $productVariantsMap[$pid], true)) {
+                        $productVariantsMap[$pid][] = $vid;
+                    }
                 }
             }
         }
@@ -194,6 +197,53 @@ class WishlistManager
         }
 
         return $items;
+    }
+
+    /** Import guest session items into the signed-in customer's durable list. */
+    public static function importSessionItems(int $customerId, array $sessionItems): array
+    {
+        if ($customerId <= 0) {
+            return ['success' => false, 'error' => 'invalid_customer'];
+        }
+        if ($sessionItems === []) {
+            return ['success' => true, 'imported' => 0];
+        }
+
+        $db = Database::getConnection();
+        if ($db === null || Database::isMockMode()) {
+            return ['success' => false, 'error' => 'storage_unavailable'];
+        }
+
+        try {
+            // Distinguish a deleted product from a broken/missing products table.
+            $db->query('SELECT id FROM products LIMIT 0');
+            $imported = 0;
+            foreach ($sessionItems as $sessionItem) {
+                $productId = is_array($sessionItem)
+                    ? (int)($sessionItem['product_id'] ?? $sessionItem['id'] ?? 0)
+                    : (int)$sessionItem;
+                $variantValue = is_array($sessionItem) ? ($sessionItem['variant_id'] ?? null) : null;
+                $variantId = is_numeric($variantValue) && (int)$variantValue > 0 ? (int)$variantValue : null;
+                if ($productId <= 0) {
+                    continue;
+                }
+
+                $result = self::addItem($customerId, $productId, $variantId);
+                if (!empty($result['success'])) {
+                    $imported++;
+                    continue;
+                }
+                if (($result['error'] ?? '') === 'product_not_found') {
+                    // Deleted catalogue items cannot belong to a current wishlist.
+                    continue;
+                }
+                return ['success' => false, 'error' => (string)($result['error'] ?? 'storage_error')];
+            }
+            return ['success' => true, 'imported' => $imported];
+        } catch (\Throwable $e) {
+            error_log('[WishlistManager::importSessionItems Error] ' . $e->getMessage());
+            return ['success' => false, 'error' => 'storage_error'];
+        }
     }
 
     /**
