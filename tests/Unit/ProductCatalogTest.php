@@ -40,6 +40,15 @@ class ProductCatalogTest extends TestCase
         parent::tearDown();
     }
 
+    public function testStorefrontBootstrapsTheCatalogOnlyOnce(): void
+    {
+        $shopPage = (string)file_get_contents(dirname(__DIR__, 2) . '/shop.php');
+
+        self::assertSame(1, substr_count($shopPage, 'window.allProducts = <?php echo json_encode('));
+        self::assertStringContainsString('window.shopProductsData = window.allProducts;', $shopPage);
+        self::assertStringNotContainsString('window.shopProductsData = <?= json_encode(array_values($products)', $shopPage);
+    }
+
     /**
      * Build an in-memory SQLite database matching DT Brand's catalog schema.
      */
