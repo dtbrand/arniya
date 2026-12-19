@@ -330,13 +330,13 @@ Zari: Pure Silver Tested Zari
 Occasion: Bridal
 Color: Rani Pink
 Size: Free Size (6.3m)
-Price: 1200
 Description: ..."></textarea>
             <div style="background:#FAF5E8; border:1px solid rgba(212,175,55,0.6); border-radius:6px; padding:8px 12px; margin-top:10px; font-size:11.5px; color:#5A4210; line-height:1.6;">
-                Reads Code/SKU, Fabric, Weave, Border, Blouse, Zari, Occasion, Colour, Size, Price and
+                Reads Code/SKU, Fabric, Weave, Border, Blouse, Zari, Occasion, Colour, Size and
                 Description. <strong>Only fields the text actually states are filled</strong> — anything
                 missing is left for you, and boxes you have already typed in are not overwritten. The
-                title and the description are never invented.
+                title and the description are never invented. Supplier price/cost text is not imported;
+                enter reviewed selling prices in the pricing section.
             </div>
         </div>
         <div style="background:#f6f7f7; padding:12px 18px; border-top:1px solid #e2e8f0; display:flex; justify-content:flex-end; align-items:center; gap:10px;">
@@ -562,9 +562,6 @@ Description: ..."></textarea>
             title: grab(raw, 'Title|Product|Name'),
             description: grab(raw, 'Description|Details|About')
         };
-        var priceTxt = grab(raw, 'Price|Cost|Rate|Amount|Purchase\\s*Price|MRP');
-        var priceNum = parseFloat(String(priceTxt).replace(/[^0-9.]/g, ''));
-
         var filled = [];
         fill('pFormName', found.title, 'Title', filled);
         fill('pFormSku', found.sku, 'SKU', filled);
@@ -586,12 +583,8 @@ Description: ..."></textarea>
         fill('varColorName', found.colour, 'Colour (ready to add)', filled);
         fill('varSizeName', found.size, 'Size (ready to add)', filled);
 
-        // A supplier's rate is a purchase cost, not a shop price, so it goes to
-        // the calculator box. The old importer wrote 1200 whenever it found no
-        // price at all and then derived a "sale price" from it.
-        if (isFinite(priceNum) && priceNum > 0 && fill('pFormCost', String(priceNum), 'Purchase cost', filled)) {
-            if (typeof window.dtSuggestFromCost === 'function') { window.dtSuggestFromCost(priceNum); }
-        }
+        // Supplier cost is never mapped to a selling price. The catalog has no
+        // persisted purchase-cost field or cost ledger to support this safely.
         // The SEO boxes are deliberately left alone. They used to be written with
         // invented marketing copy ("Handcrafted in Surat with pure zari weave,
         // certified fabrics & factory direct prices"), and products has no meta_*
@@ -602,7 +595,7 @@ Description: ..."></textarea>
         window.closeAiImporterModal();
 
         if (!filled.length) {
-            toast('Nothing was filled: the text has no "Fabric: ...", "Code: ...", "Price: ..." style lines, '
+            toast('Nothing was filled: use labels such as "Fabric: ...", "Code: ...", or "Description: ...", '
                 + 'or every matching box already has something in it.');
             return;
         }

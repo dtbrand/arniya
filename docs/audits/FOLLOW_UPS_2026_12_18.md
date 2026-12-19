@@ -596,3 +596,9 @@
 - The checked-in formatter configuration passed `Frontend` and `Shared` to `Finder::in()` even though neither directory exists in this repository, so PHP-CS-Fixer crashed before running.
 - The configuration now filters its intended source directories to those present on disk. The formatter can load and execute; scoped analysis still reports existing formatting differences across legacy PHP files, which remain recorded as repository style debt.
 - Validation: PHP lint for the config and a PHP-CS-Fixer CLI smoke run passed; `git diff --check` passed.
+
+## 423. Remove the dead supplier-price import path
+
+- The product text importer advertised a Price field and attempted to write it to `pFormCost`, but the product form had no such control and no `dtSuggestFromCost` implementation. Supplier price text was therefore silently ignored while the importer claimed to support it.
+- Removed the missing-field mapping and price example. The importer now states that supplier price/cost text is not imported and asks staff to enter reviewed selling prices in the real pricing controls.
+- Validation: product importer regression, API security suite (357/357), PHPStan (0 errors), PHP syntax lint, JavaScript syntax check, admin page smoke check (167 pages, 0 fatals), and `git diff --check` passed.

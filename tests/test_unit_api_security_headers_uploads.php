@@ -6047,6 +6047,15 @@ run_test("Sec61.7b: Product edit form includes blank optional metadata so saved 
     return true;
 });
 
+run_test("Sec61.7c: Supplier-text import does not target an unsaved purchase-cost field", function() {
+    $form = (string)file_get_contents(__DIR__ . '/../admin/products/components/product-form.php');
+    return str_contains($form, 'Supplier price/cost text is not imported')
+        && str_contains($form, 'enter reviewed selling prices in the pricing section')
+        && !str_contains($form, 'pFormCost')
+        && !str_contains($form, 'dtSuggestFromCost')
+        && !str_contains($form, 'Price: 1200');
+});
+
 run_test("Sec61.8: Orders API validates actions, bulk IDs, order items, fees, and methods", function() {
     $action = invoke_endpoint('api/orders.php', null, [], ['action' => ['delete']]);
     $unknown = invoke_endpoint('api/orders.php', null, [], ['action' => 'force_paid']);
