@@ -45,6 +45,11 @@ jobs:
       - name: Run Admin Session Registry Regression Suite
         run: php tests/test_unit_admin_session_revocation.php
 
+      - name: Verify Deployment Package Manifests
+        run: |
+          php tests/test_unit_deploy_zip_builder.php
+          php tests/test_unit_deploy_folder_builder.php
+
       - name: Run WhatsApp Fail-Closed Suite
         run: php tests/test_whatsapp_suite.php
 
