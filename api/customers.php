@@ -536,10 +536,12 @@ try {
                     'old_values' => [
                         'kyc_status' => (string)($beforeKyc['kyc_status'] ?? 'unverified'),
                         'account_status' => (string)($beforeKyc['status'] ?? 'unknown'),
+                        'gst_verified' => (bool)($beforeKyc['gst_verified'] ?? false),
                     ],
                     'new_values' => [
                         'kyc_status' => $newKycStatus,
                         'account_status' => (string)($afterKyc['status'] ?? 'unknown'),
+                        'gst_verified' => (bool)($afterKyc['gst_verified'] ?? false),
                     ],
                     'details' => 'KYC decision recorded from the trade account approval queue.' . ($reviewNote !== '' ? ' Review note: ' . $reviewNote : ''),
                 ]);

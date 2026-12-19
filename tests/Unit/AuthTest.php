@@ -798,6 +798,18 @@ class AuthTest extends TestCase
         $this->assertEquals('Pune', $_SESSION['user']['city']);
         $this->assertEquals('9123456789', $_SESSION['user']['phone']);
 
+        $pdo->exec("UPDATE customers SET gstin = '24AAACT1234F1Z5', gst_verified = 1 WHERE id = {$customerId}");
+        $_SESSION['user']['gstin'] = '24AAACT1234F1Z5';
+        $_SESSION['user']['gst_verified'] = true;
+        $sameGstinUpdate = Auth::updateProfile($customerId, ['gstin' => '24AAACT1234F1Z5', 'gst_verified' => false]);
+        $this->assertTrue($sameGstinUpdate['success']);
+        $this->assertSame(1, (int)$pdo->query("SELECT gst_verified FROM customers WHERE id = {$customerId}")->fetchColumn(), 'Profile updates cannot alter the admin verification flag for an unchanged GSTIN.');
+
+        $changedGstinUpdate = Auth::updateProfile($customerId, ['gstin' => '24AAACT1234F1Z6', 'gst_verified' => true]);
+        $this->assertTrue($changedGstinUpdate['success']);
+        $this->assertSame(0, (int)$pdo->query("SELECT gst_verified FROM customers WHERE id = {$customerId}")->fetchColumn(), 'Changing GSTIN clears its prior administrator verification.');
+        $this->assertFalse((bool)($_SESSION['user']['gst_verified'] ?? false), 'Changing GSTIN clears the session verification indicator too.');
+
         $invalidPhoneUpdate = Auth::updateProfile($customerId, ['phone' => '+1 91234 56789']);
         $phoneAfterInvalidUpdate = $pdo->query("SELECT phone FROM customers WHERE id = $customerId")->fetchColumn();
         $this->assertFalse($invalidPhoneUpdate['success']);

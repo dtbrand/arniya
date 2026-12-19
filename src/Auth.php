@@ -896,8 +896,6 @@ class Auth
                 $state = trim((string)($data['state'] ?? ''));
                 $gstin = strtoupper(trim((string)($data['gstin'] ?? ($data['gst_number'] ?? ''))));
                 $pan   = strtoupper(trim((string)($data['pan'] ?? '')));
-                $gstVerified = !empty($data['gst_verified']);
-
                 $phoneClean = '';
                 if (array_key_exists('phone', $data) && $data['phone'] !== '' && $data['phone'] !== null) {
                     if (!is_string($data['phone']) && !is_int($data['phone'])) {
@@ -937,12 +935,13 @@ class Auth
                     $params[] = $state;
                 }
                 if (isset($data['gstin']) || isset($data['gst_number'])) {
+                    // Customers may edit their GSTIN, but only the audited
+                    // administrator KYC workflow can mark it verified. Clear
+                    // a previous verification when the identifier changes.
+                    $fields[] = "`gst_verified` = CASE WHEN COALESCE(`gstin`, '') = ? THEN COALESCE(`gst_verified`, 0) ELSE 0 END";
+                    $params[] = ($gstin !== '' ? $gstin : '');
                     $fields[] = "`gstin` = ?";
                     $params[] = ($gstin !== '' ? $gstin : null);
-                }
-                if (array_key_exists('gst_verified', $data)) {
-                    $fields[] = "`gst_verified` = ?";
-                    $params[] = $gstVerified ? 1 : 0;
                 }
                 if (isset($data['pan'])) {
                     $fields[] = "`pan` = ?";
@@ -976,10 +975,11 @@ class Auth
                         $_SESSION['user']['state'] = $state;
                     }
                     if (isset($data['gstin']) || isset($data['gst_number'])) {
+                        $currentGstin = strtoupper(trim((string)($_SESSION['user']['gstin'] ?? '')));
                         $_SESSION['user']['gstin'] = $gstin;
-                    }
-                    if (array_key_exists('gst_verified', $data)) {
-                        $_SESSION['user']['gst_verified'] = $gstVerified;
+                        if ($currentGstin !== $gstin) {
+                            $_SESSION['user']['gst_verified'] = false;
+                        }
                     }
                     if (isset($data['pan'])) {
                         $_SESSION['user']['pan'] = $pan;

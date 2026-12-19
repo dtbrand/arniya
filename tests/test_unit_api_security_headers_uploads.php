@@ -1522,6 +1522,8 @@ run_test("Sec55.4r9: Trade KYC decisions require durable audit storage and recor
         && str_contains($action, "'entity_type' => 'customer'")
         && str_contains($action, "'old_values' =>")
         && str_contains($action, "'new_values' =>")
+        && str_contains($action, "'gst_verified' => (bool)(\$beforeKyc['gst_verified'] ?? false)")
+        && str_contains($action, "'gst_verified' => (bool)(\$afterKyc['gst_verified'] ?? false)")
         && str_contains($action, "'account_status' =>")
         && str_contains($action, "\$newKycStatus === 'rejected'")
         && str_contains($action, "' Review note: ' . \$reviewNote");
@@ -2723,6 +2725,54 @@ run_test("Sec55.4x4b: Legacy auth route protects profile changes and validates p
     return $profile['status'] === 401 && $password['status'] === 401
         && ($forgot['json']['success'] ?? true) === false
         && $reset['status'] === 400 && ($reset['json']['success'] ?? true) === false;
+});
+
+run_test("Sec55.4x4c: Customer profile updates cannot set administrator GST verification", function() {
+    $session = [
+        'csrf_token' => 'test-csrf',
+        'user' => ['id' => 2, 'name' => 'Retail Test', 'type' => 'retail']
+    ];
+    $setup = [
+        "ALTER TABLE customers ADD COLUMN email TEXT DEFAULT ''",
+        'ALTER TABLE customers ADD COLUMN city TEXT',
+        'ALTER TABLE customers ADD COLUMN state TEXT',
+        'ALTER TABLE customers ADD COLUMN gstin TEXT',
+        'ALTER TABLE customers ADD COLUMN pan TEXT',
+        'ALTER TABLE customers ADD COLUMN gst_verified INTEGER NOT NULL DEFAULT 0'
+    ];
+    $rejected = invoke_endpoint('api/auth/index.php', $session, [], [
+        'action' => 'update_profile', 'name' => 'Forged GST Verification',
+        'gst_verified' => true, 'csrf_token' => 'test-csrf'
+    ], [], $setup, 'SELECT name, gst_verified FROM customers WHERE id = 2');
+    $saved = $rejected['inspect'][0] ?? [];
+    return $rejected['status'] === 400
+        && ($rejected['json']['error'] ?? '') === 'admin_verification_required'
+        && ($saved['name'] ?? '') === 'Retail Test'
+        && (int)($saved['gst_verified'] ?? -1) === 0;
+});
+
+run_test("Sec55.4x4d: Authenticated customers can still save allowlisted profile fields", function() {
+    $session = [
+        'csrf_token' => 'test-csrf',
+        'user' => ['id' => 2, 'name' => 'Retail Test', 'type' => 'retail']
+    ];
+    $setup = [
+        "ALTER TABLE customers ADD COLUMN email TEXT DEFAULT ''",
+        'ALTER TABLE customers ADD COLUMN city TEXT',
+        'ALTER TABLE customers ADD COLUMN state TEXT',
+        'ALTER TABLE customers ADD COLUMN gstin TEXT',
+        'ALTER TABLE customers ADD COLUMN pan TEXT',
+        'ALTER TABLE customers ADD COLUMN gst_verified INTEGER NOT NULL DEFAULT 0'
+    ];
+    $updated = invoke_endpoint('api/auth/index.php', $session, [], [
+        'action' => 'update_profile', 'name' => 'Updated Retail Name', 'city' => 'Surat', 'csrf_token' => 'test-csrf'
+    ], [], $setup, 'SELECT name, city, gst_verified FROM customers WHERE id = 2');
+    $saved = $updated['inspect'][0] ?? [];
+    return $updated['status'] === 200
+        && ($updated['json']['success'] ?? false) === true
+        && ($saved['name'] ?? '') === 'Updated Retail Name'
+        && ($saved['city'] ?? '') === 'Surat'
+        && (int)($saved['gst_verified'] ?? -1) === 0;
 });
 
 run_test("Sec55.4x4f: Password recovery is generic, disabled safely, and reset actions are protected", function() {
@@ -5365,6 +5415,37 @@ run_test("Sec61.6e: Generic customer profile updates cannot bypass the credit re
     return $res['status'] === 400
         && ($res['json']['error'] ?? '') === 'balance_requires_ledger'
         && (float)($res['inspect'][0]['outstanding_balance'] ?? -1) === 1200.00;
+});
+
+run_test("Sec61.6f: Audited administrator KYC review controls GST verification", function() {
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin'], 'csrf_token' => 'test-csrf'];
+    $setup = [
+        'ALTER TABLE customers ADD COLUMN business_name TEXT',
+        'ALTER TABLE customers ADD COLUMN email TEXT',
+        'ALTER TABLE customers ADD COLUMN city TEXT',
+        'ALTER TABLE customers ADD COLUMN state TEXT',
+        'ALTER TABLE customers ADD COLUMN tier TEXT',
+        'ALTER TABLE customers ADD COLUMN credit_limit NUMERIC DEFAULT 0',
+        'ALTER TABLE customers ADD COLUMN outstanding_balance NUMERIC DEFAULT 0',
+        'ALTER TABLE customers ADD COLUMN total_orders INTEGER DEFAULT 0',
+        'ALTER TABLE customers ADD COLUMN commission_rate NUMERIC DEFAULT 0',
+        'ALTER TABLE customers ADD COLUMN gstin TEXT',
+        'ALTER TABLE customers ADD COLUMN gst_verified INTEGER NOT NULL DEFAULT 0',
+        'ALTER TABLE customers ADD COLUMN pan TEXT',
+        'ALTER TABLE customers ADD COLUMN created_at TEXT',
+        "UPDATE customers SET type='wholesale', status='pending', kyc_status='pending', gstin='24AAAAA0000A1Z5', pan='ABCDE1234F', gst_verified=0 WHERE id=1"
+    ];
+    $response = invoke_endpoint('api/customers.php', $session, [], [
+        'action' => 'update_kyc_status', 'id' => '1', 'kyc_status' => 'verified', 'csrf_token' => 'test-csrf'
+    ], [], $setup,
+        "SELECT gst_verified, kyc_status, status, (SELECT COUNT(*) FROM audit_logs WHERE action='customer_kyc_status_updated' AND entity_id='1') AS audit_count FROM customers WHERE id=1");
+    $saved = $response['inspect'][0] ?? [];
+    return $response['status'] === 200
+        && ($response['json']['success'] ?? false) === true
+        && (int)($saved['gst_verified'] ?? 0) === 1
+        && ($saved['kyc_status'] ?? '') === 'verified'
+        && ($saved['status'] ?? '') === 'pending'
+        && (int)($saved['audit_count'] ?? 0) === 1;
 });
 
 run_test("Sec61.6a: Trade-credit receipt action requires admin CSRF and validates positive INR paise amounts", function() {

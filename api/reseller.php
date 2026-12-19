@@ -490,7 +490,7 @@ try {
         $sameVerifiedGstin = $gstin !== ''
             && strtoupper((string)($existingTaxProfile['gstin'] ?? '')) === $gstin
             && !empty($existingTaxProfile['gst_verified']);
-        $updateData = ['gstin' => $gstin, 'gst_verified' => $sameVerifiedGstin, 'pan' => $pan];
+        $updateData = ['gstin' => $gstin, 'pan' => $pan];
         if (!empty($compName)) {
             $updateData['business_name'] = $compName;
         }

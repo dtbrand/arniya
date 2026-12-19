@@ -641,7 +641,7 @@ class CustomerManager
         if ($pdo === null || Database::isMockMode()) return false;
         try {
             if ($status === 'verified' && self::getKycVerificationBlockReason($id) !== null) return false;
-            $lookup = $pdo->prepare("SELECT type, status FROM customers WHERE id = ? LIMIT 1");
+            $lookup = $pdo->prepare("SELECT type, status, gstin FROM customers WHERE id = ? LIMIT 1");
             $lookup->execute([$id]);
             $customer = $lookup->fetch(\PDO::FETCH_ASSOC);
             if (!$customer) return false;
@@ -652,14 +652,18 @@ class CustomerManager
             if ($isTrade && $status !== 'verified' && $nextAccountStatus === 'active') {
                 $nextAccountStatus = $status === 'rejected' ? 'suspended' : 'pending';
             }
-            $stmt = $pdo->prepare("UPDATE customers SET kyc_status = ?, status = ? WHERE id = ?");
-            $stmt->execute([$status, $nextAccountStatus, $id]);
+            $gstin = strtoupper(preg_replace('/\\s+/', '', (string)($customer['gstin'] ?? '')));
+            $gstVerified = $status === 'verified' && $isTrade
+                && preg_match('/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/', $gstin) === 1 ? 1 : 0;
+            $stmt = $pdo->prepare("UPDATE customers SET kyc_status = ?, status = ?, gst_verified = ? WHERE id = ?");
+            $stmt->execute([$status, $nextAccountStatus, $gstVerified, $id]);
             if ($stmt->rowCount() > 0) return true;
-            $check = $pdo->prepare("SELECT kyc_status, status FROM customers WHERE id = ? LIMIT 1");
+            $check = $pdo->prepare("SELECT kyc_status, status, gst_verified FROM customers WHERE id = ? LIMIT 1");
             $check->execute([$id]);
             $saved = $check->fetch(\PDO::FETCH_ASSOC);
             return $saved && strtolower((string)$saved['kyc_status']) === $status
-                && strtolower((string)$saved['status']) === $nextAccountStatus;
+                && strtolower((string)$saved['status']) === $nextAccountStatus
+                && (int)($saved['gst_verified'] ?? 0) === $gstVerified;
         } catch (\Throwable $e) {
             error_log('Customer KYC status update failed: ' . $e->getMessage());
             return false;

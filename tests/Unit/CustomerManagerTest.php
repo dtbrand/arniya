@@ -405,11 +405,13 @@ class CustomerManagerTest extends TestCase
 
         $this->assertTrue(CustomerManager::update($id, ['gstin' => '24AAACT1234F1Z5'])['success']);
         $this->assertTrue(CustomerManager::updateKycStatus($id, 'verified'));
+        $this->assertTrue((bool)CustomerManager::getById($id)['gst_verified'], 'An admin KYC verification records the valid submitted trade GSTIN as administrator verified.');
         $this->assertTrue(CustomerManager::updateStatus($id, 'active'));
         $this->assertSame('active', CustomerManager::getById($id)['status']);
 
         $this->assertTrue(CustomerManager::updateKycStatus($id, 'rejected'));
         $this->assertSame('suspended', CustomerManager::getById($id)['status']);
+        $this->assertFalse((bool)CustomerManager::getById($id)['gst_verified'], 'Withdrawing trade KYC also withdraws the GST verification signal.');
     }
 
     public function testInMemorySqliteUpdateCreditLimit(): void

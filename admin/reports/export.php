@@ -146,9 +146,11 @@ $reportCatalog = [
                         <select name="range" class="dt-report-select" style="width:100%; height:40px; padding:8px 12px; border:1px solid #CBD5E1; border-radius:8px; font-size:0.85rem; font-weight:600; color:#111827; background:#FFFFFF;">
                             <option value="all" <?= $range === 'all' ? 'selected' : '' ?>>All Time (Complete Ledger)</option>
                             <option value="today" <?= $range === 'today' ? 'selected' : '' ?>>Today</option>
+                            <option value="yesterday" <?= $range === 'yesterday' ? 'selected' : '' ?>>Yesterday</option>
                             <option value="7d" <?= $range === '7d' ? 'selected' : '' ?>>Last 7 Days</option>
                             <option value="30d" <?= $range === '30d' ? 'selected' : '' ?>>Last 30 Days</option>
                             <option value="mtd" <?= $range === 'mtd' ? 'selected' : '' ?>>This Month (MTD)</option>
+                            <option value="last_month" <?= $range === 'last_month' ? 'selected' : '' ?>>Last Month</option>
                             <option value="ytd" <?= $range === 'ytd' ? 'selected' : '' ?>>This Calendar Year (YTD)</option>
                         </select>
                     </div>

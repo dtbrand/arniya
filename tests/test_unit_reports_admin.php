@@ -274,6 +274,25 @@ assertTest(str_contains($reportsApiSource, 'invalid_export_options') && str_cont
 assertTest(str_contains($reportManagerSource, '$customersExport = self::getCustomersReport') && str_contains($reportManagerSource, '$rolesExport = self::getRoleDistributionReport'), "Customer and role CSV exports preflight their data sources");
 assertTest(str_contains($exportStudioPage, 'Excel-readable CSV (.csv)') && !str_contains($exportStudioPage, 'PDF sheets') && str_contains($exportStudioPage, 'Export restricted'), "Export Studio describes actual file formats and permission state");
 assertTest(str_contains($exportStudioPage, 'invalid_export_options') && str_contains($exportStudioPage, 'dt_reports_normalize_filter(') && str_contains($exportStudioPage, 'This Calendar Year (YTD)'), "Export Studio rejects invalid download options and labels calendar-year filters accurately");
+$supportedExportRanges = [];
+$exportRangeOptions = [];
+$rangeSourcePrefix = "dt_reports_normalize_filter(\$_GET['range'] ?? null, [";
+$rangeSourceStart = strpos($exportStudioPage, $rangeSourcePrefix);
+if ($rangeSourceStart !== false) {
+    $rangeSourceStart += strlen($rangeSourcePrefix);
+    $rangeSourceEnd = strpos($exportStudioPage, "], 'all')", $rangeSourceStart);
+    $rangeSource = $rangeSourceEnd === false ? '' : substr($exportStudioPage, $rangeSourceStart, $rangeSourceEnd - $rangeSourceStart);
+    preg_match_all("/'([^']+)'/", $rangeSource, $supportedRangeValues);
+    $supportedExportRanges = $supportedRangeValues[1] ?? [];
+}
+if (preg_match('/<select name="range"[^>]*>(.*?)<\\/select>/s', $exportStudioPage, $rangeSelectMatch) === 1) {
+    preg_match_all('/<option value="([^"]+)"/', $rangeSelectMatch[1], $rangeOptionValues);
+    $exportRangeOptions = $rangeOptionValues[1] ?? [];
+}
+assertTest(
+    $supportedExportRanges !== [] && $supportedExportRanges === $exportRangeOptions,
+    "Export Studio exposes exactly every backend-supported date range, including yesterday and last month"
+);
 assertTest(str_contains($exportStudioPage, 'data-export-type=') && str_contains($exportStudioPage, 'data-export-format="csv"') && str_contains($exportStudioPage, 'Excel-readable CSV'), "Export Studio format actions use the error-aware export flow and describe Excel output as CSV");
 assertTest(str_contains($exportStudioPage, 'Date ranges apply to sales, orders, revenue, payments, and shipping exports') && str_contains($exportStudioPage, 'The date range does not apply'), "Export Studio identifies lifetime reports and current snapshots that ignore the selected date range");
 assertTest(str_contains($reportsIndex, 'Payment Method Summary') && !str_contains($reportsIndex, 'Bank settlement') && !str_contains($reportsIndex, 'delivery SLAs') && !str_contains($reportsIndex, 'Campaign ROI'), "Reports hub cards avoid claiming unrecorded gateway settlements, transit SLAs, or campaign ROI");

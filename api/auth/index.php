@@ -186,7 +186,24 @@ switch ($action) {
             echo json_encode(['success' => false, 'message' => 'Authentication required']);
             break;
         }
-        $res = Auth::updateProfile($user['id'], $data);
+        if (array_key_exists('gst_verified', $data)) {
+            http_response_code(400);
+            echo json_encode([
+                'success' => false,
+                'error' => 'admin_verification_required',
+                'message' => 'GSTIN verification can only be changed through the administrator review workflow.'
+            ]);
+            break;
+        }
+        $profileFields = ['name', 'phone', 'email', 'city', 'state', 'gstin', 'pan'];
+        $profileData = [];
+        foreach ($profileFields as $field) {
+            if (array_key_exists($field, $data)) {
+                $profileData[$field] = trim($data[$field]);
+            }
+        }
+        $res = Auth::updateProfile((int)$user['id'], $profileData);
+        if (empty($res['success'])) http_response_code(400);
         echo json_encode($res);
         break;
 
