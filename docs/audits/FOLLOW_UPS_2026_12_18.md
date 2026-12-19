@@ -389,3 +389,11 @@
 - The default product API listing loaded every public product, media row, variant, and review summary before applying `LIMIT` and `OFFSET`. The unfiltered `recommended` path now counts public rows in SQL, fetches only the requested ID-ordered product page, and hydrates side tables only for those page IDs. Guest/customer/reseller full-set visibility and role price masking remain enforced for each result. Filtered, price-sorted, and category-merchandised requests retain the existing resolver until SQL parity is covered.
 - Added catalog and endpoint regressions for page boundaries, total counts, draft/full-set visibility, role price masking, and returned product variants. Missing product-table schemas continue to produce the existing empty response.
 - Validation: ProductCatalog PHPUnit (42 tests, 272 assertions), API security suite (323/323), full PHPUnit (238 tests, 1,463 assertions), comprehensive suite (387/387), targeted PHPStan (0 errors), changed-file PHP lint, and `git diff --check` passed.
+
+## 394. Keep quick-view and product details grounded in saved catalog data
+
+- Quick View and the full product-details modal now resolve products only by saved ID or SKU. Missing products close the modal and show an unavailable message; caller-supplied object fields and duplicate product names can no longer manufacture or select catalog data.
+- Removed generated unrelated product photos and made absent size, colour, fabric, description, and stock fields display neutral unknown states. Removed unsupported default claims about silk, authenticity, delivery speed, and exchange terms.
+- Missing or invalid prices now display “Price on request”; Quick View disables add-to-bag and buy-now actions until a positive saved price exists, and its WhatsApp request no longer invents a zero price. Valid prices keep the existing role-filtered amount.
+- Added PHP source regressions plus Playwright coverage for missing-product fail-closed behavior and price/attribute unknown states in both modals.
+- Validation: PHPUnit (238 tests, 1,463 assertions), comprehensive application suite (387/387), API security suite (325/325), changed PHP syntax checks, E2E JavaScript syntax, and `git diff --check` passed. Browser execution is delegated to the GitHub candidate workflow after push; no live store or production database was used.
