@@ -20,7 +20,8 @@ final class CronScheduleAdminTest extends TestCase
             'CREATE TABLE cron_jobs (' .
             'job_code TEXT PRIMARY KEY, ' .
             'schedule TEXT NOT NULL, ' .
-            'next_run_at TEXT NULL)'
+            'next_run_at TEXT NULL, ' .
+            'is_active INTEGER NOT NULL DEFAULT 0)'
         );
         $this->pdo->exec("INSERT INTO cron_jobs (job_code, schedule, next_run_at) VALUES ('test_job', '0 * * * *', NULL)");
         Database::setPdo($this->pdo, false);
@@ -50,5 +51,34 @@ final class CronScheduleAdminTest extends TestCase
 
         $unchanged = $this->pdo->query("SELECT schedule FROM cron_jobs WHERE job_code = 'test_job'")->fetchColumn();
         $this->assertSame('*/15 * * * *', $unchanged);
+    }
+
+    public function testUnsupportedCronCannotBeEnabledButCanBePaused(): void
+    {
+        $manager = SystemManager::getInstance($this->pdo);
+
+        $enable = $manager->toggleCronJob('test_job', true);
+        $this->assertFalse($enable['success']);
+        $this->assertStringContainsString('no executable handler', strtolower($enable['message']));
+        $this->assertSame(0, (int)$this->pdo->query("SELECT is_active FROM cron_jobs WHERE job_code = 'test_job'")->fetchColumn());
+
+        $this->pdo->exec("UPDATE cron_jobs SET is_active = 1 WHERE job_code = 'test_job'");
+        $pause = $manager->toggleCronJob('test_job', false);
+        $this->assertTrue($pause['success']);
+        $this->assertSame(0, (int)$this->pdo->query("SELECT is_active FROM cron_jobs WHERE job_code = 'test_job'")->fetchColumn());
+    }
+
+    public function testImplementedCronCanBeEnabledAndMissingCronIsRejected(): void
+    {
+        $manager = SystemManager::getInstance($this->pdo);
+        $this->pdo->exec("INSERT INTO cron_jobs (job_code, schedule) VALUES ('order_timeout_cleanup', '*/5 * * * *')");
+
+        $enable = $manager->toggleCronJob('order_timeout_cleanup', true);
+        $this->assertTrue($enable['success']);
+        $this->assertSame(1, (int)$this->pdo->query("SELECT is_active FROM cron_jobs WHERE job_code = 'order_timeout_cleanup'")->fetchColumn());
+
+        $missing = $manager->toggleCronJob('missing_job', true);
+        $this->assertFalse($missing['success']);
+        $this->assertSame('Cron job is not registered.', $missing['message']);
     }
 }

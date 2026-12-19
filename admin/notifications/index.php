@@ -327,8 +327,10 @@ $notificationLogsStatus = NotificationManager::getLastLogsDataStatus();
                                             <?= htmlspecialchars(date('d M H:i', strtotime($log['sent_at']))) ?>
                                         </td>
                                         <td style="text-align:right;">
-                                            <?php if ($log['status'] === 'failed'): ?>
-                                                <button type="button" class="dt-btn dt-btn-gold dt-btn-sm" onclick="window.DTNotifications.retryMessage(<?= (int)$log['id'] ?>, this)">Retry</button>
+                                            <?php if ($log['status'] === 'failed' && $notificationsDemoMode): ?>
+                                                <button type="button" class="dt-btn dt-btn-gold dt-btn-sm" onclick="window.DTNotifications.retryMessage(<?= (int)$log['id'] ?>, this)">Demo retry</button>
+                                            <?php elseif ($log['status'] === 'failed'): ?>
+                                                <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" disabled title="Live notification retry is not implemented">Retry unavailable</button>
                                             <?php else: ?>
                                                 <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" onclick="viewLogPayload(<?= htmlspecialchars(json_encode($log, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE)) ?>)">View</button>
                                             <?php endif; ?>

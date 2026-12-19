@@ -1301,17 +1301,20 @@ class SystemManager
     public function toggleCronJob(string $jobCode, bool $isActive, ?int $adminId = null): array
     {
         if (!$this->databaseAvailable()) return ['success' => false, 'job_code' => $jobCode, 'message' => 'Cron job was not changed because the database is unavailable.'];
+        $jobCode = trim($jobCode);
+        if ($jobCode === '') return ['success' => false, 'job_code' => $jobCode, 'message' => 'Cron job code is required.'];
         $val = $isActive ? 1 : 0;
 
         if ($this->pdo !== null && !Database::isMockMode()) {
             try {
+                $check = $this->pdo->prepare('SELECT 1 FROM `cron_jobs` WHERE `job_code` = ? LIMIT 1');
+                $check->execute([$jobCode]);
+                if (!$check->fetchColumn()) return ['success' => false, 'job_code' => $jobCode, 'message' => 'Cron job is not registered.'];
+                if ($isActive && !self::cronJobHasHandler($jobCode)) {
+                    return ['success' => false, 'job_code' => $jobCode, 'message' => 'This job has no executable handler and cannot be enabled.'];
+                }
                 $stmt = $this->pdo->prepare('UPDATE `cron_jobs` SET `is_active` = ? WHERE `job_code` = ?');
                 $stmt->execute([$val, $jobCode]);
-                if ($stmt->rowCount() === 0) {
-                    $check = $this->pdo->prepare('SELECT 1 FROM `cron_jobs` WHERE `job_code` = ? LIMIT 1');
-                    $check->execute([$jobCode]);
-                    if (!$check->fetchColumn()) return ['success' => false, 'job_code' => $jobCode, 'message' => 'Cron job is not registered.'];
-                }
             } catch (\Throwable $e) { return ['success' => false, 'job_code' => $jobCode, 'message' => 'Cron job could not be updated.']; }
         }
 

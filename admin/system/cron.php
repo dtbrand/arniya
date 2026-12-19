@@ -136,8 +136,8 @@ $page_title    = 'Cron Scheduler — DT Brand\'s';
                             </button>
 
                             <!-- Enable/Disable Toggle -->
-                            <label class="sys-toggle" title="<?= $enabled ? 'Click to disable' : 'Click to enable' ?>">
-                                <input type="checkbox" <?= $enabled ? 'checked' : '' ?>
+                            <label class="sys-toggle" title="<?= !$hasHandler ? ($enabled ? 'Unsupported job is active; click to pause it.' : 'No executable handler is available, so this job cannot be enabled.') : ($enabled ? 'Click to disable' : 'Click to enable') ?>">
+                                <input type="checkbox" <?= $enabled ? 'checked' : '' ?> <?= (!$hasHandler && !$enabled) ? 'disabled aria-disabled="true"' : '' ?>
                                 onchange="sysCronToggle(<?= $jobCodeJs ?>, this.checked, this)">
                                 <span class="sys-toggle-slider"></span>
                             </label>
