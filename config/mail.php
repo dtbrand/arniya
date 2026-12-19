@@ -4,15 +4,18 @@
  * DT Brand's & Jai Hanuman Tex
  */
 
+require_once __DIR__ . '/../src/Environment.php';
+\DTBrand\Environment::load();
+
 return [
-    'driver' => getenv('MAIL_DRIVER') ?: 'smtp',
-    'host' => getenv('MAIL_HOST') ?: 'smtp.hostinger.com',
-    'port' => (int)(getenv('MAIL_PORT') ?: 465),
-    'username' => getenv('MAIL_USERNAME') ?: 'info@jaihanumantex.in',
-    'password' => getenv('MAIL_PASSWORD') ?: '',
-    'encryption' => getenv('MAIL_ENCRYPTION') ?: 'ssl',
+    'driver' => strtolower(trim((string)(getenv('MAIL_DRIVER') ?: 'disabled'))),
+    'host' => trim((string)(getenv('MAIL_HOST') ?: '')),
+    'port' => (int)(getenv('MAIL_PORT') ?: 587),
+    'username' => trim((string)(getenv('MAIL_USERNAME') ?: '')),
+    'password' => (string)(getenv('MAIL_PASSWORD') ?: ''),
+    'encryption' => strtolower(trim((string)(getenv('MAIL_ENCRYPTION') ?: 'tls'))),
     'from' => [
-        'address' => 'info@jaihanumantex.in',
-        'name' => "DT Brand's & Jai Hanuman Tex"
+        'address' => trim((string)(getenv('MAIL_FROM_ADDRESS') ?: '')),
+        'name' => trim((string)(getenv('MAIL_FROM_NAME') ?: "DT Brand's & Jai Hanuman Tex"))
     ]
 ];

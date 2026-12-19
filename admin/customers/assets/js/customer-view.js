@@ -109,11 +109,8 @@
             .finally(() => { if (submitBtn) submitBtn.disabled = false; });
     };
 
-    /* Hands the reset off over WhatsApp, which is a channel this site actually
-       has. The previous version took an email address and toasted "Secure
-       password reset email link dispatched!" without sending anything — there is
-       no outbound mail sender configured anywhere in the project. Matches
-       dtSendResetLink() in edit.php. */
+    /* Opens a WhatsApp support draft for manual ownership guidance. Customers
+       can request a one-time email reset from sign in when SMTP is configured. */
     window.sendCustomerResetLink = function (customerId, phone, name) {
         let digits = String(phone || '').replace(/\D+/g, '');
         if (digits.length === 10) { digits = '91' + digits; }
@@ -127,10 +124,9 @@
         toast('WhatsApp opened — send the message to start the reset.');
     };
 
-    /* Kept so any older markup that still calls it cannot silently claim an
-       email was sent. */
+    /* Kept for older markup without claiming the request was sent. */
     window.triggerPasswordResetEmail = function () {
-        toast('Email reset is not available — use "Send Reset Link on WhatsApp" instead.', 'danger');
+        toast('Ask the customer to request an email reset from sign in when secure email delivery is configured.', 'danger');
     };
 
     /* ── Customer Address Book Admin Controller ── */

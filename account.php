@@ -2610,12 +2610,23 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
                         <!-- 3. FORGOT PASSWORD PANE -->
                         <form id="forgotForm" class="ac-form-pane" onsubmit="event.preventDefault(); handleForgotSubmit();">
                             <p style="font-size:0.84rem; color:var(--dt-text-sub); margin:0 0 10px 0; line-height:1.45;">
-                                Automated password recovery is unavailable. Open WhatsApp support to ask for secure verification; a team member must confirm account ownership before guiding a reset. Never send your password or login codes.
+                                Enter the email address registered to your account. If it matches an active account, reset instructions will be sent when secure email delivery is configured. Never share your password or login codes.
                             </p>
+                            <div class="ac-field-group">
+                                <label class="ac-field-label" for="forgotEmail"><span class="ac-field-label-text">Registered email <span class="req">*</span></span></label>
+                                <div class="ac-input-wrapper">
+                                    <svg class="ac-input-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"></rect><path d="m22 7-10 6L2 7"></path></svg>
+                                    <input type="email" id="forgotEmail" class="ac-text-input" placeholder="you@example.com" required maxlength="254" autocomplete="email">
+                                </div>
+                            </div>
                             <button type="submit" class="dt-btn dt-btn-gold">
-                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 2L11 13"></path><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
-                                <span>Contact Password Support on WhatsApp</span>
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"></rect><path d="m22 7-10 6L2 7"></path></svg>
+                                <span>Request password reset email</span>
                             </button>
+                            <a href="https://api.whatsapp.com/send?phone=917046363528" target="_blank" rel="noopener noreferrer" class="dt-btn-emerald" style="text-decoration:none; justify-content:center;">
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
+                                <span>WhatsApp account support</span>
+                            </a>
                             <div style="text-align:center;">
                                 <a href="javascript:void(0)" onclick="switchAuthTab('login')" style="color:var(--dt-gold); font-size:0.8rem; font-weight:700; text-decoration:none;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-right:4px;"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>Back to Sign In</a>
                             </div>
@@ -3631,15 +3642,37 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
 
 
         window.handleForgotSubmit = function() {
-            var message = "Hi DT Brand's, I need help recovering access to my account. Please guide me through the secure ownership verification steps.";
-            var waUrl = "https://api.whatsapp.com/send?phone=917046363528&text=" + encodeURIComponent(message);
-            var supportWindow = window.open(waUrl, '_blank');
-            if (!supportWindow) {
-                showAccountNotice('WhatsApp did not open. Please allow pop-ups and try again; no reset request was sent.', 'error');
+            var emailInput = document.getElementById('forgotEmail');
+            var submitButton = document.querySelector('#forgotForm button[type="submit"]');
+            var email = emailInput ? emailInput.value.trim() : '';
+            if (!emailInput || !emailInput.checkValidity()) {
+                if (emailInput) emailInput.reportValidity();
                 return;
             }
-            supportWindow.opener = null;
-            showAccountNotice('WhatsApp opened. Review and send the message to start account verification; no reset link or code has been sent yet.', 'success');
+            if (submitButton) submitButton.disabled = true;
+            fetch('/api/auth.php?action=forgot_password', {
+                method: 'POST', credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.DT_CSRF_TOKEN || '' },
+                body: JSON.stringify({ action: 'forgot_password', identity: email, csrf_token: window.DT_CSRF_TOKEN || '' })
+            })
+            .then(function(response) {
+                return response.json().then(function(result) { return { ok: response.ok, status: response.status, result: result }; });
+            })
+            .then(function(reply) {
+                if (reply.ok && reply.result && reply.result.success) {
+                    showAccountNotice(reply.result.message || 'If an active account matches this registered email, reset instructions will be sent when email delivery is available.', 'success');
+                    return;
+                }
+                if (reply.status === 503) {
+                    showAccountNotice('Automated email recovery is temporarily unavailable. Use WhatsApp account support for secure verification.', 'error');
+                    return;
+                }
+                showAccountNotice((reply.result && reply.result.message) || 'The reset request could not be processed. Please try again.', 'error');
+            })
+            .catch(function() {
+                showAccountNotice('Could not reach the recovery service. Please try again or use WhatsApp account support.', 'error');
+            })
+            .finally(function() { if (submitButton) submitButton.disabled = false; });
         };
 
         window.handleLogoutClick = function() {

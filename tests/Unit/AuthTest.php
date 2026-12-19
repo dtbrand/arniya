@@ -5,6 +5,7 @@ namespace DTBrand\Tests\Unit;
 use PHPUnit\Framework\TestCase;
 use DTBrand\Auth;
 use DTBrand\Database;
+use DTBrand\MailService;
 use PDO;
 
 /**
@@ -28,6 +29,7 @@ class AuthTest extends TestCase
         Auth::initSession();
         Auth::logout();
         Auth::adminLogout();
+        MailService::setSenderForTests(null);
         Database::setPdo(null, true);
     }
 
@@ -35,6 +37,7 @@ class AuthTest extends TestCase
     {
         Auth::logout();
         Auth::adminLogout();
+        MailService::setSenderForTests(null);
         Database::reset();
         $this->sqlitePdo = null;
         parent::tearDown();
@@ -246,6 +249,72 @@ class AuthTest extends TestCase
         $this->assertFalse($expired['success']);
         $expiredHash = $pdo->query("SELECT password_hash FROM customers WHERE phone = '9876543202'")->fetchColumn();
         $this->assertTrue(password_verify('OldPass@123', $expiredHash));
+    }
+
+    public function testPasswordResetEmailsOnlyActiveAccountsAndStoresOnlyTokenDigest(): void
+    {
+        $pdo = $this->createSqliteAuthDb();
+        Database::setPdo($pdo, false);
+        $pdo->prepare('INSERT INTO customers (name, phone, email, password_hash, type, status, kyc_status) VALUES (?, ?, ?, ?, ?, ?, ?)')
+            ->execute(['Reset Customer', '9876543211', 'reset.customer@example.test', password_hash('OldPass@123', PASSWORD_BCRYPT), 'retail', 'active', 'unverified']);
+        $pdo->prepare('INSERT INTO customers (name, phone, email, password_hash, type, status, kyc_status) VALUES (?, ?, ?, ?, ?, ?, ?)')
+            ->execute(['Pending Trade', '9876543212', 'pending.trade@example.test', password_hash('OldPass@123', PASSWORD_BCRYPT), 'wholesale', 'active', 'pending']);
+
+        $sent = [];
+        MailService::setSenderForTests(static function (string $to, string $subject, string $html, string $text) use (&$sent): bool {
+            $sent[] = compact('to', 'subject', 'html', 'text');
+            return true;
+        });
+
+        $previousAppUrl = getenv('APP_URL');
+        $previousAppEnv = getenv('APP_ENV');
+        putenv('APP_URL=https://jaihanumantex.in');
+        putenv('APP_ENV=production');
+        $known = Auth::requestPasswordReset('RESET.CUSTOMER@example.test');
+        $unknown = Auth::requestPasswordReset('missing@example.test');
+        $pendingTrade = Auth::requestPasswordReset('pending.trade@example.test');
+        if ($previousAppUrl === false) putenv('APP_URL'); else putenv('APP_URL=' . $previousAppUrl);
+        if ($previousAppEnv === false) putenv('APP_ENV'); else putenv('APP_ENV=' . $previousAppEnv);
+        $this->assertTrue($known['success']);
+        $this->assertSame($known['message'], $unknown['message']);
+        $this->assertSame($known['message'], $pendingTrade['message']);
+        $this->assertCount(1, $sent);
+        $this->assertSame('reset.customer@example.test', $sent[0]['to']);
+        $this->assertStringContainsString('#token=', $sent[0]['text']);
+        $this->assertStringNotContainsString('?token=', $sent[0]['text']);
+        $this->assertStringContainsString('https://jaihanumantex.in/reset-password.php#token=', $sent[0]['text']);
+        $this->assertMatchesRegularExpression('/#token=([a-f0-9]{64})/', $sent[0]['text']);
+        preg_match('/#token=([a-f0-9]{64})/', $sent[0]['text'], $tokenMatch);
+        $rawToken = $tokenMatch[1] ?? '';
+
+        $saved = $pdo->query("SELECT reset_token, reset_expires FROM customers WHERE email = 'reset.customer@example.test'")->fetch();
+        $this->assertSame(hash('sha256', $rawToken), $saved['reset_token']);
+        $this->assertNotSame($rawToken, $saved['reset_token']);
+        $this->assertGreaterThan(time(), strtotime($saved['reset_expires']));
+        $this->assertLessThanOrEqual(time() + 1801, strtotime($saved['reset_expires']));
+
+        $completed = Auth::resetPassword($rawToken, 'NewPass@789');
+        $this->assertTrue($completed['success']);
+        $replayed = Auth::resetPassword($rawToken, 'AnotherPass@789');
+        $this->assertFalse($replayed['success']);
+    }
+
+    public function testPasswordResetDeliveryFailureClearsTokenAndKeepsGenericResponse(): void
+    {
+        $pdo = $this->createSqliteAuthDb();
+        Database::setPdo($pdo, false);
+        $pdo->prepare('INSERT INTO customers (name, phone, email, password_hash, type, status) VALUES (?, ?, ?, ?, ?, ?)')
+            ->execute(['Reset Customer', '9876543213', 'delivery.failure@example.test', password_hash('OldPass@123', PASSWORD_BCRYPT), 'retail', 'active']);
+        MailService::setSenderForTests(static fn(): bool => false);
+
+        $failedDelivery = Auth::requestPasswordReset('delivery.failure@example.test');
+        $unknown = Auth::requestPasswordReset('missing.failure@example.test');
+        $saved = $pdo->query("SELECT reset_token, reset_expires FROM customers WHERE email = 'delivery.failure@example.test'")->fetch();
+
+        $this->assertTrue($failedDelivery['success']);
+        $this->assertSame($failedDelivery['message'], $unknown['message']);
+        $this->assertNull($saved['reset_token']);
+        $this->assertNull($saved['reset_expires']);
     }
 
     public function testResetPasswordFailsClosedWhenCredentialUpdateFails(): void
