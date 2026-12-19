@@ -445,6 +445,9 @@ try {
                 exit;
             }
             $res = ProductCatalog::adjustStock($targetId, $delta, $reason, $operator, $variantId, $ref, $movementType);
+            if (($res['error'] ?? '') === 'invalid_movement_direction') {
+                http_response_code(400);
+            }
             echo json_encode($res, JSON_PRETTY_PRINT);
             exit;
         }

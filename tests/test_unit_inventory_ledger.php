@@ -184,6 +184,22 @@ $afterWrongProductLedger = (int)$sqlite->query('SELECT COUNT(*) FROM inventory_l
 assert_test(!($wrongProductVariant['success'] ?? true) && $afterWrongProductStock === 12 && $afterWrongProductLedger === 3,
     "Variant IDs are ownership-checked against the requested product before stock writes");
 
+$inferredWrongInward = ProductCatalog::adjustStock(1, -2, 'Inward receipt correction', 'Unit Test');
+$inferredWrongOutward = ProductCatalog::adjustStock(1, 2, 'Outward dispatch correction', 'Unit Test');
+$afterInferredDirectionStock = (int)$sqlite->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn();
+$afterInferredDirectionLedger = (int)$sqlite->query('SELECT COUNT(*) FROM inventory_ledger')->fetchColumn();
+assert_test(!($inferredWrongInward['success'] ?? true) && !($inferredWrongOutward['success'] ?? true)
+    && $afterInferredDirectionStock === 35 && $afterInferredDirectionLedger === 3,
+    "Reason-inferred inward/outward movements reject contradictory signed quantities before stock or ledger writes");
+
+$physicalCountAdjustment = ProductCatalog::adjustStock(1, 2, 'Physical count reconciliation', 'Unit Test', null, 'PHYSICAL-COUNT-1');
+$physicalCountLedger = $sqlite->query('SELECT movement_type, previous_qty, adjustment_qty, new_qty FROM inventory_ledger ORDER BY id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
+assert_test(($physicalCountAdjustment['success'] ?? false) && (int)($physicalCountAdjustment['product_stock'] ?? 0) === 37
+    && $physicalCountLedger && $physicalCountLedger['movement_type'] === 'adjustment'
+    && (int)$physicalCountLedger['previous_qty'] === 35 && (int)$physicalCountLedger['adjustment_qty'] === 2
+    && (int)$physicalCountLedger['new_qty'] === 37,
+    "Valid physical-count reconciliation remains an adjustment when the stock delta is positive");
+
 $sqlite->exec('DROP TABLE inventory_ledger');
 $ledgerUnavailable = InventoryManager::isLedgerAvailable();
 assert_test(!$ledgerUnavailable, "Ledger availability check detects a missing ledger table");
@@ -192,7 +208,7 @@ InventoryManager::getLedgerCount();
 assert_test(InventoryManager::getLastLedgerDataStatus() === 'query_error' && InventoryManager::getLastLedgerCountStatus() === 'query_error', "Ledger readers preserve query errors instead of presenting zero rows as a valid empty result");
 $ledgerFailure = ProductCatalog::adjustStock(1, 4, 'Missing ledger test');
 $afterLedgerFailureStock = (int)$sqlite->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn();
-assert_test(!($ledgerFailure['success'] ?? true) && $afterLedgerFailureStock === 35, "Ledger write failure rolls back the stock update and reports failure");
+assert_test(!($ledgerFailure['success'] ?? true) && $afterLedgerFailureStock === 37, "Ledger write failure rolls back the stock update and reports failure");
 Database::reset();
 
 $variantAdjustment = ProductCatalog::adjustStock(1, 1, 'Variant test', 'Unit Test', 99);

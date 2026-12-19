@@ -27,6 +27,7 @@ $overview = $secManager->getSecurityOverview();
 $users = $secManager->getAdminUsers();
 $roles = $secManager->getRoles();
 $usersReadStatus = $secManager->getReadStatus('admin_users');
+$sessionCountsReadStatus = $secManager->getReadStatus('admin_session_counts');
 $usersAreLive = ($usersReadStatus === 'database');
 $accountRosterBadge = $usersAreLive
     ? number_format(count($users)) . ' Accounts'
@@ -85,7 +86,16 @@ $currentAdminId = (int)($_SESSION['admin_user']['id'] ?? $_SESSION['admin_user_i
 
             <?php if (!$securityOverviewIsLive): ?>
             <div role="status" style="margin:0 0 14px;padding:11px 14px;border:1px solid #FDE68A;border-radius:8px;background:#FFFBEB;color:#78350F;font-size:13px;font-weight:700;">
-                <?php echo in_array('query_error', [$secManager->getReadStatus('admin_users'), $secManager->getActiveSessionsReadStatus(), $secManager->getReadStatus('login_stats')], true) ? 'One or more security data sources failed to load. Security KPIs are hidden until live data is available.' : 'Security examples are shown in demo mode or storage is unavailable. These values are not live security telemetry.'; ?>
+                <?php echo in_array('query_error', [$secManager->getReadStatus('admin_users'), $secManager->getReadStatus('admin_session_counts'), $secManager->getActiveSessionsReadStatus(), $secManager->getReadStatus('login_stats')], true) ? 'One or more security data sources failed to load. Security KPIs are hidden until live data is available.' : 'Security examples are shown in demo mode or storage is unavailable. These values are not live security telemetry.'; ?>
+            </div>
+            <?php endif; ?>
+            <?php if (!in_array($sessionCountsReadStatus, ['database', 'demo'], true)): ?>
+            <div role="status" style="margin:0 0 14px;padding:11px 14px;border:1px solid #FDE68A;border-radius:8px;background:#FFFBEB;color:#78350F;font-size:13px;font-weight:700;">
+                Per-account session counts are unavailable. The values are unknown, not zero.
+            </div>
+            <?php elseif ($sessionCountsReadStatus === 'demo'): ?>
+            <div role="status" style="margin:0 0 14px;padding:11px 14px;border:1px solid #FDE68A;border-radius:8px;background:#FFFBEB;color:#78350F;font-size:13px;font-weight:700;">
+                Example per-account session counts are shown for demonstration and are not live telemetry.
             </div>
             <?php endif; ?>
 
@@ -251,9 +261,13 @@ $currentAdminId = (int)($_SESSION['admin_user']['id'] ?? $_SESSION['admin_user_i
                                     </span>
                                 </td>
                                 <td>
-                                    <span class="dt-badge <?php echo ($u['active_sessions'] ?? 0) > 0 ? 'success' : 'info'; ?>">
-                                        <?php echo (int)($u['active_sessions'] ?? 0); ?> Active
-                                    </span>
+                                    <?php if (!is_numeric($u['active_sessions'] ?? null)): ?>
+                                        <span class="dt-badge warning">Unavailable</span>
+                                    <?php else: ?>
+                                        <span class="dt-badge <?php echo (int)$u['active_sessions'] > 0 ? 'success' : 'info'; ?>">
+                                            <?php echo (int)$u['active_sessions']; ?> Active
+                                        </span>
+                                    <?php endif; ?>
                                 </td>
                                 <td>
                                     <div style="font-weight:600; font-size:0.82rem; color:#334155;"><?php echo htmlspecialchars((string)$u['timeago']); ?></div>

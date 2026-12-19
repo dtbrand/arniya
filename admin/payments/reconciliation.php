@@ -243,11 +243,14 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                                             <?php 
                                             $bClass = 'gray';
                                             if ($r['status'] === 'matched') $bClass = 'success';
+                                            elseif ($r['status'] === 'refunded_recorded') $bClass = 'success';
+                                            elseif ($r['status'] === 'partial_refund_recorded') $bClass = 'amber';
                                             elseif ($r['status'] === 'credit_cancelled_reversed') $bClass = 'success';
                                             elseif ($r['status'] === 'credit_receivable') $bClass = 'amber';
                                             elseif ($r['status'] === 'credit_account_settled') $bClass = 'success';
                                             elseif ($r['status'] === 'credit_customer_review') $bClass = 'danger';
                                             elseif ($r['status'] === 'unpaid_order') $bClass = 'danger';
+                                            elseif (in_array($r['status'], ['refund_ledger_missing', 'refund_amount_mismatch', 'refund_order_status_mismatch'], true)) $bClass = 'danger';
                                             elseif ($r['status'] === 'duplicate_capture_review') $bClass = 'danger';
                                             elseif ($r['status'] === 'late_payment_refund_review') $bClass = 'danger';
                                             elseif ($r['status'] === 'duplicate_utr_review') $bClass = 'danger';

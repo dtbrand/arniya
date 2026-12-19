@@ -61,6 +61,7 @@ if ($method === 'GET') {
         echo json_encode(['success' => false, 'error' => 'account_data_unavailable', 'message' => 'The account roster could not be read from persistent storage.']);
         exit;
     }
+    $sessionCountsStatus = $manager->getReadStatus('admin_session_counts');
     $superAdmins = 0;
     $staff = 0;
     $activeLast24h = 0;
@@ -75,6 +76,7 @@ if ($method === 'GET') {
         'super_admins' => $superAdmins,
         'staff' => $staff,
         'active_last_24h' => $activeLast24h,
+        'session_counts_status' => $sessionCountsStatus,
         'data' => $accounts,
     ]);
     exit;

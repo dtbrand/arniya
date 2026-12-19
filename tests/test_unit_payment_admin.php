@@ -658,6 +658,67 @@ class PaymentAdminTestSuite
                     && (int)($creditRecon['summary']['credit_receivable_count'] ?? -1) === 1
                     && abs((float)($creditRecon['summary']['credit_receivable_amount'] ?? -1) - 750.0) < 0.01
             );
+
+            $auditPdo->exec("INSERT INTO orders (id, order_number, total_amount, payment_status, payment_gateway, gateway_payment_id, notes, created_at) VALUES
+                    (8, 'DT-FULL-REFUND', 400, 'refunded', 'razorpay', 'pay_refunded_full', '', '2026-01-08'),
+                    (9, 'DT-PARTIAL-REFUND', 1000, 'partially_refunded', 'cashfree', 'pay_refunded_partial', '', '2026-01-09'),
+                    (10, 'DT-REFUND-AMOUNT-MISMATCH', 600, 'refunded', 'razorpay', 'pay_refunded_short', '', '2026-01-10'),
+                    (11, 'DT-REFUND-MISSING-LEDGER', 500, 'refunded', 'cashfree', NULL, '', '2026-01-11'),
+                    (12, 'DT-REFUND-ORDER-STATUS-MISMATCH', 100, 'paid', 'razorpay', 'pay_refund_wrong_order_state', '', '2026-01-12'),
+                    (13, 'DT-PARTIAL-REFUND-MISSING-LEDGER', 800, 'partially_refunded', 'razorpay', 'pay_partial_without_refund', '', '2026-01-13');
+                INSERT INTO payment_transactions VALUES
+                    (8, 'DT-FULL-REFUND', 400, 'refunded', 'razorpay', 'pay_refunded_full', NULL, '2026-01-08'),
+                    (9, 'DT-PARTIAL-REFUND', 250, 'refunded', 'cashfree', 'pay_refunded_partial', NULL, '2026-01-09'),
+                    (10, 'DT-REFUND-AMOUNT-MISMATCH', 500, 'refunded', 'razorpay', 'pay_refunded_short', NULL, '2026-01-10'),
+                    (11, 'DT-REFUND-ORDER-STATUS-MISMATCH', 100, 'refunded', 'razorpay', 'pay_refund_wrong_order_state', NULL, '2026-01-12'),
+                    (12, 'DT-PARTIAL-REFUND-MISSING-LEDGER', 800, 'captured', 'razorpay', 'pay_partial_without_refund', NULL, '2026-01-13');");
+            $refundRecon = PaymentManager::reconcileOrders(['limit' => 30]);
+            $findRefundRecord = static function(string $orderNumber) use ($refundRecon): array {
+                foreach ($refundRecon['records'] as $record) {
+                    if (($record['order_number'] ?? '') === $orderNumber) return $record;
+                }
+                return [];
+            };
+            $fullRefundRecord = $findRefundRecord('DT-FULL-REFUND');
+            $partialRefundRecord = $findRefundRecord('DT-PARTIAL-REFUND');
+            $refundMismatchRecord = $findRefundRecord('DT-REFUND-AMOUNT-MISMATCH');
+            $refundMissingRecord = $findRefundRecord('DT-REFUND-MISSING-LEDGER');
+            $refundWrongOrderStateRecord = $findRefundRecord('DT-REFUND-ORDER-STATUS-MISMATCH');
+            $partialRefundMissingRecord = $findRefundRecord('DT-PARTIAL-REFUND-MISSING-LEDGER');
+            $this->assert(
+                'A fully refunded order with a matching refund ledger is recorded, not called pending unpaid',
+                ($fullRefundRecord['status'] ?? '') === 'refunded_recorded'
+                    && ($fullRefundRecord['gateway_status'] ?? '') === 'refunded'
+                    && abs((float)($fullRefundRecord['gateway_amount'] ?? 0) - 400.0) < 0.01
+                    && abs((float)($fullRefundRecord['discrepancy_amount'] ?? -1)) < 0.01
+            );
+            $this->assert(
+                'A partial refund is reconciled from its refund ledger amount and remaining balance',
+                ($partialRefundRecord['status'] ?? '') === 'partial_refund_recorded'
+                    && abs((float)($partialRefundRecord['gateway_amount'] ?? 0) - 250.0) < 0.01
+                    && str_contains((string)($partialRefundRecord['notes'] ?? ''), '₹750.00 remains')
+                    && abs((float)($partialRefundRecord['discrepancy_amount'] ?? -1)) < 0.01
+            );
+            $this->assert(
+                'A full refund amount mismatch is flagged with its measured variance',
+                ($refundMismatchRecord['status'] ?? '') === 'refund_amount_mismatch'
+                    && abs((float)($refundMismatchRecord['discrepancy_amount'] ?? 0) - 100.0) < 0.01
+            );
+            $this->assert(
+                'A full refund with no refund ledger entry is flagged instead of pending unpaid',
+                ($refundMissingRecord['status'] ?? '') === 'refund_ledger_missing'
+                    && abs((float)($refundMissingRecord['discrepancy_amount'] ?? 0) - 500.0) < 0.01
+            );
+            $this->assert(
+                'A processed refund against an order still marked paid is flagged as a status mismatch',
+                ($refundWrongOrderStateRecord['status'] ?? '') === 'refund_order_status_mismatch'
+                    && str_contains((string)($refundWrongOrderStateRecord['notes'] ?? ''), 'still shows paid')
+            );
+            $this->assert(
+                'A partial refund without a refunded transaction row is not reported as pending unpaid',
+                ($partialRefundMissingRecord['status'] ?? '') === 'refund_ledger_missing'
+                    && abs((float)($partialRefundMissingRecord['discrepancy_amount'] ?? -1)) < 0.01
+            );
         } finally {
             Database::setPdo($previousPdo, $previousMock);
         }
@@ -668,6 +729,7 @@ class PaymentAdminTestSuite
         $this->assert('Reconciliation CSV caller validates the response and shows plain-text errors', str_contains($reconciliationPage, 'window.dtDownloadCsv(') && str_contains((string)file_get_contents(__DIR__ . '/../admin/assets/js/admin.js'), 'response.text().then(function(body)') && str_contains((string)file_get_contents(__DIR__ . '/../admin/assets/js/admin.js'), 'slice(0, 240)'));
         $this->assert('Reconciliation page highlights duplicate captures as financial exceptions', str_contains($reconciliationPage, "\$r['status'] === 'duplicate_capture_review'"));
         $this->assert('Reconciliation page highlights late captures after cancellation as financial exceptions', str_contains($reconciliationPage, "\$r['status'] === 'late_payment_refund_review'"));
+        $this->assert('Reconciliation page distinguishes recorded refunds from refund exceptions', str_contains($reconciliationPage, "\$r['status'] === 'refunded_recorded'") && str_contains($reconciliationPage, "\$r['status'] === 'partial_refund_recorded'") && str_contains($reconciliationPage, "'refund_ledger_missing', 'refund_amount_mismatch', 'refund_order_status_mismatch'"));
         $this->assert('Reconciliation page highlights duplicate UTR assignments as financial exceptions', str_contains($reconciliationPage, "\$r['status'] === 'duplicate_utr_review'"));
         $upiSubmitSource = (string)file_get_contents(__DIR__ . '/../api/payment/verify.php');
         $captureCommitSource = $upiSubmitSource;

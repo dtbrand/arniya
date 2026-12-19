@@ -25,6 +25,7 @@ $current_subnav = "admins";
 
 $users = $secManager->getAdminUsers();
 $usersReadStatus = $secManager->getReadStatus('admin_users');
+$sessionCountsReadStatus = $secManager->getReadStatus('admin_session_counts');
 $usersAreLive = ($usersReadStatus === 'database');
 $sessionRole = strtolower((string)($_SESSION['admin_user']['role'] ?? $_SESSION['admin_role'] ?? 'admin'));
 $isSuper = ($sessionRole === 'super_admin');
@@ -82,6 +83,15 @@ $accountRosterBadge = $usersAreLive
                 <?php echo $usersReadStatus === 'demo' ? 'Sample accounts are shown for demonstration. Account changes are disabled until persistent storage is available.' : ($usersReadStatus === 'query_error' ? 'The staff roster could not be read from the database. No account records are shown, and changes are disabled.' : 'Staff account storage is unavailable. No live account records are confirmed, and changes are disabled.'); ?>
             </div>
             <?php endif; ?>
+            <?php if (!in_array($sessionCountsReadStatus, ['database', 'demo'], true)): ?>
+            <div role="status" style="margin:0 0 14px;padding:11px 14px;border:1px solid #FDE68A;border-radius:8px;background:#FFFBEB;color:#78350F;font-size:13px;font-weight:700;">
+                Active session counts are unavailable. The values are unknown, not zero.
+            </div>
+            <?php elseif ($sessionCountsReadStatus === 'demo'): ?>
+            <div role="status" style="margin:0 0 14px;padding:11px 14px;border:1px solid #FDE68A;border-radius:8px;background:#FFFBEB;color:#78350F;font-size:13px;font-weight:700;">
+                Example session counts are shown for demonstration and are not live telemetry.
+            </div>
+            <?php endif; ?>
 
             <!-- Table Card -->
             <div class="adm-card">
@@ -124,9 +134,13 @@ $accountRosterBadge = $usersAreLive
                                     </span>
                                 </td>
                                 <td>
-                                    <span class="dt-badge <?php echo ($u['active_sessions'] ?? 0) > 0 ? 'success' : 'info'; ?>">
-                                        <?php echo (int)($u['active_sessions'] ?? 0); ?> Sessions
-                                    </span>
+                                    <?php if (!is_numeric($u['active_sessions'] ?? null)): ?>
+                                        <span class="dt-badge warning">Unavailable</span>
+                                    <?php else: ?>
+                                        <span class="dt-badge <?php echo (int)$u['active_sessions'] > 0 ? 'success' : 'info'; ?>">
+                                            <?php echo (int)$u['active_sessions']; ?> Sessions
+                                        </span>
+                                    <?php endif; ?>
                                 </td>
                                 <td>
                                     <div><?php echo htmlspecialchars((string)$u['timeago']); ?></div>

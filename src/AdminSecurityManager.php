@@ -491,7 +491,28 @@ class AdminSecurityManager
     public function getAdminUsers(): array
     {
         if ($this->pdo !== null && !Database::isMockMode()) {
-            $this->expireStaleAdminSessions();
+            $sessionsAreCurrent = $this->expireStaleAdminSessions();
+            $sessionCountReadFailed = !$sessionsAreCurrent;
+            $sessionCountStmt = null;
+            if ($sessionsAreCurrent) {
+                try {
+                    // Validate the count query even when the roster is empty so
+                    // the summary cannot claim session telemetry is healthy
+                    // without confirming the required session columns.
+                    $sessionCountStmt = $this->pdo->prepare(
+                        "SELECT COUNT(*) FROM admin_sessions WHERE user_id = ? AND status = 'active'"
+                    );
+                    if (!$sessionCountStmt || !$sessionCountStmt->execute([-1])) {
+                        throw new \RuntimeException('Admin session count query did not execute.');
+                    }
+                    if (!is_numeric($sessionCountStmt->fetchColumn())) {
+                        throw new \RuntimeException('Admin session count query returned no count.');
+                    }
+                } catch (\Throwable $ex) {
+                    $sessionCountStmt = null;
+                    $sessionCountReadFailed = true;
+                }
+            }
             try {
                 $stmt = $this->pdo->query(
                     "SELECT id, name, email, phone, role, status, last_login, created_at
@@ -502,28 +523,39 @@ class AdminSecurityManager
 
                 // Attach active session counts
                 foreach ($users as &$u) {
-                    try {
-                        $sessStmt = $this->pdo->prepare(
-                            "SELECT COUNT(*) FROM admin_sessions WHERE user_id = ? AND status = 'active'"
-                        );
-                        $sessStmt->execute([(int)$u['id']]);
-                        $u['active_sessions'] = (int)$sessStmt->fetchColumn();
-                    } catch (\Throwable $ex) {
-                        $u['active_sessions'] = 0;
+                    if ($sessionCountReadFailed || !$sessionCountStmt) {
+                        $u['active_sessions'] = null;
+                    } else {
+                        try {
+                            if (!$sessionCountStmt->execute([(int)$u['id']])) {
+                                throw new \RuntimeException('Admin session count query did not execute.');
+                            }
+                            $sessionCount = $sessionCountStmt->fetchColumn();
+                            if (!is_numeric($sessionCount)) {
+                                throw new \RuntimeException('Admin session count query returned no count.');
+                            }
+                            $u['active_sessions'] = (int)$sessionCount;
+                        } catch (\Throwable $ex) {
+                            $u['active_sessions'] = null;
+                            $sessionCountReadFailed = true;
+                        }
                     }
                     $u['timeago'] = self::formatTimeAgo($u['last_login']);
                 }
                 unset($u);
                 $this->readStatuses['admin_users'] = 'database';
+                $this->readStatuses['admin_session_counts'] = $sessionCountReadFailed ? 'query_error' : 'database';
                 return $users;
             } catch (\Throwable $e) {
                 $this->readStatuses['admin_users'] = 'query_error';
+                $this->readStatuses['admin_session_counts'] = 'query_error';
                 error_log('Admin account roster read failed: ' . $e->getMessage());
                 return [];
             }
         }
 
         $this->readStatuses['admin_users'] = Database::isMockMode() ? 'demo' : 'unavailable';
+        $this->readStatuses['admin_session_counts'] = Database::isMockMode() ? 'demo' : 'unavailable';
         if ($this->readStatuses['admin_users'] !== 'demo') return [];
         // Mock fallback roster
         return [
@@ -1105,8 +1137,7 @@ class AdminSecurityManager
                 ? "(last_activity IS NULL OR last_activity < DATE_SUB(CURRENT_TIMESTAMP, INTERVAL {$idleSeconds} SECOND))"
                 : "(last_activity IS NULL OR datetime(last_activity) < datetime('now', '-{$idleSeconds} seconds'))";
             $stmt = $this->pdo->prepare("UPDATE admin_sessions SET status = 'expired' WHERE status = 'active' AND {$cutoff}");
-            $stmt->execute();
-            return true;
+            return $stmt->execute();
         } catch (\Throwable $e) {
             error_log('Stale admin session cleanup failed: ' . $e->getMessage());
             return false;
@@ -1695,6 +1726,7 @@ class AdminSecurityManager
         if ($superCount > 1) $hasMultipleSupers = true;
 
         $dataLive = $this->getReadStatus('admin_users') === 'database'
+            && $this->getReadStatus('admin_session_counts') === 'database'
             && $this->activeSessionsReadStatus === 'database'
             && $this->getReadStatus('login_stats') === 'database';
 
