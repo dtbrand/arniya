@@ -280,3 +280,9 @@
 - Password change and token clearing now happen in one conditional `UPDATE` requiring the same unexpired token; success is returned only when exactly one row was changed. This makes successful tokens single-use at the database write boundary and leaves invalid/expired tokens untouched.
 - Added isolated SQLite regressions for successful redemption, replay rejection, expired-token rejection, and a rejected password write that preserves the old hash and token.
 - Validation: Auth PHPUnit (23 tests, 106 assertions), full PHPUnit (210 tests, 1,269 assertions), API security suite (311/311), comprehensive application suite (386/386), PHPStan on Auth and its unit tests, PHP syntax checks, and `git diff --check` passed. No customer credentials or production records were accessed.
+
+## 377. Remove fabricated password-recovery success from login screens
+
+- The admin login recovery modal ran a client-side timer and claimed an OTP was sent even though no admin recovery endpoint/provider existed. The customer account screen promised an authenticated reset link, then opened a WhatsApp draft and announced the request as sent before the customer had sent it.
+- Both admin login entry points now disclose that automatic admin recovery is not configured and direct staff to an existing authorized super administrator or hosting account owner. The customer pane accurately describes manual WhatsApp ownership verification, sends no email/phone value in the chat URL, handles popup blocking, and confirms only that a draft opened; no reset is claimed.
+- Added an API/security regression covering both admin entry points and the customer recovery copy/behavior. Validation: API security suite (312/312), comprehensive application suite (386/386), PHP syntax checks for all changed PHP files, and `git diff --check` passed. No recovery message was sent and no account data was accessed.

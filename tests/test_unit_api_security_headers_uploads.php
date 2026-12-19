@@ -2404,6 +2404,28 @@ run_test("Sec55.4x4f: Password recovery does not claim delivery or create undeli
         && !str_contains($authSource, 'Password reset instructions have been sent.');
 });
 
+run_test("Sec55.4x4f1: Customer and admin recovery screens never claim an unsent link or OTP", function() {
+    $adminSources = [
+        (string)file_get_contents(__DIR__ . '/../adminlogin.php'),
+        (string)file_get_contents(__DIR__ . '/../admin/login.php')
+    ];
+    foreach ($adminSources as $source) {
+        if (!str_contains($source, 'Automated admin password recovery is not configured')
+            || str_contains($source, 'OTP Sent Successfully')
+            || str_contains($source, 'Transmitting OTP')
+            || str_contains($source, 'function handleForgotSubmit')) {
+            return false;
+        }
+    }
+    $accountSource = (string)file_get_contents(__DIR__ . '/../account.php');
+    return !str_contains($accountSource, 'instantly send you an authenticated password recovery link')
+        && str_contains($accountSource, 'WhatsApp opened. Review and send the message to start account verification')
+        && str_contains($accountSource, 'WhatsApp did not open')
+        && str_contains($accountSource, 'Contact Password Support on WhatsApp')
+        && !str_contains($accountSource, 'account: " + input')
+        && !str_contains($accountSource, 'id="forgotInput"');
+});
+
 run_test("Sec55.4x4g: Password policy rejects short Unicode and bcrypt-overlength passwords consistently", function() {
     $tooLong = str_repeat('x', 73);
     $register = \DTBrand\Auth::register(['name' => 'Test User', 'phone' => '919123456789', 'password' => $tooLong]);

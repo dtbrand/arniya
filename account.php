@@ -2610,20 +2610,11 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
                         <!-- 3. FORGOT PASSWORD PANE -->
                         <form id="forgotForm" class="ac-form-pane" onsubmit="event.preventDefault(); handleForgotSubmit();">
                             <p style="font-size:0.84rem; color:var(--dt-text-sub); margin:0 0 10px 0; line-height:1.45;">
-                                Enter your registered WhatsApp Number or Email and our Concierge will instantly send you an authenticated password recovery link.
+                                Automated password recovery is unavailable. Open WhatsApp support to ask for secure verification; a team member must confirm account ownership before guiding a reset. Never send your password or login codes.
                             </p>
-                            <div class="ac-field-group">
-                                <label class="ac-field-label" for="forgotInput">
-                                    <span class="ac-field-label-text">WhatsApp Number / Email <span class="req">*</span></span>
-                                </label>
-                                <div class="ac-input-wrapper">
-                                    <svg class="ac-input-icon" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path></svg>
-                                    <input type="text" id="forgotInput" class="ac-text-input" placeholder="e.g. 70463***** or client@example.com" required>
-                                </div>
-                            </div>
                             <button type="submit" class="dt-btn dt-btn-gold">
                                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 2L11 13"></path><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
-                                <span>Send Recovery via WhatsApp</span>
+                                <span>Contact Password Support on WhatsApp</span>
                             </button>
                             <div style="text-align:center;">
                                 <a href="javascript:void(0)" onclick="switchAuthTab('login')" style="color:var(--dt-gold); font-size:0.8rem; font-weight:700; text-decoration:none;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-right:4px;"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>Back to Sign In</a>
@@ -3640,11 +3631,15 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
 
 
         window.handleForgotSubmit = function() {
-            var input = document.getElementById('forgotInput').value.trim();
-            if (!input) return;
-            var waUrl = "https://api.whatsapp.com/send?phone=917046363528&text=" + encodeURIComponent("Hi DT Brand's, I need a password reset link for account: " + input);
-            window.open(waUrl, '_blank');
-            showAccountNotice('Password reset request sent to WhatsApp Concierge.', 'success');
+            var message = "Hi DT Brand's, I need help recovering access to my account. Please guide me through the secure ownership verification steps.";
+            var waUrl = "https://api.whatsapp.com/send?phone=917046363528&text=" + encodeURIComponent(message);
+            var supportWindow = window.open(waUrl, '_blank');
+            if (!supportWindow) {
+                showAccountNotice('WhatsApp did not open. Please allow pop-ups and try again; no reset request was sent.', 'error');
+                return;
+            }
+            supportWindow.opener = null;
+            showAccountNotice('WhatsApp opened. Review and send the message to start account verification; no reset link or code has been sent yet.', 'success');
         };
 
         window.handleLogoutClick = function() {
