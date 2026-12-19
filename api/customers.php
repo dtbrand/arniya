@@ -644,12 +644,10 @@ try {
                     throw new \RuntimeException('Credit receipt cannot take ownership of an active transaction.');
                 }
                 $driver = (string)$pdo->getAttribute(\PDO::ATTR_DRIVER_NAME);
-                // Serialize SQLite writers up front; MySQL uses the customer row lock below.
-                if ($driver === 'sqlite') {
-                    $pdo->exec('BEGIN IMMEDIATE');
-                } else {
-                    $pdo->beginTransaction();
-                }
+                // Use PDO-managed transactions on both drivers so commit and
+                // rollback state stays consistent across supported PHP versions.
+                // SQLite's conditional balance update below rejects stale writers.
+                $pdo->beginTransaction();
 
                 $existingStmt = $pdo->prepare('SELECT receipt_id, customer_id, amount, balance_before, balance_after, idempotency_hash FROM customer_credit_receipts WHERE receipt_id = ? LIMIT 1');
                 $existingStmt->execute([$receiptId]);
