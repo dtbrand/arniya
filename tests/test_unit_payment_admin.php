@@ -502,6 +502,7 @@ class PaymentAdminTestSuite
                 utr_reference TEXT, webhook_payload TEXT, notes TEXT,
                 gateway_event_id TEXT, failure_reason TEXT
             )");
+            $pdo->exec("CREATE TABLE orders (id INTEGER PRIMARY KEY AUTOINCREMENT, order_number TEXT NOT NULL UNIQUE)");
             Database::setPdo($pdo, false);
 
             $eventId = 'evt_persist_' . bin2hex(random_bytes(5));
@@ -545,6 +546,7 @@ class PaymentAdminTestSuite
                 'gateway_event_id' => $eventId, 'gateway_order_id' => 'order_test',
                 'gateway_payment_id' => 'pay_test',
             ];
+            $pdo->prepare('INSERT INTO orders (order_number) VALUES (?)')->execute(['TEST-WEBHOOK-IDEM']);
             $transactionId1 = PaymentManager::recordTransaction($transactionData);
             $transactionData['status'] = 'captured';
             $transactionId2 = PaymentManager::recordTransaction($transactionData);

@@ -38,7 +38,7 @@ $stamp = date('Ymd-His') . '-' . bin2hex(random_bytes(4));
 $zipPath = $distDir . "/dtbrand-production-{$stamp}.zip";
 
 $excludeDirs = [
-    '.git', '.github', '.uix', '.vscode', '.idea', '.antigravity',
+    '.git', '.github', '.uix', '.vscode', '.idea', '.antigravity', '.gemini', '.agents', '.codex',
     'node_modules', 'vendor', 'tests', 'scripts', 'backups', 'scratch',
     'dist', 'storage/logs', 'storage/cron-locks', 'DT Brand', 'DT Brand New', 'AI', 'docs',
     '.phpunit.cache', '.phpunit-cache', 'build',
@@ -54,9 +54,9 @@ $excludeFiles = [
     'cspell.json', 'package.json', 'package-lock.json',
     'DT_BRAND_MASTER_DESIGN_SYSTEM.md', 'GEMINI.md',
     'MASTER_ARCHITECTURE_AUDIT.md', 'CONTRIBUTING.md',
-    'image.png',
+    'image.png', 'audit-report.html',
 ];
-$excludeExt = ['cache', 'log', 'tmp', 'sqlite', 'db'];
+$excludeExt = ['cache', 'log', 'tmp', 'sqlite', 'db', 'zip', 'pdf', 'md'];
 
 $iter = new RecursiveIteratorIterator(
     new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS),
@@ -170,6 +170,39 @@ if (!is_file($zipPath) || filesize($zipPath) <= 0) {
     @unlink($zipPath);
     fwrite(STDERR, "Package output is empty or unavailable.\n");
     exit(1);
+}
+
+// CI installs ext-zip, so verify the finished artifact before it can be
+// uploaded. Portable fallback packagers still apply the same manifest filters.
+if (class_exists(ZipArchive::class)) {
+    $verifyZip = new ZipArchive();
+    if ($verifyZip->open($zipPath) !== true) {
+        @unlink($zipPath);
+        fwrite(STDERR, "Package archive could not be reopened for verification.\n");
+        exit(1);
+    }
+
+    $archiveNames = [];
+    for ($i = 0; $i < $verifyZip->numFiles; $i++) {
+        $name = $verifyZip->getNameIndex($i);
+        if (is_string($name)) $archiveNames[] = str_replace('\\', '/', $name);
+    }
+    $verifyZip->close();
+
+    $requiredArchiveFiles = ['.htaccess', '.env.example', 'README.md', 'composer.lock', 'install.php'];
+    $missingRequired = array_values(array_diff($requiredArchiveFiles, $archiveNames));
+    $leakedFiles = array_values(array_filter($archiveNames, static function (string $name): bool {
+        $lower = strtolower($name);
+        $extension = strtolower(pathinfo($lower, PATHINFO_EXTENSION));
+        return in_array($extension, ['zip', 'pdf'], true)
+            || basename($lower) === 'audit-report.html'
+            || basename($lower) === '.env';
+    }));
+    if ($missingRequired || $leakedFiles) {
+        @unlink($zipPath);
+        fwrite(STDERR, "Package manifest verification failed. Missing required files: " . implode(', ', $missingRequired) . ". Excluded files found: " . implode(', ', $leakedFiles) . ".\n");
+        exit(1);
+    }
 }
 
 printf(

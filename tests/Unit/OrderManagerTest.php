@@ -215,6 +215,20 @@ class OrderManagerTest extends TestCase
         $this->assertStringContainsString('Namaste Radhika Textiles ji!', $order['whatsapp_notice']);
     }
 
+    public function testIdempotencyKeyCannotExceedTheDatabaseColumnWidth(): void
+    {
+        $tooLong = OrderManager::createOrder([
+            'idempotency_key' => str_repeat('x', 65),
+            'items' => [],
+        ]);
+        $this->assertFalse($tooLong['success']);
+        $this->assertSame('idempotency_key_too_long', $tooLong['error']);
+
+        $ordersApi = (string)file_get_contents(__DIR__ . '/../../api/orders.php');
+        $this->assertStringContainsString("'idempotency_key' => 64", $ordersApi);
+        $this->assertStringContainsString('strlen($idempotencyKey) > 64', $ordersApi);
+    }
+
     public function testGenerateWhatsAppNoticeFormatting(): void
     {
         $notice = OrderManager::generateWhatsAppNotice('DT-ORD-998877', 52500.00, 'Gautam');

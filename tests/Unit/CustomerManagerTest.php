@@ -88,6 +88,22 @@ class CustomerManagerTest extends TestCase
                 is_default INTEGER DEFAULT 1,
                 created_at TEXT
             );
+
+            CREATE TABLE orders (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER, order_number TEXT);
+            CREATE TABLE order_returns (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER, return_number TEXT);
+            CREATE TABLE wallets (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                customer_id INTEGER NOT NULL,
+                balance REAL NOT NULL DEFAULT 0,
+                pending_payout REAL NOT NULL DEFAULT 0,
+                lifetime_earned REAL NOT NULL DEFAULT 0
+            );
+            CREATE TABLE wallet_transactions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                wallet_id INTEGER NOT NULL,
+                customer_id INTEGER NOT NULL,
+                amount REAL NOT NULL DEFAULT 0
+            );
         ");
 
         $this->sqlitePdo = $pdo;
@@ -406,6 +422,33 @@ class CustomerManagerTest extends TestCase
         // Verify address removed
         $addrCount = (int)$pdo->query("SELECT COUNT(*) FROM addresses WHERE customer_id = {$id}")->fetchColumn();
         $this->assertEquals(0, $addrCount);
+    }
+
+    public function testPermanentDeleteIsBlockedWhenCommerceOrWalletHistoryExists(): void
+    {
+        $pdo = $this->createSqliteDatabase();
+        $customer = CustomerManager::create([
+            'name' => 'History Protected Customer',
+            'phone' => '9899999988',
+            'address' => 'House 202, Textile Street',
+            'city' => 'Surat',
+            'state' => 'Gujarat',
+            'pincode' => '395003'
+        ]);
+        $id = (int)$customer['id'];
+        $pdo->prepare('INSERT INTO orders (customer_id, order_number) VALUES (?, ?)')->execute([$id, 'DT-HISTORY-1001']);
+        $pdo->prepare('INSERT INTO wallets (customer_id, balance) VALUES (?, ?)')->execute([$id, 250.00]);
+        $walletId = (int)$pdo->lastInsertId();
+        $pdo->prepare('INSERT INTO wallet_transactions (wallet_id, customer_id, amount) VALUES (?, ?, ?)')->execute([$walletId, $id, 250.00]);
+
+        $failureReason = null;
+        $deleted = CustomerManager::delete($id, $failureReason);
+        $this->assertFalse($deleted);
+        $this->assertSame('protected_history', $failureReason);
+        $this->assertNotNull(CustomerManager::getById($id));
+        $this->assertSame(1, (int)$pdo->query("SELECT COUNT(*) FROM orders WHERE customer_id = {$id}")->fetchColumn());
+        $this->assertSame(1, (int)$pdo->query("SELECT COUNT(*) FROM wallet_transactions WHERE customer_id = {$id}")->fetchColumn());
+        $this->assertSame(1, (int)$pdo->query("SELECT COUNT(*) FROM addresses WHERE customer_id = {$id}")->fetchColumn());
     }
 
     public function testInMemorySqliteGetStatsAggregation(): void

@@ -394,6 +394,12 @@ assertTest(
     'Changed cart or buyer clears a conflicting pending order number for a fresh retry'
 );
 assertTest(
+    str_contains($ordersApiSource, "'idempotency_key' => 64")
+        && str_contains($ordersApiSource, 'strlen($idempotencyKey) > 64')
+        && str_contains($orderManagerSource, 'idempotency_key_too_long'),
+    'Checkout bounds body and header idempotency keys to the 64-character database width'
+);
+assertTest(
     str_contains($orderManagerSource, 'PhoneNumber::normalizeIndianMobile((string)($order[\'customer_phone\'] ?? \'\'))')
         && str_contains($orderManagerSource, 'PhoneNumber::normalizeIndianMobile($customerPhone)'),
     'Order retry ownership compares canonical Indian mobile numbers without suffix truncation'

@@ -379,7 +379,7 @@ try {
             'shipping_state' => 100, 'shipping_pincode' => 10, 'billing_name' => 150,
             'billing_gstin' => 20, 'billing_address' => 2000, 'billing_city' => 100,
             'billing_state' => 100, 'billing_pincode' => 10, 'channel' => 30,
-            'payment_method' => 30, 'idempotency_key' => 128] as $field => $maxLength) {
+            'payment_method' => 30, 'idempotency_key' => 64] as $field => $maxLength) {
             if (!array_key_exists($field, $data)) continue;
             if (!is_string($data[$field]) || strlen($data[$field]) > $maxLength) {
                 http_response_code(400);
@@ -924,8 +924,18 @@ try {
         if (!dt_api_is_admin()) {
             $idempotencyKey = trim((string)($data['idempotency_key'] ?? ''));
             if (empty($idempotencyKey)) {
-                $hdrKey = $_SERVER['HTTP_IDEMPOTENCY_KEY'] ?? ($_SERVER['HTTP_X_IDEMPOTENCY_KEY'] ?? '');
-                $idempotencyKey = trim((string)$hdrKey);
+                $rawHeaderKey = $_SERVER['HTTP_IDEMPOTENCY_KEY'] ?? ($_SERVER['HTTP_X_IDEMPOTENCY_KEY'] ?? '');
+                if (!is_string($rawHeaderKey)) {
+                    http_response_code(400);
+                    echo json_encode(['success' => false, 'error' => 'invalid_idempotency_key', 'message' => 'Idempotency key must be plain text.']);
+                    exit;
+                }
+                $idempotencyKey = trim($rawHeaderKey);
+                if (strlen($idempotencyKey) > 64) {
+                    http_response_code(400);
+                    echo json_encode(['success' => false, 'error' => 'invalid_idempotency_key', 'message' => 'Idempotency key must not exceed 64 characters.']);
+                    exit;
+                }
             }
 
             $checkoutRes = CheckoutManager::processCheckout($data, $idempotencyKey ?: null);

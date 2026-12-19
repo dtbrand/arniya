@@ -1326,6 +1326,9 @@ run_test("Sec55.4r11: Admin customer creation and deletion are audited without r
     $delete = substr($customersApi, $deleteStart, $statusStart - $deleteStart);
     return str_contains($create, "'customer_created'")
         && str_contains($delete, "'customer_deleted'")
+        && str_contains($delete, 'protected_history')
+        && str_contains($delete, 'http_response_code($hasProtectedHistory ? 409 : 400)')
+        && str_contains($delete, 'Suspend the account instead.')
         && str_contains($create, '$pdo->beginTransaction()')
         && str_contains($delete, '$pdo->beginTransaction()')
         && str_contains($delete, 'PII was excluded from this audit event.')

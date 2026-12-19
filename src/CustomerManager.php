@@ -438,18 +438,52 @@ class CustomerManager
         }
     }
 
-    public static function delete(int $id): bool
+    public static function delete(int $id, ?string &$failureReason = null): bool
     {
-        if ($id <= 0) return false;
+        $failureReason = null;
+        if ($id <= 0) {
+            $failureReason = 'invalid_customer';
+            return false;
+        }
 
         $pdo = Database::getConnection();
         if ($pdo === null || Database::isMockMode()) {
+            $failureReason = 'storage_unavailable';
             return false;
         }
 
         $ownsTransaction = !$pdo->inTransaction();
         try {
             if ($ownsTransaction) $pdo->beginTransaction();
+            $driver = (string)$pdo->getAttribute(\PDO::ATTR_DRIVER_NAME);
+            $customerLock = $driver === 'mysql' ? ' FOR UPDATE' : '';
+            $customerCheck = $pdo->prepare('SELECT id FROM customers WHERE id = ? LIMIT 1' . $customerLock);
+            $customerCheck->execute([$id]);
+            if (!$customerCheck->fetchColumn()) {
+                if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
+                $failureReason = 'not_found';
+                return false;
+            }
+
+            // Keep historical commerce and financial records tied to a stable
+            // customer identity. Orders have no customer foreign key, so a
+            // delete must not orphan them or cascade away wallet ledgers.
+            $protectedHistoryChecks = [
+                ['SELECT 1 FROM orders WHERE customer_id = ? LIMIT 1', [$id]],
+                ['SELECT 1 FROM order_returns WHERE customer_id = ? LIMIT 1', [$id]],
+                ['SELECT 1 FROM wallet_transactions WHERE customer_id = ? LIMIT 1', [$id]],
+                ['SELECT 1 FROM wallets WHERE customer_id = ? AND (COALESCE(balance, 0) <> 0 OR COALESCE(pending_payout, 0) <> 0 OR COALESCE(lifetime_earned, 0) <> 0) LIMIT 1', [$id]],
+            ];
+            foreach ($protectedHistoryChecks as [$sql, $params]) {
+                $history = $pdo->prepare($sql);
+                $history->execute($params);
+                if ($history->fetchColumn()) {
+                    if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
+                    $failureReason = 'protected_history';
+                    return false;
+                }
+            }
+
             // Delete associated addresses first to keep the foreign keys clean
             // even if CASCADE is not configured on the schema.
             $delAddr = $pdo->prepare("DELETE FROM addresses WHERE customer_id = ?");
@@ -461,12 +495,14 @@ class CustomerManager
             // delete of a non-existent id would otherwise look like it worked.
             if ($stmt->rowCount() <= 0) {
                 if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
+                $failureReason = 'not_found';
                 return false;
             }
             if ($ownsTransaction) $pdo->commit();
             return true;
         } catch (\Throwable $e) {
             if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
+            $failureReason = 'storage_error';
             error_log('CustomerManager::delete failed: ' . $e->getMessage());
             return false;
         }
