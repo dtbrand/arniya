@@ -155,6 +155,18 @@ final class WishlistManagerTest extends TestCase
         $this->assertSame('storage_error', $result['error']);
     }
 
+    public function testSessionWishlistImportDoesNotMistakeProductLookupFailureForADeletedProduct(): void
+    {
+        $pdo = $this->createWishlistDatabase(false);
+        $pdo->exec('DROP TABLE products');
+        Database::setPdo($pdo, false);
+
+        $result = WishlistManager::importSessionItems(5, [1]);
+
+        $this->assertFalse($result['success']);
+        $this->assertSame('storage_error', $result['error']);
+    }
+
     public function testGuestWishlistOperationsRemainSessionBased(): void
     {
         $pdo = $this->createWishlistDatabase(false);

@@ -215,8 +215,9 @@ class WishlistManager
         }
 
         try {
-            // Distinguish a deleted product from a broken/missing products table.
-            $db->query('SELECT id FROM products LIMIT 0');
+            // Distinguish a deleted product from a failed lookup so an outage
+            // never causes an unpersisted guest favorite to be discarded.
+            $productLookup = $db->prepare('SELECT id FROM products WHERE id = ? LIMIT 1');
             $imported = 0;
             foreach ($sessionItems as $sessionItem) {
                 $productId = is_array($sessionItem)
@@ -228,13 +229,15 @@ class WishlistManager
                     continue;
                 }
 
+                $productLookup->execute([$productId]);
+                if (!$productLookup->fetchColumn()) {
+                    // A successful lookup proves this was a stale product ID.
+                    continue;
+                }
+
                 $result = self::addItem($customerId, $productId, $variantId);
                 if (!empty($result['success'])) {
                     $imported++;
-                    continue;
-                }
-                if (($result['error'] ?? '') === 'product_not_found') {
-                    // Deleted catalogue items cannot belong to a current wishlist.
                     continue;
                 }
                 return ['success' => false, 'error' => (string)($result['error'] ?? 'storage_error')];
