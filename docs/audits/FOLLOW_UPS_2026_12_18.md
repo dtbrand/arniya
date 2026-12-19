@@ -239,3 +239,10 @@
 - Persistent audit writes no longer create schema at request time or fall back to process-local mock logs. The existing database migration owns that table; runtime inserts fail closed if the ledger is unavailable.
 - Added isolated SQLite coverage for missing review IDs, rejected writes, successful idempotent replies, successful delete, repeated delete, and rollback when any mutation's audit insert fails.
 - Validation: ReviewManager PHPUnit (10 tests), full PHPUnit, reviews admin suite, API security suite, and PHP syntax checks passed.
+
+## 371. Keep wishlist success and session state aligned with storage
+
+- Registered-customer wishlist add, remove, toggle, and clear operations could return success after a database error. Toggle treated a failed lookup as “not present” and attempted an add. The API also ignored clear failures, always returned top-level success, and changed session state before confirming persistent writes.
+- Persistent wishlist mutations now fail closed when storage is unavailable or a statement fails. Toggle compares the selected variant as well as the product, and duplicate adds are idempotent. Guest wishlist changes remain session-based.
+- The API now returns a failure response for failed writes and only syncs session items after a successful operation. Added SQLite manager regressions and an API test proving failed clear leaves the saved row intact.
+- Validation: WishlistManager PHPUnit (7 tests, 24 assertions), API security suite (308/308), plus PHP syntax and `git diff --check` passed.
