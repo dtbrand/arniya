@@ -2584,6 +2584,18 @@ class ProductCatalog
         $variants = self::readVariantsPayload($data);
 
         if (empty($fields) && !$hasMediaKey && $variants === null) {
+            try {
+                $existsStmt = $pdo->prepare('SELECT id FROM products WHERE id = ? LIMIT 1');
+                if (!$existsStmt || !$existsStmt->execute([$id])) {
+                    throw new \RuntimeException('Product existence query did not execute.');
+                }
+                if ($existsStmt->fetchColumn() === false) {
+                    return ['success' => false, 'error' => 'product_not_found', 'message' => 'Product #' . $id . ' does not exist.'];
+                }
+            } catch (\Throwable $e) {
+                error_log('[ProductCatalog::update] product existence check failed: ' . $e->getMessage());
+                return ['success' => false, 'error' => 'product_lookup_failed', 'message' => 'The product could not be verified; no changes were made.'];
+            }
             return ['success' => true, 'id' => $id, 'message' => 'No changes to update.'];
         }
 
@@ -2596,7 +2608,7 @@ class ProductCatalog
             $originalStock = $stockStmt->fetchColumn();
             if ($originalStock === false) {
                 if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
-                return ['success' => false, 'message' => 'Product #' . $id . ' does not exist.'];
+                return ['success' => false, 'error' => 'product_not_found', 'message' => 'Product #' . $id . ' does not exist.'];
             }
             if ($stockSnapshot !== null) {
                 $currentVariantStocks = null;

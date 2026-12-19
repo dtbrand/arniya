@@ -851,7 +851,30 @@ class Auth
     public static function isAdminLoggedIn(): bool
     {
         self::initSession();
-        return isset($_SESSION['admin_user']) && !empty($_SESSION['admin_user']['id']);
+        $admin = is_array($_SESSION['admin_user'] ?? null) ? $_SESSION['admin_user'] : [];
+        $hasAdminClaims = !empty($admin['id'])
+            || !empty($_SESSION['admin_logged_in'])
+            || !empty($_SESSION['admin_user_id'])
+            || !empty($_SESSION['admin_id'])
+            || !empty($_SESSION['admin']);
+        if (!$hasAdminClaims) return false;
+
+        require_once __DIR__ . '/AdminSecurityManager.php';
+        $valid = AdminSecurityManager::validateCurrentAdminSession();
+        if (!$valid) {
+            unset(
+                $_SESSION['admin_logged_in'],
+                $_SESSION['admin_user'],
+                $_SESSION['admin_role'],
+                $_SESSION['admin_user_id'],
+                $_SESSION['admin_id'],
+                $_SESSION['admin']
+            );
+            if (session_status() === PHP_SESSION_ACTIVE && !headers_sent()) {
+                @session_regenerate_id(true);
+            }
+        }
+        return $valid;
     }
 
     /**

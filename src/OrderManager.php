@@ -1814,13 +1814,24 @@ class OrderManager
                     }
                 }
 
-                $prevStatus = strtolower(trim((string)($currentOrder['fulfillment_status'] ?? '')));
+                $savedFulfillmentStatus = strtolower(trim((string)($currentOrder['fulfillment_status'] ?? '')));
+                $savedOrderStatus = strtolower(trim((string)($currentOrder['order_status'] ?? ($currentOrder['status'] ?? ''))));
+                $hasSavedCancellation = $savedFulfillmentStatus === 'cancelled' || $savedOrderStatus === 'cancelled';
+                $prevStatus = $savedFulfillmentStatus;
                 if ($prevStatus === '') {
-                    $prevStatus = strtolower(trim((string)($currentOrder['order_status'] ?? ($currentOrder['status'] ?? 'pending'))));
+                    $prevStatus = $savedOrderStatus !== '' ? $savedOrderStatus : 'pending';
                 }
                 if ($prevStatus === 'new') $prevStatus = 'pending';
                 $orderDbId = (int)($currentOrder['id'] ?? 0);
                 $orderNumber = (string)($currentOrder['order_number'] ?? $orderIdentifier);
+
+                // Either saved status column can be stale on legacy rows. A
+                // cancellation in either source is terminal, including when a
+                // callback repeats the status that remains in the other field.
+                if ($hasSavedCancellation && $status !== 'cancelled') {
+                    if ($ownsTransaction && $db->inTransaction()) $db->rollBack();
+                    return false;
+                }
 
                 // Retries of an identical status request are successful but do
                 // not create duplicate history rows or repeat side effects.
@@ -1850,14 +1861,6 @@ class OrderManager
                         if ($ownsTransaction && $db->inTransaction()) $db->rollBack();
                         return false;
                     }
-                }
-
-                // Cancellation is terminal for fulfillment. This also closes the
-                // webhook race where a callback checked status before cancellation
-                // and attempts to reopen the order afterward.
-                if (strtolower((string)$prevStatus) === 'cancelled' && $status !== 'cancelled') {
-                    if ($ownsTransaction && $db->inTransaction()) $db->rollBack();
-                    return false;
                 }
 
                 $progressionRank = [

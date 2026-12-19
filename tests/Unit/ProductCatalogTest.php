@@ -1301,6 +1301,26 @@ class ProductCatalogTest extends TestCase
         $this->assertSame(0, (int)$pdo->query('SELECT COUNT(*) FROM products')->fetchColumn());
     }
 
+    public function testNoOpProductUpdateStillConfirmsTheSavedRowExists(): void
+    {
+        $pdo = $this->createSqliteCatalog();
+        $this->seedCatalog($pdo);
+        Database::setPdo($pdo, false);
+        $productCountBefore = (int)$pdo->query('SELECT COUNT(*) FROM products')->fetchColumn();
+
+        $existing = ProductCatalog::update(1, []);
+        $missing = ProductCatalog::update(99999, []);
+        $missingWithChanges = ProductCatalog::update(99999, ['title' => 'Missing product']);
+
+        $this->assertTrue($existing['success'], 'An unchanged update to a saved product should remain an honest no-op success.');
+        $this->assertSame('No changes to update.', $existing['message']);
+        $this->assertFalse($missing['success'], 'A missing product must not receive a no-op success response.');
+        $this->assertSame('product_not_found', $missing['error'] ?? null);
+        $this->assertFalse($missingWithChanges['success']);
+        $this->assertSame('product_not_found', $missingWithChanges['error'] ?? null);
+        $this->assertSame($productCountBefore, (int)$pdo->query('SELECT COUNT(*) FROM products')->fetchColumn());
+    }
+
     public function testStatusUpdateRejectsMissingProductsAndAcceptsIdempotentRetries(): void
     {
         $pdo = $this->createSqliteCatalog();

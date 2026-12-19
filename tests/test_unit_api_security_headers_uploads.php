@@ -5319,6 +5319,34 @@ run_test("Sec61.7a: Product delete APIs reject pending reservations without part
         && (int)($bulk['inspect'][0]['product_count'] ?? 0) === 2;
 });
 
+run_test("Sec61.7d: Product no-op update confirms the target exists", function() {
+    $admin = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin'], 'csrf_token' => 'test-csrf'];
+    $setup = [
+        'CREATE TABLE products (id INTEGER PRIMARY KEY, stock_qty INTEGER NOT NULL DEFAULT 0)',
+        'INSERT INTO products (id, stock_qty) VALUES (1, 5)'
+    ];
+    $existing = invoke_endpoint('api/products.php', $admin, [], [
+        'action' => 'update', 'id' => '1', 'csrf_token' => 'test-csrf'
+    ], [], $setup, 'SELECT COUNT(*) AS product_count FROM products');
+    $missing = invoke_endpoint('api/products.php', $admin, [], [
+        'action' => 'update', 'id' => '999', 'csrf_token' => 'test-csrf'
+    ], [], $setup, 'SELECT COUNT(*) AS product_count FROM products');
+    $missingWithChanges = invoke_endpoint('api/products.php', $admin, [], [
+        'action' => 'update', 'id' => '999', 'title' => 'Missing item', 'csrf_token' => 'test-csrf'
+    ], [], $setup, 'SELECT COUNT(*) AS product_count FROM products');
+    $unavailable = invoke_endpoint('api/products.php', $admin, [], [
+        'action' => 'update', 'id' => '999', 'csrf_token' => 'test-csrf'
+    ]);
+
+    return $existing['status'] === 200 && ($existing['json']['success'] ?? false) === true
+        && ($existing['json']['message'] ?? '') === 'No changes to update.'
+        && $missing['status'] === 404 && ($missing['json']['success'] ?? true) === false
+        && ($missing['json']['error'] ?? '') === 'product_not_found'
+        && $missingWithChanges['status'] === 404 && ($missingWithChanges['json']['error'] ?? '') === 'product_not_found'
+        && (int)($missing['inspect'][0]['product_count'] ?? 0) === 1
+        && $unavailable['status'] === 503 && ($unavailable['json']['error'] ?? '') === 'product_lookup_failed';
+});
+
 run_test("Sec61.7c: Product bulk actions report persisted counts and never toast success after transport or write failures", function() {
     $admin = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin'], 'csrf_token' => 'test-csrf'];
     $setup = [
