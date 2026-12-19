@@ -313,10 +313,10 @@ if ($method === 'POST') {
                 $rejectInvalidBooleanPostField('enabled');
                 break;
             }
-            $ok = $sm->setCronEnabled($job, $enabled, $csrfToken, $adminId);
+            $result = $sm->toggleCronJob($job, $enabled, $adminId);
             echo json_encode([
-                'success' => $ok,
-                'message' => $ok ? 'Cron "' . htmlspecialchars($job) . '" ' . ($enabled ? 'enabled' : 'paused') . '.' : 'Update failed.',
+                'success' => !empty($result['success']),
+                'message' => $result['message'] ?? 'Cron job could not be updated.',
             ]);
             break;
 
