@@ -1549,6 +1549,20 @@ class ProductCatalog
         return is_array($v) ? $v : [];
     }
 
+    /** Sum only variant rows that syncVariants() will retain or create. */
+    private static function variantPayloadStockTotal(array $variants): int
+    {
+        $total = 0;
+        foreach ($variants as $variant) {
+            if (!is_array($variant)) continue;
+            $color = trim((string)($variant['color'] ?? $variant['color_name'] ?? ''));
+            $size = trim((string)($variant['size'] ?? $variant['size_name'] ?? ''));
+            if ($color === '' && $size === '') continue;
+            $total += max(0, (int)($variant['stock_qty'] ?? $variant['stock'] ?? 0));
+        }
+        return $total;
+    }
+
     /**
      * Replace this product's product_media rows with exactly what was submitted.
      * Only ever called when the payload carried a media key, so a partial update
@@ -1914,6 +1928,14 @@ class ProductCatalog
         }
 
         $sellingType = (isset($data['selling_type']) && $data['selling_type'] === 'full_set') ? 'full_set' : 'single_piece';
+        $variants = self::readVariantsPayload($data);
+        $initialProductStock = max(0, (int)($data['stock_qty'] ?? 0));
+        if ($variants !== null && $initialProductStock < self::variantPayloadStockTotal($variants)) {
+            return [
+                'success' => false,
+                'message' => 'Total product stock cannot be lower than the combined stock assigned to its variants; nothing was created.'
+            ];
+        }
         $custPrice = ($sellingType === 'single_piece' && isset($data['customer_price']) && (float)$data['customer_price'] > 0)
             ? (float)$data['customer_price'] : null;
         $custSalePrice = ($sellingType === 'single_piece' && isset($data['customer_sale_price']) && (float)$data['customer_sale_price'] > 0)
@@ -2025,7 +2047,6 @@ class ProductCatalog
             }
 
             self::syncMedia($newId, $primary, $media['images'], $media['videos'], $media['embeds']);
-            $variants = self::readVariantsPayload($data);
             $variantCount = $variants === null ? 0 : self::syncVariants($newId, $variants, $sku);
             if ($ownsTransaction) {
                 $pdo->commit();
@@ -2308,14 +2329,7 @@ class ProductCatalog
                 if ($variants !== null) {
                     // A complete variant payload replaces/updates this set.
                     // Omitted rows that can be archived or deleted have zero stock.
-                    $assignedVariantQty = 0;
-                    foreach ($variants as $variant) {
-                        if (!is_array($variant)) continue;
-                        $color = trim((string)($variant['color'] ?? $variant['color_name'] ?? ''));
-                        $size = trim((string)($variant['size'] ?? $variant['size_name'] ?? ''));
-                        if ($color === '' && $size === '') continue;
-                        $assignedVariantQty += max(0, (int)($variant['stock_qty'] ?? $variant['stock'] ?? 0));
-                    }
+                    $assignedVariantQty = self::variantPayloadStockTotal($variants);
                 } else {
                     $variantTotalStmt = $pdo->prepare('SELECT COALESCE(SUM(stock_qty), 0) FROM product_variants WHERE product_id = ?');
                     $variantTotalStmt->execute([$id]);
@@ -2394,30 +2408,63 @@ class ProductCatalog
             return ['success' => false, 'message' => 'The database is not reachable, so nothing was duplicated.'];
         }
 
-        $src = Database::fetchOne("SELECT * FROM products WHERE id = ? LIMIT 1", [$id]);
-        if (empty($src)) {
-            return ['success' => false, 'message' => 'Product not found.'];
-        }
-
-        $newTitle = mb_substr(trim((string)($src['title'] ?? 'Product')) . ' (Copy)', 0, 255);
-        $newSku = self::uniqueSku(trim((string)($src['sku'] ?? '')));
-        $newSlug = self::uniqueSlug(self::slugify((string)($src['slug'] ?? '')) ?: self::slugify($newTitle));
-
-        $cols = ['sku', 'title', 'slug', 'status', 'rating', 'reviews_count'];
-        $vals = [$newSku, $newTitle, $newSlug, 'draft', 0, 0];
-        foreach ([
-            'category_id', 'brand_id', 'category_name', 'fabric', 'weave', 'zari_type', 'pallu_style',
-            'blouse_piece', 'occasion', 'mrp', 'retail_price', 'customer_price', 'customer_sale_price', 'sale_price', 'wholesale_price',
-            'reseller_price', 'moq_single', 'moq_half_set', 'moq_full_set',
-            'moq_master_bale', 'stock_qty', 'primary_image', 'badge', 'is_featured',
-            'is_bestseller', 'description', 'selling_type'
-        ] as $col) {
-            if (array_key_exists($col, $src)) {
-                $cols[] = $col;
-                $vals[] = $src[$col];
-            }
-        }
+        $ownsTransaction = !$pdo->inTransaction();
+        $savepoint = 'dt_product_duplicate_' . spl_object_id($pdo);
         try {
+            if ($ownsTransaction) {
+                if (!$pdo->beginTransaction()) {
+                    throw new \RuntimeException('Could not begin the duplicate transaction.');
+                }
+            } else {
+                $pdo->exec('SAVEPOINT ' . $savepoint);
+            }
+
+            $driver = (string)$pdo->getAttribute(\PDO::ATTR_DRIVER_NAME);
+            $lockClause = $driver === 'sqlite' ? '' : ' FOR UPDATE';
+            $sourceStmt = $pdo->prepare('SELECT * FROM products WHERE id = ? LIMIT 1' . $lockClause);
+            $sourceStmt->execute([$id]);
+            $src = $sourceStmt->fetch(\PDO::FETCH_ASSOC);
+            if (!is_array($src) || empty($src)) {
+                if ($ownsTransaction) $pdo->rollBack();
+                else {
+                    $pdo->exec('ROLLBACK TO SAVEPOINT ' . $savepoint);
+                    $pdo->exec('RELEASE SAVEPOINT ' . $savepoint);
+                }
+                return ['success' => false, 'message' => 'Product not found.'];
+            }
+
+            $variantStmt = $pdo->prepare('SELECT color_name, size_name, stock_qty, price, image FROM product_variants WHERE product_id = ? ORDER BY id ASC');
+            $variantStmt->execute([$id]);
+            $srcVariants = $variantStmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+            $sourceStock = max(0, (int)($src['stock_qty'] ?? 0));
+            if ($sourceStock < self::variantPayloadStockTotal($srcVariants)) {
+                if ($ownsTransaction) $pdo->rollBack();
+                else {
+                    $pdo->exec('ROLLBACK TO SAVEPOINT ' . $savepoint);
+                    $pdo->exec('RELEASE SAVEPOINT ' . $savepoint);
+                }
+                return ['success' => false, 'message' => 'The source product total is below its saved variant stock. Reconcile inventory before duplicating it.'];
+            }
+
+            $newTitle = mb_substr(trim((string)($src['title'] ?? 'Product')) . ' (Copy)', 0, 255);
+            $newSku = self::uniqueSku(trim((string)($src['sku'] ?? '')));
+            $newSlug = self::uniqueSlug(self::slugify((string)($src['slug'] ?? '')) ?: self::slugify($newTitle));
+
+            $cols = ['sku', 'title', 'slug', 'status', 'rating', 'reviews_count'];
+            $vals = [$newSku, $newTitle, $newSlug, 'draft', 0, 0];
+            foreach ([
+                'category_id', 'brand_id', 'category_name', 'fabric', 'weave', 'zari_type', 'pallu_style',
+                'blouse_piece', 'occasion', 'mrp', 'retail_price', 'customer_price', 'customer_sale_price', 'sale_price', 'wholesale_price',
+                'reseller_price', 'moq_single', 'moq_half_set', 'moq_full_set',
+                'moq_master_bale', 'stock_qty', 'primary_image', 'badge', 'is_featured',
+                'is_bestseller', 'description', 'selling_type'
+            ] as $col) {
+                if (array_key_exists($col, $src)) {
+                    $cols[] = $col;
+                    $vals[] = $src[$col];
+                }
+            }
+
             $stmt = $pdo->prepare(
                 "INSERT INTO products (" . implode(', ', $cols) . ", created_at) VALUES ("
                 . implode(', ', array_fill(0, count($cols), '?')) . ", NOW())"
@@ -2425,30 +2472,31 @@ class ProductCatalog
             $stmt->execute($vals);
             $newId = (int)$pdo->lastInsertId();
             if ($newId <= 0) {
-                return ['success' => false, 'message' => 'The duplicate row was not written.'];
+                throw new \RuntimeException('The duplicate row was not written.');
             }
 
-            Database::execute(
+            $mediaCopy = $pdo->prepare(
                 "INSERT INTO product_media (product_id, image_url, is_primary, sort_order)
                  SELECT ?, image_url, is_primary, sort_order FROM product_media
-                 WHERE product_id = ? ORDER BY is_primary DESC, sort_order ASC, id ASC",
-                [$newId, $id]
+                 WHERE product_id = ? ORDER BY is_primary DESC, sort_order ASC, id ASC"
             );
+            $mediaCopy->execute([$newId, $id]);
 
             // Fed back through syncVariants so the copy's variant SKUs are derived
             // from its own SKU instead of colliding with the original's.
-            $srcVariants = Database::query(
-                "SELECT color_name, size_name, stock_qty, price, image
-                 FROM product_variants WHERE product_id = ? ORDER BY id ASC",
-                [$id]
-            );
             $variantCount = $srcVariants ? self::syncVariants($newId, $srcVariants, $newSku) : 0;
-            self::invalidateCache();
+            $mediaCountStmt = $pdo->prepare('SELECT COUNT(*) FROM product_media WHERE product_id = ?');
+            $mediaCountStmt->execute([$newId]);
+            $mediaCount = (int)$mediaCountStmt->fetchColumn();
 
-            $mediaCount = (int)(Database::fetchOne(
-                "SELECT COUNT(*) AS n FROM product_media WHERE product_id = ?",
-                [$newId]
-            )['n'] ?? 0);
+            if ($ownsTransaction) {
+                if (!$pdo->commit()) {
+                    throw new \RuntimeException('The duplicate transaction could not be committed.');
+                }
+            } else {
+                $pdo->exec('RELEASE SAVEPOINT ' . $savepoint);
+            }
+            self::invalidateCache();
 
             return [
                 'success' => true,
@@ -2458,8 +2506,19 @@ class ProductCatalog
                 'message' => 'Duplicated as draft #' . $newId . ' (' . $mediaCount
                     . ' media file(s), ' . $variantCount . ' variant(s) copied). Publish it when it is ready.'
             ];
-        } catch (\Exception $e) {
-            return ['success' => false, 'message' => 'Database duplicate error: ' . $e->getMessage()];
+        } catch (\Throwable $e) {
+            if ($ownsTransaction && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            } elseif ($pdo->inTransaction()) {
+                try {
+                    $pdo->exec('ROLLBACK TO SAVEPOINT ' . $savepoint);
+                    $pdo->exec('RELEASE SAVEPOINT ' . $savepoint);
+                } catch (\Throwable $rollbackError) {
+                    error_log('[ProductCatalog::duplicate] Savepoint rollback failed: ' . $rollbackError->getMessage());
+                }
+            }
+            error_log('[ProductCatalog::duplicate] ' . $e->getMessage());
+            return ['success' => false, 'message' => 'Product could not be duplicated because a database operation failed. No copy was saved.'];
         }
     }
 
@@ -2759,6 +2818,10 @@ class ProductCatalog
      */
     public static function bulkUpdate(array $ids, array $data): int
     {
+        // Absolute stock replacement bypasses per-product variant validation and
+        // stock-movement audit. Use the inventory adjustment workflow instead.
+        if (array_key_exists('stock_qty', $data)) return 0;
+
         $validIds = array_values(array_filter(array_map('intval', $ids)));
         if (empty($validIds)) return 0;
 
@@ -2808,10 +2871,6 @@ class ProductCatalog
                     $fields[] = $col . ' = ?';
                     $params[] = (float)$data[$col];
                 }
-            }
-            if (isset($data['stock_qty'])) {
-                $fields[] = 'stock_qty = ?';
-                $params[] = max(0, (int)$data['stock_qty']);
             }
             if (empty($fields)) return 0;
 
