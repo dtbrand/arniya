@@ -4907,6 +4907,26 @@ run_test("Sec61.7a: Product delete APIs reject pending reservations without part
         && (int)($bulk['inspect'][0]['product_count'] ?? 0) === 2;
 });
 
+run_test("Sec61.7b: Product edit form includes blank optional metadata so saved values can be cleared", function() {
+    $form = (string)file_get_contents(__DIR__ . '/../admin/products/assets/js/product-form.js');
+    if (!str_contains($form, 'includeEmpty === true') || !str_contains($form, 'if (!el) { return; }')) return false;
+    $editableOptionalFields = [
+        "addIf(payload, 'subcategory', 'pFormSubCat', isUpdate)",
+        "addIf(payload, 'fabric', 'pFormFabric', isUpdate)",
+        "addIf(payload, 'weave', 'pFormWeave', isUpdate)",
+        "addIf(payload, 'description', 'pFormDesc', isUpdate)",
+        "addIf(payload, 'badge', 'pFormBadge', isUpdate)",
+        "addIf(payload, 'blouse_piece', 'pFormBlouse', isUpdate)",
+        "addIf(payload, 'pallu_style', 'pFormPallu', isUpdate)",
+        "addIf(payload, 'zari_type', 'pFormZari', isUpdate)",
+        "addIf(payload, 'occasion', 'pFormOccasion', isUpdate)",
+    ];
+    foreach ($editableOptionalFields as $call) {
+        if (!str_contains($form, $call)) return false;
+    }
+    return true;
+});
+
 run_test("Sec61.8: Orders API validates actions, bulk IDs, order items, fees, and methods", function() {
     $action = invoke_endpoint('api/orders.php', null, [], ['action' => ['delete']]);
     $unknown = invoke_endpoint('api/orders.php', null, [], ['action' => 'force_paid']);

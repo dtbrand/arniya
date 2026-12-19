@@ -609,8 +609,31 @@ class PaymentAdminTestSuite
             $this->assert('Reconciliation flags a UTR shared by multiple orders for review',
                 ($utrReviewRecord['status'] ?? '') === 'duplicate_utr_review'
                     && abs((float)($utrReviewRecord['discrepancy_amount'] ?? 0) - 640.0) < 0.01);
+            $auditPdo->exec("INSERT INTO orders VALUES (4, 'DT-FAILED-RETRY', 100, 'paid', 'razorpay', 'pay_captured', '', '2026-01-04');
+                INSERT INTO payment_transactions VALUES (4, 'DT-FAILED-RETRY', 100, 'captured', 'razorpay', 'pay_captured', NULL, '2026-01-04');
+                INSERT INTO payment_transactions VALUES (5, 'DT-FAILED-RETRY', 100, 'failed', 'razorpay', 'pay_failed_retry', NULL, '2026-01-05');
+                INSERT INTO orders VALUES (5, 'DT-MULTIPLE-CAPTURES', 200, 'paid', 'cashfree', 'cf_capture_two', '', '2026-01-05');
+                INSERT INTO payment_transactions VALUES (6, 'DT-MULTIPLE-CAPTURES', 200, 'captured', 'cashfree', 'cf_capture_one', NULL, '2026-01-05');
+                INSERT INTO payment_transactions VALUES (7, 'DT-MULTIPLE-CAPTURES', 200, 'captured', 'cashfree', 'cf_capture_two', NULL, '2026-01-06');");
+            $retryRecon = PaymentManager::reconcileOrders(['limit' => 20]);
+            $retryRecord = array_values(array_filter($retryRecon['records'], static fn(array $record): bool => ($record['order_number'] ?? '') === 'DT-FAILED-RETRY'))[0] ?? [];
+            $multipleCaptureRecord = array_values(array_filter($retryRecon['records'], static fn(array $record): bool => ($record['order_number'] ?? '') === 'DT-MULTIPLE-CAPTURES'))[0] ?? [];
+            $this->assert(
+                'A later failed attempt does not hide a matching captured payment',
+                ($retryRecord['status'] ?? '') === 'matched'
+                    && ($retryRecord['gateway_status'] ?? '') === 'captured'
+                    && (int)($retryRecord['gateway_attempt_count'] ?? 0) === 2
+                    && (int)($retryRecord['failed_attempt_count'] ?? 0) === 1
+                    && str_contains((string)($retryRecord['notes'] ?? ''), 'failed payment attempt')
+            );
+            $this->assert(
+                'Multiple captured ledger rows are flagged even without a pre-written order marker',
+                ($multipleCaptureRecord['status'] ?? '') === 'duplicate_capture_review'
+                    && abs((float)($multipleCaptureRecord['discrepancy_amount'] ?? 0) - 200.0) < 0.01
+                    && (int)($multipleCaptureRecord['captured_attempt_count'] ?? 0) === 2
+            );
             $offsetRecon = PaymentManager::reconcileOrders(['limit' => 1, 'offset' => 1]);
-            $this->assert('Reconciliation supports stable bounded pages for complete exports', count($offsetRecon['records'] ?? []) === 1 && ($offsetRecon['records'][0]['order_number'] ?? '') === 'DT-LATE-CAPTURE');
+            $this->assert('Reconciliation supports stable bounded pages for complete exports', count($offsetRecon['records'] ?? []) === 1 && ($offsetRecon['records'][0]['order_number'] ?? '') === 'DT-FAILED-RETRY');
         } finally {
             Database::setPdo($previousPdo, $previousMock);
         }

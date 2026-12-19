@@ -869,6 +869,32 @@ class ProductCatalogTest extends TestCase
         $this->assertEquals('/assets/images/kanji-primary.jpg', $updated['images'][0]);
     }
 
+    public function testUpdateCanClearOptionalTextWithoutOverwritingOmittedFields(): void
+    {
+        $pdo = $this->createSqliteCatalog();
+        $this->seedCatalog($pdo);
+        Database::setPdo($pdo, false);
+
+        $untouched = ProductCatalog::update(1, ['title' => 'Metadata stays intact']);
+        $this->assertTrue($untouched['success']);
+        $this->assertSame('Kanchipuram Silk', $pdo->query('SELECT fabric FROM products WHERE id = 1')->fetchColumn());
+
+        $cleared = ProductCatalog::update(1, [
+            'fabric' => '',
+            'weave' => '',
+            'zari_type' => '',
+            'pallu_style' => '',
+            'blouse_piece' => '',
+            'occasion' => '',
+            'badge' => '',
+            'description' => '',
+        ]);
+        $values = $pdo->query('SELECT fabric, weave, zari_type, pallu_style, blouse_piece, occasion, badge, description FROM products WHERE id = 1')->fetch(PDO::FETCH_NUM);
+
+        $this->assertTrue($cleared['success']);
+        $this->assertSame(['', '', '', '', '', '', '', ''], $values);
+    }
+
     public function testDirectProductStockEditCannotUndercutExistingOrSubmittedVariantTotals(): void
     {
         $pdo = $this->createSqliteCatalog();

@@ -40,5 +40,14 @@ $short = dt_b2b_settle_wallet_request($pdo, $shortId, 'approve');
 $shortState = $pdo->query('SELECT balance,pending_payout FROM wallets WHERE customer_id=4')->fetch(PDO::FETCH_ASSOC);
 $assert(empty($short['success']) && (float)$shortState['balance'] === 500.0 && (float)$shortState['pending_payout'] === 1000.0, 'insufficient wallet balance leaves request and ledger unchanged');
 
-echo (5 - $failed) . ' passed / 5 total\n';
+$ignoredUpdateId = $seed(5, 100, 20, 'payout', 20);
+$pdo->exec("CREATE TRIGGER ignore_wallet_balance_update BEFORE UPDATE ON wallets WHEN OLD.customer_id = 5 BEGIN SELECT RAISE(IGNORE); END");
+$ignoredUpdate = dt_b2b_settle_wallet_request($pdo, $ignoredUpdateId, 'approve');
+$ignoredState = $pdo->query('SELECT balance,pending_payout FROM wallets WHERE customer_id=5')->fetch(PDO::FETCH_ASSOC);
+$ignoredStatus = $pdo->query('SELECT status FROM wallet_transactions WHERE id = ' . $ignoredUpdateId)->fetchColumn();
+$assert(empty($ignoredUpdate['success']) && (float)$ignoredState['balance'] === 100.0
+    && (float)$ignoredState['pending_payout'] === 20.0 && $ignoredStatus === 'pending',
+    'an ignored wallet balance write rolls back and keeps the payout request pending');
+
+echo (6 - $failed) . ' passed / 6 total\n';
 exit($failed === 0 ? 0 : 1);
