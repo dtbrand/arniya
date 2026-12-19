@@ -20,7 +20,10 @@ $dirs = [
 ];
 
 $runner = $root . '/scripts/_page-runner.php';
-$includeOnlyPages = ['admin/settings/value_helpers.php'];
+$includeOnlyPages = [
+    'admin/settings/value_helpers.php',
+    'admin/reports/report-filters.php',
+];
 $failures = [];
 $ok = 0;
 

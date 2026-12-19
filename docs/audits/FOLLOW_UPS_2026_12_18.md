@@ -514,3 +514,9 @@
 - Coupon Studio loaded `DTBrand\AdminSecurityManager.php` but used `AdminSecurityManager` without importing its namespace. That left the three create/edit/delete permission checks resolving to a nonexistent global class and could fatal before the admin page rendered.
 - Added the correct `DTBrand\AdminSecurityManager` import and a regression in the coupon admin suite.
 - Validation: coupon and discounts suite (64/64), PHPStan (0 errors), changed-file PHP syntax checks, and `git diff --check` passed.
+
+## 411. Exclude the report helper from direct admin page smoke checks
+
+- The admin page fatal-check script treated `admin/reports/report-filters.php` as a standalone page, although it only defines shared report-filter functions. This produced a false `EMPTY OUTPUT` failure despite all real admin pages rendering.
+- Added the helper to the smoke check's include-only list and added a report regression to keep that classification explicit.
+- Validation: report admin suite (269/269), admin page smoke test (167 pages, 0 failures), changed-file PHP syntax checks, and `git diff --check` passed.

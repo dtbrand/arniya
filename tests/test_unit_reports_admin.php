@@ -265,6 +265,8 @@ foreach ($reportFilterPages as $reportFilterPage) {
     if ($reportFilterPage !== 'export') $reportFiltersFailSafe = $reportFiltersFailSafe && str_contains($reportPageSource, 'dt_reports_filter_warning(');
 }
 assertTest($reportFiltersFailSafe, "Report pages validate filter shapes before typed report calls and disclose fallback selections");
+$pageFatalCheck = file_get_contents(__DIR__ . '/../scripts/check-page-fatals.php') ?: '';
+assertTest(str_contains($pageFatalCheck, "'admin/reports/report-filters.php'"), "Admin page smoke test excludes the shared report filter include from direct-page rendering");
 assertTest(str_contains($salesPage, 'Sales data could not be loaded') && str_contains($salesPage, '$reportUnavailable ? \'N/A\''), "Sales report marks failed data unavailable instead of displaying zeros");
 assertTest(str_contains($ordersPage, 'Order report data could not be loaded') && str_contains($ordersPage, '$reportUnavailable ? \'N/A\''), "Orders report marks failed data unavailable instead of displaying zeros");
 assertTest(str_contains($ordersPage, 'order-status-filter') && str_contains($ordersPage, 'Delivery timestamps and service level durations are not part of this report'), "Orders report exposes its status filter and avoids unsupported delivery SLA claims");
