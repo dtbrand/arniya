@@ -37,9 +37,11 @@ if (Database::isDemoMode() && ($pdo === null || Database::isMockMode())) {
 } elseif ($pdo !== null && !Database::isMockMode()) {
     try {
         $stmt = $pdo->query("
-            SELECT * FROM `payment_transactions` 
-            WHERE `status` IN ('pending', 'authorized') 
-            ORDER BY `id` DESC 
+            SELECT p.*, o.`payment_status` AS `order_payment_status`, o.`payment_method` AS `order_payment_method`
+            FROM `payment_transactions` AS p
+            LEFT JOIN `orders` AS o ON o.`order_number` = p.`order_number`
+            WHERE p.`status` IN ('pending', 'authorized')
+            ORDER BY p.`id` DESC
             LIMIT 50
         ");
         $pendingTransactions = $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -145,7 +147,15 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                                         </td>
                                         <td style="font-size:0.75rem; color:#64748B;"><?= date('d M Y, h:i A', strtotime($tx['created_at'])) ?></td>
                                         <td>
-                                            <?php if (($tx['gateway'] ?? '') === 'direct_upi' && preg_match('/^\d{12}$/', (string)($tx['utr_reference'] ?? ''))): ?>
+                                            <?php if (strtolower((string)($tx['order_payment_status'] ?? '')) === 'paid'): ?>
+                                                <span style="color:#92400E; font-size:0.75rem; font-weight:700;">Order already paid; review payment ledger</span>
+                                            <?php elseif (empty($tx['order_payment_status'])): ?>
+                                                <span style="color:#B91C1C; font-size:0.75rem; font-weight:700;">Order not found; approval blocked</span>
+                                            <?php elseif (strtolower((string)$tx['order_payment_status']) !== 'pending'): ?>
+                                                <span style="color:#92400E; font-size:0.75rem; font-weight:700;">Order state blocks approval</span>
+                                            <?php elseif (!in_array(strtolower((string)($tx['order_payment_method'] ?? '')), ['direct_upi', 'upi'], true)): ?>
+                                                <span style="color:#92400E; font-size:0.75rem; font-weight:700;">Order payment method mismatch</span>
+                                            <?php elseif (($tx['gateway'] ?? '') === 'direct_upi' && preg_match('/^\d{12}$/', (string)($tx['utr_reference'] ?? ''))): ?>
                                             <form class="upi-approval-form" style="margin:0;">
                                                 <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($pageCsrfToken, ENT_QUOTES, 'UTF-8') ?>">
                                                 <input type="hidden" name="transaction_id" value="<?= (int)$tx['id'] ?>">

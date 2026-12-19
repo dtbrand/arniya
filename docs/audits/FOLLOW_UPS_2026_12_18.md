@@ -548,3 +548,10 @@
 - The idempotent response now requires the exact selected transaction (or exact UTR for legacy callers) to belong to this Direct UPI order, be captured, and match the saved order amount. A pending, unrelated, or mismatched row returns HTTP 409 without changing order, transaction, or stock data.
 - Added isolated API regressions for rejecting a pending UPI row on a paid order and preserving successful idempotence for the matching captured transaction.
 - Validation: API security suite (353/353), payment admin suite (179/179), PHPStan (0 errors), changed-file PHP syntax lint, and `git diff --check` passed. Tests used isolated SQLite fixtures; no production payment records were changed.
+
+## 416. Hide UPI approval for paid or invalid-order queue rows
+
+- The pending-payment page listed pending transaction rows without reading their order state. A row could still show an approval button after its order was paid, its order was missing, or the order's saved payment method no longer matched UPI.
+- The queue now joins each pending transaction to its order. It shows a specific review/block message for paid, missing, non-pending, or non-UPI orders and renders the approval form only for an existing unpaid Direct UPI order with a valid 12-digit UTR. The API remains the final authority and rechecks these conditions on submission.
+- Added an admin regression that verifies the order join and that each blocking state is checked before the approval button.
+- Validation: payment admin suite (180/180), PHPStan (0 errors), PHP syntax lint, admin page smoke check (167 pages, 0 fatals), and `git diff --check` passed.

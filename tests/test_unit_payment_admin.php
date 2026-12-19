@@ -820,6 +820,13 @@ class PaymentAdminTestSuite
         $this->assert('Razorpay credential labels do not claim a live connection', str_contains($razorpayPage, 'CREDENTIALS CONFIGURED') && str_contains($razorpayPage, 'LIVE MODE SELECTED'));
         $checkoutSource = (string)file_get_contents(__DIR__ . '/../Shared/checkout.php');
         $this->assert('Direct UPI confirmation explicitly remains pending UTR verification', str_contains($checkoutSource, 'Submit UTR for Review') && str_contains($checkoutSource, 'awaiting verification before dispatch'));
+        $pendingPaymentPage = (string)file_get_contents(__DIR__ . '/../admin/payments/pending.php');
+        $pendingOrderJoin = strpos($pendingPaymentPage, 'LEFT JOIN `orders` AS o');
+        $pendingPaidGuard = strpos($pendingPaymentPage, "strtolower((string)(\$tx['order_payment_status'] ?? '')) === 'paid'");
+        $pendingMissingOrderGuard = strpos($pendingPaymentPage, "empty(\$tx['order_payment_status'])");
+        $pendingMethodGuard = strpos($pendingPaymentPage, "\$tx['order_payment_method'] ?? ''");
+        $pendingApprovalButton = strpos($pendingPaymentPage, 'Approve &amp; Mark Paid');
+        $this->assert('Pending UPI queue blocks approval for paid, missing, or non-UPI orders', $pendingOrderJoin !== false && $pendingPaidGuard !== false && $pendingMissingOrderGuard !== false && $pendingMethodGuard !== false && $pendingApprovalButton !== false && $pendingPaidGuard < $pendingApprovalButton && $pendingMissingOrderGuard < $pendingApprovalButton && $pendingMethodGuard < $pendingApprovalButton && str_contains($pendingPaymentPage, 'Order already paid; review payment ledger'));
         $upiVerifySource = (string)file_get_contents(__DIR__ . '/../api/payments/upi_verify.php');
         $this->assert('Manual UPI payment verification does not overwrite the independent fulfillment status or claim WhatsApp was sent', !str_contains($upiVerifySource, 'OrderManager::updateStatus') && !str_contains($upiVerifySource, 'OrderManager::isOrderCancelled') && !str_contains($upiVerifySource, '$waSent = true') && !str_contains($upiVerifySource, '$fulfillmentOk'));
         $this->assert('Manual UPI retries and concurrent same-order approvals reuse a matching transaction while rejecting conflicts', str_contains($upiVerifySource, 'SELECT id, order_number, gateway, amount FROM payment_transactions WHERE utr_reference = ?') && str_contains($upiVerifySource, "(string)\$existingUtr['order_number'] !== \$orderNumber") && str_contains($upiVerifySource, "(int)round((float)\$existingUtr['amount'] * 100)") && str_contains($upiVerifySource, "(int)(\$existingUtr['id'] ?? 0)") && str_contains($upiVerifySource, '$raceCheck = $db->prepare('));
