@@ -148,9 +148,14 @@ $couponStudio = file_get_contents(__DIR__ . '/../admin/marketing/coupons.php') ?
 $expiredStudio = file_get_contents(__DIR__ . '/../admin/marketing/expired.php') ?: '';
 $usageStudio = file_get_contents(__DIR__ . '/../admin/marketing/usage.php') ?: '';
 $auditStudio = file_get_contents(__DIR__ . '/../admin/marketing/audit.php') ?: '';
-assertCondition(str_contains($couponStudio, 'if (Database::isMockMode())') && str_contains($expiredStudio, 'if (Database::isMockMode())'), "Coupon admin demo rows are limited to mock mode");
-assertCondition(str_contains($usageStudio, 'Coupon usage export is unavailable until live ledger data can be read.') && str_contains($usageStudio, 'Demo redemption records are shown.'), "Mock redemption examples are labeled and cannot be exported as live ledger data");
-assertCondition(str_contains($auditStudio, 'if (Database::isMockMode())') && str_contains($auditStudio, 'Demo audit events are shown;'), "Coupon audit examples are labeled and shown only in mock mode");
+$marketingStudio = file_get_contents(__DIR__ . '/../admin/marketing/index.php') ?: '';
+$discountEngineSource = file_get_contents(__DIR__ . '/../src/DiscountEngine.php') ?: '';
+assertCondition(str_contains($couponStudio, 'if (Database::isDemoMode())') && str_contains($expiredStudio, 'if (Database::isDemoMode())'), "Coupon admin examples require explicit demo mode and outage counts are unavailable");
+assertCondition(str_contains($usageStudio, 'Coupon usage export is unavailable until live ledger data can be read.') && str_contains($usageStudio, 'if (Database::isDemoMode())') && str_contains($usageStudio, 'Coupon redemption records are unavailable'), "Coupon usage examples require explicit demo mode and outage data cannot be exported or shown as empty");
+assertCondition(str_contains($auditStudio, 'if (Database::isDemoMode())') && str_contains($auditStudio, 'Demo audit events are shown;') && str_contains($auditStudio, 'Coupon audit records are unavailable'), "Coupon audit examples require explicit demo mode and database outages are reported");
+assertCondition(str_contains($marketingStudio, 'if (Database::isDemoMode())') && str_contains($marketingStudio, 'Delivery tracking is not connected') && str_contains($marketingStudio, 'Campaign attribution is not connected'), "Marketing hub separates demo coupon data from unavailable delivery and ROI metrics");
+assertCondition(str_contains($marketingStudio, "\$c['used_count'] ?? \$c['times_used'] ?? 0") && str_contains($marketingStudio, "\$cp['used_count'] ?? \$cp['times_used'] ?? 0"), "Marketing coupon redemption counts read either persisted usage counter alias");
+assertCondition(str_contains($discountEngineSource, 'Database::isDemoMode()') && !str_contains($discountEngineSource, 'Database::isMockMode() && empty($availableCoupons)'), "Built-in coupon examples require explicit demo state rather than a database outage");
 $liveOnlyCoupon = DiscountEngine::applyCoupon('FESTIVE25', 3000.0, null, 'customer');
 assertCondition($liveOnlyCoupon['valid'] === false, "Hardcoded demo coupon is not accepted when the live coupon table has no matching row");
 
@@ -229,6 +234,13 @@ $mockCoupon = DiscountEngine::applyCoupon('FESTIVE25', 2500.0, [[
     'discount_value' => 25, 'min_order_value' => 1000, 'max_discount' => 1000, 'status' => 'active'
 ]], 'customer');
 assertCondition($mockCoupon['valid'] === true && $mockCoupon['discount'] === 625.0, "Explicit mock coupon data remains usable in offline mode");
+
+Database::setPdo(null, false);
+$mockModeProperty = new \ReflectionProperty(Database::class, 'isMockMode');
+$mockModeProperty->setValue(null, true);
+assertCondition(Database::isMockMode() && !Database::isDemoMode(), "A failed database connection can be in legacy mock mode without being an explicit demo");
+$outageCoupon = DiscountEngine::applyCoupon('FESTIVE25', 2500.0, null, 'customer');
+assertCondition($outageCoupon['valid'] === false && strpos(strtolower($outageCoupon['message']), 'unavailable') !== false, "Coupon service refuses demo fallback discounts during a database outage");
 
 // Cleanup
 Database::setPdo(null, true);

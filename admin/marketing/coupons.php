@@ -26,6 +26,7 @@ $totalRedemptions = 0;
 $activeCount = 0;
 $expiredCount = 0;
 $couponLoadError = false;
+$couponActionsAvailable = $pdo !== null && !Database::isMockMode();
 
 if ($pdo !== null && !Database::isMockMode()) {
     try {
@@ -45,7 +46,11 @@ if ($pdo !== null && !Database::isMockMode()) {
     }
 }
 
-if (Database::isMockMode()) {
+if ($pdo === null && !Database::isDemoMode()) {
+    $couponLoadError = true;
+}
+
+if (Database::isDemoMode()) {
     $coupons = [
         ['id' => 1, 'code' => 'FESTIVE25', 'title' => 'Festive Silk Promo', 'discount_type' => 'percentage', 'discount_value' => 25.00, 'min_order_value' => 1999.00, 'max_discount' => 1500.00, 'usage_limit' => 500, 'used_count' => 148, 'channel' => 'all', 'status' => 'active', 'starts_at' => '2026-01-01', 'expires_at' => '2026-12-31'],
         ['id' => 2, 'code' => 'VIPRESELLER', 'title' => 'VIP Dropship Boost', 'discount_type' => 'percentage', 'discount_value' => 15.00, 'min_order_value' => 3000.00, 'max_discount' => 2000.00, 'usage_limit' => 200, 'used_count' => 88, 'channel' => 'reseller', 'status' => 'active', 'starts_at' => '2026-01-01', 'expires_at' => '2026-12-31'],
@@ -172,13 +177,13 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
                         <span>Marketing Hub</span>
                     </a>
-                    <button type="button" class="dt-btn dt-btn-gold" style="height:34px; font-size:12.5px; font-weight:800; display:inline-flex; align-items:center; gap:6px;" onclick="openCreateCouponModal()">
+                    <button type="button" class="dt-btn dt-btn-gold" style="height:34px; font-size:12.5px; font-weight:800; display:inline-flex; align-items:center; gap:6px;" onclick="openCreateCouponModal()" <?= $couponActionsAvailable ? '' : 'disabled aria-disabled="true" title="Coupon changes require a live database connection"' ?>>
                         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#111827" stroke-width="2.8"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
                         <span>+ Create Coupon</span>
                     </button>
                 </div>
             </div>
-            <?php if (Database::isMockMode()): ?>
+            <?php if (Database::isDemoMode()): ?>
                 <div role="status" style="background:#FFFBEB;border:1px solid #FCD34D;color:#92400E;padding:11px 14px;border-radius:8px;margin-bottom:16px;font-weight:600;">Demo coupon data is shown. Changes are unavailable until the live database connects.</div>
             <?php elseif ($couponLoadError): ?>
                 <div role="alert" style="background:#FEF2F2;border:1px solid #FCA5A5;color:#991B1B;padding:11px 14px;border-radius:8px;margin-bottom:16px;font-weight:600;">Coupon records could not be loaded from the database.</div>
@@ -200,7 +205,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                 </a>
                 <a href="/admin/marketing/expired.php" class="dt-nav-tab">
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
-                    <span>Expired Codes (<?= $expiredCount ?>)</span>
+                    <span>Expired Codes (<?= $couponLoadError ? '—' : $expiredCount ?>)</span>
                 </a>
                 <a href="/admin/marketing/audit.php" class="dt-nav-tab">
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
@@ -212,15 +217,15 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
             <div class="dt-kpi-grid">
                 <div class="dt-kpi-card">
                     <div class="dt-kpi-label"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="2.5"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg><span>Active Coupons</span></div>
-                    <div class="dt-kpi-val" style="color:#15803D;"><?= $activeCount ?></div>
+                    <div class="dt-kpi-val" style="color:#15803D;"><?= $couponLoadError ? '—' : $activeCount ?></div>
                 </div>
                 <div class="dt-kpi-card">
                     <div class="dt-kpi-label"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.5"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg><span>Total Redemptions</span></div>
-                    <div class="dt-kpi-val" style="color:#8A681F;"><?= number_format($totalRedemptions) ?></div>
+                    <div class="dt-kpi-val" style="color:#8A681F;"><?= $couponLoadError ? '—' : number_format($totalRedemptions) ?></div>
                 </div>
                 <div class="dt-kpi-card">
                     <div class="dt-kpi-label"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#B45309" stroke-width="2.5"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg><span>Expired / Inactive</span></div>
-                    <div class="dt-kpi-val" style="color:#B45309;"><?= $expiredCount ?></div>
+                    <div class="dt-kpi-val" style="color:#B45309;"><?= $couponLoadError ? '—' : $expiredCount ?></div>
                 </div>
                 <div class="dt-kpi-card">
                     <div class="dt-kpi-label"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg><span>Server Discount Guard</span></div>
@@ -263,7 +268,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                         </thead>
                         <tbody id="couponsTableBody">
                             <?php if (empty($coupons)): ?>
-                                <tr><td colspan="9" style="text-align:center;padding:24px;color:#64748B;">No coupon records found.</td></tr>
+                                <tr><td colspan="9" style="text-align:center;padding:24px;color:#64748B;"><?= $couponLoadError ? 'Coupon records are unavailable until the database can be read.' : 'No coupon records found.' ?></td></tr>
                             <?php endif; ?>
                             <?php foreach ($coupons as $c): 
                                 $type = strtolower((string)($c['discount_type'] ?? 'percentage'));
@@ -328,10 +333,10 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                                     </td>
                                     <td style="text-align:right;">
                                         <div style="display:inline-flex; gap:6px;">
-                                            <button type="button" class="dt-btn dt-btn-pale" style="height:26px; padding:0 8px; font-size:11px;" onclick="toggleCouponStatus(<?= $c['id'] ?>, <?php echo htmlspecialchars(json_encode((string)($status === 'active' ? 'expired' : 'active'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">
+                                            <button type="button" class="dt-btn dt-btn-pale" style="height:26px; padding:0 8px; font-size:11px;" onclick="toggleCouponStatus(<?= $c['id'] ?>, <?php echo htmlspecialchars(json_encode((string)($status === 'active' ? 'expired' : 'active'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)" <?= $couponActionsAvailable ? '' : 'disabled aria-disabled="true" title="Coupon changes require a live database connection"' ?>>
                                                 <?= $status === 'active' ? 'Deactivate' : 'Activate' ?>
                                             </button>
-                                            <button type="button" class="dt-btn dt-btn-pale" style="height:26px; padding:0 8px; font-size:11px; color:#DC2626;" onclick="deleteCoupon(<?= $c['id'] ?>, <?php echo htmlspecialchars(json_encode((string)($c['code'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">
+                                            <button type="button" class="dt-btn dt-btn-pale" style="height:26px; padding:0 8px; font-size:11px; color:#DC2626;" onclick="deleteCoupon(<?= $c['id'] ?>, <?php echo htmlspecialchars(json_encode((string)($c['code'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)" <?= $couponActionsAvailable ? '' : 'disabled aria-disabled="true" title="Coupon changes require a live database connection"' ?>>
                                                 Delete
                                             </button>
                                         </div>
@@ -425,7 +430,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
             </div>
             <div style="margin-top:20px; display:flex; justify-content:flex-end; gap:8px;">
                 <button type="button" class="dt-btn dt-btn-pale" onclick="closeCreateCouponModal()">Cancel</button>
-                <button type="submit" class="dt-btn dt-btn-gold">+ Save Coupon Voucher</button>
+                <button type="submit" class="dt-btn dt-btn-gold" <?= $couponActionsAvailable ? '' : 'disabled aria-disabled="true" title="Coupon changes require a live database connection"' ?>>+ Save Coupon Voucher</button>
             </div>
         </form>
     </div>
