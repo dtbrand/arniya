@@ -155,17 +155,33 @@ assert_test(($variantReceipt['success'] ?? false) && $variantParentStock === 85 
 assert_test($variantLedger && (int)$variantLedger['variant_id'] === 1 && $variantLedger['sku'] === 'DT-KJ-01-RED-M'
     && (int)$variantLedger['previous_qty'] === 20 && (int)$variantLedger['adjustment_qty'] === 5 && (int)$variantLedger['new_qty'] === 25,
     "Variant adjustment ledger identifies the variant SKU and records variant quantities");
+$productLevelOverdraw = ProductCatalog::adjustStock(1, -51, 'Unassigned stock reconciliation', 'Unit Test', null, 'PRODUCT-OVERDRAW', 'adjustment');
+$afterProductLevelOverdraw = (int)$sqlite->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn();
+$afterProductLevelOverdrawLedger = (int)$sqlite->query('SELECT COUNT(*) FROM inventory_ledger')->fetchColumn();
+assert_test(!($productLevelOverdraw['success'] ?? true) && $afterProductLevelOverdraw === 85
+    && $afterProductLevelOverdrawLedger === 2
+    && str_contains($productLevelOverdraw['message'] ?? '', 'assigned to variants'),
+    "Product-level stock cannot fall below the combined quantity already assigned to variants");
+$unassignedReceipt = ProductCatalog::adjustStock(1, -50, 'Unassigned stock reconciliation', 'Unit Test', null, 'PRODUCT-RECONCILE', 'adjustment');
+$afterUnassignedReceipt = (int)$sqlite->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn();
+$unassignedLedger = $sqlite->query('SELECT variant_id, previous_qty, adjustment_qty, new_qty FROM inventory_ledger ORDER BY id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
+assert_test(($unassignedReceipt['success'] ?? false) && $afterUnassignedReceipt === 35
+    && $unassignedLedger && $unassignedLedger['variant_id'] === null
+    && (int)$unassignedLedger['previous_qty'] === 85
+    && (int)$unassignedLedger['adjustment_qty'] === -50
+    && (int)$unassignedLedger['new_qty'] === 35,
+    "A valid unassigned-stock correction preserves variant quantities and records its product-level ledger movement");
 $variantOverdraw = ProductCatalog::adjustStock(1, -26, 'Variant overdraw test', 'Unit Test', 1, '', 'outward');
 $afterVariantOverdrawProduct = (int)$sqlite->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn();
 $afterVariantOverdrawVariant = (int)$sqlite->query('SELECT stock_qty FROM product_variants WHERE id = 1')->fetchColumn();
 $afterVariantOverdrawLedger = (int)$sqlite->query('SELECT COUNT(*) FROM inventory_ledger')->fetchColumn();
-assert_test(!($variantOverdraw['success'] ?? true) && $afterVariantOverdrawProduct === 85
-    && $afterVariantOverdrawVariant === 25 && $afterVariantOverdrawLedger === 2,
+assert_test(!($variantOverdraw['success'] ?? true) && $afterVariantOverdrawProduct === 35
+    && $afterVariantOverdrawVariant === 25 && $afterVariantOverdrawLedger === 3,
     "Variant overdraw is rejected atomically without changing either stock balance or the ledger");
 $wrongProductVariant = ProductCatalog::adjustStock(2, 1, 'Wrong product variant test', 'Unit Test', 1, '', 'inward');
 $afterWrongProductStock = (int)$sqlite->query('SELECT stock_qty FROM products WHERE id = 2')->fetchColumn();
 $afterWrongProductLedger = (int)$sqlite->query('SELECT COUNT(*) FROM inventory_ledger')->fetchColumn();
-assert_test(!($wrongProductVariant['success'] ?? true) && $afterWrongProductStock === 12 && $afterWrongProductLedger === 2,
+assert_test(!($wrongProductVariant['success'] ?? true) && $afterWrongProductStock === 12 && $afterWrongProductLedger === 3,
     "Variant IDs are ownership-checked against the requested product before stock writes");
 
 $sqlite->exec('DROP TABLE inventory_ledger');
@@ -176,7 +192,7 @@ InventoryManager::getLedgerCount();
 assert_test(InventoryManager::getLastLedgerDataStatus() === 'query_error' && InventoryManager::getLastLedgerCountStatus() === 'query_error', "Ledger readers preserve query errors instead of presenting zero rows as a valid empty result");
 $ledgerFailure = ProductCatalog::adjustStock(1, 4, 'Missing ledger test');
 $afterLedgerFailureStock = (int)$sqlite->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn();
-assert_test(!($ledgerFailure['success'] ?? true) && $afterLedgerFailureStock === 85, "Ledger write failure rolls back the stock update and reports failure");
+assert_test(!($ledgerFailure['success'] ?? true) && $afterLedgerFailureStock === 35, "Ledger write failure rolls back the stock update and reports failure");
 Database::reset();
 
 $variantAdjustment = ProductCatalog::adjustStock(1, 1, 'Variant test', 'Unit Test', 99);
@@ -255,6 +271,14 @@ assert_test(
         && str_contains($adjustmentPage, 'variant-stock-picker.js')
         && str_contains($lowStockPage, '&variant_id='),
     "Admin inventory controls expose variant stock, preserve low-stock selection, and avoid product-only quick edits"
+);
+assert_test(
+    str_contains(file_get_contents(__DIR__ . '/../admin/inventory/assets/variant-stock-picker.js'), 'assignedVariantStock')
+        && str_contains(file_get_contents(__DIR__ . '/../admin/inventory/assets/variant-stock-picker.js'), 'Product-level / unassigned stock (current:')
+        && str_contains($stockInPage, 'data-product-stock=')
+        && str_contains($stockOutPage, 'data-product-stock=')
+        && str_contains($adjustmentPage, 'data-product-stock='),
+    "Inventory forms display the derived unassigned balance alongside variant balances"
 );
 assert_test(
     str_contains($inventoryExportPage, 'Variant Stock Units')

@@ -87,7 +87,7 @@ $requestedVariantId = is_string($rawRequestedVariantId) && preg_match('/^[1-9][0
                             <label class="adm-form-label" style="font-weight:700; font-size:0.75rem; color:#181512; margin-bottom:4px; display:block;">Select Saree SKU / Product *</label>
                             <select id="adjustProductSelect" class="adm-form-select" required style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; font-weight:600; padding:0 10px;">
                                 <?php foreach ($products as $p): ?>
-                                    <option value="<?= (int)$p['id'] ?>" <?= (int)$p['id'] === $requestedProductId ? 'selected' : '' ?> data-sku="<?= htmlspecialchars((string)($p['sku'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" data-title="<?= htmlspecialchars((string)($p['title'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" data-variants="<?= dt_inventory_variants_attribute($p['variants'] ?? []) ?>">
+                                    <option value="<?= (int)$p['id'] ?>" <?= (int)$p['id'] === $requestedProductId ? 'selected' : '' ?> data-product-stock="<?= max(0, (int)($p['stock_qty'] ?? 0)) ?>" data-sku="<?= htmlspecialchars((string)($p['sku'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" data-title="<?= htmlspecialchars((string)($p['title'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" data-variants="<?= dt_inventory_variants_attribute($p['variants'] ?? []) ?>">
                                         <?= htmlspecialchars((string)($p['sku'] ?? 'SKU'), ENT_QUOTES, 'UTF-8') ?> — <?= htmlspecialchars((string)($p['title'] ?? 'Product'), ENT_QUOTES, 'UTF-8') ?> (Avail: <?= (int)($p['stock_qty'] ?? 0) ?>)
                                     </option>
                                 <?php endforeach; ?>
