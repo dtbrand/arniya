@@ -173,3 +173,10 @@
 - Added a focused PDO history reader that accepts either column name, returns events oldest-to-newest, and reports whether history storage was readable. The tracking response now includes status_history_available so an empty ledger is distinguishable from an unavailable one.
 - Added SQLite regression coverage for current and legacy schemas, chronological order, a readable empty history, and a missing history table. CI now runs both the shipping admin suite and this compatibility test.
 - Validation: shipping admin suite (113 assertions), tracking history compatibility (4 scenarios), order status progression, full workspace PHP lint (2,206 files), PHPUnit (174 tests, 1,116 assertions), comprehensive app suite (386/386), and git diff --check passed. No order or shipment records were changed.
+
+## 362. Protect variant-assigned inventory from product-level reductions
+
+- Inventory tools expose a product-level / unassigned balance alongside per-variant stock. A product-level decrease previously changed the aggregate without checking the stock assigned to variants, so aggregate stock could fall below the combined variant quantity and leave an impossible inventory state.
+- ProductCatalog now checks the saved variant total under the product transaction lock and rejects product-level reductions that would undercut it. Variant quantities remain unchanged for a product-level correction. The picker now shows the derived unassigned quantity and explains any legacy mismatch.
+- Added regression coverage for blocked over-reduction, a valid correction down to the variant total, matching ledger values, and the three inventory forms showing the product total. CI now runs the inventory ledger suite with shipping tests.
+- Validation: inventory ledger suite (47/47), cart/checkout stock safety (38/38), PHPUnit (174 tests, 1,116 assertions), Admin Comprehensive (181/181), comprehensive app suite (386/386), full workspace PHP lint (2,206 files), JavaScript syntax, and git diff --check passed. Test writes used isolated SQLite fixtures; no saved product stock was changed.

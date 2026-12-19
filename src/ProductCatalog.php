@@ -2506,6 +2506,20 @@ class ProductCatalog
                 $rollbackAdjustment();
                 return ['success' => false, 'message' => 'The resulting stock exceeds the supported quantity limit; no changes were saved.'];
             }
+            if ($variantId === null
+                && self::tableHasColumn($pdo, 'product_variants', 'product_id')
+                && self::tableHasColumn($pdo, 'product_variants', 'stock_qty')) {
+                $variantTotalStmt = $pdo->prepare('SELECT COALESCE(SUM(stock_qty), 0) FROM product_variants WHERE product_id = ?');
+                $variantTotalStmt->execute([$id]);
+                $assignedVariantQty = max(0, (int)$variantTotalStmt->fetchColumn());
+                if ($newProductQty < $assignedVariantQty) {
+                    $rollbackAdjustment();
+                    return [
+                        'success' => false,
+                        'message' => "Product-level stock cannot be reduced below the {$assignedVariantQty} units assigned to variants; no stock or ledger changes were saved."
+                    ];
+                }
+            }
 
             $variantRow = null;
             $previousVariantQty = null;
