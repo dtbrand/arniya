@@ -703,6 +703,27 @@ try {
     }
 
     $criteria['role'] = $userRole;
+
+    // The default unfiltered listing preserves the catalog's ID order and has
+    // no category merchandising rules to apply. Count and fetch only this page,
+    // then hydrate side tables for those product IDs. Filtered requests retain
+    // the established resolver below until each SQL predicate has parity tests.
+    if ($sort === 'recommended' && count($criteria) === 1) {
+        $page = ProductCatalog::getUnfilteredPageForRole($userRole, $limit, $offset, $isAdmin);
+        $pageProducts = $page['products'];
+        echo json_encode([
+            'success' => true,
+            'count' => count($pageProducts),
+            'total_count' => $page['total_count'],
+            'limit' => $limit,
+            'offset' => $offset,
+            'has_more' => ($offset + count($pageProducts)) < $page['total_count'],
+            'categories' => ProductCatalog::getCategoriesWithDetails(),
+            'products' => $pageProducts
+        ], JSON_PRETTY_PRINT);
+        exit;
+    }
+
     $products = ProductCatalog::filter($criteria);
 
     // Completely omit full_set products for non-trade roles (Guest, Customer, Reseller)

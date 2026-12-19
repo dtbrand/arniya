@@ -560,6 +560,79 @@ class ProductCatalog
         return $list;
     }
 
+    /**
+     * Fetch one page for the unfiltered public product API listing.
+     *
+     * The API keeps its legacy PHP filtering path for filtered/sorted requests,
+     * where category aliases, role pricing, and merchandising need their full
+     * semantics. This narrow path bounds both product-row reads and side-table
+     * hydration for the default ID-ordered listing.
+     *
+     * @return array{products: array<int, array>, total_count: int}
+     */
+    public static function getUnfilteredPageForRole(string $role, int $limit, int $offset, bool $adminUser = false): array
+    {
+        $role = strtolower(trim($role));
+        if ($role === 'wholesaler') {
+            $role = 'wholesale';
+        } elseif ($role === '' || $role === 'retail') {
+            $role = 'customer';
+        }
+        if (!in_array($role, ['admin', 'guest', 'customer', 'retailer', 'reseller', 'wholesale'], true)) {
+            $role = 'guest';
+        }
+
+        $limit = max(1, min(100, $limit));
+        $offset = max(0, min(1000000, $offset));
+        $pdo = Database::getConnection();
+        if ($pdo === null || Database::isMockMode()) {
+            return ['products' => [], 'total_count' => 0];
+        }
+
+        $columns = self::getProductTableColumns();
+        if (!isset($columns['id'], $columns['status'])) {
+            return ['products' => [], 'total_count' => 0];
+        }
+
+        $where = "status IN (" . self::PUBLIC_STATUSES . ")";
+        if (isset($columns['selling_type']) && in_array($role, ['guest', 'customer', 'reseller'], true)) {
+            // mapRow defaults missing selling_type values to single_piece.
+            $where .= " AND (selling_type IS NULL OR selling_type <> 'full_set')";
+        }
+
+        // LIMIT and OFFSET are clamped integers, never request-provided SQL.
+        $countRow = Database::fetchOne("SELECT COUNT(*) AS total_count FROM products WHERE {$where}");
+        $totalCount = max(0, (int)($countRow['total_count'] ?? 0));
+        $rows = Database::query(
+            "SELECT * FROM products WHERE {$where} ORDER BY id ASC LIMIT {$limit} OFFSET {$offset}"
+        );
+        $ids = array_map(static fn(array $row): int => (int)($row['id'] ?? 0), $rows);
+        $side = self::sideTables($ids);
+
+        $products = [];
+        foreach ($rows as $row) {
+            $productId = (int)($row['id'] ?? 0);
+            $product = self::mapRow(
+                $row,
+                $side['media'][$productId] ?? [],
+                $side['variants'][$productId] ?? [],
+                $side['reviews'][$productId] ?? []
+            );
+            $price = self::getPriceDisplay($product, $role);
+            $product['price'] = $price['effective_price'];
+            $product['base_price'] = $price['base_price'];
+            $product['sale_price'] = $price['sale_price'];
+            $product['show_sale'] = $price['show_sale'];
+            $product['price_label'] = $price['price_label'];
+            $product['effective_price'] = $price['effective_price'];
+            $product['is_purchasable'] = $price['is_purchasable'];
+            self::maskRolePrices($product, $role, $adminUser);
+            $products[] = $product;
+        }
+
+        return ['products' => $products, 'total_count' => $totalCount];
+    }
+
     /** Return whether a shaped product is eligible for public catalogue pages. */
     public static function isPublicProduct(array $product): bool
     {

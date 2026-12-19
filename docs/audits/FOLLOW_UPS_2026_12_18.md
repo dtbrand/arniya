@@ -383,3 +383,9 @@
 - The shop page assigned the same complete role-filtered product list to `window.allProducts` and then encoded the full list again to overwrite `window.shopProductsData`. The initial bootstrap already aliases `shopProductsData` to `allProducts`; the second JSON payload was redundant transfer and parse work.
 - Removed the second serialization and added a PHPUnit regression that protects the single bootstrap and shared alias.
 - Validation: ProductCatalog PHPUnit suite (41 tests, 262 assertions), PHP syntax checks for both changed PHP files, and `git diff --check` passed.
+
+## 393. Bound unfiltered product API reads at the database
+
+- The default product API listing loaded every public product, media row, variant, and review summary before applying `LIMIT` and `OFFSET`. The unfiltered `recommended` path now counts public rows in SQL, fetches only the requested ID-ordered product page, and hydrates side tables only for those page IDs. Guest/customer/reseller full-set visibility and role price masking remain enforced for each result. Filtered, price-sorted, and category-merchandised requests retain the existing resolver until SQL parity is covered.
+- Added catalog and endpoint regressions for page boundaries, total counts, draft/full-set visibility, role price masking, and returned product variants. Missing product-table schemas continue to produce the existing empty response.
+- Validation: ProductCatalog PHPUnit (42 tests, 272 assertions), API security suite (323/323), full PHPUnit (238 tests, 1,463 assertions), comprehensive suite (387/387), targeted PHPStan (0 errors), changed-file PHP lint, and `git diff --check` passed.
