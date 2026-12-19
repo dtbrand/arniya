@@ -4,6 +4,9 @@
  * DT Brand's & Jai Hanuman Tex
  */
 
+require_once __DIR__ . '/../src/Environment.php';
+\DTBrand\Environment::load();
+
 return [
     'name' => getenv('APP_NAME') ?: "DT Brand's (Jai Hanuman Tex)",
     'env' => getenv('APP_ENV') ?: 'production',

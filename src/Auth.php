@@ -4,6 +4,7 @@ namespace DTBrand;
 
 require_once __DIR__ . '/Database.php';
 require_once __DIR__ . '/PhoneNumber.php';
+require_once __DIR__ . '/MailService.php';
 require_once __DIR__ . '/../config/session.php';
 
 /**
@@ -1365,15 +1366,66 @@ class Auth
     public static function requestPasswordReset(string $identity): array
     {
         $identity = trim($identity);
-        if (empty($identity)) {
-            return ['success' => false, 'error' => 'identity_required', 'message' => 'Phone or email is required.'];
-        }
-
-        return [
+        $unavailable = static fn(): array => [
             'success' => false,
             'error' => 'password_reset_delivery_unavailable',
-            'message' => 'Password recovery is temporarily unavailable. Please contact customer support for help signing in.'
+            'message' => 'Email password recovery is temporarily unavailable. Please contact customer support for help signing in.'
         ];
+        $acknowledgement = static fn(): array => [
+            'success' => true,
+            'message' => 'If an active account matches this registered email, reset instructions will be sent when email delivery is available.'
+        ];
+
+        if (!MailService::isConfigured()) return $unavailable();
+        if ($identity === '' || strlen($identity) > 254 || filter_var($identity, FILTER_VALIDATE_EMAIL) === false) {
+            return $acknowledgement();
+        }
+
+        $pdo = Database::getConnection();
+        if ($pdo === null || Database::isMockMode()) return $unavailable();
+
+        try {
+            $stmt = $pdo->prepare("SELECT id, email FROM customers
+                WHERE LOWER(email) = LOWER(?)
+                  AND (status = 'active' OR status IS NULL OR status = '')
+                  AND (COALESCE(type, 'retail') NOT IN ('wholesale', 'retailer', 'reseller') OR kyc_status = 'verified')
+                ORDER BY id DESC");
+            $stmt->execute([$identity]);
+            $customer = null;
+            foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [] as $candidate) {
+                if (strcasecmp((string)($candidate['email'] ?? ''), $identity) === 0) {
+                    $customer = $candidate;
+                    break;
+                }
+            }
+            if (!$customer || filter_var((string)($customer['email'] ?? ''), FILTER_VALIDATE_EMAIL) === false) {
+                return $acknowledgement();
+            }
+
+            $token = bin2hex(random_bytes(32));
+            $tokenHash = hash('sha256', $token);
+            if ($pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'mysql') {
+                // Calculate expiry in the same database clock/timezone used by
+                // resetPassword()'s atomic NOW() comparison.
+                $save = $pdo->prepare('UPDATE customers SET reset_token = ?, reset_expires = DATE_ADD(NOW(), INTERVAL 30 MINUTE) WHERE id = ?');
+                $save->execute([$tokenHash, (int)$customer['id']]);
+            } else {
+                $expiresAt = date('Y-m-d H:i:s', time() + 1800);
+                $save = $pdo->prepare('UPDATE customers SET reset_token = ?, reset_expires = ? WHERE id = ?');
+                $save->execute([$tokenHash, $expiresAt, (int)$customer['id']]);
+            }
+            if ($save->rowCount() !== 1) return $acknowledgement();
+
+            if (!MailService::sendPasswordResetLink((string)$customer['email'], $token)) {
+                $clear = $pdo->prepare('UPDATE customers SET reset_token = NULL, reset_expires = NULL WHERE id = ? AND reset_token = ?');
+                $clear->execute([(int)$customer['id'], $tokenHash]);
+            }
+            return $acknowledgement();
+        } catch (\Throwable $error) {
+            // Do not disclose whether an account exists or log identity/token values.
+            error_log('DT password reset request processing failed.');
+            return $acknowledgement();
+        }
     }
 
     /**
@@ -1399,11 +1451,13 @@ class Auth
                 $upd = $pdo->prepare("
                     UPDATE customers 
                     SET password_hash = ?, reset_token = NULL, reset_expires = NULL 
-                    WHERE reset_token = ? AND reset_expires > NOW()
+                    WHERE (reset_token = ? OR reset_token = ?) AND reset_expires > NOW()
                 ");
                 // Consume and apply the token in one statement so concurrent
                 // replays cannot reuse it and stale tokens cannot report success.
-                $upd->execute([$newHash, $token]);
+                // New requests store only SHA-256 digests. The second predicate
+                // permits one-time redemption of legacy raw tokens during migration.
+                $upd->execute([$newHash, hash('sha256', $token), $token]);
                 if ($upd->rowCount() !== 1) {
                     return ['success' => false, 'message' => 'Invalid or expired reset token. Please request a new one.'];
                 }

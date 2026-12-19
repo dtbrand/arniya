@@ -704,11 +704,11 @@ $cust = [
                             <div style="background:#FAF8F4; border:1px solid #EAE5D9; border-radius:10px; padding:12px 16px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
                                 <div>
                                     <strong style="font-size:0.8rem; color:#181512; display:block;">Secure Password Reset</strong>
-                                    <span style="font-size:0.72rem; color:#78716C;">No automated SMS/email sender is configured. This opens WhatsApp so you can help the customer reset their password.</span>
+                                    <span style="font-size:0.72rem; color:#78716C;">Customers can request a secure email reset from sign in when SMTP is configured. This action opens a WhatsApp support draft for ownership guidance.</span>
                                 </div>
                                 <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" style="display:inline-flex; align-items:center; gap:6px;" onclick="dtSendResetLink(<?php echo htmlspecialchars(json_encode((string)($cust['phone'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($cust['first_name'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">
                                     <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
-                                    <span>Reset via WhatsApp</span>
+                                    <span>WhatsApp reset support</span>
                                 </button>
                             </div>
 
@@ -784,9 +784,8 @@ function dtDeactivateCustomer(id) {
     });
 }
 
-/* There is no automated SMS/email sender wired up in this project, so this
-   cannot silently claim a link was dispatched. Auth::requestPasswordReset
-   stores the token; delivery is done by hand over WhatsApp. */
+/* This admin action opens a support draft only; the customer can request a
+   one-time email reset from the public sign-in screen when SMTP is configured. */
 function dtSendResetLink(phone, name) {
     var digits = String(phone || '').replace(/\D+/g, '');
     if (digits.length === 10) { digits = '91' + digits; }

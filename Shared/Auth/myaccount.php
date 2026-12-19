@@ -1221,16 +1221,20 @@
                 <!-- 3. FORGOT PASSWORD FORM -->
                 <form id="forgotForm" style="display:none;" onsubmit="event.preventDefault(); handleForgotSubmit();">
                     <p style="font-size:0.8rem; color:var(--mid-text); margin-bottom:14px; line-height:1.4; font-weight:500;">
-                        Enter your registered WhatsApp Number or Email and we'll instantly send you a password reset link on WhatsApp.
+                        Enter the email address registered to your account. If it matches an active account, instructions will be sent when secure email delivery is configured. Never share your password or login codes.
                     </p>
                     <div class="auth-form-group">
-                        <label class="auth-label" for="forgotInput">WhatsApp Number / Email <span class="req">*</span></label>
-                        <input type="text" id="forgotInput" class="auth-input" placeholder="e.g. 9876543210 or radhika@example.com" required>
+                        <label class="auth-label" for="forgotEmail">Registered email <span class="req">*</span></label>
+                        <input type="email" id="forgotEmail" class="auth-input" placeholder="radhika@example.com" maxlength="254" autocomplete="email" required>
                     </div>
                     <button type="submit" class="dt-btn dt-btn-gold auth-btn-submit">
-                        <svg style="width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2.2" viewBox="0 0 24 24"><path d="M22 2L11 13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-                        <span>Send Reset Link via WhatsApp</span>
+                        <svg style="width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2.2" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/></svg>
+                        <span>Request password reset email</span>
                     </button>
+                    <a href="https://api.whatsapp.com/send?phone=917046363528" target="_blank" rel="noopener noreferrer" class="dt-btn dt-btn-emerald auth-btn-submit" style="text-decoration:none;">
+                        <svg style="width:18px;height:18px;stroke:#fff;fill:none;stroke-width:2.2" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+                        <span>WhatsApp account support</span>
+                    </a>
 
                     <div style="text-align:center; font-size:0.78rem; margin-top:14px; color:var(--mid-text); font-weight:600;">
                         Remembered your password? <button type="button" class="auth-link" onclick="switchAuthTab('login')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-right:4px;"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>Back to Login</button>
@@ -1973,12 +1977,36 @@
         };
 
         window.handleForgotSubmit = function() {
-            var input = document.getElementById('forgotInput').value.trim();
-            if (!input) return;
+            var emailInput = document.getElementById('forgotEmail');
+            var submitButton = document.querySelector('#forgotForm button[type="submit"]');
+            if (!emailInput || !emailInput.checkValidity()) {
+                if (emailInput) emailInput.reportValidity();
+                return;
+            }
+            if (submitButton) submitButton.disabled = true;
 
-            var waUrl = `https://api.whatsapp.com/send?phone=917046363528&text=Hi%2C%20I%20need%20a%20password%20reset%20link%20for%20my%20DT Brand's%20account%20(${encodeURIComponent(input)})`;
-            window.open(waUrl, '_blank');
-            showAuthNotice('Password reset request initiated. Redirecting to WhatsApp Concierge.', true);
+            getLegacyAuthCsrfToken().then(function(token) {
+                if (!token) throw new Error('Security token unavailable. Refresh and try again.');
+                var params = new URLSearchParams();
+                params.append('action', 'forgot_password');
+                params.append('identity', emailInput.value.trim());
+                params.append('csrf_token', token);
+                return fetch('/api/auth/index.php', { method: 'POST', credentials: 'same-origin', body: params });
+            }).then(function(response) {
+                return response.json().then(function(data) { return { ok: response.ok, status: response.status, data: data }; });
+            }).then(function(reply) {
+                if (reply.ok && reply.data && reply.data.success) {
+                    showAuthNotice(reply.data.message || 'If an active account matches this registered email, instructions will be sent when email delivery is available.', true);
+                } else if (reply.status === 503) {
+                    showAuthNotice('Automated email recovery is temporarily unavailable. Use WhatsApp account support for secure verification.', false);
+                } else {
+                    showAuthNotice((reply.data && reply.data.message) || 'The reset request could not be processed. Please try again.', false);
+                }
+            }).catch(function(error) {
+                showAuthNotice(error && error.message ? error.message : 'Could not reach the recovery service. Please try again.', false);
+            }).finally(function() {
+                if (submitButton) submitButton.disabled = false;
+            });
         };
 
         window.handleLogoutClick = function() {

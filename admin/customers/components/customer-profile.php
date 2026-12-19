@@ -147,17 +147,17 @@ $initials = strtoupper(
         // This button used to pass the sample address 'pooja.sharma92@gmail.com'
         // literally, for every customer on every profile -- the real $cEmail
         // above it was never read. It now hands off over WhatsApp, which is a
-        // channel the site actually has; there is no outbound mail sender.
+        // support channel for ownership guidance; customer email recovery is self-service.
         ?>
         <?php if ($cleanPhone !== ''): ?>
         <button type="button" class="dt-btn dt-btn-pale" style="width:100%;"
                 onclick="sendCustomerResetLink('<?= (int)$customer_id ?>', <?php echo htmlspecialchars(json_encode((string)($cleanPhone), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($cName), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">
             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.3"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
-            <span>Send Reset Link on WhatsApp</span>
+            <span>WhatsApp reset support</span>
         </button>
         <?php else: ?>
         <button type="button" class="dt-btn dt-btn-pale" style="width:100%; opacity:0.45; cursor:not-allowed;" disabled
-                title="No phone number on file, so a reset link cannot be delivered">
+                title="No phone number is on file for a WhatsApp support handoff">
             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.3"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
             <span>No Number for Reset Link</span>
         </button>

@@ -2386,7 +2386,7 @@ run_test("Sec55.4x4b: Legacy auth route protects profile changes and validates p
         && $reset['status'] === 400 && ($reset['json']['success'] ?? true) === false;
 });
 
-run_test("Sec55.4x4f: Password recovery does not claim delivery or create undeliverable tokens", function() {
+run_test("Sec55.4x4f: Password recovery is generic, disabled safely, and reset actions are protected", function() {
     $primaryIp = '198.51.100.' . random_int(1, 254);
     $legacyIp = '203.0.113.' . random_int(1, 254);
     $primary = invoke_endpoint('api/auth.php', ['csrf_token' => 'test-csrf'], [], [
@@ -2395,12 +2395,26 @@ run_test("Sec55.4x4f: Password recovery does not claim delivery or create undeli
     $legacy = invoke_endpoint('api/auth/index.php', ['csrf_token' => 'test-csrf'], [], [
         'action' => 'forgot_password', 'identity' => 'not-registered@example.test', 'csrf_token' => 'test-csrf'
     ], ['REMOTE_ADDR' => $legacyIp]);
+    $resetMissingFields = invoke_endpoint('api/auth.php', ['csrf_token' => 'test-csrf'], [], [
+        'action' => 'reset_password', 'token' => '', 'new_password' => '', 'csrf_token' => 'test-csrf'
+    ], ['REMOTE_ADDR' => '198.51.100.240']);
+    $resetGet = invoke_endpoint('api/auth.php', ['csrf_token' => 'test-csrf'], ['action' => 'reset_password']);
+    $resetArrayToken = invoke_endpoint('api/auth.php', ['csrf_token' => 'test-csrf'], [], [
+        'action' => 'reset_password', 'token' => ['malformed'], 'new_password' => 'NewPass@123', 'csrf_token' => 'test-csrf'
+    ]);
     $authSource = (string)file_get_contents(__DIR__ . '/../src/Auth.php');
     return $primary['status'] === 503 && $legacy['status'] === 503
         && ($primary['json']['error'] ?? '') === 'password_reset_delivery_unavailable'
         && ($legacy['json']['error'] ?? '') === 'password_reset_delivery_unavailable'
         && ($primary['json']['message'] ?? '') === ($legacy['json']['message'] ?? null)
-        && !str_contains($authSource, 'SET reset_token = ?')
+        && $resetMissingFields['status'] === 400
+        && ($resetMissingFields['json']['error'] ?? '') === 'reset_fields_required'
+        && $resetGet['status'] === 405
+        && ($resetGet['json']['error'] ?? '') === 'method_not_allowed'
+        && $resetArrayToken['status'] === 400
+        && ($resetArrayToken['json']['error'] ?? '') === 'invalid_field'
+        && str_contains($authSource, "hash('sha256', \$token)")
+        && str_contains($authSource, 'reset_expires > NOW()')
         && !str_contains($authSource, 'Password reset instructions have been sent.');
 });
 
@@ -2417,13 +2431,28 @@ run_test("Sec55.4x4f1: Customer and admin recovery screens never claim an unsent
             return false;
         }
     }
-    $accountSource = (string)file_get_contents(__DIR__ . '/../account.php');
-    return !str_contains($accountSource, 'instantly send you an authenticated password recovery link')
-        && str_contains($accountSource, 'WhatsApp opened. Review and send the message to start account verification')
-        && str_contains($accountSource, 'WhatsApp did not open')
-        && str_contains($accountSource, 'Contact Password Support on WhatsApp')
-        && !str_contains($accountSource, 'account: " + input')
-        && !str_contains($accountSource, 'id="forgotInput"');
+    $accountSources = [
+        (string)file_get_contents(__DIR__ . '/../account.php'),
+        (string)file_get_contents(__DIR__ . '/../Shared/Auth/myaccount.php')
+    ];
+    $resetPage = (string)file_get_contents(__DIR__ . '/../reset-password.php');
+    foreach ($accountSources as $accountSource) {
+        if (!str_contains($accountSource, 'id="forgotEmail"')
+            || !str_contains($accountSource, 'WhatsApp account support')
+            || str_contains($accountSource, 'Send Reset Link via WhatsApp')
+            || str_contains($accountSource, 'Password reset request initiated. Redirecting to WhatsApp Concierge.')) {
+            return false;
+        }
+    }
+    return str_contains($accountSources[0], 'Automated email recovery is temporarily unavailable')
+        && str_contains($accountSources[0], 'action=forgot_password')
+        && str_contains($accountSources[1], "params.append('action', 'forgot_password')")
+        && !str_contains($accountSources[1], 'account: " + input')
+        && str_contains($resetPage, 'location.hash.slice(1)')
+        && str_contains($resetPage, 'history.replaceState')
+        && str_contains($resetPage, 'Cache-Control: no-store')
+        && str_contains($resetPage, "'X-CSRF-Token': csrf")
+        && str_contains($resetPage, "token: window.DT_RESET_TOKEN");
 });
 
 run_test("Sec55.4x4g: Password policy rejects short Unicode and bcrypt-overlength passwords consistently", function() {
@@ -2498,6 +2527,7 @@ run_test("Sec55.4x4d: Legacy auth route allows five failed logins and rate-limit
     putenv('DT_RATE_LIMIT_DIR=' . $rateLimitDirectory);
     $statuses = [];
     $forgotStatuses = [];
+    $resetStatuses = [];
     try {
         $identity = 'route-test-' . bin2hex(random_bytes(4)) . '@example.test';
         $ip = '198.51.100.254';
@@ -2538,6 +2568,12 @@ run_test("Sec55.4x4e: Main auth endpoint rate-limits login attempts", function()
             ], ['REMOTE_ADDR' => '198.51.100.252']);
             $forgotStatuses[] = $response['status'];
         }
+        for ($attempt = 0; $attempt < 4; $attempt++) {
+            $response = invoke_endpoint('api/auth.php', ['csrf_token' => 'test-csrf'], [], [
+                'action' => 'reset_password', 'token' => 'invalid-reset-token', 'new_password' => 'NewPass@123', 'csrf_token' => 'test-csrf'
+            ], ['REMOTE_ADDR' => '198.51.100.251']);
+            $resetStatuses[] = $response['status'];
+        }
     } finally {
         putenv('DT_RATE_LIMIT_DIR');
         foreach (glob($rateLimitDirectory . DIRECTORY_SEPARATOR . '*') ?: [] as $file) {
@@ -2548,7 +2584,9 @@ run_test("Sec55.4x4e: Main auth endpoint rate-limits login attempts", function()
     $source = (string)file_get_contents(__DIR__ . '/../api/auth.php');
     return $statuses === [401, 401, 401, 401, 401, 429]
         && $forgotStatuses === [503, 503, 429]
+        && $resetStatuses === [400, 400, 400, 429]
         && str_contains($source, "'forgot_password' => [2, 60]")
+        && str_contains($source, "'reset_password' => [3, 60]")
         && str_contains($source, "'register' => [3, 60]");
 });
 
