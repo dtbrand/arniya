@@ -40,7 +40,8 @@ $zipPath = $distDir . "/dtbrand-production-{$stamp}.zip";
 $excludeDirs = [
     '.git', '.github', '.uix', '.vscode', '.idea', '.antigravity', '.gemini', '.agents', '.codex',
     'node_modules', 'vendor', 'tests', 'scripts', 'backups', 'scratch',
-    'dist', 'storage/logs', 'storage/cron-locks', 'DT Brand', 'DT Brand New', 'AI', 'docs',
+    'dist', 'storage/logs', 'storage/cron-locks', 'storage/sessions', 'storage/rate-limits',
+    'DT Brand', 'DT Brand New', 'AI', 'docs',
     '.phpunit.cache', '.phpunit-cache', 'build',
 ];
 $excludeFiles = [

@@ -397,3 +397,9 @@
 - Missing or invalid prices now display “Price on request”; Quick View disables add-to-bag and buy-now actions until a positive saved price exists, and its WhatsApp request no longer invents a zero price. Valid prices keep the existing role-filtered amount.
 - Added PHP source regressions plus Playwright coverage for missing-product fail-closed behavior and price/attribute unknown states in both modals.
 - Validation: PHPUnit (238 tests, 1,463 assertions), comprehensive application suite (387/387), API security suite (325/325), changed PHP syntax checks, E2E JavaScript syntax, and `git diff --check` passed. Browser execution is delegated to the GitHub candidate workflow after push; no live store or production database was used.
+
+## 395. Keep runtime sessions and rate-limit state out of release packages
+
+- Both the Hostinger deployment ZIP builder and the CI production package builder traversed `storage/`, which could package local PHP sessions and hashed rate-limit state. They now explicitly exclude `storage/sessions` and `storage/rate-limits`; the deployment-folder builder already omits the storage tree and creates only empty runtime log directories.
+- Added regressions for both ZIP builders. Built and inspected both archive types locally: deploy ZIP (760 entries) and production package (769 entries) passed `unzip -t`; neither included `.env`, vendor/dependency folders, storage sessions, or rate-limit state. Required deployment routes and metadata were present in the Hostinger ZIP.
+- No customer session was opened or modified and no live server was contacted.
