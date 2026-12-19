@@ -86,6 +86,39 @@ final class WishlistManagerTest extends TestCase
         $this->assertFalse(WishlistManager::clearWishlist(5));
     }
 
+    public function testRegisteredWishlistReadReportsDatabaseQueryFailure(): void
+    {
+        $pdo = $this->createWishlistDatabase();
+        $pdo->exec('DROP TABLE wishlist_items');
+        Database::setPdo($pdo, false);
+
+        $items = WishlistManager::getWishlist(5, 'customer', [1]);
+
+        $this->assertSame([], $items);
+        $this->assertSame('query_error', WishlistManager::getLastReadStatus());
+    }
+
+    public function testRegisteredWishlistReadReportsUnavailableStorage(): void
+    {
+        Database::setPdo(null, true);
+
+        $items = WishlistManager::getWishlist(5, 'customer', [1]);
+
+        $this->assertSame([], $items);
+        $this->assertSame('storage_unavailable', WishlistManager::getLastReadStatus());
+    }
+
+    public function testGuestWishlistReadReportsSessionSource(): void
+    {
+        $pdo = $this->createWishlistDatabase(false);
+        Database::setPdo($pdo, false);
+
+        $items = WishlistManager::getWishlist(0, 'guest', [1]);
+
+        $this->assertCount(1, $items);
+        $this->assertSame('session', WishlistManager::getLastReadStatus());
+    }
+
     public function testGuestWishlistOperationsRemainSessionBased(): void
     {
         $pdo = $this->createWishlistDatabase(false);

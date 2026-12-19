@@ -15,6 +15,14 @@ require_once __DIR__ . '/Auth.php';
  */
 class WishlistManager
 {
+    private static string $lastReadStatus = 'unknown';
+
+    /** Report whether the most recent wishlist read came from durable storage or a guest session. */
+    public static function getLastReadStatus(): string
+    {
+        return self::$lastReadStatus;
+    }
+
     /**
      * Check whether a user is authorized to view or modify a given customer's wishlist (IDOR Protection)
      *
@@ -81,10 +89,18 @@ class WishlistManager
      */
     public static function getWishlist(int $customerId, string $userRole = 'guest', array $sessionItems = []): array
     {
+        if ($customerId < 0) {
+            self::$lastReadStatus = 'invalid_customer';
+            return [];
+        }
         $db = Database::getConnection();
         $productVariantsMap = []; // [productId => [variantId, ...]]
 
-        if ($customerId > 0 && $db !== null && !Database::isMockMode()) {
+        if ($customerId > 0) {
+            if ($db === null || Database::isMockMode()) {
+                self::$lastReadStatus = 'storage_unavailable';
+                return [];
+            }
             try {
                 $stmt = $db->prepare("
                     SELECT product_id, variant_id 
@@ -94,6 +110,7 @@ class WishlistManager
                 ");
                 $stmt->execute([$customerId]);
                 $dbRows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+                self::$lastReadStatus = 'database';
 
                 foreach ($dbRows as $r) {
                     $pid = (int)($r['product_id'] ?? 0);
@@ -109,7 +126,11 @@ class WishlistManager
                 }
             } catch (\Throwable $e) {
                 error_log('[WishlistManager::getWishlist DB Error] ' . $e->getMessage());
+                self::$lastReadStatus = 'query_error';
+                return [];
             }
+        } else {
+            self::$lastReadStatus = 'session';
         }
 
         // Merge session items if guest or if user has session items not yet in DB
