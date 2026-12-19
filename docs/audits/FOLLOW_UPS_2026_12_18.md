@@ -576,3 +576,10 @@
 - Centralized the COD fee lookup in `OrderManager::getConfiguredOrderPaymentFee()` and reused it both for order persistence and the create-order page. The preview now shows the fee and includes it in the estimate only for COD; inactive COD and legacy schemas without `payment_fee` keep the fee at zero.
 - Added SQLite coverage for active COD configuration, non-COD methods, inactive COD, and a legacy orders schema without the fee column.
 - Validation: payment admin suite (186/186), API security suite (353/353), PHPStan (0 errors), PHP syntax lint, manual-order JavaScript parse, admin page smoke check (167 pages, 0 fatals), and `git diff --check` passed.
+
+## 420. Enable variant selection in manual order creation
+
+- The manual order form sent product and quantity only, while the shared order engine requires a valid active variant for variant-enabled single-piece products. Admins therefore could not create orders for products with color/size variants.
+- Added a per-line color/size selector populated with the active variant ID, SKU, and stock. Variant-enabled lines require a selection, include its ID and dimensions in the request, and check both aggregate product stock and selected-variant stock. Zero-stock variants are disabled; full-set lines keep their existing all-variants behavior.
+- Added payment-admin regression assertions for the variant payload, required selection, and stock checks.
+- Validation: payment admin suite (188/188), API security suite (353/353), OrderManager PHPUnit (27 tests, 194 assertions), ProductCatalog PHPUnit (44 tests, 296 assertions), PHPStan (0 errors), changed-file PHP lint, manual-order inline JavaScript parse, admin page smoke check (167 pages, 0 fatals), and `git diff --check` passed. Runtime order storage remains guarded by the existing server-side variant ownership and conditional stock reservation checks.

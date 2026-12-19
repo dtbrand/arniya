@@ -37,6 +37,7 @@ class PaymentAdminTestSuite
         $this->testSecretMasking();
         $this->testGatewayConfigSaveHardening();
         $this->testManualOrderCodFeePreview();
+        $this->testManualOrderVariantSelection();
         $this->testWebhookHmacVerification();
         $this->testRazorpayWebhookPayloadValidation();
         $this->testCashfreeWebhookPayloadValidation();
@@ -185,6 +186,28 @@ class PaymentAdminTestSuite
         } finally {
             Database::setPdo($previousPdo, $previousMock);
         }
+    }
+
+    private function testManualOrderVariantSelection(): void
+    {
+        echo "\n── 1c. Manual Order Variant Selection ──\n";
+        $createPage = (string)file_get_contents(__DIR__ . '/../admin/orders/create.php');
+        $this->assert(
+            'Manual order form exposes active variant color, size, SKU, and stock to the picker',
+            str_contains($createPage, "'variants' => array_values(array_map(static function (array \$variant): array")
+                && str_contains($createPage, "'color' => (string)(\$variant['color']")
+                && str_contains($createPage, "'size' => (string)(\$variant['size']")
+                && str_contains($createPage, "'stock_qty' => max(0, (int)(\$variant['stock_qty']")
+                && str_contains($createPage, "class=\"dt-line-variant\"")
+        );
+        $this->assert(
+            'Variant-based manual order lines require a choice and submit the server-validated variant ID and dimensions',
+            str_contains($createPage, 'variantSelect.required = variants.length > 0')
+                && str_contains($createPage, "orderItem.variant_id = Number(variant.id)")
+                && str_contains($createPage, "orderItem.color = String(variant.color || '')")
+                && str_contains($createPage, "orderItem.size = String(variant.size || '')")
+                && str_contains($createPage, 'qty > Number(variant.stock_qty || 0)')
+        );
     }
 
     private function testWebhookHmacVerification(): void

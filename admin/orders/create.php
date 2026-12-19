@@ -35,6 +35,16 @@ $productPayload = array_map(static function (array $p): array {
         'name' => (string)($p['name'] ?? ($p['title'] ?? 'Product')),
         'selling_type' => (string)($p['selling_type'] ?? 'single_piece'),
         'stock_qty' => (int)($p['stock_qty'] ?? ($p['stock'] ?? 0)),
+        'variants' => array_values(array_map(static function (array $variant): array {
+            return [
+                'id' => (int)($variant['id'] ?? ($variant['variant_id'] ?? 0)),
+                'color' => (string)($variant['color'] ?? ($variant['color_name'] ?? '')),
+                'size' => (string)($variant['size'] ?? ($variant['size_name'] ?? '')),
+                'sku' => (string)($variant['sku'] ?? ''),
+                'stock_qty' => max(0, (int)($variant['stock_qty'] ?? 0)),
+                'status' => strtolower((string)($variant['status'] ?? 'active')),
+            ];
+        }, array_values(array_filter($p['variants'] ?? [], 'is_array')))),
         'customer_price' => (float)($p['customer_price'] ?? $p['retail_price'] ?? 0),
         'effective_customer_price' => (float)($p['effective_customer_price'] ?? $p['effective_price'] ?? 0),
         'retail_price' => (float)($p['retail_price'] ?? 0),
@@ -120,6 +130,24 @@ $productPayload = array_map(static function (array $p): array {
             border-radius: 8px;
             background: #FAF8F4;
         }
+        .dt-line-product-group {
+            display: flex;
+            min-width: 0;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .dt-line-product-group select,
+        .dt-line-qty {
+            width: 100%;
+            min-width: 0;
+            min-height: 36px;
+            border: 1px solid #D6D3D1;
+            border-radius: 6px;
+            padding: 6px 8px;
+            background: #FFFFFF;
+            color: #1F2937;
+            font: 600 12px 'Inter', 'Plus Jakarta Sans', sans-serif;
+        }
         .dt-money-cell {
             display: inline-flex;
             align-items: center;
@@ -180,6 +208,9 @@ $productPayload = array_map(static function (array $p): array {
         @media (max-width: 680px) {
             .dt-line-row {
                 grid-template-columns: 1fr 76px;
+            }
+            .dt-line-product-group {
+                grid-column: 1 / -1;
             }
             .dt-line-row .dt-price-preview,
             .dt-line-row .dt-line-total,
@@ -372,24 +403,74 @@ window.DT_ORDER_COD_HANDLING_FEE = <?= json_encode($codHandlingFee, JSON_PRESERV
         return products.find(function(p) { return String(p.id) === String(id); }) || null;
     }
 
+    function getSellableVariants(product) {
+        if (!product || product.selling_type === 'full_set' || !Array.isArray(product.variants)) return [];
+        return product.variants.filter(function(variant) {
+            return Number(variant.id || 0) > 0
+                && String(variant.status || 'active').toLowerCase() === 'active'
+                && (String(variant.color || '').trim() !== '' || String(variant.size || '').trim() !== '');
+        });
+    }
+
+    function getSelectedVariant(product, variantId) {
+        return getSellableVariants(product).find(function(variant) {
+            return String(variant.id) === String(variantId);
+        }) || null;
+    }
+
+    function configureVariantSelect(row) {
+        const product = getProduct(row.querySelector('.dt-line-product').value);
+        const variantSelect = row.querySelector('.dt-line-variant');
+        const variants = getSellableVariants(product);
+        variantSelect.replaceChildren();
+
+        const placeholder = document.createElement('option');
+        placeholder.value = '';
+        placeholder.textContent = variants.length ? 'Select color / size' : 'No variant required';
+        variantSelect.appendChild(placeholder);
+
+        variants.forEach(function(variant) {
+            const option = document.createElement('option');
+            option.value = String(variant.id);
+            const details = [variant.color, variant.size].filter(function(value) { return String(value || '').trim() !== ''; }).join(' / ');
+            const sku = String(variant.sku || '').trim();
+            const stock = Math.max(0, Number(variant.stock_qty || 0));
+            option.textContent = (details || sku || 'Variant') + (sku && details ? ' · ' + sku : '') + ' · Stock ' + stock;
+            option.disabled = stock <= 0;
+            variantSelect.appendChild(option);
+        });
+
+        variantSelect.value = '';
+        variantSelect.required = variants.length > 0;
+        variantSelect.disabled = variants.length === 0;
+        variantSelect.hidden = variants.length === 0;
+    }
+
     function rowTemplate() {
         lineSeq += 1;
-        const options = ['<option value="">Select product</option>'].concat(products.map(function(p) {
-            const label = (p.sku ? p.sku + ' - ' : '') + p.name;
-            return '<option value="' + p.id + '">' + escapeHtml(label) + '</option>';
-        })).join('');
-
         const row = document.createElement('div');
         row.className = 'dt-line-row';
         row.dataset.line = String(lineSeq);
         row.innerHTML =
-            '<select class="dt-line-product" required>' + options + '</select>' +
+            '<div class="dt-line-product-group"><select class="dt-line-product" required><option value="">Select product</option></select><select class="dt-line-variant" aria-label="Product color and size" hidden disabled><option value="">No variant required</option></select></div>' +
             '<input class="dt-line-qty" type="number" min="1" step="1" value="1" required>' +
             '<div class="dt-money-cell dt-price-preview"><svg viewBox="0 0 24 24"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg><span>0</span></div>' +
             '<div class="dt-money-cell dt-line-total"><svg viewBox="0 0 24 24"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg><span>0</span></div>' +
             '<div class="dt-remove-wrap"><button type="button" class="dt-btn dt-btn-pale dt-line-remove" title="Remove item" style="width:32px;height:32px;padding:0;"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button></div>';
 
-        row.querySelector('.dt-line-product').addEventListener('change', recalc);
+        const productSelect = row.querySelector('.dt-line-product');
+        products.forEach(function(product) {
+            const option = document.createElement('option');
+            option.value = String(product.id);
+            option.textContent = (product.sku ? product.sku + ' - ' : '') + product.name;
+            productSelect.appendChild(option);
+        });
+
+        productSelect.addEventListener('change', function() {
+            configureVariantSelect(row);
+            recalc();
+        });
+        row.querySelector('.dt-line-variant').addEventListener('change', recalc);
         row.querySelector('.dt-line-qty').addEventListener('input', recalc);
         row.querySelector('.dt-line-remove').addEventListener('click', function() {
             row.remove();
@@ -398,12 +479,6 @@ window.DT_ORDER_COD_HANDLING_FEE = <?= json_encode($codHandlingFee, JSON_PRESERV
         });
 
         return row;
-    }
-
-    function escapeHtml(text) {
-        return String(text || '').replace(/[&<>"']/g, function(ch) {
-            return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' })[ch];
-        });
     }
 
     function addLine() {
@@ -461,6 +536,12 @@ window.DT_ORDER_COD_HANDLING_FEE = <?= json_encode($codHandlingFee, JSON_PRESERV
             const product = getProduct(row.querySelector('.dt-line-product').value);
             if (!product) return;
             const qty = Math.max(1, parseInt(row.querySelector('.dt-line-qty').value || '1', 10));
+            const requiredVariants = getSellableVariants(product);
+            const variant = getSelectedVariant(product, row.querySelector('.dt-line-variant').value);
+            if (requiredVariants.length && !variant) {
+                itemIssue = 'Choose an available color and size for each variant-based product.';
+                return;
+            }
             if (product.selling_type === 'full_set' && !['wholesale', 'retailer'].includes(channel)) {
                 itemIssue = 'Full Set products can only be ordered through the Wholesale or Retailer channel.';
             }
@@ -469,14 +550,20 @@ window.DT_ORDER_COD_HANDLING_FEE = <?= json_encode($codHandlingFee, JSON_PRESERV
                 itemIssue = 'Wholesale quantities must match a whole multiple of each product’s minimum lot.';
             }
             const physicalQty = product.selling_type === 'full_set' ? qty * Math.max(1, Number(product.full_set_pieces || 1)) : qty;
-            if (physicalQty > Number(product.stock_qty || 0)) {
+            if (physicalQty > Number(product.stock_qty || 0) || (variant && qty > Number(variant.stock_qty || 0))) {
                 itemIssue = 'One or more selected products do not have enough recorded stock for the requested quantity.';
             }
-            items.push({
+            const orderItem = {
                 id: product.id,
                 quantity: qty,
                 price: productPrice(product, channel)
-            });
+            };
+            if (variant) {
+                orderItem.variant_id = Number(variant.id);
+                orderItem.color = String(variant.color || '');
+                orderItem.size = String(variant.size || '');
+            }
+            items.push(orderItem);
         });
 
         if (!items.length) {
