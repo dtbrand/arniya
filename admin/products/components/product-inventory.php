@@ -46,7 +46,7 @@ $stBadge = trim((string)($prod['badge'] ?? ''));
                 <label class="adm-form-label" for="pFormStock">Total Available Stock (Units)</label>
                 <input type="number" min="0" step="1" id="pFormStock" class="adm-form-input" placeholder="e.g. 50"
                        value="<?php echo isset($prod['stock_qty']) ? (int)$prod['stock_qty'] : ''; ?>" style="font-weight:700;">
-                <small style="font-size:10px; color:#64748B;">Central warehouse units in stock.</small>
+                <small style="font-size:10px; color:#64748B;">Aggregate units include stock assigned to variants; the total cannot be lower than their combined quantity.</small>
             </div>
 
             <!-- 3. Shop Ribbon Badge -->

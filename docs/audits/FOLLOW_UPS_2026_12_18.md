@@ -180,3 +180,10 @@
 - ProductCatalog now checks the saved variant total under the product transaction lock and rejects product-level reductions that would undercut it. Variant quantities remain unchanged for a product-level correction. The picker now shows the derived unassigned quantity and explains any legacy mismatch.
 - Added regression coverage for blocked over-reduction, a valid correction down to the variant total, matching ledger values, and the three inventory forms showing the product total. CI now runs the inventory ledger suite with shipping tests.
 - Validation: inventory ledger suite (47/47), cart/checkout stock safety (38/38), PHPUnit (174 tests, 1,116 assertions), Admin Comprehensive (181/181), comprehensive app suite (386/386), full workspace PHP lint (2,206 files), JavaScript syntax, and git diff --check passed. Test writes used isolated SQLite fixtures; no saved product stock was changed.
+
+## 363. Apply the variant stock floor to direct product edits
+
+- The inventory adjustment endpoint now protects the product aggregate, but the product editor also writes products.stock_qty directly. That route could still lower the total below variant balances.
+- ProductCatalog update now validates explicit aggregate stock edits against either the persisted variant sum or the submitted replacement variant quantities before writing. Invalid edits leave both the product and variants unchanged. The editor copy now identifies product stock as an aggregate and states the lower bound.
+- Added PHPUnit regression coverage for undercutting existing variants, rejecting an edit whose submitted variant total is higher than the aggregate, and accepting a matching aggregate plus variant edit.
+- Validation: ProductCatalog tests (27 tests, 185 assertions), full PHPUnit (175 tests, 1,124 assertions), inventory ledger (47/47), Admin Comprehensive (181/181), comprehensive app suite (386/386), full workspace PHP lint (2,206 files), and git diff --check passed. Tests used isolated SQLite fixtures; no saved product stock was changed.

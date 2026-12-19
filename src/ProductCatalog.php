@@ -2302,6 +2302,33 @@ class ProductCatalog
             }
             $targetStock = array_key_exists('stock_qty', $data) ? max(0, (int)$data['stock_qty']) : (int)$originalStock;
             $productStockWasIntentionallyChanged = $targetStock !== (int)$originalStock;
+            if ($productStockWasIntentionallyChanged
+                && self::tableHasColumn($pdo, 'product_variants', 'product_id')
+                && self::tableHasColumn($pdo, 'product_variants', 'stock_qty')) {
+                if ($variants !== null) {
+                    // A complete variant payload replaces/updates this set.
+                    // Omitted rows that can be archived or deleted have zero stock.
+                    $assignedVariantQty = 0;
+                    foreach ($variants as $variant) {
+                        if (!is_array($variant)) continue;
+                        $color = trim((string)($variant['color'] ?? $variant['color_name'] ?? ''));
+                        $size = trim((string)($variant['size'] ?? $variant['size_name'] ?? ''));
+                        if ($color === '' && $size === '') continue;
+                        $assignedVariantQty += max(0, (int)($variant['stock_qty'] ?? $variant['stock'] ?? 0));
+                    }
+                } else {
+                    $variantTotalStmt = $pdo->prepare('SELECT COALESCE(SUM(stock_qty), 0) FROM product_variants WHERE product_id = ?');
+                    $variantTotalStmt->execute([$id]);
+                    $assignedVariantQty = max(0, (int)$variantTotalStmt->fetchColumn());
+                }
+                if ($targetStock < $assignedVariantQty) {
+                    if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
+                    return [
+                        'success' => false,
+                        'message' => "Total product stock cannot be lower than the {$assignedVariantQty} units assigned to variants; no changes were saved."
+                    ];
+                }
+            }
             if (!empty($fields)) {
                 $params[] = $id;
                 $stmt = $pdo->prepare("UPDATE products SET " . implode(', ', $fields) . " WHERE id = ?");

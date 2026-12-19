@@ -793,6 +793,31 @@ class ProductCatalogTest extends TestCase
         $this->assertEquals('/assets/images/kanji-primary.jpg', $updated['images'][0]);
     }
 
+    public function testDirectProductStockEditCannotUndercutExistingOrSubmittedVariantTotals(): void
+    {
+        $pdo = $this->createSqliteCatalog();
+        $this->seedCatalog($pdo);
+        Database::setPdo($pdo, false);
+
+        $belowExisting = ProductCatalog::update(1, ['stock_qty' => 34]);
+        $this->assertFalse($belowExisting['success']);
+        $this->assertSame(35, (int)$pdo->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn());
+
+        $reducedVariants = [
+            ['id' => 1, 'color' => 'Royal Crimson', 'size' => 'Free Size', 'sku' => 'DT-KANJI-01-CRIMSON', 'stock_qty' => 10],
+            ['id' => 2, 'color' => 'Peacock Blue', 'size' => 'Free Size', 'sku' => 'DT-KANJI-01-BLUE', 'stock_qty' => 10],
+        ];
+        $belowSubmitted = ProductCatalog::update(1, ['stock_qty' => 19, 'variants' => $reducedVariants]);
+        $this->assertFalse($belowSubmitted['success']);
+        $this->assertSame(35, (int)$pdo->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn());
+        $this->assertSame([20, 15], array_map('intval', $pdo->query('SELECT stock_qty FROM product_variants WHERE product_id = 1 ORDER BY id')->fetchAll(PDO::FETCH_COLUMN)));
+
+        $valid = ProductCatalog::update(1, ['stock_qty' => 20, 'variants' => $reducedVariants]);
+        $this->assertTrue($valid['success'], $valid['message'] ?? 'The valid aggregate stock edit failed.');
+        $this->assertSame(20, (int)$pdo->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn());
+        $this->assertSame(20, (int)$pdo->query('SELECT SUM(stock_qty) FROM product_variants WHERE product_id = 1')->fetchColumn());
+    }
+
     public function testVariantEditsKeepStableIdsAuditStockAndArchiveReferencedRows(): void
     {
         $pdo = $this->createSqliteCatalog();
