@@ -138,6 +138,7 @@ class OrderManagerTest extends TestCase
             CREATE TABLE orders (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 order_number TEXT NOT NULL UNIQUE,
+                idempotency_key TEXT DEFAULT NULL UNIQUE,
                 customer_id INTEGER DEFAULT 0,
                 customer_name TEXT NOT NULL,
                 customer_phone TEXT NOT NULL,
@@ -321,6 +322,7 @@ class OrderManagerTest extends TestCase
 
         $orderData = [
             'customer_id' => 101,
+            'idempotency_key' => 'sqlite-order-retry-201',
             'customer_name' => 'Meera Patel',
             'customer_phone' => '9876500001',
             'channel' => 'retail',
@@ -339,6 +341,19 @@ class OrderManagerTest extends TestCase
         $this->assertEquals(24000.00, $order['pricing']['subtotal']);
         $this->assertEquals(1200.00, $order['pricing']['gst']);
         $this->assertEquals(25200.00, $order['total_amount']);
+
+        $retry = OrderManager::createOrder($orderData);
+        $this->assertTrue($retry['success']);
+        $this->assertTrue($retry['reused']);
+        $this->assertSame($order['id'], $retry['id']);
+        $this->assertSame($order['order_number'], $retry['order_number']);
+
+        $pdo->prepare("UPDATE orders SET payment_status = 'paid' WHERE id = ?")->execute([$order['id']]);
+        $paidRetry = OrderManager::createOrder($orderData);
+        $this->assertTrue($paidRetry['success']);
+        $this->assertTrue($paidRetry['reused']);
+        $this->assertSame($order['id'], $paidRetry['id']);
+        $this->assertSame(1, (int)$pdo->query('SELECT COUNT(*) FROM orders')->fetchColumn());
 
         // Check stock was decremented from 50 to 45
         $stock = (int)$pdo->query("SELECT stock_qty FROM products WHERE id = 201")->fetchColumn();

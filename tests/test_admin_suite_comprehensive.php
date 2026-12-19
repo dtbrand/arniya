@@ -229,7 +229,7 @@ if ($activePdo === null || Database::isMockMode()) {
             courier_name TEXT,
             tracking_number TEXT,
             notes TEXT,
-            idempotency_key TEXT,
+            idempotency_key TEXT UNIQUE,
             stock_decremented INTEGER DEFAULT 0,
             created_at TEXT,
             updated_at TEXT
