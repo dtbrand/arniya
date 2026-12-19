@@ -323,6 +323,29 @@ class ProductCatalogTest extends TestCase
         $this->assertSame([], $products);
     }
 
+    public function testUnfilteredPageUsesPublicRoleVisibilityAndBoundedHydration(): void
+    {
+        $pdo = $this->createSqliteCatalog();
+        $this->seedCatalog($pdo);
+        Database::setPdo($pdo, false);
+
+        $guestPage = ProductCatalog::getUnfilteredPageForRole('guest', 1, 0);
+        $this->assertSame(1, $guestPage['total_count']);
+        $this->assertCount(1, $guestPage['products']);
+        $this->assertSame('DT-KANJI-01', $guestPage['products'][0]['sku']);
+        $this->assertNull($guestPage['products'][0]['wholesale_price']);
+
+        $wholesalePage = ProductCatalog::getUnfilteredPageForRole('wholesale', 1, 1);
+        $this->assertSame(2, $wholesalePage['total_count']);
+        $this->assertCount(1, $wholesalePage['products']);
+        $this->assertSame('DT-BANAR-02', $wholesalePage['products'][0]['sku']);
+        $this->assertSame(4, count($wholesalePage['products'][0]['variants']));
+
+        $outOfRangePage = ProductCatalog::getUnfilteredPageForRole('wholesale', 1, 100);
+        $this->assertSame(2, $outOfRangePage['total_count']);
+        $this->assertSame([], $outOfRangePage['products']);
+    }
+
     public function testGetByIdReturnsNullWhenMissingOrOffline(): void
     {
         Database::setPdo(null, true);

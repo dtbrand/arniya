@@ -656,6 +656,7 @@ run_test("Sec55.4j2: Product listing caps page size and reports pagination metad
     $developerRegistry = (string)file_get_contents(__DIR__ . '/../src/DeveloperManager.php');
     $apiDocs = (string)file_get_contents(__DIR__ . '/../API.md');
     $openApi = (string)file_get_contents(__DIR__ . '/../docs/openapi.yaml');
+    $productApi = (string)file_get_contents(__DIR__ . '/../api/products.php');
     return $oversized['status'] === 200
         && ($oversized['json']['limit'] ?? null) === 100
         && ($oversized['json']['offset'] ?? null) === 12
@@ -668,7 +669,31 @@ run_test("Sec55.4j2: Product listing caps page size and reports pagination metad
         && str_contains($developerRegistry, "'name' => 'offset'")
         && str_contains($apiDocs, 'accepts `offset` (0–1,000,000)')
         && str_contains($openApi, 'total_count:')
-        && str_contains($openApi, 'has_more:');
+        && str_contains($openApi, 'has_more:')
+        && str_contains($productApi, 'ProductCatalog::getUnfilteredPageForRole($userRole, $limit, $offset, $isAdmin)')
+        && str_contains($productApi, "if (\$sort === 'recommended' && count(\$criteria) === 1)");
+});
+run_test("Sec55.4j2c: Unfiltered product API pages bound reads and preserve public visibility", function() {
+    $setup = [
+        "CREATE TABLE products (id INTEGER PRIMARY KEY, sku TEXT, title TEXT, slug TEXT, category_id INTEGER, category_name TEXT, brand_id INTEGER, mrp REAL, retail_price REAL, customer_price REAL, customer_sale_price REAL, sale_price REAL, wholesale_price REAL, reseller_price REAL, stock_qty INTEGER, primary_image TEXT, status TEXT, selling_type TEXT, description TEXT, moq_single INTEGER, moq_half_set INTEGER, moq_full_set INTEGER, moq_master_bale INTEGER)",
+        "INSERT INTO products (id,sku,title,slug,category_id,category_name,mrp,retail_price,wholesale_price,reseller_price,stock_qty,status,selling_type) VALUES (1,'SKU-1','Public One','public-one',1,'Sarees',100,90,70,80,3,'in_stock','single_piece'),(2,'SKU-2','Trade Set','trade-set',1,'Sarees',200,180,140,160,4,'low_stock','full_set'),(3,'SKU-3','Draft Product','draft-product',1,'Sarees',300,280,240,260,2,'draft','single_piece'),(4,'SKU-4','Public Two','public-two',1,'Sarees',400,380,340,360,5,'out_of_stock','single_piece')",
+        "CREATE TABLE product_media (id INTEGER PRIMARY KEY, product_id INTEGER, image_url TEXT, is_primary INTEGER, sort_order INTEGER)",
+        "CREATE TABLE product_variants (id INTEGER PRIMARY KEY, product_id INTEGER, status TEXT, sku TEXT, color_name TEXT, size_name TEXT, stock_qty INTEGER, price REAL, retail_price REAL, retailer_price REAL, wholesale_price REAL, reseller_price REAL, retail_sale_price REAL, retailer_sale_price REAL, wholesale_sale_price REAL, reseller_sale_price REAL, customer_price REAL, customer_sale_price REAL, full_set_retailer_price REAL, full_set_wholesale_price REAL, full_set_retailer_sale_price REAL, full_set_wholesale_sale_price REAL, selling_type TEXT, image TEXT)",
+        "CREATE TABLE reviews (id INTEGER PRIMARY KEY, product_id INTEGER, status TEXT, rating INTEGER)"
+    ];
+    $firstPage = invoke_endpoint('api/products.php', null, ['limit' => '1'], [], [], $setup);
+    $secondPage = invoke_endpoint('api/products.php', null, ['limit' => '1', 'offset' => '1'], [], [], $setup);
+    $firstProduct = $firstPage['json']['products'][0] ?? [];
+    return $firstPage['status'] === 200
+        && ($firstPage['json']['total_count'] ?? null) === 2
+        && ($firstPage['json']['count'] ?? null) === 1
+        && ($firstPage['json']['has_more'] ?? null) === true
+        && ($firstProduct['id'] ?? null) === 1
+        && array_key_exists('wholesale_price', $firstProduct)
+        && $firstProduct['wholesale_price'] === null
+        && $secondPage['status'] === 200
+        && ($secondPage['json']['products'][0]['id'] ?? null) === 4
+        && ($secondPage['json']['has_more'] ?? null) === false;
 });
 run_test("Sec55.4j2a: Product listing rejects malformed identity and text filters", function() {
     $role = invoke_endpoint('api/products.php', null, ['role' => ['admin']]);
