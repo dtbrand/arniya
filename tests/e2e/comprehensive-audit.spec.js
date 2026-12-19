@@ -84,6 +84,57 @@ test.describe('DT Brand\'s Master Comprehensive E2E & Real-World UI Audit', () =
     }
   });
 
+  test('3a. Account wishlist replaces stale device items with an authoritative empty list', async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('dtbrands_wishlist', JSON.stringify([{ id: 88001, name: 'Stale device item' }]));
+      Object.defineProperty(window, 'DT_CURRENT_USER', {
+        configurable: true,
+        get: () => ({ id: 88002, name: 'Wishlist QA', type: 'customer' }),
+        set: () => {},
+      });
+    });
+    await page.route('**/api/wishlist.php**', route => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ success: true, items: [] }),
+    }));
+
+    await page.goto('/wishlist.php', { waitUntil: 'domcontentloaded' });
+    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('dtbrands_wishlist') || '[]'))).toEqual([]);
+    await expect(page.locator('#wishlistEmptyState')).toBeVisible();
+  });
+
+  test('3b. Failed account wishlist writes restore confirmed state and show feedback', async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('dtbrands_wishlist', '[]');
+      Object.defineProperty(window, 'DT_CURRENT_USER', {
+        configurable: true,
+        get: () => ({ id: 88003, name: 'Wishlist QA', type: 'customer' }),
+        set: () => {},
+      });
+    });
+    await page.route('**/api/wishlist.php**', route => {
+      if (route.request().method() === 'POST') {
+        return route.fulfill({
+          status: 503,
+          contentType: 'application/json',
+          body: JSON.stringify({ success: false, error: 'wishlist_storage_unavailable' }),
+        });
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: true, items: [] }),
+      });
+    });
+
+    await page.goto('/wishlist.php', { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => typeof window.dtToggleWishlist === 'function');
+    await page.evaluate(() => window.dtToggleWishlist({ id: 88004, name: 'Unsaved item', price: 100 }));
+    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('dtbrands_wishlist') || '[]'))).toEqual([]);
+    await expect(page.locator('#toastContainer')).toContainText('Wishlist sync could not be confirmed');
+  });
+
   test('4. Checkout Page: Multi-Gateway Payment Suite & Form Validation', async ({ page }) => {
     await page.goto('/checkout.php', { waitUntil: 'domcontentloaded' });
     await expect(page.locator('body')).toBeVisible();
