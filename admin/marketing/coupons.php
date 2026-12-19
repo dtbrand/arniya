@@ -17,6 +17,7 @@ require_once __DIR__ . '/../../src/AdminSecurityManager.php';
 
 use DTBrand\Database;
 use DTBrand\DiscountEngine;
+use DTBrand\AdminSecurityManager;
 
 $page_title = "Coupon Codes Studio";
 $active_nav = "marketing";

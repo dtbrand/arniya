@@ -508,3 +508,9 @@
 - The manager now returns requested, updated, and failed review IDs. The API validates a bounded list of positive IDs and reports complete, partial, and zero-update outcomes accurately. The pending queue removes only IDs confirmed updated by the server; failed rows remain selected and visible for retry.
 - Added regressions for mixed valid/missing review IDs and the client/API response contract.
 - Validation: review admin suite (88/88 assertions), API security suite (346/346), PHP syntax lint for changed files, and `git diff --check` passed. No live review records were changed.
+
+## 410. Import the namespaced permission manager in Coupon Studio
+
+- Coupon Studio loaded `DTBrand\AdminSecurityManager.php` but used `AdminSecurityManager` without importing its namespace. That left the three create/edit/delete permission checks resolving to a nonexistent global class and could fatal before the admin page rendered.
+- Added the correct `DTBrand\AdminSecurityManager` import and a regression in the coupon admin suite.
+- Validation: coupon and discounts suite (64/64), PHPStan (0 errors), changed-file PHP syntax checks, and `git diff --check` passed.
