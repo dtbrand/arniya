@@ -45,6 +45,8 @@ $textFieldsByAction = [
     'change_password' => ['current_password', 'new_password'],
     'forgot_password' => ['identity', 'phone', 'email'],
     'reset_password' => ['token', 'new_password'],
+    'admin_forgot_password' => ['email'],
+    'admin_reset_password' => ['token', 'new_password'],
 ];
 foreach (array_merge(['csrf_token', '_csrf'], $textFieldsByAction[$action] ?? []) as $field) {
     if (array_key_exists($field, $data) && !is_string($data[$field])) {
@@ -53,7 +55,7 @@ foreach (array_merge(['csrf_token', '_csrf'], $textFieldsByAction[$action] ?? []
         exit;
     }
 }
-$writeActions = ['register', 'login', 'admin_login', 'logout', 'admin_logout', 'update_profile', 'change_password', 'forgot_password', 'reset_password'];
+$writeActions = ['register', 'login', 'admin_login', 'logout', 'admin_logout', 'update_profile', 'change_password', 'forgot_password', 'reset_password', 'admin_forgot_password', 'admin_reset_password'];
 $readActions = ['session', 'me'];
 if (in_array($action, $writeActions, true)) {
     if ($method !== 'POST') {
@@ -81,13 +83,15 @@ if (in_array($action, $writeActions, true)) {
 $clientIp = $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
 
 // Apply rate limiting based on action
-if (in_array($action, ['login', 'register', 'forgot_password', 'reset_password', 'admin_login'], true)) {
+if (in_array($action, ['login', 'register', 'forgot_password', 'reset_password', 'admin_login', 'admin_forgot_password', 'admin_reset_password'], true)) {
     $limits = [
         'login' => [5, 15],           // 5 attempts per 15 min
         'register' => [3, 60],        // 3 per hour
         'forgot_password' => [2, 60], // 2 per hour
         'reset_password' => [3, 60],  // 3 per hour
         'admin_login' => [5, 15],     // 5 per 15 min
+        'admin_forgot_password' => [2, 60],
+        'admin_reset_password' => [3, 60],
     ];
     
     if (isset($limits[$action])) {
@@ -229,6 +233,27 @@ switch ($action) {
         if (!$res['success']) {
             http_response_code(400);
         }
+        echo json_encode($res);
+        break;
+
+    case 'admin_forgot_password':
+        $res = Auth::requestAdminPasswordReset(trim($data['email'] ?? ''));
+        if (!$res['success']) {
+            http_response_code(($res['error'] ?? '') === 'admin_password_reset_delivery_unavailable' ? 503 : 400);
+        }
+        echo json_encode($res);
+        break;
+
+    case 'admin_reset_password':
+        $token = trim($data['token'] ?? '');
+        $newPassword = $data['new_password'] ?? '';
+        if ($token === '' || $newPassword === '') {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'reset_fields_required', 'message' => 'Reset token and new password are required.']);
+            break;
+        }
+        $res = Auth::resetAdminPassword($token, $newPassword);
+        if (!$res['success']) http_response_code(($res['error'] ?? '') === 'storage_unavailable' ? 503 : 400);
         echo json_encode($res);
         break;
 

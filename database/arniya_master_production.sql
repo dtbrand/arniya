@@ -162,6 +162,8 @@ CREATE TABLE IF NOT EXISTS `users` (
     `role` ENUM('super_admin', 'admin', 'manager', 'staff') DEFAULT 'admin',
     `status` ENUM('active', 'inactive') DEFAULT 'active',
     `last_login` TIMESTAMP NULL DEFAULT NULL,
+    `reset_token` VARCHAR(100) DEFAULT NULL,
+    `reset_expires` TIMESTAMP NULL DEFAULT NULL,
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

@@ -9,7 +9,7 @@ use DTBrand\Database;
 
 $pdo = new PDO('sqlite::memory:');
 $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-$pdo->exec("CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, email TEXT, phone TEXT, password_hash TEXT, role TEXT, status TEXT, last_login TEXT, created_at TEXT)");
+$pdo->exec("CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, email TEXT, phone TEXT, password_hash TEXT, role TEXT, status TEXT, last_login TEXT, reset_token TEXT, reset_expires TEXT, created_at TEXT)");
 $pdo->exec("INSERT INTO users (id, name, email, phone, password_hash, role, status) VALUES (1, 'Owner', 'owner@example.test', NULL, '', 'super_admin', 'active'), (2, 'Second Owner', 'second@example.test', NULL, '', 'super_admin', 'active')");
 $pdo->exec("CREATE TABLE admin_sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT UNIQUE, user_id INTEGER, user_name TEXT, role TEXT, ip_address TEXT, user_agent TEXT, device_type TEXT, location TEXT, status TEXT, last_activity TEXT, created_at TEXT)");
 $pdo->exec("CREATE TABLE admin_login_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, attempted_identity TEXT, ip_address TEXT, user_agent TEXT, status TEXT, failure_reason TEXT, created_at TEXT)");
@@ -60,6 +60,13 @@ $currentSessionStatus = $pdo->prepare('SELECT status FROM admin_sessions WHERE s
 $currentSessionStatus->execute([session_id()]);
 $checks['global bulk revocation includes other admins sessions'] = $globalRevokedCount === 1 && $otherSessionStatus === 'revoked';
 $checks['global bulk revocation preserves the current session'] = $currentSessionStatus->fetchColumn() === 'active';
+$pdo->prepare("INSERT INTO admin_sessions (session_id, user_id, user_name, role, ip_address, user_agent, device_type, location, status, last_activity, created_at) VALUES (?, 1, 'Owner', 'super_admin', '127.0.0.4', 'Test Agent', 'desktop', 'Test', 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)")->execute(['manual-reset-revocation']);
+$pdo->prepare('UPDATE users SET reset_token = ?, reset_expires = ? WHERE id = 1')->execute(['pending-admin-reset-digest', date('Y-m-d H:i:s', time() + 300)]);
+$manualReset = $manager->resetUserPassword(1, 'ManualAdminPassword!123', 'Owner');
+$manualSessionStatus = $pdo->query("SELECT status FROM admin_sessions WHERE session_id = 'manual-reset-revocation'")->fetchColumn();
+$manualResetToken = $pdo->query('SELECT reset_token FROM users WHERE id = 1')->fetchColumn();
+$manualResetHash = $pdo->query('SELECT password_hash FROM users WHERE id = 1')->fetchColumn();
+$checks['manual admin password reset clears recovery tokens and revokes active sessions'] = !empty($manualReset['success']) && $manualSessionStatus === 'revoked' && $manualResetToken === null && password_verify('ManualAdminPassword!123', (string)$manualResetHash);
 $manager->recordSession(2, 'Second Owner', 'super_admin', 'record-id-revocation', '127.0.0.2', 'Test Agent');
 $recordIdQuery = $pdo->prepare("SELECT id FROM admin_sessions WHERE session_id = 'record-id-revocation'");
 $recordIdQuery->execute();
@@ -69,6 +76,7 @@ $recordIdStatus = $pdo->prepare('SELECT status FROM admin_sessions WHERE id = ?'
 $recordIdStatus->execute([$revocationRecordId]);
 $checks['session can be revoked by saved row id without returning its token'] = $revocationRecordId > 0 && $recordIdRevoked && $recordIdStatus->fetchColumn() === 'revoked';
 $pdo->exec("INSERT INTO admin_sessions (session_id, user_id, user_name, role, ip_address, user_agent, device_type, location, status, last_activity, created_at) VALUES ('stale-idle-session', 2, 'Second Owner', 'super_admin', '127.0.0.3', 'Test Agent', 'desktop', 'Test', 'active', datetime('now', '-3 hours'), datetime('now', '-4 hours'))");
+$manager->recordSession(2, 'Second Owner', 'super_admin', 'active-redacted-session', '127.0.0.4', 'Test Agent');
 $activeSessionRows = $manager->getActiveSessions();
 $staleRowStatus = $pdo->query("SELECT status FROM admin_sessions WHERE session_id = 'stale-idle-session'")->fetchColumn();
 $checks['session list marks records beyond the 2-hour idle timeout expired'] = $staleRowStatus === 'expired' && !in_array('stale-idle-session', array_column($activeSessionRows, 'session_id'), true);

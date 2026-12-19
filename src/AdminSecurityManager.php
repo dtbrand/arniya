@@ -832,17 +832,21 @@ class AdminSecurityManager
         if ($this->pdo !== null && !Database::isMockMode()) {
             $ownsTransaction = false;
             try {
-                $u = Database::fetchOne('SELECT id, name, email FROM users WHERE id = ? LIMIT 1', [$id]);
-                if (!$u) {
-                    return ['success' => false, 'message' => 'User account not found.'];
-                }
-
                 if (!$this->pdo->inTransaction()) {
                     $this->pdo->beginTransaction();
                     $ownsTransaction = true;
                 }
+                $lock = $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+                $lookup = $this->pdo->prepare('SELECT id, name, email FROM users WHERE id = ? LIMIT 1' . $lock);
+                $lookup->execute([$id]);
+                $u = $lookup->fetch(\PDO::FETCH_ASSOC);
+                if (!$u) {
+                    if ($ownsTransaction) $this->pdo->rollBack();
+                    return ['success' => false, 'message' => 'User account not found.'];
+                }
+
                 $hash = password_hash($newPassword, PASSWORD_BCRYPT);
-                $up = $this->pdo->prepare("UPDATE users SET password_hash = ? WHERE id = ?");
+                $up = $this->pdo->prepare("UPDATE users SET password_hash = ?, reset_token = NULL, reset_expires = NULL WHERE id = ?");
                 $up->execute([$hash, $id]);
 
                 // Terminate all existing sessions to enforce re-authentication
