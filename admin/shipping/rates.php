@@ -222,6 +222,23 @@ function showToastSafe(m, type) {
 
 function saveShippingRateMatrix() {
     var btn = document.getElementById('btnSaveRateMatrix');
+    var form = document.getElementById('shippingRatesForm');
+    if (!form || !form.checkValidity()) {
+        if (form) form.reportValidity();
+        return;
+    }
+
+    var invalidRate = null;
+    form.querySelectorAll('.rate-base, .rate-per-unit, .rate-free-threshold').forEach(function(input) {
+        if (!input.value.trim() || !Number.isFinite(input.valueAsNumber) || !input.checkValidity()) {
+            invalidRate = input;
+        }
+    });
+    if (invalidRate) {
+        invalidRate.reportValidity();
+        return;
+    }
+
     var originalHtml = btn.innerHTML;
     btn.disabled = true;
     btn.innerHTML = '<span>Saving...</span>';
@@ -234,9 +251,9 @@ function saveShippingRateMatrix() {
             zone_code: r.querySelector('.rate-zone-code').value,
             zone_name: r.querySelector('.rate-zone-name').value,
             coverage: r.querySelector('.rate-coverage').value,
-            base_rate: parseFloat(r.querySelector('.rate-base').value) || 0,
-            per_unit_rate: parseFloat(r.querySelector('.rate-per-unit').value) || 0,
-            free_threshold: parseFloat(r.querySelector('.rate-free-threshold').value) || 0,
+            base_rate: Number(r.querySelector('.rate-base').value),
+            per_unit_rate: Number(r.querySelector('.rate-per-unit').value),
+            free_threshold: Number(r.querySelector('.rate-free-threshold').value),
             sla: r.querySelector('.rate-sla').value
         });
     });

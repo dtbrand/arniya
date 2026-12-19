@@ -756,6 +756,17 @@ class OrderManagerTest extends TestCase
         $this->assertEquals(0, (int)$check);
     }
 
+    public function testDeleteOrderFailsClosedWhenStorageIsUnavailable(): void
+    {
+        $this->assertFalse(OrderManager::deleteOrder('DT-ORD-NO-STORAGE'));
+
+        $result = OrderManager::bulkDeleteOrders(['DT-ORD-NO-STORAGE', 'DT-ORD-ALSO-NO-STORAGE']);
+        $this->assertFalse($result['success']);
+        $this->assertSame(0, $result['deleted_count']);
+        $this->assertSame(2, $result['failed_count']);
+        $this->assertSame([], $result['deleted_ids']);
+    }
+
     public function testInMemorySqliteGetAllOrders(): void
     {
         $pdo = $this->createSqliteDatabase();

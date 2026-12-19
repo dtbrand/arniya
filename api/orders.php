@@ -551,6 +551,11 @@ try {
                 echo json_encode(['success' => false, 'message' => 'A valid order ID is required for deletion.']);
                 exit;
             }
+            if (Database::getConnection() === null || Database::isMockMode()) {
+                http_response_code(503);
+                echo json_encode(['success' => false, 'error' => 'storage_unavailable', 'message' => 'Order storage is unavailable; no order was deleted.']);
+                exit;
+            }
             $ok = OrderManager::deleteOrder($orderId);
             echo json_encode(['success' => $ok, 'order_id' => $orderId, 'message' => $ok
                 ? 'Order permanently deleted.'
@@ -572,6 +577,11 @@ try {
             if (count($orderIds) > 100) {
                 http_response_code(400);
                 echo json_encode(['success' => false, 'message' => 'Bulk deletion is limited to 100 orders per request.']);
+                exit;
+            }
+            if (Database::getConnection() === null || Database::isMockMode()) {
+                http_response_code(503);
+                echo json_encode(['success' => false, 'error' => 'storage_unavailable', 'message' => 'Order storage is unavailable; no orders were deleted.']);
                 exit;
             }
             $result = OrderManager::bulkDeleteOrders($orderIds);

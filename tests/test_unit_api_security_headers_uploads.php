@@ -3117,6 +3117,32 @@ run_test("Sec55.4z14b: Coupon actions use granular permissions and create does n
         && str_contains($couponApi, 'duplicate_coupon_code')
         && !str_contains($couponApi, 'ON DUPLICATE KEY UPDATE');
 });
+run_test("Sec55.4z14c: Coupon delete rolls back when its audit record cannot be written", function() {
+    $admin = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'name' => 'Test Owner', 'role' => 'super_admin'], 'csrf_token' => 'coupon-delete-csrf'];
+    $fixture = [
+        "CREATE TABLE coupons (id INTEGER PRIMARY KEY, code TEXT NOT NULL)",
+        "INSERT INTO coupons (id, code) VALUES (1, 'SAVE10')",
+        "CREATE TABLE coupon_audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, coupon_id INTEGER, coupon_code TEXT NOT NULL, action TEXT NOT NULL, actor TEXT, ip_address TEXT, details TEXT)",
+        "CREATE TRIGGER reject_coupon_audit BEFORE INSERT ON coupon_audit_logs BEGIN SELECT RAISE(FAIL, 'audit rejected'); END"
+    ];
+    $failedAudit = invoke_endpoint('api/coupons.php', $admin, [], [
+        'action' => 'delete', 'id' => '1', 'csrf_token' => 'coupon-delete-csrf'
+    ], [], $fixture, "SELECT (SELECT COUNT(*) FROM coupons WHERE id = 1) AS coupon_count, (SELECT COUNT(*) FROM coupon_audit_logs WHERE coupon_id = 1 AND action = 'deleted') AS audit_count");
+
+    $successFixture = array_slice($fixture, 0, 3);
+    $successfulDelete = invoke_endpoint('api/coupons.php', $admin, [], [
+        'action' => 'delete', 'id' => '1', 'csrf_token' => 'coupon-delete-csrf'
+    ], [], $successFixture, "SELECT (SELECT COUNT(*) FROM coupons WHERE id = 1) AS coupon_count, (SELECT COUNT(*) FROM coupon_audit_logs WHERE coupon_id = 1 AND action = 'deleted') AS audit_count");
+
+    return $failedAudit['status'] === 503
+        && ($failedAudit['json']['error'] ?? '') === 'coupon_delete_unavailable'
+        && (int)($failedAudit['inspect'][0]['coupon_count'] ?? -1) === 1
+        && (int)($failedAudit['inspect'][0]['audit_count'] ?? -1) === 0
+        && $successfulDelete['status'] === 200
+        && ($successfulDelete['json']['success'] ?? false) === true
+        && (int)($successfulDelete['inspect'][0]['coupon_count'] ?? -1) === 0
+        && (int)($successfulDelete['inspect'][0]['audit_count'] ?? -1) === 1;
+});
 run_test("Sec55.4z15: Review API rejects malformed IDs, pagination, and filters", function() {
     $id = invoke_endpoint('api/reviews.php', null, ['action' => 'inspect', 'id' => ['1']]);
     $limit = invoke_endpoint('api/reviews.php', null, ['action' => 'audit', 'limit' => ['50']]);
@@ -4904,6 +4930,19 @@ run_test("Sec61.8: Orders API validates actions, bulk IDs, order items, fees, an
         && $method['status'] === 405 && ($method['json']['error'] ?? '') === 'method_not_allowed';
 });
 
+run_test("Sec61.8a: Single and bulk order deletes check persistent storage before mutation", function() {
+    $api = (string)file_get_contents(__DIR__ . '/../api/orders.php');
+    $singleBranch = strstr($api, "if (\$action === 'delete')");
+    $singleBranch = $singleBranch !== false ? strstr($singleBranch, '// Bulk Delete Orders', true) : false;
+    $bulkBranch = strstr($api, "if (\$action === 'bulk_delete')");
+    $bulkBranch = $bulkBranch !== false ? strstr($bulkBranch, "if (\$action === 'bulk_update_status')", true) : false;
+    return $singleBranch !== false && $bulkBranch !== false
+        && str_contains($singleBranch, "Database::getConnection() === null || Database::isMockMode()")
+        && str_contains($singleBranch, "'error' => 'storage_unavailable'")
+        && str_contains($bulkBranch, "Database::getConnection() === null || Database::isMockMode()")
+        && str_contains($bulkBranch, "'error' => 'storage_unavailable'");
+});
+
 run_test("Sec61.9: Payment creation and verification bound order and gateway fields", function() {
     $session = ['csrf_token' => 'test-csrf'];
     $createLong = invoke_endpoint('api/payment/create_order.php', $session, [], ['gateway' => 'razorpay', 'order_number' => str_repeat('O', 129), 'csrf_token' => 'test-csrf']);
@@ -4932,6 +4971,14 @@ run_test("Sec61.10: Shipping API validates action, tracking, zone, shipment, and
         'action' => 'update_rates', 'csrf_token' => 'test-csrf',
         'rates' => [['zone_code' => 'W', 'zone_name' => 'West', 'base_rate' => 12.345, 'per_unit_rate' => 0, 'free_threshold' => 0]]
     ]);
+    $rateMissing = invoke_endpoint('api/shipping.php', $shippingAdmin, [], [
+        'action' => 'update_rates', 'csrf_token' => 'test-csrf',
+        'rates' => [['zone_code' => 'W', 'zone_name' => 'West', 'per_unit_rate' => 0, 'free_threshold' => 0]]
+    ]);
+    $rateBlank = invoke_endpoint('api/shipping.php', $shippingAdmin, [], [
+        'action' => 'update_rates', 'csrf_token' => 'test-csrf',
+        'rates' => [['zone_code' => 'W', 'zone_name' => 'West', 'base_rate' => '', 'per_unit_rate' => 0, 'free_threshold' => 0]]
+    ]);
     $manifest = invoke_endpoint('api/shipping.php', null, ['action' => 'get_shipments', 'limit' => ['100']]);
     $exception = invoke_endpoint('api/shipping.php', null, [], ['action' => 'resolve_exception', 'exception_id' => ['1']]);
     $method = invoke_endpoint('api/shipping.php', null, [], [], ['REQUEST_METHOD' => 'PATCH']);
@@ -4943,9 +4990,23 @@ run_test("Sec61.10: Shipping API validates action, tracking, zone, shipment, and
         && $zoneOverflow['status'] === 400 && ($zoneOverflow['json']['field'] ?? '') === 'free_threshold'
         && $rateExponent['status'] === 400
         && $ratePrecision['status'] === 400
+        && $rateMissing['status'] === 400
+        && $rateBlank['status'] === 400
         && $manifest['status'] === 400 && ($manifest['json']['error'] ?? '') === 'invalid_pagination_or_filter'
         && $exception['status'] === 400 && ($exception['json']['error'] ?? '') === 'invalid_exception'
         && $method['status'] === 405 && ($method['json']['error'] ?? '') === 'method_not_allowed';
+});
+
+run_test("Sec61.10a: Shipping rate matrix validates visible required fields before sending", function() {
+    $ui = (string)file_get_contents(__DIR__ . '/../admin/shipping/rates.php');
+    $saveFunction = strstr($ui, 'function saveShippingRateMatrix()');
+    return $saveFunction !== false
+        && str_contains($saveFunction, 'form.checkValidity()')
+        && str_contains($saveFunction, 'input.value.trim()')
+        && str_contains($saveFunction, 'Number.isFinite(input.valueAsNumber)')
+        && !str_contains($saveFunction, "parseFloat(r.querySelector('.rate-base').value) || 0")
+        && !str_contains($saveFunction, "parseFloat(r.querySelector('.rate-per-unit').value) || 0")
+        && !str_contains($saveFunction, "parseFloat(r.querySelector('.rate-free-threshold').value) || 0");
 });
 
 run_test("Sec61.11: Carrier webhooks require POST and bounded signed payloads", function() {
