@@ -281,7 +281,7 @@ class PaymentAdminTestSuite
         CREATE TABLE orders (
             id INTEGER PRIMARY KEY AUTOINCREMENT, order_number TEXT UNIQUE,
             customer_id INTEGER, customer_name TEXT, customer_phone TEXT,
-            subtotal REAL, total_amount REAL, payment_status TEXT, fulfillment_status TEXT, payment_gateway TEXT,
+            subtotal REAL, total_amount REAL, payment_status TEXT, fulfillment_status TEXT, order_status TEXT, payment_gateway TEXT,
             gateway_payment_id TEXT, stock_decremented INTEGER DEFAULT 0,
             notes TEXT, updated_at TEXT, created_at TEXT
         );
@@ -407,6 +407,28 @@ class PaymentAdminTestSuite
                     && ($lateOrder['fulfillment_status'] ?? '') === 'cancelled'
                     && strpos((string)($lateOrder['notes'] ?? ''), '[late_payment_after_cancel_refund_required]') !== false
                     && $stockAfterLatePayment === 8
+            );
+
+            $divergedLateOrderNum = 'DT-TEST-LATE-DIVERGED-' . strtoupper(bin2hex(random_bytes(3)));
+            $db->prepare("INSERT INTO `orders` (`order_number`, `customer_name`, `customer_phone`, `total_amount`, `payment_status`, `fulfillment_status`, `order_status`, `stock_decremented`, `notes`, `created_at`) VALUES (?, 'Test Buyer', '9876543210', 1.00, 'pending', 'processing', 'cancelled', 0, '[stock_released]', {$nowSql})")
+                ->execute([$divergedLateOrderNum]);
+            $divergedLateOrderId = (int)$db->lastInsertId();
+            $db->prepare("INSERT INTO `order_items` (`order_id`, `product_id`, `product_title`, `sku`, `unit_price`, `quantity`, `total_price`) VALUES (?, ?, 'Idempotency Test Saree', 'SKU-IDEMP', 1.00, 2, 2.00)")
+                ->execute([$divergedLateOrderId, $productId]);
+            $divergedLatePaymentCall = PaymentManager::markOrderPaidAndAdjustStock($divergedLateOrderNum, 'razorpay', 'pay_test_late_diverged');
+            $divergedLateStmt = $db->prepare('SELECT payment_status, fulfillment_status, order_status, notes FROM orders WHERE order_number = ?');
+            $divergedLateStmt->execute([$divergedLateOrderNum]);
+            $divergedLateOrder = $divergedLateStmt->fetch(PDO::FETCH_ASSOC) ?: [];
+            $stmtStock->execute([':pid' => $productId]);
+            $stockAfterDivergedLatePayment = (int)$stmtStock->fetchColumn();
+            $this->assert(
+                'Cancelled legacy order_status overrides an in-progress fulfillment status for late captures',
+                $divergedLatePaymentCall === true
+                    && ($divergedLateOrder['payment_status'] ?? '') === 'paid'
+                    && ($divergedLateOrder['fulfillment_status'] ?? '') === 'processing'
+                    && ($divergedLateOrder['order_status'] ?? '') === 'cancelled'
+                    && strpos((string)($divergedLateOrder['notes'] ?? ''), '[late_payment_after_cancel_refund_required]') !== false
+                    && $stockAfterDivergedLatePayment === 8
             );
 
             $cancelOrderNum = 'DT-TEST-CANCEL-RELEASE-' . strtoupper(bin2hex(random_bytes(3)));

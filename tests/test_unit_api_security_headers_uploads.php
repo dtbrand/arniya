@@ -394,6 +394,68 @@ run_test("Sec55.3a3: Return lifecycle decisions consistently require approval pe
     return true;
 });
 
+run_test("Sec55.3a3a: Return state and durable audit event commit or roll back together", function() {
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin'], 'csrf_token' => 'test-csrf'];
+    $tables = [
+        'CREATE TABLE order_returns (id INTEGER PRIMARY KEY, return_number TEXT, status TEXT, admin_notes TEXT, updated_at TEXT, courier_partner TEXT, awb_number TEXT, customer_message TEXT)',
+        "INSERT INTO order_returns (id,return_number,status,admin_notes) VALUES (1,'RET-AUDIT-FAIL','requested','')",
+        'CREATE TABLE audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, correlation_id TEXT, user_id INTEGER, user_name TEXT, actor_role TEXT, action TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, old_values TEXT, new_values TEXT, status TEXT NOT NULL DEFAULT \'success\', details TEXT, ip_address TEXT, user_agent TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)',
+    ];
+    $rejectAudit = $tables;
+    $rejectAudit[] = "CREATE TRIGGER reject_return_audit BEFORE INSERT ON audit_logs WHEN NEW.action = 'return_approve' BEGIN SELECT RAISE(ABORT, 'audit storage unavailable'); END";
+    $failedAudit = invoke_endpoint('api/returns.php', $session, [], [
+        'action' => 'approve', 'return_id' => 'RET-AUDIT-FAIL', 'csrf_token' => 'test-csrf',
+    ], [], $rejectAudit, "SELECT status, (SELECT COUNT(*) FROM audit_logs WHERE action = 'return_approve') AS audit_count FROM order_returns WHERE id = 1");
+    if ($failedAudit['status'] !== 500
+        || ($failedAudit['inspect'][0]['status'] ?? '') !== 'requested'
+        || (int)($failedAudit['inspect'][0]['audit_count'] ?? -1) !== 0) {
+        return false;
+    }
+
+    $successfulAudit = invoke_endpoint('api/returns.php', $session, [], [
+        'action' => 'approve', 'return_id' => 'RET-AUDIT-FAIL', 'csrf_token' => 'test-csrf',
+    ], [], $tables, "SELECT status, (SELECT COUNT(*) FROM audit_logs WHERE action = 'return_approve') AS audit_count FROM order_returns WHERE id = 1");
+    return $successfulAudit['status'] === 200
+        && ($successfulAudit['json']['success'] ?? false) === true
+        && ($successfulAudit['inspect'][0]['status'] ?? '') === 'approved'
+        && (int)($successfulAudit['inspect'][0]['audit_count'] ?? 0) === 1;
+});
+
+run_test("Sec55.3a3b: Customer return requests roll back when persistent audit storage fails", function() {
+    $session = [
+        'user' => ['id' => 2, 'type' => 'retail', 'name' => 'Retail Test', 'phone' => '919100000002'],
+        'csrf_token' => 'test-csrf',
+    ];
+    $tables = [
+        "CREATE TABLE orders (id INTEGER PRIMARY KEY, order_number TEXT, customer_id INTEGER, customer_name TEXT, customer_phone TEXT, fulfillment_status TEXT, order_status TEXT, total_amount REAL)",
+        "INSERT INTO orders VALUES (72,'ORDER-RETURN-AUDIT',2,'Retail Test','919100000002','delivered','delivered',1000)",
+        'CREATE TABLE order_items (id INTEGER PRIMARY KEY, order_id INTEGER, quantity INTEGER)',
+        'INSERT INTO order_items VALUES (1,72,2)',
+        'CREATE TABLE order_returns (id INTEGER PRIMARY KEY AUTOINCREMENT, return_number TEXT, order_id INTEGER, order_number TEXT, customer_id INTEGER, customer_name TEXT, customer_phone TEXT, return_type TEXT, reason TEXT, reason_details TEXT, status TEXT, items_count INTEGER, refund_amount REAL)',
+        'CREATE TABLE audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, correlation_id TEXT, user_id INTEGER, user_name TEXT, actor_role TEXT, action TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, old_values TEXT, new_values TEXT, status TEXT NOT NULL DEFAULT \'success\', details TEXT, ip_address TEXT, user_agent TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)',
+    ];
+    $rejectAudit = $tables;
+    $rejectAudit[] = "CREATE TRIGGER reject_return_request_audit BEFORE INSERT ON audit_logs WHEN NEW.action = 'return_requested' BEGIN SELECT RAISE(ABORT, 'audit storage unavailable'); END";
+    $failedAudit = invoke_endpoint('api/returns.php', $session, [], [
+        'action' => 'create', 'csrf_token' => 'test-csrf', 'order_number' => 'ORDER-RETURN-AUDIT',
+        'return_type' => 'refund', 'reason' => 'fabric_defect', 'reason_details' => 'The fabric has a visible defect.',
+    ], [], $rejectAudit, 'SELECT (SELECT COUNT(*) FROM order_returns) AS return_count, (SELECT COUNT(*) FROM audit_logs WHERE action = \'return_requested\') AS audit_count');
+    if ($failedAudit['status'] !== 500
+        || (int)($failedAudit['inspect'][0]['return_count'] ?? -1) !== 0
+        || (int)($failedAudit['inspect'][0]['audit_count'] ?? -1) !== 0) {
+        return false;
+    }
+
+    $successfulAudit = invoke_endpoint('api/returns.php', $session, [], [
+        'action' => 'create', 'csrf_token' => 'test-csrf', 'order_number' => 'ORDER-RETURN-AUDIT',
+        'return_type' => 'refund', 'reason' => 'fabric_defect', 'reason_details' => 'The fabric has a visible defect.',
+    ], [], $tables, 'SELECT (SELECT COUNT(*) FROM order_returns) AS return_count, (SELECT COUNT(*) FROM audit_logs WHERE action = \'return_requested\') AS audit_count');
+    return $successfulAudit['status'] === 201
+        && ($successfulAudit['json']['success'] ?? false) === true
+        && (int)($successfulAudit['inspect'][0]['return_count'] ?? 0) === 1
+        && (int)($successfulAudit['inspect'][0]['audit_count'] ?? 0) === 1;
+});
+
 run_test("Sec55.3a4: Shipping route probe uses shipping edit permission", function() {
     $originalMethod = $_SERVER['REQUEST_METHOD'] ?? null;
     $_SERVER['REQUEST_METHOD'] = 'POST';

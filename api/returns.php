@@ -82,6 +82,9 @@ if ($action === 'create') {
 
     $ownsTransaction = false;
     try {
+        // Initialize the audit writer before opening the order transaction. Its
+        // self-healing table setup may run DDL on MySQL, which implicitly commits.
+        $auditLogger = \DTBrand\AuditManager::getInstance();
         if (!$db->inTransaction()) {
             $db->beginTransaction();
             $ownsTransaction = true;
@@ -139,20 +142,17 @@ if ($action === 'create') {
             (string)($customer['phone'] ?? $order['customer_phone'] ?? ''),
             $returnType, $reason, $details, $itemsCount
         ]);
+        $auditLogger->log([
+            'action' => 'return_requested',
+            'entity_type' => 'order_return',
+            'entity_id' => $returnNumber,
+            'old_values' => null,
+            'new_values' => ['status' => 'requested', 'return_type' => $returnType, 'reason' => $reason],
+            'status' => 'success',
+            'details' => 'Customer submitted a return request for a delivered order.',
+            'require_persistent' => true
+        ]);
         if ($ownsTransaction && $db->inTransaction()) $db->commit();
-        try {
-            \DTBrand\AuditManager::getInstance()->log([
-                'action' => 'return_requested',
-                'entity_type' => 'order_return',
-                'entity_id' => $returnNumber,
-                'old_values' => null,
-                'new_values' => ['status' => 'requested', 'return_type' => $returnType, 'reason' => $reason],
-                'status' => 'success',
-                'details' => 'Customer submitted a return request for a delivered order.'
-            ]);
-        } catch (Throwable $auditError) {
-            error_log('Return request audit event could not be recorded: ' . $auditError->getMessage());
-        }
         http_response_code(201);
         echo json_encode(['success' => true, 'return_number' => $returnNumber, 'status' => 'requested', 'message' => 'Return request submitted for review. No refund or replacement has been approved yet.']);
         exit;
@@ -225,6 +225,9 @@ if (!$db || Database::isMockMode()) {
 
 $ownsTransaction = false;
 try {
+    // Run schema self-healing before the return mutation transaction because
+    // MySQL DDL can commit an open transaction implicitly.
+    $auditLogger = \DTBrand\AuditManager::getInstance();
     if (!$db->inTransaction()) {
         $db->beginTransaction();
         $ownsTransaction = true;
@@ -276,21 +279,17 @@ try {
     $update = $db->prepare("UPDATE order_returns SET {$setSql} WHERE id = ? AND status IN ({$fromPlaceholders})");
     $update->execute($updateParams);
     if ($update->rowCount() !== 1) throw new RuntimeException('Return request changed before the action was saved.');
+    $auditLogger->log([
+        'action' => 'return_' . $action,
+        'entity_type' => 'order_return',
+        'entity_id' => (string)$record['return_number'],
+        'old_values' => ['status' => (string)$record['status']],
+        'new_values' => ['status' => $actionMap[$action]['to']],
+        'status' => 'success',
+        'details' => 'Admin advanced an RMA lifecycle step.',
+        'require_persistent' => true
+    ]);
     if ($ownsTransaction && $db->inTransaction()) $db->commit();
-
-    try {
-        \DTBrand\AuditManager::getInstance()->log([
-            'action' => 'return_' . $action,
-            'entity_type' => 'order_return',
-            'entity_id' => (string)$record['return_number'],
-            'old_values' => ['status' => (string)$record['status']],
-            'new_values' => ['status' => $actionMap[$action]['to']],
-            'status' => 'success',
-            'details' => 'Admin advanced an RMA lifecycle step.'
-        ]);
-    } catch (Throwable $auditError) {
-        error_log('Return lifecycle audit event could not be recorded: ' . $auditError->getMessage());
-    }
 
     echo json_encode([
         'success' => true,

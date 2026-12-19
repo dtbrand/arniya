@@ -1,6 +1,8 @@
 -- ==============================================================================
 -- DT BRAND'S & JAI HANUMAN TEX — MASTER PRODUCTION DATABASE SCHEMA & SEED DATA
--- Version: 2.8.4 Enterprise Edition
+-- Legacy baseline snapshot for DatabaseMigrationRunner; NOT a complete standalone dump.
+-- The runner applies every ordered file in database/migrations/ after this baseline.
+-- Do not import this file alone into a new installation.
 -- ==============================================================================
 
 SET FOREIGN_KEY_CHECKS = 0;

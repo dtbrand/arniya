@@ -133,9 +133,9 @@ assertCondition($resFixed['valid'] === true && $resFixed['discount'] == 500.0, "
 
 $mainSchema = file_get_contents(__DIR__ . '/../database/schema.sql') ?: '';
 $couponMigration = file_get_contents(__DIR__ . '/../database/migrations/2026_09_17_000001_fix_coupons_missing_columns.sql') ?: '';
-assertCondition((bool)preg_match("/discount_type`\\s+ENUM\\('percentage',\\s*'flat',\\s*'fixed'\\)/", $mainSchema), "Fresh schema accepts percentage, flat, and fixed coupon types");
-assertCondition(str_contains($mainSchema, '`min_order_value` DECIMAL(10,2)') && str_contains($mainSchema, '`min_order_amount` DECIMAL(10,2)'), "Fresh schema contains both minimum-order aliases used by the API and discount engine");
-assertCondition(str_contains($mainSchema, '`channel` VARCHAR(50) NOT NULL DEFAULT \'all\''), "Fresh schema allows the supported coupon channel names");
+assertCondition((bool)preg_match("/discount_type`\\s+ENUM\\('percentage',\\s*'flat',\\s*'fixed'\\)/", $mainSchema), "Baseline schema reference accepts percentage, flat, and fixed coupon types");
+assertCondition(str_contains($mainSchema, '`min_order_value` DECIMAL(10,2)') && str_contains($mainSchema, '`min_order_amount` DECIMAL(10,2)'), "Baseline schema reference contains both minimum-order aliases used by the API and discount engine");
+assertCondition(str_contains($mainSchema, '`channel` VARCHAR(50) NOT NULL DEFAULT \'all\''), "Baseline schema reference allows the supported coupon channel names");
 assertCondition(str_contains($couponMigration, "ENUM('percentage', 'flat', 'fixed')"), "Upgrade migration expands the coupon enum without dropping legacy fixed values");
 assertCondition(str_contains($couponMigration, 'INSERT IGNORE INTO `coupons`') && !str_contains($couponMigration, 'ON DUPLICATE KEY UPDATE'), "Coupon defaults are inserted only when missing and do not overwrite admin-edited rows");
 assertCondition(str_contains($couponMigration, 'WHEN `min_order_amount` IS NULL OR `min_order_amount` = 0.00') && !str_contains($couponMigration, 'GREATEST(`used_count`'), "Coupon metadata backfill preserves configured minimums and never fabricates usage counters");

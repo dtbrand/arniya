@@ -36,6 +36,11 @@ try {
     $installer = file_get_contents(__DIR__ . '/../install.php');
     $assert(is_string($installer) && str_contains($installer, 'new DatabaseMigrationRunner(__DIR__ . \'/database/migrations\', \'\')'), 'Installer must use the shared migration runner without importing the optional master seed file');
     $assert(is_string($installer) && str_contains($installer, '$migrationRunner->runMigrations(true)'), 'Installer must apply the complete ordered migration directory');
+    $schemaReference = file_get_contents(__DIR__ . '/../database/schema.sql');
+    $masterBaseline = file_get_contents(__DIR__ . '/../database/arniya_master_production.sql');
+    $databaseGuide = file_get_contents(__DIR__ . '/../DATABASE.md');
+    $assert(is_string($schemaReference) && str_contains($schemaReference, 'NOT a complete standalone installation schema') && is_string($masterBaseline) && str_contains($masterBaseline, 'NOT a complete standalone dump'), 'SQL schema snapshots must identify themselves as migration baselines, not complete install dumps');
+    $assert(is_string($databaseGuide) && str_contains($databaseGuide, 'The directory is the complete, current ledger') && !str_contains($databaseGuide, 'the 25 SQL migrations'), 'Database guide must identify the migration directory as its current source of truth without a stale migration count');
     $paymentFeeMigration = file_get_contents(__DIR__ . '/../database/migrations/2026_12_14_000001_add_order_payment_fee.sql');
     $assert(is_string($paymentFeeMigration) && str_contains($paymentFeeMigration, "TABLE_NAME = 'orders'") && str_contains($paymentFeeMigration, "COLUMN_NAME = 'payment_fee'") && str_contains($paymentFeeMigration, "'SELECT 1'"), 'Payment-fee migration must safely skip the column when the master schema already contains it');
     $socialHandleMigration = file_get_contents(__DIR__ . '/../database/migrations/2026_12_18_000002_add_social_channel_handle.sql');

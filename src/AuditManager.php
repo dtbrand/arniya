@@ -532,6 +532,7 @@ class AuditManager
      */
     public function log(array|string $params, ...$args): int
     {
+        $requirePersistent = is_array($params) && !empty($params['require_persistent']);
         if (is_string($params)) {
             // Called with positional arguments: ($category, $action, $entityType, $entityId, $oldValues, $newValues, $status, $details, $userId)
             $action = (string)($args[0] ?? $params);
@@ -576,6 +577,10 @@ class AuditManager
         $newJson = $newValues !== null ? json_encode($newValues, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) : null;
         $createdAt = date('Y-m-d H:i:s');
 
+        if ($requirePersistent && ($this->isMock || $this->pdo === null)) {
+            throw new \RuntimeException('A persistent audit log is required for this operation.');
+        }
+
         if (!$this->isMock && $this->pdo !== null) {
             try {
                 $stmt = $this->pdo->prepare("
@@ -599,10 +604,21 @@ class AuditManager
                     $userAgent,
                     $createdAt,
                 ]);
-                return (int)$this->pdo->lastInsertId();
+                $insertedId = (int)$this->pdo->lastInsertId();
+                if ($requirePersistent && $insertedId <= 0) {
+                    throw new \RuntimeException('The persistent audit log did not return a saved record ID.');
+                }
+                return $insertedId;
             } catch (\Throwable $e) {
+                if ($requirePersistent) {
+                    throw new \RuntimeException('The required audit event could not be persisted.', 0, $e);
+                }
                 // If query fails, fall back to mock memory logging
             }
+        }
+
+        if ($requirePersistent) {
+            throw new \RuntimeException('The required audit event could not be persisted.');
         }
 
         // Mock mode persistence

@@ -1,7 +1,9 @@
 -- ==============================================================================
 -- DT BRAND'S & JAI HANUMAN TEX — MASTER PRODUCTION DATABASE SCHEMA
--- Version: 3.2.0 Complete Unified Production Schema
--- Target: MySQL 8.0+ / MariaDB / Hostinger Live Production
+-- Baseline reference snapshot; NOT a complete standalone installation schema.
+-- Do not import this file alone. Use install.php to apply database/migrations/*.sql.
+-- Later coupon, payment, audit, shipping, and admin features are migration-owned.
+-- Target: MySQL 8.0+ / MariaDB
 -- ==============================================================================
 
 SET FOREIGN_KEY_CHECKS = 0;
