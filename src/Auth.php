@@ -646,8 +646,16 @@ class Auth
                     role TEXT DEFAULT 'admin',
                     status TEXT DEFAULT 'active',
                     last_login TEXT DEFAULT NULL,
+                    reset_token TEXT DEFAULT NULL,
+                    reset_expires TEXT DEFAULT NULL,
                     created_at TEXT DEFAULT CURRENT_TIMESTAMP
                 )");
+                $columns = [];
+                foreach ($pdo->query('PRAGMA table_info(users)')->fetchAll(\PDO::FETCH_ASSOC) ?: [] as $column) {
+                    $columns[(string)($column['name'] ?? '')] = true;
+                }
+                if (!isset($columns['reset_token'])) $pdo->exec('ALTER TABLE users ADD COLUMN reset_token TEXT DEFAULT NULL');
+                if (!isset($columns['reset_expires'])) $pdo->exec('ALTER TABLE users ADD COLUMN reset_expires TEXT DEFAULT NULL');
                 return;
             }
             $pdo->exec("
@@ -660,9 +668,18 @@ class Auth
                     `role` ENUM('super_admin', 'admin', 'manager', 'staff') DEFAULT 'admin',
                     `status` ENUM('active', 'inactive') DEFAULT 'active',
                     `last_login` TIMESTAMP NULL DEFAULT NULL,
+                    `reset_token` VARCHAR(100) DEFAULT NULL,
+                    `reset_expires` TIMESTAMP NULL DEFAULT NULL,
                     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             ");
+            foreach (['reset_token' => 'VARCHAR(100) DEFAULT NULL', 'reset_expires' => 'TIMESTAMP NULL DEFAULT NULL'] as $column => $definition) {
+                $check = $pdo->prepare('SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?');
+                $check->execute(['users', $column]);
+                if ((int)$check->fetchColumn() === 0) {
+                    $pdo->exec('ALTER TABLE `users` ADD COLUMN `' . $column . '` ' . $definition);
+                }
+            }
         } catch (\Throwable $e) {
             // If this fails the sign-in attempt below fails too and is logged there.
             error_log('DT ensureUsersTable failed: ' . $e->getMessage());
@@ -1425,6 +1442,139 @@ class Auth
             // Do not disclose whether an account exists or log identity/token values.
             error_log('DT password reset request processing failed.');
             return $acknowledgement();
+        }
+    }
+
+    /** Request email recovery for an active, recognized admin account without exposing account existence. */
+    public static function requestAdminPasswordReset(string $email): array
+    {
+        $email = trim($email);
+        $acknowledgement = static fn(): array => [
+            'success' => true,
+            'message' => 'If an active administrator account matches this email, recovery instructions will be sent when delivery is available.'
+        ];
+        $unavailable = static fn(): array => [
+            'success' => false,
+            'error' => 'admin_password_reset_delivery_unavailable',
+            'message' => 'Administrator email recovery is temporarily unavailable. Contact an authorized super administrator or the hosting account owner.'
+        ];
+
+        if (!MailService::isConfigured()) return $unavailable();
+        if ($email === '' || strlen($email) > 254 || filter_var($email, FILTER_VALIDATE_EMAIL) === false) return $acknowledgement();
+
+        $pdo = Database::getConnection();
+        if ($pdo === null || Database::isMockMode()) return $unavailable();
+
+        try {
+            self::ensureUsersTable($pdo);
+            $stmt = $pdo->prepare("SELECT id, name, email, phone, role, status FROM users WHERE LOWER(email) = LOWER(?) ORDER BY id DESC");
+            $stmt->execute([$email]);
+            $user = null;
+            foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [] as $candidate) {
+                if (strcasecmp((string)($candidate['email'] ?? ''), $email) === 0) {
+                    $user = $candidate;
+                    break;
+                }
+            }
+            if (!$user || ($user['status'] ?? 'active') !== 'active') return $acknowledgement();
+
+            require_once __DIR__ . '/AdminSecurityManager.php';
+            if (!in_array(strtolower((string)($user['role'] ?? '')), AdminSecurityManager::ADMIN_ROLES, true)) return $acknowledgement();
+
+            // The environment bootstrap credential is re-applied during sign-in;
+            // email recovery must never issue a conflicting password for it.
+            $bootstrapEmail = strtolower(trim((string)(getenv('ADMIN_EMAIL') ?: '')));
+            $bootstrapPass = (string)(getenv('ADMIN_PASSWORD') ?: '');
+            $bootstrapPhone = PhoneNumber::normalizeIndianMobile((string)(getenv('ADMIN_PHONE') ?: '')) ?? '';
+            $candidateEmail = strtolower(trim((string)($user['email'] ?? '')));
+            $candidatePhone = PhoneNumber::normalizeIndianMobile((string)($user['phone'] ?? '')) ?? '';
+            if ($bootstrapPass !== '' && $bootstrapEmail !== '' && hash_equals($bootstrapEmail, $candidateEmail)) return $acknowledgement();
+            if ($bootstrapPass !== '' && $bootstrapPhone !== '' && $candidatePhone !== '' && hash_equals($bootstrapPhone, $candidatePhone)) return $acknowledgement();
+
+            $token = bin2hex(random_bytes(32));
+            $tokenHash = hash('sha256', $token);
+            if ($pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'mysql') {
+                $save = $pdo->prepare('UPDATE users SET reset_token = ?, reset_expires = DATE_ADD(NOW(), INTERVAL 30 MINUTE) WHERE id = ? AND status = \'active\'');
+                $save->execute([$tokenHash, (int)$user['id']]);
+            } else {
+                $save = $pdo->prepare('UPDATE users SET reset_token = ?, reset_expires = ? WHERE id = ? AND status = \'active\'');
+                $save->execute([$tokenHash, gmdate('Y-m-d H:i:s', time() + 1800), (int)$user['id']]);
+            }
+            if ($save->rowCount() !== 1) return $acknowledgement();
+
+            if (!MailService::sendAdminPasswordResetLink((string)$user['email'], $token)) {
+                $clear = $pdo->prepare('UPDATE users SET reset_token = NULL, reset_expires = NULL WHERE id = ? AND reset_token = ?');
+                $clear->execute([(int)$user['id'], $tokenHash]);
+            }
+            return $acknowledgement();
+        } catch (\Throwable $error) {
+            error_log('DT administrator password reset request processing failed.');
+            return $acknowledgement();
+        }
+    }
+
+    /** Consume a one-time admin recovery token, update credentials, and revoke every live admin session atomically. */
+    public static function resetAdminPassword(string $token, string $newPassword): array
+    {
+        $token = trim($token);
+        if (!preg_match('/^[a-f0-9]{64}$/', $token)) {
+            return ['success' => false, 'error' => 'invalid_or_expired_reset_token', 'message' => 'This administrator reset link is invalid or expired. Request a new link and try again.'];
+        }
+        if (trim($newPassword) === '' || strlen($newPassword) < 8 || strlen($newPassword) > 72) {
+            return ['success' => false, 'error' => 'invalid_password', 'message' => 'Choose a non-blank password of 8 to 72 UTF-8 bytes.'];
+        }
+
+        $pdo = Database::getConnection();
+        if ($pdo === null || Database::isMockMode()) {
+            return ['success' => false, 'error' => 'storage_unavailable', 'message' => 'The administrator password could not be changed because secure account storage is unavailable.'];
+        }
+
+        $ownsTransaction = false;
+        try {
+            self::ensureUsersTable($pdo);
+            if (!$pdo->inTransaction()) {
+                $pdo->beginTransaction();
+                $ownsTransaction = true;
+            }
+            require_once __DIR__ . '/AdminSecurityManager.php';
+            $roles = AdminSecurityManager::ADMIN_ROLES;
+            $rolePlaceholders = implode(',', array_fill(0, count($roles), '?'));
+            $driver = $pdo->getAttribute(\PDO::ATTR_DRIVER_NAME);
+            $expiryCheck = $driver === 'mysql' ? 'NOW()' : 'CURRENT_TIMESTAMP';
+            $lock = $driver === 'mysql' ? ' FOR UPDATE' : '';
+            $lookup = $pdo->prepare("SELECT id FROM users WHERE reset_token = ? AND reset_expires > {$expiryCheck} AND status = 'active' AND role IN ({$rolePlaceholders}) LIMIT 1{$lock}");
+            $lookup->execute(array_merge([hash('sha256', $token)], $roles));
+            $user = $lookup->fetch(\PDO::FETCH_ASSOC);
+            if (!$user) {
+                if ($ownsTransaction) $pdo->rollBack();
+                return ['success' => false, 'error' => 'invalid_or_expired_reset_token', 'message' => 'This administrator reset link is invalid or expired. Request a new link and try again.'];
+            }
+
+            $hash = password_hash($newPassword, PASSWORD_BCRYPT);
+            $update = $pdo->prepare("UPDATE users SET password_hash = ?, reset_token = NULL, reset_expires = NULL WHERE id = ? AND reset_token = ? AND reset_expires > {$expiryCheck} AND status = 'active'");
+            $update->execute([$hash, (int)$user['id'], hash('sha256', $token)]);
+            if ($update->rowCount() !== 1) throw new \RuntimeException('Recovery token was not consumed exactly once.');
+
+            $security = new AdminSecurityManager($pdo);
+            if ($security->revokeAllOtherSessions((int)$user['id'], '', 'Password recovery') === null) {
+                throw new \RuntimeException('Administrator sessions could not be revoked.');
+            }
+            $metadata = json_encode(['user_id' => (int)$user['id'], 'method' => 'email_recovery'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            if (!is_string($metadata)) throw new \RuntimeException('Administrator reset audit metadata could not be encoded.');
+            $createdAt = $driver === 'mysql' ? 'NOW()' : 'CURRENT_TIMESTAMP';
+            $audit = $pdo->prepare("INSERT INTO security_events (category, severity, actor_id, actor_name, description, metadata_json, ip_address, user_agent, created_at) VALUES ('password_changed', 'warning', ?, 'Password recovery', 'Administrator password reset completed by email recovery.', ?, ?, ?, {$createdAt})");
+            $audit->execute([
+                (int)$user['id'],
+                $metadata,
+                substr((string)($_SERVER['REMOTE_ADDR'] ?? '127.0.0.1'), 0, 45),
+                substr((string)($_SERVER['HTTP_USER_AGENT'] ?? 'Password recovery'), 0, 1000)
+            ]);
+            if ($ownsTransaction) $pdo->commit();
+            return ['success' => true, 'message' => 'Administrator password changed. Sign in using the new password.'];
+        } catch (\Throwable $error) {
+            if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
+            error_log('DT administrator password reset failed.');
+            return ['success' => false, 'error' => 'admin_password_reset_failed', 'message' => 'The administrator password could not be changed. Request a new link or contact an authorized super administrator.'];
         }
     }
 

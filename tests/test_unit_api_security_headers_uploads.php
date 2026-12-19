@@ -2387,14 +2387,33 @@ run_test("Sec55.4x4b: Legacy auth route protects profile changes and validates p
 });
 
 run_test("Sec55.4x4f: Password recovery is generic, disabled safely, and reset actions are protected", function() {
+    $previousRateLimitDirectory = getenv('DT_RATE_LIMIT_DIR');
+    $rateLimitDirectory = rtrim((string)(getenv('TMPDIR') ?: sys_get_temp_dir()), '/\\') . DIRECTORY_SEPARATOR . 'dt_admin_recovery_test_' . bin2hex(random_bytes(6));
+    if (!mkdir($rateLimitDirectory, 0700)) return false;
+    putenv('DT_RATE_LIMIT_DIR=' . $rateLimitDirectory);
     $primaryIp = '198.51.100.' . random_int(1, 254);
     $legacyIp = '203.0.113.' . random_int(1, 254);
+    $adminPrimaryIp = '192.0.2.' . random_int(1, 254);
+    $adminLegacyIp = '192.0.2.' . random_int(1, 254);
     $primary = invoke_endpoint('api/auth.php', ['csrf_token' => 'test-csrf'], [], [
         'action' => 'forgot_password', 'identity' => 'known-customer@example.test', 'csrf_token' => 'test-csrf'
     ], ['REMOTE_ADDR' => $primaryIp]);
     $legacy = invoke_endpoint('api/auth/index.php', ['csrf_token' => 'test-csrf'], [], [
         'action' => 'forgot_password', 'identity' => 'not-registered@example.test', 'csrf_token' => 'test-csrf'
     ], ['REMOTE_ADDR' => $legacyIp]);
+    $adminPrimary = invoke_endpoint('api/auth.php', ['csrf_token' => 'test-csrf'], [], [
+        'action' => 'admin_forgot_password', 'email' => 'known-admin@example.test', 'csrf_token' => 'test-csrf'
+    ], ['REMOTE_ADDR' => $adminPrimaryIp]);
+    $adminLegacy = invoke_endpoint('api/auth/index.php', ['csrf_token' => 'test-csrf'], [], [
+        'action' => 'admin_forgot_password', 'email' => 'missing-admin@example.test', 'csrf_token' => 'test-csrf'
+    ], ['REMOTE_ADDR' => $adminLegacyIp]);
+    $adminForgotGet = invoke_endpoint('api/auth.php', ['csrf_token' => 'test-csrf'], ['action' => 'admin_forgot_password']);
+    $adminResetMissing = invoke_endpoint('api/auth/index.php', ['csrf_token' => 'test-csrf'], [], [
+        'action' => 'admin_reset_password', 'token' => '', 'new_password' => '', 'csrf_token' => 'test-csrf'
+    ], ['REMOTE_ADDR' => '198.51.100.' . random_int(1, 254)]);
+    $adminResetArrayToken = invoke_endpoint('api/auth.php', ['csrf_token' => 'test-csrf'], [], [
+        'action' => 'admin_reset_password', 'token' => ['bad'], 'new_password' => 'NewAdminPass@123', 'csrf_token' => 'test-csrf'
+    ]);
     $resetMissingFields = invoke_endpoint('api/auth.php', ['csrf_token' => 'test-csrf'], [], [
         'action' => 'reset_password', 'token' => '', 'new_password' => '', 'csrf_token' => 'test-csrf'
     ], ['REMOTE_ADDR' => '198.51.100.240']);
@@ -2402,11 +2421,27 @@ run_test("Sec55.4x4f: Password recovery is generic, disabled safely, and reset a
     $resetArrayToken = invoke_endpoint('api/auth.php', ['csrf_token' => 'test-csrf'], [], [
         'action' => 'reset_password', 'token' => ['malformed'], 'new_password' => 'NewPass@123', 'csrf_token' => 'test-csrf'
     ]);
+    if ($previousRateLimitDirectory === false) putenv('DT_RATE_LIMIT_DIR');
+    else putenv('DT_RATE_LIMIT_DIR=' . $previousRateLimitDirectory);
+    foreach (glob($rateLimitDirectory . DIRECTORY_SEPARATOR . '*') ?: [] as $file) {
+        if (is_file($file)) @unlink($file);
+    }
+    @rmdir($rateLimitDirectory);
     $authSource = (string)file_get_contents(__DIR__ . '/../src/Auth.php');
     return $primary['status'] === 503 && $legacy['status'] === 503
         && ($primary['json']['error'] ?? '') === 'password_reset_delivery_unavailable'
         && ($legacy['json']['error'] ?? '') === 'password_reset_delivery_unavailable'
         && ($primary['json']['message'] ?? '') === ($legacy['json']['message'] ?? null)
+        && $adminPrimary['status'] === 503 && $adminLegacy['status'] === 503
+        && ($adminPrimary['json']['error'] ?? '') === 'admin_password_reset_delivery_unavailable'
+        && ($adminLegacy['json']['error'] ?? '') === 'admin_password_reset_delivery_unavailable'
+        && ($adminPrimary['json']['message'] ?? '') === ($adminLegacy['json']['message'] ?? null)
+        && $adminForgotGet['status'] === 405
+        && ($adminForgotGet['json']['error'] ?? '') === 'method_not_allowed'
+        && $adminResetMissing['status'] === 400
+        && ($adminResetMissing['json']['error'] ?? '') === 'reset_fields_required'
+        && $adminResetArrayToken['status'] === 400
+        && ($adminResetArrayToken['json']['error'] ?? '') === 'invalid_field'
         && $resetMissingFields['status'] === 400
         && ($resetMissingFields['json']['error'] ?? '') === 'reset_fields_required'
         && $resetGet['status'] === 405
@@ -2424,18 +2459,28 @@ run_test("Sec55.4x4f1: Customer and admin recovery screens never claim an unsent
         (string)file_get_contents(__DIR__ . '/../admin/login.php')
     ];
     foreach ($adminSources as $source) {
-        if (!str_contains($source, 'Automated admin password recovery is not configured')
+        if (!str_contains($source, 'id="adminRecoveryEmail"')
+            || !str_contains($source, 'admin_forgot_password')
+            || !str_contains($source, "'X-CSRF-Token': csrf")
+            || !str_contains($source, 'id="adminRecoveryStatus"')
+            || str_contains($source, 'Automated admin password recovery is not configured')
             || str_contains($source, 'OTP Sent Successfully')
             || str_contains($source, 'Transmitting OTP')
             || str_contains($source, 'function handleForgotSubmit')) {
             return false;
         }
     }
+    if (!str_contains($adminSources[0], 'dt_csrf_validate($_POST[\'csrf_token\'] ?? null)')
+        || !str_contains($adminSources[0], 'name="csrf_token" value="<?php echo htmlspecialchars($loginCsrfToken')
+        || !str_contains($adminSources[1], 'name="csrf_token" value="<?php echo htmlspecialchars($loginCsrfToken')) {
+        return false;
+    }
     $accountSources = [
         (string)file_get_contents(__DIR__ . '/../account.php'),
         (string)file_get_contents(__DIR__ . '/../Shared/Auth/myaccount.php')
     ];
     $resetPage = (string)file_get_contents(__DIR__ . '/../reset-password.php');
+    $adminResetPage = (string)file_get_contents(__DIR__ . '/../admin-reset-password.php');
     foreach ($accountSources as $accountSource) {
         if (!str_contains($accountSource, 'id="forgotEmail"')
             || !str_contains($accountSource, 'WhatsApp account support')
@@ -2452,7 +2497,12 @@ run_test("Sec55.4x4f1: Customer and admin recovery screens never claim an unsent
         && str_contains($resetPage, 'history.replaceState')
         && str_contains($resetPage, 'Cache-Control: no-store')
         && str_contains($resetPage, "'X-CSRF-Token': csrf")
-        && str_contains($resetPage, "token: window.DT_RESET_TOKEN");
+        && str_contains($resetPage, "token: window.DT_RESET_TOKEN")
+        && str_contains($adminResetPage, 'location.hash.slice(1)')
+        && str_contains($adminResetPage, 'history.replaceState')
+        && str_contains($adminResetPage, 'action=admin_reset_password')
+        && str_contains($adminResetPage, 'token: window.DT_ADMIN_RESET_TOKEN')
+        && str_contains($adminResetPage, "'X-CSRF-Token': csrf");
 });
 
 run_test("Sec55.4x4g: Password policy rejects short Unicode and bcrypt-overlength passwords consistently", function() {

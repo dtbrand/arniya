@@ -5,6 +5,7 @@
  */
 require_once __DIR__ . '/config/session.php';
 dt_session_start();
+$loginCsrfToken = dt_csrf_token();
 
 
 // Handle Logout
@@ -33,19 +34,23 @@ if (isset($_GET['logged_out'])) {
 
 // Handle Form Submission
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $email = strtolower(trim($_POST['email'] ?? ''));
-    $password = trim($_POST['password'] ?? '');
-
-    require_once __DIR__ . '/src/Database.php';
-    require_once __DIR__ . '/src/Auth.php';
-
-    $authRes = \DTBrand\Auth::adminLogin($email, $password);
-
-    if ($authRes['success']) {
-        header("Location: /admin/");
-        exit;
+    if (!dt_csrf_validate($_POST['csrf_token'] ?? null)) {
+        $error = 'Your sign-in form expired. Refresh the page and try again.';
     } else {
-        $error = $authRes['message'] ?? 'Invalid credentials. Please verify your admin email and password.';
+        $email = strtolower(trim($_POST['email'] ?? ''));
+        $password = trim($_POST['password'] ?? '');
+
+        require_once __DIR__ . '/src/Database.php';
+        require_once __DIR__ . '/src/Auth.php';
+
+        $authRes = \DTBrand\Auth::adminLogin($email, $password);
+
+        if ($authRes['success']) {
+            header("Location: /admin/");
+            exit;
+        } else {
+            $error = $authRes['message'] ?? 'Invalid credentials. Please verify your admin email and password.';
+        }
     }
 }
 ?>
@@ -634,6 +639,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             <!-- Login Form -->
             <form action="/admin/login/" method="POST" class="adm-login-form">
+                <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($loginCsrfToken, ENT_QUOTES, 'UTF-8'); ?>">
                 
                 <!-- Email Field -->
                 <div class="adm-field-group">
@@ -699,10 +705,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 <h3 class="adm-modal-title">Reset Admin Password</h3>
                 <button type="button" class="adm-modal-close" onclick="closeForgotModal()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
             </div>
-            <div role="status" aria-live="polite" style="padding:12px;border:1px solid #FDE68A;border-radius:10px;background:#FFFBEB;color:#713F12;font-size:0.84rem;line-height:1.5;">
-                Automated admin password recovery is not configured. Ask another authorized super administrator or the hosting account owner to restore access through the staff security controls. Never share your password, login codes, or session cookies.
-            </div>
-            <button type="button" class="adm-submit-btn dt-btn dt-btn-gold" onclick="closeForgotModal()">Close</button>
+            <form id="adminRecoveryForm" class="adm-login-form" novalidate>
+                <div class="adm-field-group">
+                    <label class="adm-field-label" for="adminRecoveryEmail">Administrator email</label>
+                    <div class="adm-input-wrapper">
+                        <svg class="adm-input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="m3 7 9 6 9-6"></path></svg>
+                        <input type="email" id="adminRecoveryEmail" class="adm-form-input" maxlength="254" autocomplete="email" required>
+                    </div>
+                </div>
+                <p id="adminRecoveryStatus" role="status" aria-live="polite" style="min-height:24px;color:#334155;font-size:.84rem;line-height:1.5"></p>
+                <button id="adminRecoverySubmit" type="submit" class="adm-submit-btn dt-btn dt-btn-gold">Send recovery link</button>
+                <p style="color:#64748B;font-size:.78rem;line-height:1.5">If recovery email is unavailable, contact an authorized super administrator or the hosting account owner. Never share passwords, reset links, or session cookies.</p>
+            </form>
         </div>
     </div>
 
@@ -729,6 +743,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         function closeForgotModal() {
             document.getElementById('admForgotModal').classList.remove('open');
         }
+
+        document.getElementById('adminRecoveryForm').addEventListener('submit', async (event) => {
+            event.preventDefault();
+            const status = document.getElementById('adminRecoveryStatus');
+            const submit = document.getElementById('adminRecoverySubmit');
+            const email = document.getElementById('adminRecoveryEmail').value.trim();
+            const csrf = document.querySelector('.adm-login-form input[name="csrf_token"]')?.value || '';
+            if (!email || !csrf) {
+                status.textContent = 'Refresh the sign-in page and try again.';
+                return;
+            }
+            submit.disabled = true;
+            status.textContent = 'Checking recovery request…';
+            try {
+                const response = await fetch('/api/auth.php?action=admin_forgot_password', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+                    body: JSON.stringify({ action: 'admin_forgot_password', email, csrf_token: csrf })
+                });
+                const result = await response.json();
+                if (!response.ok || !result || result.success !== true) {
+                    throw new Error((result && result.message) || 'Administrator email recovery is temporarily unavailable.');
+                }
+                status.textContent = result.message || 'If an active administrator account matches this email, recovery instructions will be sent when delivery is available.';
+            } catch (error) {
+                status.textContent = error instanceof Error ? error.message : 'Could not process the recovery request. Contact an authorized administrator.';
+            } finally {
+                submit.disabled = false;
+            }
+        });
     </script>
 </body>
 </html>

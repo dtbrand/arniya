@@ -90,6 +90,35 @@ class AuthTest extends TestCase
                 role TEXT DEFAULT 'admin',
                 status TEXT DEFAULT 'active',
                 last_login TEXT DEFAULT NULL,
+                reset_token TEXT DEFAULT NULL,
+                reset_expires TEXT DEFAULT NULL,
+                created_at TEXT
+            );
+
+            CREATE TABLE admin_sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT UNIQUE,
+                user_id INTEGER NOT NULL,
+                user_name TEXT,
+                role TEXT,
+                ip_address TEXT,
+                user_agent TEXT,
+                device_type TEXT,
+                status TEXT DEFAULT 'active',
+                last_activity TEXT,
+                created_at TEXT
+            );
+
+            CREATE TABLE security_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                category TEXT,
+                severity TEXT,
+                actor_id INTEGER,
+                actor_name TEXT,
+                description TEXT,
+                metadata_json TEXT,
+                ip_address TEXT,
+                user_agent TEXT,
                 created_at TEXT
             );
         ");
@@ -315,6 +344,141 @@ class AuthTest extends TestCase
         $this->assertSame($failedDelivery['message'], $unknown['message']);
         $this->assertNull($saved['reset_token']);
         $this->assertNull($saved['reset_expires']);
+    }
+
+    public function testAdminPasswordRecoveryIsGenericDigestOnlyOneTimeAndRevokesSessions(): void
+    {
+        $pdo = $this->createSqliteAuthDb();
+        Database::setPdo($pdo, false);
+        $pdo->prepare('INSERT INTO users (name, email, password_hash, role, status) VALUES (?, ?, ?, ?, ?)')
+            ->execute(['Recovery Admin', 'admin.recovery@example.test', password_hash('OldAdminPass@123', PASSWORD_BCRYPT), 'manager', 'active']);
+        $adminId = (int)$pdo->lastInsertId();
+        $pdo->prepare('INSERT INTO users (name, email, password_hash, role, status) VALUES (?, ?, ?, ?, ?)')
+            ->execute(['Inactive Admin', 'inactive.admin@example.test', password_hash('OldAdminPass@123', PASSWORD_BCRYPT), 'admin', 'inactive']);
+        $pdo->prepare("INSERT INTO admin_sessions (session_id, user_id, user_name, role, ip_address, user_agent, device_type, status, last_activity, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)")
+            ->execute(['recovery-session-a', $adminId, 'Recovery Admin', 'manager', '127.0.0.1', 'Test Agent', 'desktop']);
+        $pdo->prepare("INSERT INTO admin_sessions (session_id, user_id, user_name, role, ip_address, user_agent, device_type, status, last_activity, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)")
+            ->execute(['recovery-session-b', $adminId, 'Recovery Admin', 'manager', '127.0.0.2', 'Test Agent', 'mobile']);
+
+        $sent = [];
+        MailService::setSenderForTests(static function (string $to, string $subject, string $html, string $text) use (&$sent): bool {
+            $sent[] = compact('to', 'subject', 'html', 'text');
+            return true;
+        });
+        $previous = [];
+        foreach (['APP_URL', 'APP_ENV', 'ADMIN_EMAIL', 'ADMIN_PASSWORD', 'ADMIN_PHONE'] as $key) $previous[$key] = getenv($key);
+        putenv('APP_URL=https://jaihanumantex.in');
+        putenv('APP_ENV=production');
+        putenv('ADMIN_EMAIL=bootstrap.admin@example.test');
+        putenv('ADMIN_PASSWORD=BootstrapPassword!123');
+        putenv('ADMIN_PHONE=919999999999');
+        $pdo->prepare('INSERT INTO users (name, email, phone, password_hash, role, status) VALUES (?, ?, ?, ?, ?, ?)')
+            ->execute(['Bootstrap Admin', 'bootstrap.admin@example.test', '919999999999', password_hash('BootstrapPassword!123', PASSWORD_BCRYPT), 'super_admin', 'active']);
+
+        $known = Auth::requestAdminPasswordReset('ADMIN.RECOVERY@example.test');
+        $unknown = Auth::requestAdminPasswordReset('missing.admin@example.test');
+        $inactive = Auth::requestAdminPasswordReset('inactive.admin@example.test');
+        $bootstrap = Auth::requestAdminPasswordReset('bootstrap.admin@example.test');
+        foreach ($previous as $key => $value) {
+            if ($value === false) putenv($key); else putenv($key . '=' . $value);
+        }
+
+        $this->assertTrue($known['success']);
+        $this->assertSame($known['message'], $unknown['message']);
+        $this->assertSame($known['message'], $inactive['message']);
+        $this->assertSame($known['message'], $bootstrap['message']);
+        $this->assertCount(1, $sent);
+        $this->assertSame('admin.recovery@example.test', $sent[0]['to']);
+        $this->assertStringContainsString('https://jaihanumantex.in/admin-reset-password.php#token=', $sent[0]['text']);
+        $this->assertMatchesRegularExpression('/#token=([a-f0-9]{64})/', $sent[0]['text']);
+        preg_match('/#token=([a-f0-9]{64})/', $sent[0]['text'], $tokenMatch);
+        $rawToken = $tokenMatch[1] ?? '';
+        $saved = $pdo->prepare('SELECT reset_token, reset_expires FROM users WHERE id = ?');
+        $saved->execute([$adminId]);
+        $tokenRow = $saved->fetch();
+        $this->assertSame(hash('sha256', $rawToken), $tokenRow['reset_token']);
+        $this->assertNotSame($rawToken, $tokenRow['reset_token']);
+        $this->assertGreaterThan(time(), strtotime((string)$tokenRow['reset_expires']));
+
+        $completed = Auth::resetAdminPassword($rawToken, 'NewAdminPassword!456');
+        $this->assertTrue($completed['success']);
+        $credentials = $pdo->prepare('SELECT password_hash, reset_token, reset_expires FROM users WHERE id = ?');
+        $credentials->execute([$adminId]);
+        $savedCredentials = $credentials->fetch();
+        $this->assertTrue(password_verify('NewAdminPassword!456', $savedCredentials['password_hash']));
+        $this->assertNull($savedCredentials['reset_token']);
+        $this->assertNull($savedCredentials['reset_expires']);
+        $sessionStatuses = $pdo->query("SELECT status FROM admin_sessions WHERE user_id = {$adminId}")->fetchAll(PDO::FETCH_COLUMN);
+        $this->assertSame(['revoked', 'revoked'], $sessionStatuses);
+        $replay = Auth::resetAdminPassword($rawToken, 'AnotherAdminPassword!789');
+        $this->assertFalse($replay['success']);
+    }
+
+    public function testAdminPasswordRecoveryRollsBackWhenSessionRevocationStorageIsUnavailable(): void
+    {
+        $pdo = $this->createSqliteAuthDb();
+        Database::setPdo($pdo, false);
+        $rawToken = bin2hex(random_bytes(32));
+        $oldHash = password_hash('OldAdminPassword!123', PASSWORD_BCRYPT);
+        $pdo->prepare('INSERT INTO users (name, email, password_hash, role, status, reset_token, reset_expires) VALUES (?, ?, ?, ?, ?, ?, ?)')
+            ->execute(['Recovery Admin', 'atomic.admin@example.test', $oldHash, 'admin', 'active', hash('sha256', $rawToken), date('Y-m-d H:i:s', time() + 300)]);
+        $adminId = (int)$pdo->lastInsertId();
+        $pdo->exec('DROP TABLE admin_sessions');
+
+        $result = Auth::resetAdminPassword($rawToken, 'NewAdminPassword!123');
+        $saved = $pdo->prepare('SELECT password_hash, reset_token, reset_expires FROM users WHERE id = ?');
+        $saved->execute([$adminId]);
+        $credentials = $saved->fetch();
+
+        $this->assertFalse($result['success']);
+        $this->assertTrue(password_verify('OldAdminPassword!123', $credentials['password_hash']));
+        $this->assertSame(hash('sha256', $rawToken), $credentials['reset_token']);
+        $this->assertNotNull($credentials['reset_expires']);
+        $this->assertFalse($pdo->inTransaction());
+    }
+
+    public function testAdminPasswordRecoveryDeliveryFailureClearsPendingToken(): void
+    {
+        $pdo = $this->createSqliteAuthDb();
+        Database::setPdo($pdo, false);
+        $pdo->prepare('INSERT INTO users (name, email, password_hash, role, status) VALUES (?, ?, ?, ?, ?)')
+            ->execute(['Recovery Admin', 'mail.failure.admin@example.test', password_hash('OldAdminPassword!123', PASSWORD_BCRYPT), 'admin', 'active']);
+        MailService::setSenderForTests(static fn(): bool => false);
+        $previousUrl = getenv('APP_URL');
+        $previousEnv = getenv('APP_ENV');
+        putenv('APP_URL=https://jaihanumantex.in');
+        putenv('APP_ENV=production');
+        $result = Auth::requestAdminPasswordReset('mail.failure.admin@example.test');
+        if ($previousUrl === false) putenv('APP_URL'); else putenv('APP_URL=' . $previousUrl);
+        if ($previousEnv === false) putenv('APP_ENV'); else putenv('APP_ENV=' . $previousEnv);
+        $saved = $pdo->query("SELECT reset_token, reset_expires FROM users WHERE email = 'mail.failure.admin@example.test'")->fetch();
+
+        $this->assertTrue($result['success']);
+        $this->assertNull($saved['reset_token']);
+        $this->assertNull($saved['reset_expires']);
+    }
+
+    public function testAdminPasswordRecoveryRollsBackWhenAuditWriteFails(): void
+    {
+        $pdo = $this->createSqliteAuthDb();
+        Database::setPdo($pdo, false);
+        $rawToken = bin2hex(random_bytes(32));
+        $oldHash = password_hash('OldAdminPassword!789', PASSWORD_BCRYPT);
+        $pdo->prepare('INSERT INTO users (name, email, password_hash, role, status, reset_token, reset_expires) VALUES (?, ?, ?, ?, ?, ?, ?)')
+            ->execute(['Recovery Admin', 'audit.failure.admin@example.test', $oldHash, 'admin', 'active', hash('sha256', $rawToken), gmdate('Y-m-d H:i:s', time() + 300)]);
+        $adminId = (int)$pdo->lastInsertId();
+        $pdo->exec("CREATE TRIGGER reject_admin_reset_audit BEFORE INSERT ON security_events WHEN NEW.category = 'password_changed' BEGIN SELECT RAISE(ABORT, 'audit write rejected'); END");
+
+        $result = Auth::resetAdminPassword($rawToken, 'NewAdminPassword!789');
+        $saved = $pdo->prepare('SELECT password_hash, reset_token, reset_expires FROM users WHERE id = ?');
+        $saved->execute([$adminId]);
+        $credentials = $saved->fetch();
+
+        $this->assertFalse($result['success']);
+        $this->assertTrue(password_verify('OldAdminPassword!789', $credentials['password_hash']));
+        $this->assertSame(hash('sha256', $rawToken), $credentials['reset_token']);
+        $this->assertNotNull($credentials['reset_expires']);
+        $this->assertFalse($pdo->inTransaction());
     }
 
     public function testResetPasswordFailsClosedWhenCredentialUpdateFails(): void

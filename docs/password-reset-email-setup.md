@@ -1,4 +1,4 @@
-# Customer password reset email setup
+# Customer and administrator password reset email setup
 
 The storefront recovery form sends a one-time email only when a real SMTP mailbox is configured. SMTP is disabled by default. Do not commit `.env`, mailbox passwords, or reset links.
 
@@ -37,4 +37,8 @@ The SMTP mailbox must be able to send mail from the host running PHP. This works
 - Successful redemption updates the password and clears the token in one database statement. A token cannot be redeemed twice.
 - A provider send failure clears the just-created token. Responses remain generic so account existence is not disclosed.
 - A configured sender does not guarantee inbox delivery; provider acceptance, DNS, spam filtering, and mailbox access still need a production check.
-- Admin users do not receive automated recovery email through the customer flow. The admin screen continues to direct staff to another authorized super administrator or the hosting account owner.
+- Customer recovery tokens are stored in `customers.reset_token`; administrator tokens are stored in `users.reset_token`. Both contain SHA-256 digests only and expire after 30 minutes.
+- Administrator recovery is available from both admin login screens. It only accepts active accounts with a recognized staff role; the configured `ADMIN_EMAIL` / `ADMIN_PHONE` bootstrap identity is excluded because its password is provisioned from server environment variables at sign-in.
+- Admin reset redemption uses a transaction to change the password, consume the token, record the security event, and revoke every active admin session. If session storage is unavailable, the password change rolls back.
+- Apply `database/migrations/2026_12_19_000002_add_admin_password_recovery.sql` before enabling admin email recovery on an existing database. Fresh schema files already include the recovery columns.
+- SMTP-disabled mode returns an explicit unavailable response; it does not report a link as sent. With a configured sender, matching and non-matching admin email requests receive the same response.

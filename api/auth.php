@@ -61,7 +61,8 @@ try {
     $writeActions = [
         'login', 'register', 'logout', 'update_profile', 'save_address',
         'set_default_address', 'set_default_shipping', 'set_default',
-        'delete_address', 'delete', 'change_password', 'forgot_password', 'reset_password', 'admin_login'
+        'delete_address', 'delete', 'change_password', 'forgot_password', 'reset_password', 'admin_login',
+        'admin_forgot_password', 'admin_reset_password'
     ];
     if (in_array($action, $writeActions, true)) {
         if ($method !== 'POST') {
@@ -84,6 +85,8 @@ try {
         'change_password' => ['current_password', 'new_password'],
         'forgot_password' => ['identity', 'phone', 'email'],
         'reset_password' => ['token', 'new_password'],
+        'admin_forgot_password' => ['email'],
+        'admin_reset_password' => ['token', 'new_password'],
         'admin_login' => ['email', 'username', 'phone', 'identity', 'password']
     ];
     if (isset($textFieldsByAction[$action]) && !$requireTextFields($data, $textFieldsByAction[$action])) {
@@ -93,6 +96,8 @@ try {
             'change_password' => 'Password fields must be plain text.',
             'forgot_password' => 'Account identity must be plain text.',
             'reset_password' => 'Password reset fields must be plain text.',
+            'admin_forgot_password' => 'Administrator email must be plain text.',
+            'admin_reset_password' => 'Administrator password reset fields must be plain text.',
             default => 'Administrative sign-in fields must be plain text.'
         };
         http_response_code(400);
@@ -108,6 +113,8 @@ try {
         'admin_login' => [5, 15],
         'forgot_password' => [2, 60],
         'reset_password' => [3, 60],
+        'admin_forgot_password' => [2, 60],
+        'admin_reset_password' => [3, 60],
     ];
     if (isset($authLimits[$action])) {
         $remoteIp = (string)($_SERVER['REMOTE_ADDR'] ?? '');
@@ -406,6 +413,29 @@ try {
         }
         $res = Auth::resetPassword($token, $newPassword);
         if (!$res['success']) http_response_code(400);
+        echo json_encode($res, JSON_PRETTY_PRINT);
+        exit;
+    }
+
+    if ($action === 'admin_forgot_password') {
+        $res = Auth::requestAdminPasswordReset(trim($data['email'] ?? ''));
+        if (!$res['success']) {
+            http_response_code(($res['error'] ?? '') === 'admin_password_reset_delivery_unavailable' ? 503 : 400);
+        }
+        echo json_encode($res, JSON_PRETTY_PRINT);
+        exit;
+    }
+
+    if ($action === 'admin_reset_password') {
+        $token = trim($data['token'] ?? '');
+        $newPassword = $data['new_password'] ?? '';
+        if ($token === '' || $newPassword === '') {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'reset_fields_required', 'message' => 'Reset token and new password are required.']);
+            exit;
+        }
+        $res = Auth::resetAdminPassword($token, $newPassword);
+        if (!$res['success']) http_response_code(($res['error'] ?? '') === 'storage_unavailable' ? 503 : 400);
         echo json_encode($res, JSON_PRETTY_PRINT);
         exit;
     }

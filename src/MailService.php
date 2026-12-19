@@ -45,6 +45,17 @@ final class MailService
     /** Send a one-time recovery link. The raw token is never written to logs or storage. */
     public static function sendPasswordResetLink(string $recipient, string $token): bool
     {
+        return self::sendResetLink($recipient, $token, '/reset-password.php', "DT Brand's account password reset", "your DT Brand's account");
+    }
+
+    /** Send a one-time administrator recovery link using the same hardened mail transport. */
+    public static function sendAdminPasswordResetLink(string $recipient, string $token): bool
+    {
+        return self::sendResetLink($recipient, $token, '/admin-reset-password.php', "DT Brand's administrator password reset", "your administrator account");
+    }
+
+    private static function sendResetLink(string $recipient, string $token, string $path, string $subject, string $accountLabel): bool
+    {
         if (filter_var($recipient, FILTER_VALIDATE_EMAIL) === false || !preg_match('/^[a-f0-9]{64}$/', $token)) {
             return false;
         }
@@ -54,15 +65,14 @@ final class MailService
         $baseUrl = self::trustedBaseUrl(is_array($appConfig) ? (string)($appConfig['url'] ?? '') : '');
         if ($baseUrl === null) return false;
 
-        $resetUrl = $baseUrl . '/reset-password.php#token=' . rawurlencode($token);
+        $resetUrl = $baseUrl . $path . '#token=' . rawurlencode($token);
         $escapedUrl = htmlspecialchars($resetUrl, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-        $subject = "DT Brand's account password reset";
-        $text = "A password reset was requested for your DT Brand's account.\n\n"
+        $text = "A password reset was requested for {$accountLabel}.\n\n"
             . "Use this one-time link within 30 minutes to choose a new password:\n"
             . $resetUrl . "\n\nIf you did not request this change, ignore this email. Your password will not change unless the link is used.";
         $html = '<!doctype html><html lang="en"><head><meta charset="utf-8"></head><body style="font-family:Arial,sans-serif;color:#1f2937;line-height:1.6">'
             . '<h1 style="color:#8a681f;font-size:22px">Reset your password</h1>'
-            . '<p>A password reset was requested for your DT Brand\'s account.</p>'
+            . '<p>A password reset was requested for ' . htmlspecialchars($accountLabel, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '.</p>'
             . '<p><a href="' . $escapedUrl . '" style="display:inline-block;padding:12px 20px;background:#d4af37;color:#111827;text-decoration:none;font-weight:bold;border-radius:6px">Choose a new password</a></p>'
             . '<p>This one-time link expires in 30 minutes. If you did not request this change, ignore this email; your password will not change unless the link is used.</p>'
             . '<p style="font-size:12px;color:#64748b">If the button does not work, open this link:<br>' . $escapedUrl . '</p>'
