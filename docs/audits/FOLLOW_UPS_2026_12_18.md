@@ -231,3 +231,11 @@
 - Moderation now confirms the review exists when the driver reports zero changed rows, writes its audit event only for an existing row, and returns failure on persistent database errors without using mock data as a fallback.
 - Added SQLite regressions for missing IDs, database write failures, and repeat moderation of an existing review.
 - Validation: ReviewManager PHPUnit (3 tests), full PHPUnit, reviews admin suite, API security suite, and PHP syntax checks passed.
+
+## 370. Make review replies and deletion reflect persistent writes
+
+- Review replies returned success without checking whether any review matched, and a failed database write could be followed by a successful update to an in-memory demo review. Review deletion logged an audit event before confirming deletion, returned success for missing IDs and database failures, and also fell through to mock data.
+- Reply writes now confirm row existence when PDO reports zero changed rows and stop on persistent storage errors. Review deletion requires an affected row, fails on database errors, and returns failure for missing mock rows. The three review mutations now save their audit entries in the same transaction/savepoint as the data change, so an unavailable audit ledger rolls the mutation back.
+- Persistent audit writes no longer create schema at request time or fall back to process-local mock logs. The existing database migration owns that table; runtime inserts fail closed if the ledger is unavailable.
+- Added isolated SQLite coverage for missing review IDs, rejected writes, successful idempotent replies, successful delete, repeated delete, and rollback when any mutation's audit insert fails.
+- Validation: ReviewManager PHPUnit (10 tests), full PHPUnit, reviews admin suite, API security suite, and PHP syntax checks passed.

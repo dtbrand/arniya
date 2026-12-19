@@ -26,6 +26,47 @@ class ReviewManager
         ];
     }
 
+    /** Start an atomic review mutation, nesting safely inside a caller transaction. */
+    private static function beginReviewWrite(PDO $db, string $operation): array
+    {
+        $ownsTransaction = !$db->inTransaction();
+        $savepoint = 'dt_review_' . $operation . '_' . spl_object_id($db);
+        if ($ownsTransaction) {
+            if (!$db->beginTransaction()) {
+                throw new \RuntimeException('Could not begin the review write transaction.');
+            }
+        } else {
+            $db->exec('SAVEPOINT ' . $savepoint);
+        }
+        return [$ownsTransaction, $savepoint];
+    }
+
+    /** Commit or release an atomic review mutation. */
+    private static function commitReviewWrite(PDO $db, bool $ownsTransaction, string $savepoint): void
+    {
+        if ($ownsTransaction) {
+            if (!$db->commit()) {
+                throw new \RuntimeException('Could not commit the review write transaction.');
+            }
+        } else {
+            $db->exec('RELEASE SAVEPOINT ' . $savepoint);
+        }
+    }
+
+    /** Roll back the current review mutation without rolling back its caller. */
+    private static function rollbackReviewWrite(PDO $db, bool $ownsTransaction, string $savepoint): void
+    {
+        try {
+            if ($ownsTransaction && $db->inTransaction()) {
+                $db->rollBack();
+            } elseif (!$ownsTransaction && $db->inTransaction()) {
+                $db->exec('ROLLBACK TO SAVEPOINT ' . $savepoint);
+                $db->exec('RELEASE SAVEPOINT ' . $savepoint);
+            }
+        } catch (\Throwable $ignored) {
+        }
+    }
+
     /**
      * Seed realistic mock reviews if offline/mock mode
      */
@@ -628,9 +669,14 @@ class ReviewManager
 
         $db = Database::getConnection();
         if ($db !== null && !Database::isMockMode()) {
+            $scopeStarted = false;
+            $ownsTransaction = false;
+            $savepoint = '';
             try {
                 // Ensure columns exist
                 self::ensureModerationColumns($db);
+                [$ownsTransaction, $savepoint] = self::beginReviewWrite($db, 'moderate');
+                $scopeStarted = true;
 
                 $stmt = $db->prepare("
                     UPDATE reviews
@@ -643,6 +689,7 @@ class ReviewManager
                     WHERE id = ?
                 ");
                 if (!$stmt->execute([$status, $admin, $now, $reason, $status, $reason, $now, $id])) {
+                    self::rollbackReviewWrite($db, $ownsTransaction, $savepoint);
                     return false;
                 }
 
@@ -655,11 +702,18 @@ class ReviewManager
                     $check->execute([$id]);
                     $reviewExists = $check->fetchColumn() !== false;
                 }
-                if (!$reviewExists) return false;
+                if (!$reviewExists) {
+                    self::rollbackReviewWrite($db, $ownsTransaction, $savepoint);
+                    return false;
+                }
 
-                self::logAudit($id, $status, $admin, "Status changed to '$status'. Reason: $reason", $ip, $ua);
+                if (!self::logAudit($id, $status, $admin, "Status changed to '$status'. Reason: $reason", $ip, $ua)) {
+                    throw new \RuntimeException('Review moderation audit could not be saved.');
+                }
+                self::commitReviewWrite($db, $ownsTransaction, $savepoint);
                 return true;
             } catch (\Throwable $e) {
+                if ($scopeStarted) self::rollbackReviewWrite($db, $ownsTransaction, $savepoint);
                 error_log("ReviewManager::moderateReview error: " . $e->getMessage());
                 // A persistent database write failure must not fall through to
                 // the in-memory demo store and be reported as a saved change.
@@ -721,8 +775,13 @@ class ReviewManager
 
         $db = Database::getConnection();
         if ($db !== null && !Database::isMockMode()) {
+            $scopeStarted = false;
+            $ownsTransaction = false;
+            $savepoint = '';
             try {
                 self::ensureModerationColumns($db);
+                [$ownsTransaction, $savepoint] = self::beginReviewWrite($db, 'reply');
+                $scopeStarted = true;
 
                 $stmt = $db->prepare("
                     UPDATE reviews
@@ -732,12 +791,35 @@ class ReviewManager
                         updated_at = ?
                     WHERE id = ?
                 ");
-                $stmt->execute([$reply, $now, $admin, $now, $id]);
+                if (!$stmt->execute([$reply, $now, $admin, $now, $id])) {
+                    self::rollbackReviewWrite($db, $ownsTransaction, $savepoint);
+                    return false;
+                }
 
-                self::logAudit($id, 'replied', $admin, "Published store reply: " . mb_substr($reply, 0, 80) . '...', $ip, $ua);
+                // A zero row count may mean an unchanged reply or a stale ID.
+                // Confirm the review exists before recording a moderation event.
+                $reviewExists = $stmt->rowCount() > 0;
+                if (!$reviewExists) {
+                    $check = $db->prepare('SELECT 1 FROM reviews WHERE id = ? LIMIT 1');
+                    $check->execute([$id]);
+                    $reviewExists = $check->fetchColumn() !== false;
+                }
+                if (!$reviewExists) {
+                    self::rollbackReviewWrite($db, $ownsTransaction, $savepoint);
+                    return false;
+                }
+
+                if (!self::logAudit($id, 'replied', $admin, "Published store reply: " . mb_substr($reply, 0, 80) . '...', $ip, $ua)) {
+                    throw new \RuntimeException('Review reply audit could not be saved.');
+                }
+                self::commitReviewWrite($db, $ownsTransaction, $savepoint);
                 return true;
-            } catch (Exception $e) {
+            } catch (\Throwable $e) {
+                if ($scopeStarted) self::rollbackReviewWrite($db, $ownsTransaction, $savepoint);
                 error_log("ReviewManager::saveStoreReply error: " . $e->getMessage());
+                // Do not claim a persistent write succeeded by falling through
+                // to a matching in-memory demo review after a database error.
+                return false;
             }
         }
 
@@ -771,17 +853,28 @@ class ReviewManager
         $ip = $ip ?? ($_SERVER['REMOTE_ADDR'] ?? '127.0.0.1');
         $ua = $ua ?? ($_SERVER['HTTP_USER_AGENT'] ?? 'Admin Panel');
 
-        // Log action before delete
-        self::logAudit($id, 'deleted', $admin, "Review deleted permanently. Reason: $reason", $ip, $ua);
-
         $db = Database::getConnection();
         if ($db !== null && !Database::isMockMode()) {
+            $scopeStarted = false;
+            $ownsTransaction = false;
+            $savepoint = '';
             try {
+                [$ownsTransaction, $savepoint] = self::beginReviewWrite($db, 'delete');
+                $scopeStarted = true;
                 $stmt = $db->prepare("DELETE FROM reviews WHERE id = ?");
-                $stmt->execute([$id]);
+                if (!$stmt->execute([$id]) || $stmt->rowCount() <= 0) {
+                    self::rollbackReviewWrite($db, $ownsTransaction, $savepoint);
+                    return false;
+                }
+                if (!self::logAudit($id, 'deleted', $admin, "Review deleted permanently. Reason: $reason", $ip, $ua)) {
+                    throw new \RuntimeException('Review deletion audit could not be saved.');
+                }
+                self::commitReviewWrite($db, $ownsTransaction, $savepoint);
                 return true;
-            } catch (Exception $e) {
+            } catch (\Throwable $e) {
+                if ($scopeStarted) self::rollbackReviewWrite($db, $ownsTransaction, $savepoint);
                 error_log("ReviewManager::deleteReview error: " . $e->getMessage());
+                return false;
             }
         }
 
@@ -789,10 +882,11 @@ class ReviewManager
         self::initMockDataIfNeeded();
         if (isset(self::$mockReviews[$id])) {
             unset(self::$mockReviews[$id]);
+            self::logAudit($id, 'deleted', $admin, "Review deleted permanently. Reason: $reason", $ip, $ua);
             return true;
         }
 
-        return true;
+        return false;
     }
 
     /**
@@ -908,27 +1002,16 @@ class ReviewManager
         $db = Database::getConnection();
         if ($db !== null && !Database::isMockMode()) {
             try {
-                $db->exec("
-                    CREATE TABLE IF NOT EXISTS `review_audit_logs` (
-                        `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-                        `review_id` INT UNSIGNED NOT NULL,
-                        `action` VARCHAR(50) NOT NULL,
-                        `performed_by` VARCHAR(100) NOT NULL DEFAULT 'admin',
-                        `ip_address` VARCHAR(45) NULL,
-                        `user_agent` TEXT NULL,
-                        `details` TEXT NULL,
-                        `created_at` DATETIME DEFAULT CURRENT_TIMESTAMP
-                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-                ");
-
                 $stmt = $db->prepare("
                     INSERT INTO review_audit_logs (review_id, action, performed_by, ip_address, user_agent, details, created_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?)
                 ");
-                $stmt->execute([$reviewId, $action, $performedBy, $ip, $ua, $details, $now]);
-                return true;
-            } catch (Exception $e) {
+                return $stmt->execute([$reviewId, $action, $performedBy, $ip, $ua, $details, $now]);
+            } catch (\Throwable $e) {
                 error_log("ReviewManager::logAudit error: " . $e->getMessage());
+                // A persistent audit write failure cannot be replaced with a
+                // process-local demo record.
+                return false;
             }
         }
 
