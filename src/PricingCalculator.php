@@ -92,6 +92,7 @@ class PricingCalculator
             'subtotal' => $subMoney->getAmount(),
             'discount' => $discMoney->getAmount(),
             'taxable' => $taxableMoney->getAmount(),
+            'gst_rate' => $gstRate,
             'gst' => $gstMoney->getAmount(),
             'gst_amount' => $gstMoney->getAmount(),
             'shipping' => $shipMoney->getAmount(),

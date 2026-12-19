@@ -1195,7 +1195,12 @@ class OrderManager
             'payment_status' => $paymentStatus,
             'fulfillment_status' => $fulfillmentStatus,
             'created_at' => date('Y-m-d H:i:s'),
-            'whatsapp_notice' => self::generateWhatsAppNotice($orderNumber, $grandTotal, $customerName)
+            'whatsapp_notice' => self::generateWhatsAppNotice(
+                $orderNumber,
+                $grandTotal,
+                $customerName,
+                (float)($calc['gst_rate'] ?? $gstRate)
+            )
         ];
 
         if (!$liveDb && $idempotencyKey !== '') {
@@ -1235,7 +1240,12 @@ class OrderManager
             'payment_status' => $existing['payment_status'] ?? 'pending',
             'fulfillment_status' => $existing['fulfillment_status'] ?? 'processing',
             'created_at' => $existing['created_at'] ?? date('Y-m-d H:i:s'),
-            'whatsapp_notice' => self::generateWhatsAppNotice($orderNumber, $totalAmount, $customerName),
+            'whatsapp_notice' => self::generateWhatsAppNotice(
+                $orderNumber,
+                $totalAmount,
+                $customerName,
+                (float)($existing['gst_rate'] ?? ($calc['gst_rate'] ?? 5.0))
+            ),
             'reused' => true,
             'message' => $message,
         ];
@@ -1551,12 +1561,21 @@ class OrderManager
     /**
      * Generate official WhatsApp dispatch message
      */
-    public static function generateWhatsAppNotice(string $orderNumber, float $grandTotal, string $customerName): string
+    public static function generateWhatsAppNotice(
+        string $orderNumber,
+        float $grandTotal,
+        string $customerName,
+        float $gstRate = 5.0
+    ): string
     {
+        if (!is_finite($gstRate) || $gstRate < 0 || $gstRate > 100) {
+            $gstRate = 5.0;
+        }
+        $gstLabel = rtrim(rtrim(number_format($gstRate, 2, '.', ''), '0'), '.');
         $formattedTotal = '₹' . number_format($grandTotal, 2);
         return "Namaste {$customerName} ji! 🙏\n" .
                "Your DT Brand's & Jai Hanuman Tex order *{$orderNumber}* has been confirmed.\n" .
-               "Order Total: *{$formattedTotal}* (GST 5% included).\n" .
+               "Order Total: *{$formattedTotal}* (GST {$gstLabel}% included).\n" .
                "Tracking link will be shared once dispatched.\n" .
                "Thank you for choosing luxury authentic handlooms! 🌸";
     }

@@ -171,7 +171,14 @@ function dt_session_start(): void
         $_SESSION['_created'] = $now;
     } elseif ($now - $_SESSION['_created'] > 1800) {
         if (session_status() === PHP_SESSION_ACTIVE) {
-            session_regenerate_id(true);
+            $previousSessionId = session_id();
+            if ($previousSessionId !== '' && session_regenerate_id(true)) {
+                // AdminSecurityManager can atomically move the saved active
+                // admin-session row to this new ID after checking the old row.
+                // Keeping the old ID server-side preserves periodic rotation
+                // without allowing an unregistered session to self-register.
+                $_SESSION['_dt_admin_rotated_from_session_id'] = $previousSessionId;
+            }
         }
         $_SESSION['_created'] = $now;
     }

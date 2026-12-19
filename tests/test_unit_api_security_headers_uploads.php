@@ -91,6 +91,11 @@ function invoke_endpoint(string $scriptRelativePath, ?array $session = null, arr
     } else {
         $code .= "\$_SESSION = [];\n";
     }
+    // Synthetic admin sessions in endpoint tests must mirror a real login:
+    // authentication requires an active persisted registry row, not only PHP
+    // session fields. Missing-row denial is covered by the dedicated session
+    // revocation suite.
+    $code .= "if (!empty(\$_SESSION['admin_logged_in']) && is_array(\$_SESSION['admin_user'] ?? null)) { try { \$testAdmin = \$_SESSION['admin_user']; \$testAdminId = (int)(\$testAdmin['id'] ?? 0); \$testAdminRole = strtolower((string)(\$testAdmin['role'] ?? \$_SESSION['admin_role'] ?? '')); if (\$testAdminId > 0 && \$testAdminRole !== '') { \$testAdminName = (string)(\$testAdmin['name'] ?? 'Test Administrator'); \$testAdminInsert = \$testPdo->prepare(\"INSERT INTO admin_sessions (session_id,user_id,user_name,role,ip_address,user_agent,device_type,status,last_activity,created_at) VALUES (?,?,?,?,?,?,'test','active',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)\"); \$testAdminInsert->execute([session_id(), \$testAdminId, \$testAdminName, \$testAdminRole, '127.0.0.1', 'API security test']); } } catch (Throwable \$testAdminSessionError) {} }\n";
     $code .= "if (is_array(\$_SESSION['user'] ?? null) && (int)(\$_SESSION['user']['id'] ?? 0) > 0 && empty(\$_SESSION['customer_credential_fingerprint'])) { try { \$credentialStmt = \$testPdo->prepare('SELECT password_hash FROM customers WHERE id = ? LIMIT 1'); \$credentialStmt->execute([(int)\$_SESSION['user']['id']]); \$credentialHash = \$credentialStmt->fetchColumn(); if (is_string(\$credentialHash) && \$credentialHash !== '') \$_SESSION['customer_credential_fingerprint'] = hash('sha256', \$credentialHash); } catch (Throwable \$credentialError) {} }\n";
     if ($seedGuestCart) {
         $code .= "if (method_exists(\$testPdo, 'createFunction')) { \$testPdo->createFunction('NOW', static fn() => gmdate('Y-m-d H:i:s')); } else { \$testPdo->sqliteCreateFunction('NOW', static fn() => gmdate('Y-m-d H:i:s')); }\n";
