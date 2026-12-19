@@ -2263,7 +2263,9 @@ class OrderManager
                 return false;
             }
         }
-        return true;
+        // A missing connection or demo-mode adapter cannot confirm a persistent
+        // deletion. Never report a destructive write as successful in that case.
+        return false;
     }
 
     /**

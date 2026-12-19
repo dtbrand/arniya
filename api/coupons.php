@@ -362,20 +362,42 @@ try {
             exit;
         }
 
-        $stmtCode = $pdo->prepare("SELECT code FROM `coupons` WHERE `id` = ?");
-        $stmtCode->execute([$id]);
-        $code = (string)$stmtCode->fetchColumn();
+        try {
+            $pdo->beginTransaction();
+            $lockClause = $pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+            $stmtCode = $pdo->prepare("SELECT code FROM `coupons` WHERE `id` = ? LIMIT 1{$lockClause}");
+            $stmtCode->execute([$id]);
+            $code = (string)$stmtCode->fetchColumn();
 
-        $stmt = $pdo->prepare("DELETE FROM `coupons` WHERE `id` = ?");
-        $stmt->execute([$id]);
+            if ($code === '') {
+                $pdo->rollBack();
+                http_response_code(404);
+                echo json_encode(['success' => false, 'id' => $id, 'message' => 'Coupon no longer exists.']);
+                exit;
+            }
 
-        if ($stmt->rowCount() === 0) {
-            http_response_code(404);
-            echo json_encode(['success' => false, 'id' => $id, 'message' => 'Coupon no longer exists.']);
+            $actor = (string)($_SESSION['admin_user']['name'] ?? ($_SESSION['admin_user']['email'] ?? 'Admin'));
+            $audit = $pdo->prepare("INSERT INTO `coupon_audit_logs` (coupon_id, coupon_code, action, actor, ip_address, details) VALUES (?, ?, ?, ?, ?, ?)");
+            $audit->execute([$id, strtoupper(trim($code)), 'deleted', $actor, $_SERVER['REMOTE_ADDR'] ?? null, "Permanently deleted coupon #{$id}"]);
+            if ($audit->rowCount() !== 1) {
+                throw new \RuntimeException('Coupon delete audit was not recorded.');
+            }
+
+            $stmt = $pdo->prepare("DELETE FROM `coupons` WHERE `id` = ?");
+            $stmt->execute([$id]);
+            if ($stmt->rowCount() !== 1) {
+                throw new \RuntimeException('Coupon row was not deleted.');
+            }
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            if ($pdo->inTransaction()) {
+                try { $pdo->rollBack(); } catch (\Throwable $rollbackError) {}
+            }
+            error_log('Coupon deletion was rolled back because audit persistence failed: ' . $e->getMessage());
+            http_response_code(503);
+            echo json_encode(['success' => false, 'error' => 'coupon_delete_unavailable', 'message' => 'Coupon could not be deleted because its audit record was not confirmed.']);
             exit;
         }
-
-        DiscountEngine::logAudit($code ?: "ID-{$id}", 'deleted', 'Admin', "Permanently deleted coupon #{$id}", $id);
 
         echo json_encode(['success' => true, 'id' => $id, 'message' => "Coupon #{$id} ({$code}) removed successfully."]);
         exit;

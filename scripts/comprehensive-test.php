@@ -438,9 +438,9 @@ $runner->run('OrderManager - Update Status Fails Closed (Offline)', function() u
     $runner->assertFalse($result, 'Order status must not report success when no saved order database is available.');
 });
 
-$runner->run('OrderManager - Delete Order (Mock)', function() use ($runner) {
+$runner->run('OrderManager - Delete Order Fails Closed (Mock)', function() use ($runner) {
     $result = OrderManager::deleteOrder('DT-ORD-TEST');
-    $runner->assertTrue($result);
+    $runner->assertFalse($result, 'Order deletion must not report success when no persistent storage is available.');
 });
 
 $runner->run('OrderManager - Get All Orders (Mock)', function() use ($runner) {
