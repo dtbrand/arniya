@@ -147,3 +147,10 @@
 - The marketing hub claimed 100% broadcast delivery and 6.4x ROI without delivery tracking or campaign attribution. Those metrics now report `N/A` with the missing tracking source explained. Coupon redemption totals and rows now read either supported persisted counter alias (`used_count` or `times_used`).
 - The discount engine's built-in sample coupon fallback now requires explicit demo state. Added outage regression coverage confirming legacy mock mode alone does not enable demo discounts or coupon samples.
 - Validation: coupon/discount suite (51/51), full PHPUnit (174 tests, 1,116 assertions), Admin Comprehensive (181/181), marketing admin (139/139), Admin Security (1,274/1,274), comprehensive app suite (386/386), PHP lint for all changed PHP files, and `git diff --check` passed. All database writes in these checks used isolated test fixtures.
+
+## 358. Align the Discount Rules page with checkout behavior
+
+- The page called itself a configuration panel and labeled three hardcoded volume incentives as actively enforced. Code tracing confirmed checkout applies role-specific product prices, enforces wholesale single-piece MCQ multiples and full-set role eligibility, and validates saved coupon records. `PricingCalculator::calculateTieredVolumeDiscount()` is not called by cart or order checkout.
+- Replaced the false volume-discount claims with a read-only checkout rules view. It documents the enforced MCQ, role pricing, full-set access, and saved coupon checks, and clearly states that configurable quantity tiers are not connected. No price, discount, product, or customer records were changed.
+- Added regression assertions tying the admin copy to the actual cart/order paths and preventing the page from claiming an active tier engine.
+- Validation: coupon/discount suite (54/54), pricing suite (77/77), cart/checkout stock-safety suite (38/38), marketing admin (139/139), Admin Comprehensive (181/181), full PHPUnit (174 tests, 1,116 assertions), comprehensive app suite (386/386), PHP lint for changed files, and `git diff --check` passed.
