@@ -1672,7 +1672,22 @@ class PaymentManager
                     $recordDiscrepancyAmount = $orderAmt;
                     $discrepancyAmount += $recordDiscrepancyAmount;
                 } elseif ($isRefundOrder) {
-                    if ($refundedTransactions === []) {
+                    if ($duplicateCaptureCount > 0 || $latePaymentCount > 0) {
+                        $status = $duplicateCaptureCount > 0
+                            ? 'duplicate_capture_review'
+                            : 'late_payment_refund_review';
+                        $reviewNotes = [];
+                        if ($duplicateCaptureCount > 0) {
+                            $reviewNotes[] = 'Multiple provider captures were recorded or suspected; review transactions and whether the excess capture was fully refunded.';
+                        }
+                        if ($latePaymentCount > 0) {
+                            $reviewNotes[] = 'Payment was captured after order cancellation; review refund reconciliation.';
+                        }
+                        $note = implode(' ', $reviewNotes);
+                        $discrepancyCount++;
+                        $recordDiscrepancyAmount = $orderAmt * ($duplicateCaptureCount + $latePaymentCount);
+                        $discrepancyAmount += $recordDiscrepancyAmount;
+                    } elseif ($refundedTransactions === []) {
                         $status = 'refund_ledger_missing';
                         $note = $normalizedOrderStatus === 'refunded'
                             ? 'Order is marked fully refunded, but no processed refund transaction is recorded.'

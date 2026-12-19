@@ -665,13 +665,20 @@ class PaymentAdminTestSuite
                     (10, 'DT-REFUND-AMOUNT-MISMATCH', 600, 'refunded', 'razorpay', 'pay_refunded_short', '', '2026-01-10'),
                     (11, 'DT-REFUND-MISSING-LEDGER', 500, 'refunded', 'cashfree', NULL, '', '2026-01-11'),
                     (12, 'DT-REFUND-ORDER-STATUS-MISMATCH', 100, 'paid', 'razorpay', 'pay_refund_wrong_order_state', '', '2026-01-12'),
-                    (13, 'DT-PARTIAL-REFUND-MISSING-LEDGER', 800, 'partially_refunded', 'razorpay', 'pay_partial_without_refund', '', '2026-01-13');
+                    (13, 'DT-PARTIAL-REFUND-MISSING-LEDGER', 800, 'partially_refunded', 'razorpay', 'pay_partial_without_refund', '', '2026-01-13'),
+                    (14, 'DT-REFUND-DUPLICATE-CAPTURE', 400, 'refunded', 'razorpay', 'pay_refund_duplicate_two', '[duplicate_payment_capture_refund_required]', '2026-01-14'),
+                    (15, 'DT-REFUND-LATE-CAPTURE', 300, 'refunded', 'cashfree', 'pay_refund_late', '[late_payment_after_cancel_refund_required]', '2026-01-15');
                 INSERT INTO payment_transactions VALUES
                     (8, 'DT-FULL-REFUND', 400, 'refunded', 'razorpay', 'pay_refunded_full', NULL, '2026-01-08'),
                     (9, 'DT-PARTIAL-REFUND', 250, 'refunded', 'cashfree', 'pay_refunded_partial', NULL, '2026-01-09'),
                     (10, 'DT-REFUND-AMOUNT-MISMATCH', 500, 'refunded', 'razorpay', 'pay_refunded_short', NULL, '2026-01-10'),
                     (11, 'DT-REFUND-ORDER-STATUS-MISMATCH', 100, 'refunded', 'razorpay', 'pay_refund_wrong_order_state', NULL, '2026-01-12'),
-                    (12, 'DT-PARTIAL-REFUND-MISSING-LEDGER', 800, 'captured', 'razorpay', 'pay_partial_without_refund', NULL, '2026-01-13');");
+                    (12, 'DT-PARTIAL-REFUND-MISSING-LEDGER', 800, 'captured', 'razorpay', 'pay_partial_without_refund', NULL, '2026-01-13'),
+                    (13, 'DT-REFUND-DUPLICATE-CAPTURE', 400, 'captured', 'razorpay', 'pay_refund_duplicate_one', NULL, '2026-01-14'),
+                    (14, 'DT-REFUND-DUPLICATE-CAPTURE', 400, 'captured', 'razorpay', 'pay_refund_duplicate_two', NULL, '2026-01-14'),
+                    (15, 'DT-REFUND-DUPLICATE-CAPTURE', 400, 'refunded', 'razorpay', 'refund_duplicate_capture', NULL, '2026-01-14'),
+                    (16, 'DT-REFUND-LATE-CAPTURE', 300, 'captured', 'cashfree', 'pay_refund_late', NULL, '2026-01-15'),
+                    (17, 'DT-REFUND-LATE-CAPTURE', 300, 'refunded', 'cashfree', 'refund_late_capture', NULL, '2026-01-15');");
             $refundRecon = PaymentManager::reconcileOrders(['limit' => 30]);
             $findRefundRecord = static function(string $orderNumber) use ($refundRecon): array {
                 foreach ($refundRecon['records'] as $record) {
@@ -685,6 +692,8 @@ class PaymentAdminTestSuite
             $refundMissingRecord = $findRefundRecord('DT-REFUND-MISSING-LEDGER');
             $refundWrongOrderStateRecord = $findRefundRecord('DT-REFUND-ORDER-STATUS-MISMATCH');
             $partialRefundMissingRecord = $findRefundRecord('DT-PARTIAL-REFUND-MISSING-LEDGER');
+            $refundDuplicateCaptureRecord = $findRefundRecord('DT-REFUND-DUPLICATE-CAPTURE');
+            $refundLateCaptureRecord = $findRefundRecord('DT-REFUND-LATE-CAPTURE');
             $this->assert(
                 'A fully refunded order with a matching refund ledger is recorded, not called pending unpaid',
                 ($fullRefundRecord['status'] ?? '') === 'refunded_recorded'
@@ -718,6 +727,19 @@ class PaymentAdminTestSuite
                 'A partial refund without a refunded transaction row is not reported as pending unpaid',
                 ($partialRefundMissingRecord['status'] ?? '') === 'refund_ledger_missing'
                     && abs((float)($partialRefundMissingRecord['discrepancy_amount'] ?? -1)) < 0.01
+            );
+            $this->assert(
+                'Matching refund ledger evidence does not hide a duplicate provider capture review',
+                ($refundDuplicateCaptureRecord['status'] ?? '') === 'duplicate_capture_review'
+                    && ($refundDuplicateCaptureRecord['gateway_status'] ?? '') === 'refunded'
+                    && abs((float)($refundDuplicateCaptureRecord['discrepancy_amount'] ?? 0) - 400.0) < 0.01
+                    && str_contains((string)($refundDuplicateCaptureRecord['notes'] ?? ''), 'whether the excess capture was fully refunded')
+            );
+            $this->assert(
+                'Matching refund ledger evidence does not hide a late-capture refund review',
+                ($refundLateCaptureRecord['status'] ?? '') === 'late_payment_refund_review'
+                    && abs((float)($refundLateCaptureRecord['discrepancy_amount'] ?? 0) - 300.0) < 0.01
+                    && str_contains((string)($refundLateCaptureRecord['notes'] ?? ''), 'after order cancellation')
             );
         } finally {
             Database::setPdo($previousPdo, $previousMock);

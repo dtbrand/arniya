@@ -380,6 +380,10 @@ try {
             $res = ProductCatalog::update($targetId, $data);
             if (($res['error'] ?? '') === 'stale_stock_snapshot') {
                 http_response_code(409);
+            } elseif (($res['error'] ?? '') === 'product_not_found') {
+                http_response_code(404);
+            } elseif (($res['error'] ?? '') === 'product_lookup_failed') {
+                http_response_code(503);
             }
             echo json_encode($res, JSON_PRETTY_PRINT);
             exit;

@@ -278,9 +278,14 @@ class AuthTest extends TestCase
 
     public function testAdminLogoutClearsAdminSession(): void
     {
+        $pdo = $this->createSqliteAuthDb();
+        $pdo->exec("INSERT INTO users (id, name, email, role, status) VALUES (1, 'DT Staff', 'staff@example.test', 'super_admin', 'active')");
+        Database::setPdo($pdo, false);
         $_SESSION['admin_logged_in'] = true;
         $_SESSION['admin_user'] = ['id' => 1, 'name' => 'DT Staff', 'role' => 'super_admin'];
         $_SESSION['admin_role'] = 'super_admin';
+        $sessionStmt = $pdo->prepare("INSERT INTO admin_sessions (session_id, user_id, user_name, role, status, last_activity, created_at) VALUES (?, 1, 'DT Staff', 'super_admin', 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)");
+        $sessionStmt->execute([session_id()]);
 
         $this->assertTrue(Auth::isAdminLoggedIn());
 
@@ -289,6 +294,26 @@ class AuthTest extends TestCase
         $this->assertFalse(Auth::isAdminLoggedIn());
         $this->assertArrayNotHasKey('admin_logged_in', $_SESSION);
         $this->assertArrayNotHasKey('admin_user', $_SESSION);
+        $this->assertArrayNotHasKey('admin_role', $_SESSION);
+    }
+
+    public function testAdminLoggedInRejectsAndClearsRevokedPersistedSessions(): void
+    {
+        $pdo = $this->createSqliteAuthDb();
+        $pdo->exec("INSERT INTO users (id, name, email, role, status) VALUES (1, 'DT Staff', 'staff@example.test', 'super_admin', 'active')");
+        Database::setPdo($pdo, false);
+        $_SESSION['admin_logged_in'] = true;
+        $_SESSION['admin_user'] = ['id' => 1, 'name' => 'DT Staff', 'role' => 'super_admin'];
+        $_SESSION['admin_role'] = 'super_admin';
+        $sessionStmt = $pdo->prepare("INSERT INTO admin_sessions (session_id, user_id, user_name, role, status, last_activity, created_at) VALUES (?, 1, 'DT Staff', 'super_admin', 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)");
+        $sessionStmt->execute([session_id()]);
+
+        $this->assertTrue(Auth::isAdminLoggedIn(), 'An active persisted admin session should remain authenticated.');
+        $pdo->prepare("UPDATE admin_sessions SET status = 'revoked' WHERE session_id = ? AND user_id = 1")->execute([session_id()]);
+
+        $this->assertFalse(Auth::isAdminLoggedIn(), 'A revoked registry row must invalidate stale PHP session claims.');
+        $this->assertArrayNotHasKey('admin_user', $_SESSION);
+        $this->assertArrayNotHasKey('admin_logged_in', $_SESSION);
         $this->assertArrayNotHasKey('admin_role', $_SESSION);
     }
 

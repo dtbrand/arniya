@@ -128,6 +128,19 @@ if (OrderManager::updateStatus('ORDER-2', 'return_initiated')) {
 if (OrderManager::updateStatus('ORDER-2', 'cancelled')) {
     $failures[] = 'A shipped order must use the delivery/return workflow instead of cancellation.';
 }
+$pdo->exec("INSERT INTO orders VALUES (13, 'ORDER-DIVERGED-CANCELLATION', 'shipped', 'cancelled', 'paid', 'DLV-DIVERGED-13', 'DLV-DIVERGED-13', 'Delhivery Express', 'Delhivery Express')");
+$divergedHistoryBefore = (int)$pdo->query("SELECT COUNT(*) FROM order_status_history WHERE order_id = 13")->fetchColumn();
+if (OrderManager::updateStatus('ORDER-DIVERGED-CANCELLATION', 'delivered')
+    || OrderManager::updateStatus('ORDER-DIVERGED-CANCELLATION', 'shipped')) {
+    $failures[] = 'A cancelled state in either saved status column must block forward transitions and stale same-status retries.';
+}
+$divergedState = $pdo->query('SELECT fulfillment_status, order_status FROM orders WHERE id = 13')->fetch(PDO::FETCH_ASSOC);
+$divergedHistoryAfter = (int)$pdo->query("SELECT COUNT(*) FROM order_status_history WHERE order_id = 13")->fetchColumn();
+if (($divergedState['fulfillment_status'] ?? '') !== 'shipped'
+    || ($divergedState['order_status'] ?? '') !== 'cancelled'
+    || $divergedHistoryAfter !== $divergedHistoryBefore) {
+    $failures[] = 'A rejected transition from mismatched cancelled/shipped columns must preserve both fields and status history.';
+}
 $historyBeforeBulkRetry = (int)$pdo->query('SELECT COUNT(*) FROM order_status_history WHERE order_id = 2')->fetchColumn();
 $bulkRetry = OrderManager::bulkUpdateStatus(['ORDER-2', 'ORDER-2'], 'shipped', null, null, 'Bulk Test Admin');
 if (($bulkRetry['updated_count'] ?? 0) !== 1 || ($bulkRetry['failed_count'] ?? 0) !== 0
