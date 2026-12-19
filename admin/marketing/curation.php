@@ -71,6 +71,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $curatedList = ContentManager::getCuratedProducts($currentType, false, 'admin');
+$contentReadStatus = ContentManager::getReadStatus('curated_product_ids:' . $currentType);
 
 $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1.5px; display:inline-block;"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>';
 ?>
@@ -195,6 +196,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php dt_content_read_status_notice('the selected product list', $contentReadStatus); ?>
             <?php if (!empty($message)): ?>
                 <div style="background:#DCFCE7; border:1px solid #86EFAC; color:#15803D; padding:10px 14px; border-radius:8px; margin-bottom:14px; font-weight:700; font-size:13px; display:flex; align-items:center; gap:8px;">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
@@ -269,7 +271,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
             <div class="dt-product-grid">
                 <?php if (empty($curatedList)): ?>
                     <div style="grid-column:1 / -1; background:#FFFFFF; border:1.5px dashed var(--dt-border); border-radius:12px; padding:36px; text-align:center; color:#64748B;">
-                        No products currently pinned to this reel. Select one above.
+                        <?php echo $contentReadStatus === 'connected' ? 'No products are currently pinned to this reel.' : 'Pinned products could not be confirmed; check the database status above.'; ?>
                     </div>
                 <?php else: ?>
                     <?php $pos = 1; foreach ($curatedList as $p): ?>

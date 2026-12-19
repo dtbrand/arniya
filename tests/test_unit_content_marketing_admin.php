@@ -231,6 +231,7 @@ assertTest(str_contains($contentApi, 'Banner not found. It may already have been
 echo "--- Group 1: Banners & Sliders CRUD ---\n";
 $banners = ContentManager::getBanners(true, 'hero');
 assertTest(is_array($banners) && count($banners) > 0, "ContentManager::getBanners(true, 'hero') returns active hero slides");
+assertTest(ContentManager::getReadStatus('banners') === 'demo', 'Banner reads identify fallback rows as demo data instead of saved database content');
 
 $heroSliders = ContentManager::getHeroSliders(true);
 assertTest(is_array($heroSliders) && count($heroSliders) > 0, "ContentManager::getHeroSliders(true) returns slides");
@@ -773,6 +774,15 @@ $productionHasNoDemoContent = ContentManager::getBanners(true) === []
     && ContentManager::getShareTemplates() === []
     && ContentManager::getSocialChannels(true) === [];
 assertTest($productionHasNoDemoContent, 'Production mode suppresses saved mock objects and built-in demo fallbacks when content storage is unavailable');
+$productionReadStatusesAreUnavailable = ContentManager::getReadStatus('banners') === 'unavailable'
+    && ContentManager::getReadStatus('homepage_sections') === 'unavailable'
+    && ContentManager::getReadStatus('collections') === 'unavailable'
+    && ContentManager::getReadStatus('announcements') === 'unavailable'
+    && ContentManager::getReadStatus('curated_product_ids:featured') === 'unavailable'
+    && ContentManager::getReadStatus('seo') === 'unavailable'
+    && ContentManager::getReadStatus('share_templates') === 'unavailable'
+    && ContentManager::getReadStatus('social_channels') === 'unavailable';
+assertTest($productionReadStatusesAreUnavailable, 'Production content readers expose unavailable storage status for every marketing resource');
 $productionMockWritesBlocked = ContentManager::createBanner(['title' => 'Unavailable', 'image_url' => '/assets/images/test.jpg']) === 0
     && ContentManager::saveHomepageSection('production_guard_test', []) === false
     && ContentManager::createCuratedCollection(['title' => 'Unavailable']) === 0
@@ -781,6 +791,22 @@ $productionMockWritesBlocked = ContentManager::createBanner(['title' => 'Unavail
     && ContentManager::saveSeoMetadata('/production-guard-test', []) === false
     && ContentManager::createSocialChannel(['title' => 'Unavailable']) === 0;
 assertTest($productionMockWritesBlocked, 'ContentManager mutations fail instead of reporting mock storage as a production save');
+$originalContentPdo = Database::getConnection();
+$originalContentMock = Database::isMockMode();
+$emptyBannerFixture = new \PDO('sqlite::memory:');
+$emptyBannerFixture->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
+$emptyBannerFixture->exec('CREATE TABLE banners (id INTEGER PRIMARY KEY, status TEXT, display_order INTEGER)');
+Database::setPdo($emptyBannerFixture, false);
+$connectedEmptyBannerRead = ContentManager::getBanners(false) === []
+    && ContentManager::getReadStatus('banners') === 'connected';
+assertTest($connectedEmptyBannerRead, 'A successful empty database query is identified as connected and authoritative');
+$schemaFailureFixture = new \PDO('sqlite::memory:');
+$schemaFailureFixture->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
+Database::setPdo($schemaFailureFixture, false);
+$schemaFailureReturnsEmpty = ContentManager::getBanners(false) === []
+    && ContentManager::getReadStatus('banners') === 'error';
+assertTest($schemaFailureReturnsEmpty, 'A query/schema error returns no rows with an explicit error status, not a genuine-empty status');
+Database::setPdo($originalContentPdo, $originalContentMock);
 putenv('APP_ENV=' . ($originalContentEnv !== false ? $originalContentEnv : 'testing'));
 
 
@@ -806,7 +832,20 @@ foreach ($adminFiles as $af) {
     assertTest(strpos($content, 'adminguard.php') !== false, "File admin/marketing/{$af} includes dual relative adminguard check");
     assertTest(strpos($content, '<svg') !== false, "File admin/marketing/{$af} uses 100% real vector SVG icons");
     assertTest(strpos($content, 'dt-btn-') !== false, "File admin/marketing/{$af} adheres to luxury styled button classes");
+    assertTest(str_contains($content, 'dt_content_read_status_notice('), "File admin/marketing/{$af} displays the latest content read state");
 }
+
+$contentStorageGuardSource = (string)file_get_contents(__DIR__ . '/../admin/marketing/_require_live_content_storage.php');
+$seoAdminSource = (string)file_get_contents(__DIR__ . '/../admin/marketing/seo.php');
+assertTest(str_contains($contentStorageGuardSource, 'changes are disabled')
+    && str_contains($contentStorageGuardSource, 'form[method="post" i]')
+    && str_contains($contentStorageGuardSource, 'aria-disabled')
+    && str_contains($contentStorageGuardSource, 'empty list does not confirm'),
+    'Content read failures explain the ambiguity and disable admin mutation controls');
+assertTest(str_contains($seoAdminSource, "\$metaTitle = trim((string)(\$seo['meta_title'] ?? ''));")
+    && str_contains($seoAdminSource, 'No saved title for this route')
+    && !str_contains($seoAdminSource, 'Direct Loom Pure Silk Sarees Wholesale'),
+    'SEO editor does not prefill unsaved SEO defaults as if they were persisted metadata');
 
 $couponUsagePage = (string)file_get_contents(__DIR__ . '/../admin/marketing/usage.php');
 assertTest(str_contains($couponUsagePage, 'window.dtDownloadCsv(') && !str_contains($couponUsagePage, 'href="/admin/marketing/usage.php?export=csv'), 'Coupon usage CSV uses the shared downloader to show server errors in the page');

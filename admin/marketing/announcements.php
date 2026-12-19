@@ -89,6 +89,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $announcements = ContentManager::getAnnouncements(false);
+$contentReadStatus = ContentManager::getReadStatus('announcements');
 $activeAnnouncements = array_filter($announcements, fn($a) => ($a['status'] ?? 'active') === 'active');
 ?>
 <!DOCTYPE html>
@@ -178,6 +179,7 @@ $activeAnnouncements = array_filter($announcements, fn($a) => ($a['status'] ?? '
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php dt_content_read_status_notice('announcements', $contentReadStatus); ?>
             <?php if (!empty($message)): ?>
                 <div style="background:#DCFCE7; border:1px solid #86EFAC; color:#15803D; padding:10px 14px; border-radius:8px; margin-bottom:14px; font-weight:700; font-size:13px; display:flex; align-items:center; gap:8px;">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
@@ -215,7 +217,7 @@ $activeAnnouncements = array_filter($announcements, fn($a) => ($a['status'] ?? '
                     $firstActive = !empty($activeAnnouncements) ? reset($activeAnnouncements) : null;
                     $prevBg = $safeCssColor($firstActive['bg_color'] ?? '', '#8A681F');
                     $prevText = $safeCssColor($firstActive['text_color'] ?? '', '#FFFFFF');
-                    $prevMsg = $firstActive['message'] ?? 'Direct Loom Wholesale Hub: Festive Silk Saree Booking Open! WhatsApp: +91 70463 63528';
+                    $prevMsg = $firstActive['message'] ?? 'No active announcement saved.';
                 ?>
                 <div class="dt-marquee-bar" style="background:<?php echo $prevBg; ?>; color:<?php echo $prevText; ?>;">
                     <span style="display:inline-flex; align-items:center; gap:8px;">
@@ -249,7 +251,7 @@ $activeAnnouncements = array_filter($announcements, fn($a) => ($a['status'] ?? '
                         <tbody>
                             <?php if (empty($announcements)): ?>
                                 <tr>
-                                    <td colspan="7" style="padding:24px; text-align:center; color:#64748B;">No announcements created.</td>
+                                    <td colspan="7" style="padding:24px; text-align:center; color:#64748B;"><?php echo $contentReadStatus === 'connected' ? 'No saved announcements.' : 'Announcement records could not be confirmed; check the database status above.'; ?></td>
                                 </tr>
                             <?php else: ?>
                                 <?php foreach ($announcements as $a): ?>

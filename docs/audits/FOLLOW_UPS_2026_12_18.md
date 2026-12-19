@@ -154,3 +154,9 @@
 - Replaced the false volume-discount claims with a read-only checkout rules view. It documents the enforced MCQ, role pricing, full-set access, and saved coupon checks, and clearly states that configurable quantity tiers are not connected. No price, discount, product, or customer records were changed.
 - Added regression assertions tying the admin copy to the actual cart/order paths and preventing the page from claiming an active tier engine.
 - Validation: coupon/discount suite (54/54), pricing suite (77/77), cart/checkout stock-safety suite (38/38), marketing admin (139/139), Admin Comprehensive (181/181), full PHPUnit (174 tests, 1,116 assertions), comprehensive app suite (386/386), PHP lint for changed files, and `git diff --check` passed.
+
+## 359. Distinguish saved marketing content from demo and failed reads
+
+- Added per-resource read states for banners, homepage sections, collections, curated product lists, announcements, SEO, share templates, and social channels. Marketing admin pages now explain demo, unavailable, and query/schema-error states; empty lists are described as empty only after a successful database read. Mutation controls are disabled when the displayed data is demo or unreadable, while POST requests still fail closed if persistent storage is absent.
+- SEO editor fields no longer prefill unsaved default metadata. Collection route counts now use saved slugs instead of a fixed “100% SEO Indexed” claim, and empty lists and the announcement preview no longer imply unverified saved content.
+- Validation: marketing admin suite (154/154), including connected-empty and schema-error reads; full PHPUnit (174 tests, 1,116 assertions); Admin Comprehensive (181/181); comprehensive app suite (386/386); PHP lint for all changed files; and `git diff --check` passed. Reads used isolated test fixtures; no production content records were changed.
