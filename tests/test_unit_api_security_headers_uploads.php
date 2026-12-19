@@ -210,30 +210,52 @@ run_test("Sec55.2e: Notification actions reject malformed IDs, text, pagination,
         && $logIds['status'] === 400;
 });
 
-run_test("Sec55.2f: Mark-read requires one notification ID and cannot clear every recipient's unread state", function() {
+run_test("Sec55.2f: Notification feed and mark-read are scoped to the signed-in admin recipient", function() {
     $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 2, 'role' => 'admin'], 'csrf_token' => 'test-csrf'];
     $setup = [
         'CREATE TABLE notifications (id INTEGER PRIMARY KEY, user_id INTEGER NULL, customer_id INTEGER NULL, type TEXT, title TEXT, message TEXT, link TEXT, is_read INTEGER DEFAULT 0, created_at TEXT)',
         "INSERT INTO notifications (id,user_id,title,message,is_read) VALUES (1,2,'Admin notice','Admin message',0),(2,99,'Other recipient notice','Other message',0)",
+        "INSERT INTO notifications (id,customer_id,title,message,is_read) VALUES (3,77,'Customer notice','Customer message',0)",
     ];
     $missingId = invoke_endpoint('api/notifications.php', $session, [], [
         'action' => 'mark_read', 'csrf_token' => 'test-csrf',
-    ], [], $setup, 'SELECT id, user_id, is_read FROM notifications ORDER BY id');
+    ], [], $setup, 'SELECT id, user_id, customer_id, is_read FROM notifications ORDER BY id');
     if ($missingId['status'] !== 400
         || ($missingId['json']['error'] ?? '') !== 'invalid_id'
-        || count($missingId['inspect'] ?? []) !== 2
+        || count($missingId['inspect'] ?? []) !== 3
         || (int)($missingId['inspect'][0]['is_read'] ?? 1) !== 0
-        || (int)($missingId['inspect'][1]['is_read'] ?? 1) !== 0) {
+        || (int)($missingId['inspect'][1]['is_read'] ?? 1) !== 0
+        || (int)($missingId['inspect'][2]['is_read'] ?? 1) !== 0) {
         return false;
     }
     $singleId = invoke_endpoint('api/notifications.php', $session, [], [
         'action' => 'mark_read', 'id' => 1, 'csrf_token' => 'test-csrf',
-    ], [], $setup, 'SELECT id, user_id, is_read FROM notifications ORDER BY id');
-    return $singleId['status'] === 200
-        && ($singleId['json']['success'] ?? false) === true
-        && count($singleId['inspect'] ?? []) === 2
-        && (int)($singleId['inspect'][0]['is_read'] ?? 0) === 1
-        && (int)($singleId['inspect'][1]['is_read'] ?? 1) === 0;
+    ], [], $setup, 'SELECT id, user_id, customer_id, is_read FROM notifications ORDER BY id');
+    if ($singleId['status'] !== 200
+        || ($singleId['json']['success'] ?? false) !== true
+        || count($singleId['inspect'] ?? []) !== 3
+        || (int)($singleId['inspect'][0]['is_read'] ?? 0) !== 1
+        || (int)($singleId['inspect'][1]['is_read'] ?? 1) !== 0
+        || (int)($singleId['inspect'][2]['is_read'] ?? 1) !== 0) {
+        return false;
+    }
+    $foreignId = invoke_endpoint('api/notifications.php', $session, [], [
+        'action' => 'mark_read', 'id' => 2, 'csrf_token' => 'test-csrf',
+    ], [], $setup, 'SELECT id, user_id, customer_id, is_read FROM notifications ORDER BY id');
+    $customerId = invoke_endpoint('api/notifications.php', $session, [], [
+        'action' => 'mark_read', 'id' => 3, 'csrf_token' => 'test-csrf',
+    ], [], $setup, 'SELECT id, user_id, customer_id, is_read FROM notifications ORDER BY id');
+    $feed = invoke_endpoint('api/notifications.php', $session, [], [], [], $setup);
+    $feedRows = $feed['json']['notifications'] ?? null;
+    return $foreignId['status'] === 404
+        && (int)($foreignId['inspect'][1]['is_read'] ?? 1) === 0
+        && $customerId['status'] === 404
+        && (int)($customerId['inspect'][2]['is_read'] ?? 1) === 0
+        && $feed['status'] === 200
+        && is_array($feedRows)
+        && count($feedRows) === 1
+        && (int)($feedRows[0]['id'] ?? 0) === 1
+        && (int)($feed['json']['unread_count'] ?? -1) === 1;
 });
 
 run_test("Sec55.2a: Notification destructive GET actions are rejected before execution", function() {
@@ -2403,6 +2425,21 @@ run_test("Sec55.4x1d: Admin wishlist views never import the administrator sessio
         && (int)($response['inspect'][0]['saved_count'] ?? -1) === 0;
 });
 
+run_test("Sec55.4x1e: Wishlist writes reject stale-page account ownership", function() {
+    $api = (string)file_get_contents(__DIR__ . '/../api/wishlist.php');
+    $session = ['user' => ['id' => 2, 'name' => 'Retail Test', 'type' => 'retail'], 'csrf_token' => 'test-csrf'];
+    $response = invoke_endpoint(
+        'api/wishlist.php',
+        $session,
+        [],
+        ['action' => 'clear', 'csrf_token' => 'test-csrf'],
+        ['HTTP_X_DT_ACCOUNT_OWNER' => 'account:99']
+    );
+    return $response['status'] === 409
+        && ($response['json']['error'] ?? '') === 'wishlist_owner_changed'
+        && str_contains($api, '!hash_equals($actualWishlistOwner, $expectedWishlistOwner)');
+});
+
 run_test("Sec55.4x2: Cart writes require POST and strict CSRF even for fresh sessions", function() {
     $api = file_get_contents(__DIR__ . '/../api/cart.php');
     $getMutation = invoke_endpoint('api/cart.php', [], ['action' => 'clear']);
@@ -2411,6 +2448,27 @@ run_test("Sec55.4x2: Cart writes require POST and strict CSRF even for fresh ses
         && str_contains($api, 'dt_api_require_csrf($data[\'csrf_token\'] ?? null, $data)')
         && $getMutation['status'] === 405
         && $postWithoutToken['status'] === 403;
+});
+
+run_test("Sec55.4x2c: Cart API confirms the session owner and rejects stale-page writes", function() {
+    $api = (string)file_get_contents(__DIR__ . '/../api/cart.php');
+    $guestView = invoke_endpoint('api/cart.php', null, ['action' => 'view']);
+    $customerSession = ['user' => ['id' => 2, 'name' => 'Retail Test', 'type' => 'retail'], 'csrf_token' => 'test-csrf'];
+    $customerView = invoke_endpoint('api/cart.php', $customerSession, ['action' => 'view']);
+    $staleWrite = invoke_endpoint(
+        'api/cart.php',
+        $customerSession,
+        [],
+        ['action' => 'sync', 'items' => [], 'csrf_token' => 'test-csrf'],
+        ['HTTP_X_DT_CART_OWNER' => 'account:customer:99']
+    );
+    return ($guestView['json']['success'] ?? false) === true
+        && ($guestView['json']['cart_owner'] ?? '') === 'guest'
+        && ($customerView['json']['success'] ?? false) === true
+        && ($customerView['json']['cart_owner'] ?? '') === 'account:customer:2'
+        && $staleWrite['status'] === 409
+        && ($staleWrite['json']['error'] ?? '') === 'cart_owner_changed'
+        && str_contains($api, '!hash_equals($cartOwner, $expectedCartOwner)');
 });
 
 run_test("Sec55.4x2a: Cart API rejects malformed selectors and item lists before mutation", function() {
@@ -4515,6 +4573,20 @@ run_test("Sec59.1b7: Product CSV import rejects SKUs already present in the live
         && strpos($importApi, '$existingSkus = [];') < strpos($importApi, '$res = ProductCatalog::create($payload)');
 });
 
+run_test("Sec59.1b13: Product CSV import rejects SKUs that ProductCatalog would truncate", function() {
+    $importApi = (string)file_get_contents(__DIR__ . '/../api/products/import.php');
+    $catalog = (string)file_get_contents(__DIR__ . '/../src/ProductCatalog.php');
+    $maxSku = 40;
+    $exactLimitSku = str_repeat('A', $maxSku);
+    $overLimitSku = $exactLimitSku . 'B';
+    return mb_strlen($exactLimitSku, 'UTF-8') === $maxSku
+        && mb_strlen($overLimitSku, 'UTF-8') === $maxSku + 1
+        && str_contains($catalog, 'mb_substr($sku, 0, 40)')
+        && str_contains($importApi, 'mb_strlen($skuIn, \'UTF-8\') > 40')
+        && str_contains($importApi, 'SKU exceeds the 40-character catalog limit')
+        && strpos($importApi, 'SKU exceeds the 40-character catalog limit') < strpos($importApi, '$res = ProductCatalog::create($payload)');
+});
+
 run_test("Sec59.1b8: Product CSV import rejects malformed numeric prices and stock before writes", function() {
     $importApi = (string)file_get_contents(__DIR__ . '/../api/products/import.php');
     return str_contains($importApi, '$isValidProductImportMoney($priceRaw)')
@@ -4673,7 +4745,9 @@ run_test("Sec60.1: cors_headers() Whitelists CSRF Headers", function() {
     }
 
     return stripos($allowHeaders, 'X-CSRF-Token') !== false
-        && stripos($allowHeaders, 'X-XSRF-Token') !== false;
+        && stripos($allowHeaders, 'X-XSRF-Token') !== false
+        && stripos($allowHeaders, 'X-DT-Cart-Owner') !== false
+        && stripos($allowHeaders, 'X-DT-Account-Owner') !== false;
 });
 
 run_test("Sec60.2: cors_headers() Enforces Permissions-Policy & Frame Options", function() {

@@ -224,6 +224,11 @@ while (($row = fgetcsv($handle)) !== false) {
         $errors[] = 'Row ' . $totalRows . ': invalid ' . $invalidNumericField . ' value — skipped.';
         continue;
     }
+    if ($skuIn !== '' && mb_strlen($skuIn, 'UTF-8') > 40) {
+        $failed++;
+        $errors[] = 'Row ' . $totalRows . ': SKU exceeds the 40-character catalog limit — skipped without changing the submitted SKU.';
+        continue;
+    }
     $statusRaw = $pick($row, ['status']);
     if ($statusRaw !== '') {
         $statusValue = str_replace([' ', '-'], '_', strtolower($statusRaw));

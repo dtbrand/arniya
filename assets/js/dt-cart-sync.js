@@ -8,6 +8,8 @@
 
     var CART_KEY = 'dtbrands_cart';
     var CART_CLEAR_PENDING_KEY = 'dtbrands_cart_clear_pending';
+    var CART_CLEAR_OWNER_KEY = 'dtbrands_cart_clear_owner';
+    var CART_OWNER_KEY = 'dtbrands_cart_owner';
     var WISH_KEY = 'dtbrands_wishlist';
     var _cartSyncTimer = null;
     var _cartSyncQueue = Promise.resolve();
@@ -15,6 +17,48 @@
     var _wishlistSyncQueue = Promise.resolve();
     var _wishlistSyncVersion = 0;
     var _wishlistConfirmedItems = null;
+    var _cartOwnershipTransition = window.DT_CART_OWNER_TRANSITION || null;
+    var _cartOwnerVerified = false;
+
+    function currentCartOwner() {
+        var user = window.DT_CURRENT_USER;
+        var id = user && parseInt(user.id, 10);
+        if (!id || id < 1) return 'guest';
+        var role = String(user.type || 'customer').toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'customer';
+        if (role === 'admin') return 'guest';
+        if (role === 'retail') role = 'customer';
+        if (role === 'wholesaler') role = 'wholesale';
+        return 'account:' + role + ':' + id;
+    }
+
+    function currentWishlistOwner() {
+        var user = window.DT_CURRENT_USER;
+        var id = user && parseInt(user.id, 10);
+        var role = String(user && user.type || '').toLowerCase();
+        return id > 0 && role !== 'admin' ? 'account:' + id : 'guest';
+    }
+
+    function wishlistOwnerMatches(res) {
+        return !!res && Number(res.customer_id || 0) === (currentWishlistOwner().indexOf('account:') === 0
+            ? parseInt(currentWishlistOwner().slice('account:'.length), 10)
+            : 0);
+    }
+
+    function storedCartOwner() {
+        try {
+            return localStorage.getItem(CART_OWNER_KEY) || '';
+        } catch {
+            return '';
+        }
+    }
+
+    function isCartOwnerCurrent() {
+        return storedCartOwner() === currentCartOwner();
+    }
+
+    function cartClearPendingKey() {
+        return CART_CLEAR_PENDING_KEY + '_' + currentCartOwner().replace(/[^a-z0-9_-]/gi, '_');
+    }
 
     function getCsrfToken() {
         var meta = document.querySelector('meta[name="csrf-token"]');
@@ -38,13 +82,16 @@
 
     function writeJsonList(key, list) {
         try {
+            if (key === CART_KEY) localStorage.setItem(CART_OWNER_KEY, currentCartOwner());
             localStorage.setItem(key, JSON.stringify(list));
-        } catch (e) {}
+        } catch { /* Browser storage may be disabled. */ }
     }
 
     function hasPendingCartClear() {
         try {
-            return localStorage.getItem(CART_CLEAR_PENDING_KEY) === '1';
+            if (localStorage.getItem(cartClearPendingKey()) === '1') return true;
+            return localStorage.getItem(CART_CLEAR_PENDING_KEY) === '1'
+                && localStorage.getItem(CART_CLEAR_OWNER_KEY) === currentCartOwner();
         } catch {
             return false;
         }
@@ -53,9 +100,15 @@
     function setPendingCartClear(isPending) {
         try {
             if (isPending) {
+                localStorage.setItem(cartClearPendingKey(), '1');
                 localStorage.setItem(CART_CLEAR_PENDING_KEY, '1');
+                localStorage.setItem(CART_CLEAR_OWNER_KEY, currentCartOwner());
             } else {
-                localStorage.removeItem(CART_CLEAR_PENDING_KEY);
+                localStorage.removeItem(cartClearPendingKey());
+                if (localStorage.getItem(CART_CLEAR_OWNER_KEY) === currentCartOwner()) {
+                    localStorage.removeItem(CART_CLEAR_PENDING_KEY);
+                    localStorage.removeItem(CART_CLEAR_OWNER_KEY);
+                }
             }
             return true;
         } catch {
@@ -216,7 +269,7 @@
                 window.dispatchEvent(new CustomEvent('dt:cart-updated', { detail: { items: cartItems, count: cartQty } }));
                 window.dispatchEvent(new CustomEvent('dt:wishlist-updated', { detail: { items: wishItems, count: wishQty } }));
             }
-        } catch (e) {} finally {
+        } catch { /* Keep optional UI updates from blocking cart state. */ } finally {
             _isSyncingBadges = false;
         }
     }
@@ -284,6 +337,11 @@
     }
 
     function syncCartWithServer(cartItems) {
+        if (!isCartOwnerCurrent()) {
+            setCartSyncNotice(true, 'Your account changed in another tab. Reload this page before syncing the cart.', false);
+            return;
+        }
+        if (!_cartOwnerVerified) return;
         clearTimeout(_cartSyncTimer);
         var syncVersion = ++_cartSyncVersion;
         var payloadItems = (cartItems || []).map(function(x) {
@@ -303,11 +361,11 @@
                 return fetch('/api/cart.php', {
                     method: 'POST',
                     credentials: 'same-origin',
-                    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfTok },
+                    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfTok, 'X-DT-Cart-Owner': currentCartOwner() },
                     body: JSON.stringify({ action: 'sync', items: payloadItems, csrf_token: csrfTok })
                 }).then(function(response) {
                     return response.json().catch(function() { return null; }).then(function(res) {
-                        if (!response.ok || !res || res.success !== true) {
+                        if (!response.ok || !res || res.success !== true || res.cart_owner !== currentCartOwner()) {
                             throw new Error('Cart synchronization was not confirmed.');
                         }
                         return res;
@@ -350,6 +408,18 @@
     }
 
     window.dtClearCartServer = function() {
+        if (!isCartOwnerCurrent()) {
+            setCartSyncNotice(true, 'Your account changed in another tab. Reload this page before clearing the cart.', false);
+            return Promise.resolve(false);
+        }
+        if (!_cartOwnerVerified) {
+            setPendingCartClear(true);
+            writeJsonList(CART_KEY, []);
+            window.cartState = [];
+            dtSyncBadges();
+            setCartSyncNotice(true, 'The order is confirmed. The saved cart will clear after your account is verified.', false);
+            return Promise.resolve(false);
+        }
         clearTimeout(_cartSyncTimer);
         _cartSyncTimer = null;
         var clearVersion = ++_cartSyncVersion;
@@ -360,11 +430,11 @@
             return fetch('/api/cart.php', {
                 method: 'POST',
                 credentials: 'same-origin',
-                headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfTok },
+                headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfTok, 'X-DT-Cart-Owner': currentCartOwner() },
                 body: JSON.stringify({ action: 'clear', csrf_token: csrfTok })
             }).then(function(response) {
                 return response.json().catch(function() { return null; }).then(function(res) {
-                    if (!response.ok || !res || res.success !== true) {
+                    if (!response.ok || !res || res.success !== true || res.cart_owner !== currentCartOwner()) {
                         throw new Error('Saved cart clear was not confirmed.');
                     }
                     return res;
@@ -387,6 +457,10 @@
 
     window.dtRetryCartSync = function() {
         setCartSyncNotice(true, 'Retrying saved-cart sync…', true);
+        if (!_cartOwnerVerified) {
+            hydrateFromServer();
+            return;
+        }
         syncCartWithServer(readJsonList(CART_KEY));
     };
 
@@ -404,7 +478,7 @@
         fetch('/api/wishlist.php', {
             method: 'POST',
             credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfTok },
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfTok, 'X-DT-Account-Owner': currentWishlistOwner() },
             body: JSON.stringify({
                 action: action,
                 product_id: productId ? parseInt(productId, 10) : null,
@@ -414,7 +488,7 @@
         })
         .then(function(response) {
             return response.json().then(function(res) {
-                if (!response.ok || !res || res.success !== true || !Array.isArray(res.items)) {
+                if (!response.ok || !res || res.success !== true || !Array.isArray(res.items) || !wishlistOwnerMatches(res)) {
                     throw new Error('Wishlist change was not confirmed by the server.');
                 }
                 return res;
@@ -446,10 +520,10 @@
 
             // A lost POST response can follow a successful database commit, so
             // read once before restoring the last confirmed account snapshot.
-            return fetch('/api/wishlist.php?action=view', { credentials: 'same-origin' })
+            return fetch('/api/wishlist.php?action=view', { credentials: 'same-origin', headers: { 'X-DT-Account-Owner': currentWishlistOwner() } })
                 .then(function(response) {
                     return response.json().then(function(res) {
-                        if (!response.ok || !res || res.success !== true || !Array.isArray(res.items)) {
+                        if (!response.ok || !res || res.success !== true || !Array.isArray(res.items) || !wishlistOwnerMatches(res)) {
                             throw new Error('Wishlist state could not be reloaded.');
                         }
                         return res.items;
@@ -542,6 +616,10 @@
 
     // ── GLOBAL: dtAddToCart ─────────────────────────────────────────────────
     window.dtAddToCart = function(productIdOrObj, arg2, arg3, arg4) {
+        if (!isCartOwnerCurrent()) {
+            setCartSyncNotice(true, 'Your account changed in another tab. Reload this page before editing the cart.', false);
+            return false;
+        }
         var resolved = normalizeAddArgs(productIdOrObj, arg2, arg3, arg4);
         var p = resolved.p;
         var opts = resolved.opts;
@@ -766,37 +844,60 @@
 
     function hydrateFromServer() {
         // Hydrate user-wise SQL cart across guest/customer/reseller/retailer/wholesale roles
-        if (hasPendingCartClear()) {
-            writeJsonList(CART_KEY, []);
-            window.cartState = [];
-            dtSyncBadges();
-            syncCartWithServer([]);
-        } else {
-            fetch('/api/cart.php?action=view', { credentials: 'same-origin' })
-                .then(function(r) { return r.json(); })
-                .then(function(res) {
-                    if (!res || typeof res !== 'object') return;
-                    window.DT_CART_SERVER_VALIDATION = res;
-                    var localItems = readJsonList(CART_KEY);
-                    if (Array.isArray(res.items) && res.items.length > 0) {
-                        var mappedCart = res.items.map(mapServerCartItem);
-                        writeJsonList(CART_KEY, mappedCart);
-                        dtSyncBadges();
-                    } else if (localItems.length > 0) {
-                        // First-time bridge: push pre-existing local bag into SQL cart_items for role pricing
-                        syncCartWithServer(localItems);
-                    }
-                })
-                .catch(function() {});
+        if (!isCartOwnerCurrent() && typeof window.dtPrepareCartOwner === 'function') {
+            _cartOwnershipTransition = window.dtPrepareCartOwner();
         }
+        _cartOwnerVerified = false;
+        fetch('/api/cart.php?action=view', { credentials: 'same-origin' })
+            .then(function(r) { return r.json(); })
+            .then(function(res) {
+                if (!res || typeof res !== 'object' || res.success !== true) return;
+                if (res.cart_owner !== currentCartOwner()) {
+                    setCartSyncNotice(true, 'The sign-in on this page no longer matches your session. Reload before syncing your cart.', false);
+                    return;
+                }
+                _cartOwnerVerified = true;
+                window.DT_CART_SERVER_VALIDATION = res;
+                if (hasPendingCartClear()) {
+                    writeJsonList(CART_KEY, []);
+                    window.cartState = [];
+                    dtSyncBadges();
+                    syncCartWithServer([]);
+                    return;
+                }
+
+                var localItems = readJsonList(CART_KEY);
+                if (Array.isArray(res.items) && res.items.length > 0) {
+                    var mappedCart = res.items.map(mapServerCartItem);
+                    writeJsonList(CART_KEY, mappedCart);
+                    dtSyncBadges();
+                } else if (_cartOwnershipTransition
+                    && _cartOwnershipTransition.owner === currentCartOwner()
+                    && Array.isArray(_cartOwnershipTransition.promotionItems)
+                    && _cartOwnershipTransition.promotionItems.length > 0
+                    && localItems.length === 0) {
+                    // Promote only a marked guest cart into an empty account cart.
+                    localItems = _cartOwnershipTransition.promotionItems.slice();
+                    _cartOwnershipTransition.promotionItems = [];
+                    writeJsonList(CART_KEY, localItems);
+                    dtSyncBadges();
+                    syncCartWithServer(localItems);
+                } else if (localItems.length > 0 && isCartOwnerCurrent()) {
+                    // The active local list was isolated to this account or guest.
+                    syncCartWithServer(localItems);
+                }
+            })
+            .catch(function() {
+                _cartOwnerVerified = false;
+            });
 
         // Sync wishlist with DB for logged-in members seamlessly on page load
         if (window.DT_CURRENT_USER && window.DT_CURRENT_USER.id) {
             var wishlistLoadVersion = _wishlistSyncVersion;
-            fetch('/api/wishlist.php?action=view', { credentials: 'same-origin' })
+            fetch('/api/wishlist.php?action=view', { credentials: 'same-origin', headers: { 'X-DT-Account-Owner': currentWishlistOwner() } })
                 .then(function(response) {
                     return response.json().then(function(res) {
-                        if (!response.ok || !res || res.success !== true || !Array.isArray(res.items)) {
+                        if (!response.ok || !res || res.success !== true || !Array.isArray(res.items) || !wishlistOwnerMatches(res)) {
                             throw new Error('Saved wishlist is unavailable.');
                         }
                         return res;
@@ -904,6 +1005,10 @@
     };
 
     function init() {
+        if ((!_cartOwnershipTransition || _cartOwnershipTransition.owner !== currentCartOwner())
+            && typeof window.dtPrepareCartOwner === 'function') {
+            _cartOwnershipTransition = window.dtPrepareCartOwner();
+        }
         dtSyncBadges();
         wireProductCards();
         hydrateFromServer();
@@ -927,6 +1032,10 @@
 
         // Real-time multi-tab synchronization
         window.addEventListener('storage', function(e) {
+            if ((e.key === CART_OWNER_KEY || e.key === CART_KEY) && !isCartOwnerCurrent()) {
+                window.location.reload();
+                return;
+            }
             if (e.key === CART_KEY || e.key === WISH_KEY) {
                 dtSyncBadges('storage');
             }
@@ -937,13 +1046,20 @@
         window.addEventListener('dt:wishlist-updated', function() { dtSyncBadges('event'); });
     }
 
+    window.dtRefreshCartAfterAuthChange = function() {
+        if (typeof window.dtPrepareCartOwner === 'function') {
+            _cartOwnershipTransition = window.dtPrepareCartOwner();
+        }
+        hydrateFromServer();
+    };
+
     // ── Global Modal Scroll Lock, Escape & Bfcache Guard ─────────────────────
     function isFixedOpen(id, cls) {
         var el = document.getElementById(id);
         if (!el || !el.classList.contains(cls)) return false;
         try {
             return window.getComputedStyle(el).position === 'fixed';
-        } catch (e) {
+        } catch {
             return true;
         }
     }

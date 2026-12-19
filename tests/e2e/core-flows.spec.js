@@ -14,12 +14,103 @@ test.describe("DT Brand's Core E-Commerce & Admin Flows", () => {
         await expect(body).toBeVisible();
     });
 
+    test('A signed-in account never receives another account’s cart, wishlist, or pending clear', async ({ page }) => {
+        const postedCarts = [];
+        await page.addInitScript(() => {
+            localStorage.setItem('dtbrands_cart', JSON.stringify([{ id: 1101, product_id: 1101, name: 'Account A item', qty: 1 }]));
+            localStorage.setItem('dtbrands_cart_owner', 'account:customer:11');
+            localStorage.setItem('dtbrands_wishlist', JSON.stringify([{ id: 1102, product_id: 1102, name: 'Account A saved item' }]));
+            localStorage.setItem('dtbrands_cart_clear_pending', '1');
+            localStorage.setItem('dtbrands_cart_clear_owner', 'account:customer:11');
+            Object.defineProperty(window, 'DT_CURRENT_USER', {
+                configurable: true,
+                get: () => ({ id: 22, type: 'customer' }),
+                set: () => {},
+            });
+        });
+        await page.route('**/api/cart.php', async (route) => {
+            if (route.request().method() === 'GET') {
+                await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, cart_owner: 'account:customer:22', items: [] }) });
+                return;
+            }
+            const payload = route.request().postDataJSON();
+            postedCarts.push(payload);
+            await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, cart_owner: 'account:customer:22', items: [] }) });
+        });
+
+        await page.goto('/shop.php', { waitUntil: 'domcontentloaded' });
+        await expect.poll(() => page.evaluate(() => localStorage.getItem('dtbrands_cart_owner'))).toBe('account:customer:22');
+        expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dtbrands_cart') || '[]'))).toEqual([]);
+        expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dtbrands_wishlist') || '[]'))).toEqual([]);
+        expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dtbrands_cart_account_customer_11') || '[]'))).toHaveLength(1);
+        expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dtbrands_wishlist_account_customer_11') || '[]'))).toHaveLength(1);
+        expect(postedCarts.some((payload) => payload.action === 'clear')).toBe(false);
+        expect(postedCarts.flatMap((payload) => payload.items || []).some((item) => item.id === 1101)).toBe(false);
+    });
+
+    test('A positively marked guest cart can be promoted into an empty signed-in cart', async ({ page }) => {
+        const postedCarts = [];
+        await page.addInitScript(() => {
+            localStorage.setItem('dtbrands_cart', JSON.stringify([{ id: 1201, product_id: 1201, name: 'Guest item', qty: 2 }]));
+            localStorage.setItem('dtbrands_cart_owner', 'guest');
+            Object.defineProperty(window, 'DT_CURRENT_USER', {
+                configurable: true,
+                get: () => ({ id: 22, type: 'customer' }),
+                set: () => {},
+            });
+        });
+        await page.route('**/api/cart.php', async (route) => {
+            if (route.request().method() === 'GET') {
+                await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, cart_owner: 'account:customer:22', items: [] }) });
+                return;
+            }
+            const payload = route.request().postDataJSON();
+            postedCarts.push(payload);
+            await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, cart_owner: 'account:customer:22', items: [] }) });
+        });
+
+        await page.goto('/shop.php', { waitUntil: 'domcontentloaded' });
+        await expect.poll(() => postedCarts.some((payload) => payload.items?.some((item) => item.id === 1201))).toBe(true);
+        expect(await page.evaluate(() => localStorage.getItem('dtbrands_cart_owner'))).toBe('account:customer:22');
+        expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dtbrands_cart') || '[]')[0]?.id)).toBe(1201);
+    });
+
+    test('A stale storefront page does not sync its account cart into a different server session', async ({ page }) => {
+        const postedCarts = [];
+        await page.addInitScript(() => {
+            localStorage.setItem('dtbrands_cart', JSON.stringify([{ id: 2201, product_id: 2201, qty: 1 }]));
+            localStorage.setItem('dtbrands_cart_owner', 'account:customer:22');
+            Object.defineProperty(window, 'DT_CURRENT_USER', {
+                configurable: true,
+                get: () => ({ id: 22, type: 'customer' }),
+                set: () => {},
+            });
+        });
+        await page.route('**/api/cart.php', async (route) => {
+            if (route.request().method() === 'GET') {
+                await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, cart_owner: 'guest', items: [] }) });
+                return;
+            }
+            postedCarts.push(route.request().postDataJSON());
+            await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, cart_owner: 'guest', items: [] }) });
+        });
+
+        await page.goto('/shop.php', { waitUntil: 'domcontentloaded' });
+        await expect(page.locator('#dtCartSyncNotice')).toContainText('no longer matches your session');
+        expect(postedCarts).toEqual([]);
+        expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dtbrands_cart') || '[]')[0]?.id)).toBe(2201);
+    });
+
     test('Cart keeps local items and offers retry when server sync fails', async ({ page }) => {
         let syncRequests = 0;
         await page.addInitScript(() => localStorage.removeItem('dtbrands_cart'));
         await page.route('**/api/cart.php', async (route) => {
             if (route.request().method() !== 'POST') {
-                await route.continue();
+                await route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({ success: true, cart_owner: 'guest', items: [] }),
+                });
                 return;
             }
 
@@ -36,12 +127,13 @@ test.describe("DT Brand's Core E-Commerce & Admin Flows", () => {
             await route.fulfill({
                 status: 200,
                 contentType: 'application/json',
-                body: JSON.stringify({ success: true, items: [] }),
+                body: JSON.stringify({ success: true, cart_owner: 'guest', items: [] }),
             });
         });
 
         await page.goto('/shop.php', { waitUntil: 'domcontentloaded' });
         await expect.poll(() => page.evaluate(() => typeof window.dtAddToCart)).toBe('function');
+        await expect.poll(() => page.evaluate(() => window.DT_CART_SERVER_VALIDATION?.cart_owner)).toBe('guest');
         await page.evaluate(() =>
             window.dtAddToCart({ id: 9001, title: 'Synthetic cart sync item', price: 250 }, { openDrawer: false })
         );
@@ -73,6 +165,7 @@ test.describe("DT Brand's Core E-Commerce & Admin Flows", () => {
                     contentType: 'application/json',
                     body: JSON.stringify({
                         success: true,
+                        cart_owner: 'guest',
                         items:
                             viewRequests === 1
                                 ? []
@@ -96,12 +189,13 @@ test.describe("DT Brand's Core E-Commerce & Admin Flows", () => {
             await route.fulfill({
                 status: 200,
                 contentType: 'application/json',
-                body: JSON.stringify({ success: true, items: [] }),
+                body: JSON.stringify({ success: true, cart_owner: 'guest', items: [] }),
             });
         });
 
         await page.goto('/shop.php', { waitUntil: 'domcontentloaded' });
         await expect.poll(() => page.evaluate(() => typeof window.dtClearCartServer)).toBe('function');
+        await expect.poll(() => page.evaluate(() => window.DT_CART_SERVER_VALIDATION?.cart_owner)).toBe('guest');
         await page.evaluate(() => {
             localStorage.setItem('dtbrands_cart', '[]');
             return window.dtClearCartServer();
@@ -111,7 +205,7 @@ test.describe("DT Brand's Core E-Commerce & Admin Flows", () => {
         await expect(syncNotice).toContainText('saved cart could not be cleared');
         await expect.poll(() => page.evaluate(() => localStorage.getItem('dtbrands_cart_clear_pending'))).toBe('1');
 
-        // Count only reload-time hydration; any view request now would return a stale server item.
+        // The reload verifies the server owner before clearing and ignores the stale server bag.
         viewRequests = 1;
         await page.reload({ waitUntil: 'domcontentloaded' });
         await expect.poll(() => postActions.includes('sync')).toBe(true);
@@ -119,7 +213,7 @@ test.describe("DT Brand's Core E-Commerce & Admin Flows", () => {
         await expect
             .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('dtbrands_cart') || '[]').length))
             .toBe(0);
-        expect(viewRequests).toBe(1);
+        expect(viewRequests).toBe(2);
     });
 
     test('Single product page renders details and action buttons', async ({ page }) => {

@@ -17,6 +17,3 @@ CREATE TABLE IF NOT EXISTS `customer_credit_receipts` (
     CONSTRAINT `fk_customer_credit_receipts_customer`
         FOREIGN KEY (`customer_id`) REFERENCES `customers` (`id`) ON DELETE RESTRICT
 );
-
-CREATE INDEX `idx_customer_credit_receipts_customer_created`
-    ON `customer_credit_receipts` (`customer_id`, `created_at`);

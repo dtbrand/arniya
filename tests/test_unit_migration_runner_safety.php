@@ -51,6 +51,9 @@ try {
     $assert(is_string($idempotencyGuardMigration) && str_contains($idempotencyGuardMigration, 'uq_orders_idempotency_key') && str_contains($idempotencyGuardMigration, 'order_idempotency_conflicts') && str_contains($idempotencyGuardMigration, 'MIN(`id`)') && str_contains($idempotencyGuardMigration, 'SET conflicted_order.`idempotency_key` = NULL') && !str_contains($idempotencyGuardMigration, 'DELETE FROM `orders`'), 'Checkout idempotency migration must audit duplicate keys, keep one canonical order, and preserve every order row');
     $idempotencySchema = file_get_contents(__DIR__ . '/../database/schema.sql');
     $assert(is_string($idempotencySchema) && str_contains($idempotencySchema, '`idempotency_key` VARCHAR(64) DEFAULT NULL') && str_contains($idempotencySchema, 'UNIQUE KEY `uq_orders_idempotency_key` (`idempotency_key`)'), 'Canonical schema must enforce unique nullable checkout idempotency keys');
+    $creditReceiptMigration = file_get_contents(__DIR__ . '/../database/migrations/2026_12_19_000004_create_customer_credit_receipts.sql');
+    $creditIndexMigration = file_get_contents(__DIR__ . '/../database/migrations/2026_12_19_000006_add_customer_credit_receipts_index.sql');
+    $assert(is_string($creditReceiptMigration) && !preg_match('/^CREATE INDEX\b/m', $creditReceiptMigration) && is_string($creditIndexMigration) && str_contains($creditIndexMigration, 'information_schema.STATISTICS') && str_contains($creditIndexMigration, 'INDEX_NAME = \'idx_customer_credit_receipts_customer_created\'') && str_contains($creditIndexMigration, "'SELECT 1'") && str_contains($creditIndexMigration, 'PREPARE customer_credit_receipts_index_stmt'), 'Customer credit receipt index creation must be metadata-guarded so a completed DDL can be retried before the ledger write');
     $adminSeedMigration = file_get_contents(__DIR__ . '/../database/migrations/2026_09_16_000001_schema_sync_variants_sizes_and_content.sql');
     $assert(is_string($adminSeedMigration) && !str_contains($adminSeedMigration, 'TKh8H1.PfQx37YgCzwiKb.Kj') && !str_contains($adminSeedMigration, 'sess_dtbrand_') && !str_contains($adminSeedMigration, 'INSERT INTO `users`'), 'Schema migration must not create reusable admin credentials or fabricated active sessions');
     $assert(is_string($adminSeedMigration) && !str_contains($adminSeedMigration, 'INSERT INTO `reviews`') && !str_contains($adminSeedMigration, 'Priya Sharma') && !str_contains($adminSeedMigration, 'verified_buyer'), 'Schema migration must not inject fictional reviews or mark fabricated purchases verified');
@@ -123,6 +126,25 @@ try {
     } finally {
         foreach (glob($ledgerDir . '/*') ?: [] as $file) @unlink($file);
         @rmdir($ledgerDir);
+    }
+
+    $recoveryDir = sys_get_temp_dir() . '/dt_migration_recovery_' . bin2hex(random_bytes(5));
+    mkdir($recoveryDir, 0700, true);
+    try {
+        $receiptDdl = 'CREATE TABLE IF NOT EXISTS recovery_receipts (customer_id INTEGER NOT NULL, created_at TEXT NOT NULL); CREATE INDEX IF NOT EXISTS recovery_receipts_customer_created ON recovery_receipts (customer_id, created_at);';
+        file_put_contents($recoveryDir . '/2026_01_01_000004_create_receipts.sql', $receiptDdl);
+        file_put_contents($recoveryDir . '/2026_01_01_000005_create_followup.sql', 'CREATE TABLE followup_migration_ran (id INTEGER PRIMARY KEY);');
+        $recoveryPdo = new PDO('sqlite::memory:');
+        $recoveryPdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+        $recoveryPdo->exec($receiptDdl); // Simulate DDL completed before the ledger insert.
+        $recoveryRunner = new DatabaseMigrationRunner($recoveryDir, '');
+        $recoveryRunner->setPDO($recoveryPdo);
+        $recoveryResult = $recoveryRunner->runMigrations(true);
+        $assert(($recoveryResult['status'] ?? '') === 'success', 'An idempotent index migration must recover after DDL completed without its ledger marker');
+        $assert($recoveryPdo->query("SELECT name FROM sqlite_master WHERE type='table' AND name='followup_migration_ran'")->fetchColumn() === 'followup_migration_ran', 'Later migrations must proceed after an already-created index is recognized on retry');
+    } finally {
+        foreach (glob($recoveryDir . '/*') ?: [] as $file) @unlink($file);
+        @rmdir($recoveryDir);
     }
 } finally {
     foreach (glob($migrationDir . '/*') ?: [] as $file) @unlink($file);

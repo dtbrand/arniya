@@ -23,6 +23,7 @@ $wishCsrf = \DTBrand\Auth::generateCsrfToken();
         window.DT_CSRF_TOKEN = <?= json_encode($wishCsrf, $safeJsonFlags) ?>;
         window.DT_CURRENT_USER = <?= json_encode($wishUser ? ['id' => (int)$wishUser['id'], 'name' => (string)($wishUser['name'] ?? ''), 'type' => strtolower((string)($wishUser['type'] ?? 'customer'))] : null, $safeJsonFlags | JSON_UNESCAPED_UNICODE) ?>;
     </script>
+    <script src="/assets/js/dt-cart-owner.js?v=<?= @filemtime(__DIR__ . '/assets/js/dt-cart-owner.js') ?: '1' ?>"></script>
     <title><?= htmlspecialchars($page_title, ENT_QUOTES, 'UTF-8') ?> — DT Brand's Pure Silk</title>
     <link rel="manifest" href="/manifest.json">
     <meta name="theme-color" content="#8A681F">

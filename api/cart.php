@@ -110,6 +110,7 @@ try {
     } else {
         $userType = 'guest';
     }
+    $cartOwner = $authUserId > 0 ? 'account:' . $userType . ':' . $authUserId : 'guest';
 
     // Method and CSRF verification for mutating cart persistence actions
     $writeActions = ['sync', 'save', 'add', 'update', 'remove', 'clear', 'merge'];
@@ -125,6 +126,23 @@ try {
         http_response_code(405);
         header('Allow: GET');
         echo json_encode(['success' => false, 'error' => 'method_not_allowed', 'message' => 'Use GET to read cart data.']);
+        exit;
+    }
+
+    $expectedCartOwner = (string)($_SERVER['HTTP_X_DT_CART_OWNER'] ?? '');
+    if (strlen($expectedCartOwner) > 100) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => 'invalid_cart_owner', 'message' => 'Cart owner precondition is invalid.']);
+        exit;
+    }
+    if (in_array($action, $writeActions, true) && $expectedCartOwner !== '' && !hash_equals($cartOwner, $expectedCartOwner)) {
+        http_response_code(409);
+        echo json_encode([
+            'success' => false,
+            'error' => 'cart_owner_changed',
+            'cart_owner' => $cartOwner,
+            'message' => 'Your sign-in changed. Reload before changing the saved cart.'
+        ]);
         exit;
     }
 
@@ -212,6 +230,7 @@ try {
         http_response_code($hasRoleForbidden ? 403 : 400);
         echo json_encode([
             'success'               => false,
+            'cart_owner'            => $cartOwner,
             'message'               => implode(' ', $cartResult['errors']),
             'errors'                => $cartResult['errors'],
             'warnings'              => $cartResult['warnings'],
@@ -235,6 +254,7 @@ try {
     // Success response with full authoritative financial breakdown
     echo json_encode([
         'success'                 => true,
+        'cart_owner'              => $cartOwner,
         'user_type'               => $userType,
         'item_count'              => $cartResult['item_count'],
         'total_qty'               => $cartResult['total_physical_pieces'],

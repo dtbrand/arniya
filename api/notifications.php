@@ -144,6 +144,10 @@ use DTBrand\NotificationManager;
 
 try {
     $pdo = Database::getConnection();
+    $notificationOwnerId = (int)(
+        $_SESSION['admin_user']['id']
+        ?? ($_SESSION['admin_user_id'] ?? ($_SESSION['admin_id'] ?? ($_SESSION['admin']['id'] ?? 0)))
+    );
 
     $data = !empty($jsonData) ? $jsonData : $_POST;
     $action = $data['action'] ?? ($_GET['action'] ?? '');
@@ -311,11 +315,16 @@ try {
             echo json_encode(['success' => false, 'error' => 'invalid_id', 'field' => 'id', 'message' => 'A positive notification ID is required.']);
             exit;
         }
-        $stmt = $pdo->prepare('UPDATE notifications SET is_read = 1 WHERE id = ?');
-        $updated = $stmt->execute([$id]) && $stmt->rowCount() === 1;
+        if ($notificationOwnerId <= 0) {
+            http_response_code(401);
+            echo json_encode(['success' => false, 'error' => 'unauthorized', 'message' => 'A persisted admin identity is required to change notifications.']);
+            exit;
+        }
+        $stmt = $pdo->prepare('UPDATE notifications SET is_read = 1 WHERE id = ? AND user_id = ? AND customer_id IS NULL');
+        $updated = $stmt->execute([$id, $notificationOwnerId]) && $stmt->rowCount() === 1;
         if (!$updated) {
-            $check = $pdo->prepare('SELECT id FROM notifications WHERE id = ? LIMIT 1');
-            $check->execute([$id]);
+            $check = $pdo->prepare('SELECT id FROM notifications WHERE id = ? AND user_id = ? AND customer_id IS NULL LIMIT 1');
+            $check->execute([$id, $notificationOwnerId]);
             if ($check->fetchColumn() === false) {
                 http_response_code(404);
                 echo json_encode(['success' => false, 'error' => 'not_found', 'message' => 'Notification record not found.']);
@@ -395,13 +404,21 @@ try {
     $unreadCount = 0;
 
     if ($pdo !== null && !Database::isMockMode()) {
-        $whereSql = $unreadOnly ? "WHERE is_read = 0" : "";
-        $stmt = $pdo->prepare("SELECT * FROM notifications {$whereSql} ORDER BY id DESC LIMIT ?");
-        $stmt->bindValue(1, $limit, \PDO::PARAM_INT);
+        if ($notificationOwnerId <= 0) {
+            http_response_code(401);
+            echo json_encode(['success' => false, 'error' => 'unauthorized', 'message' => 'A persisted admin identity is required to view notifications.']);
+            exit;
+        }
+        $whereSql = $unreadOnly ? ' AND is_read = 0' : '';
+        $stmt = $pdo->prepare("SELECT * FROM notifications WHERE user_id = ? AND customer_id IS NULL{$whereSql} ORDER BY id DESC LIMIT ?");
+        $stmt->bindValue(1, $notificationOwnerId, \PDO::PARAM_INT);
+        $stmt->bindValue(2, $limit, \PDO::PARAM_INT);
         $stmt->execute();
         $notifications = $stmt->fetchAll() ?: [];
 
-        $cntRow = $pdo->query("SELECT COUNT(*) as unread FROM notifications WHERE is_read = 0")->fetch();
+        $countStmt = $pdo->prepare('SELECT COUNT(*) as unread FROM notifications WHERE user_id = ? AND customer_id IS NULL AND is_read = 0');
+        $countStmt->execute([$notificationOwnerId]);
+        $cntRow = $countStmt->fetch();
         $unreadCount = (int)($cntRow['unread'] ?? 0);
     } else {
         $notifications = [];

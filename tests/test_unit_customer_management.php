@@ -123,7 +123,9 @@ assert_test($atomicDelete === false && $remainingAddressCount === 1, "Customer d
 $sqlite->exec('DROP TRIGGER reject_customer_delete');
 $cleanupDelete = CustomerManager::delete((int)($deleteTarget['id'] ?? 0));
 assert_test($cleanupDelete === true, "Customer and address can be deleted together after the database failure clears");
-$sqlite->exec((string)file_get_contents(__DIR__ . '/../database/migrations/2026_12_19_000004_create_customer_credit_receipts.sql'));
+$receiptMigrationSql = (string)file_get_contents(__DIR__ . '/../database/migrations/2026_12_19_000004_create_customer_credit_receipts.sql');
+$sqlite->exec($receiptMigrationSql);
+$sqlite->exec($receiptMigrationSql); // A crash before the migration ledger write must be recoverable.
 $receiptDeleteTarget = CustomerManager::create(['name' => 'Receipt History Customer', 'phone' => '9825099994']);
 $receiptDeleteId = (int)($receiptDeleteTarget['id'] ?? 0);
 $receiptInsert = $sqlite->prepare('INSERT INTO customer_credit_receipts (receipt_id, customer_id, amount, balance_before, balance_after, currency, payment_method, idempotency_hash) VALUES (?, ?, 1.00, 2.00, 1.00, \'INR\', \'cash\', ?)');

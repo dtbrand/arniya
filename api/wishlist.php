@@ -76,6 +76,7 @@ try {
     }
 
     $effectiveCustomerId = $isAdmin ? $requestedCustomerId : $authUserId;
+    $expectedWishlistOwner = (string)($_SERVER['HTTP_X_DT_ACCOUNT_OWNER'] ?? '');
 
     // ── METHOD AND CSRF GUARDS FOR MUTATING ACTIONS ──
     $writeActions = ['add', 'remove', 'toggle', 'clear'];
@@ -91,6 +92,23 @@ try {
         http_response_code(405);
         header('Allow: GET');
         echo json_encode(['success' => false, 'error' => 'method_not_allowed', 'message' => 'Use GET to read wishlist data.']);
+        exit;
+    }
+
+    if (strlen($expectedWishlistOwner) > 100) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => 'invalid_wishlist_owner', 'message' => 'Wishlist owner precondition is invalid.']);
+        exit;
+    }
+    $actualWishlistOwner = $effectiveCustomerId > 0 ? 'account:' . $effectiveCustomerId : 'guest';
+    if (in_array($action, $writeActions, true) && $expectedWishlistOwner !== '' && !hash_equals($actualWishlistOwner, $expectedWishlistOwner)) {
+        http_response_code(409);
+        echo json_encode([
+            'success' => false,
+            'error' => 'wishlist_owner_changed',
+            'customer_id' => $effectiveCustomerId,
+            'message' => 'Your sign-in changed. Reload before changing the saved wishlist.'
+        ]);
         exit;
     }
 

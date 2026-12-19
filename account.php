@@ -23,6 +23,10 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="<?= htmlspecialchars($acCsrf, ENT_QUOTES, 'UTF-8') ?>">
     <script>window.DT_CSRF_TOKEN = <?= json_encode($acCsrf, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) ?>;</script>
+    <script>
+        window.DT_CURRENT_USER = <?= json_encode($acUser ? ['id' => (int)$acUser['id'], 'name' => (string)($acUser['name'] ?? ''), 'type' => strtolower((string)($acUser['type'] ?? 'customer'))] : null, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) ?>;
+    </script>
+    <script src="/assets/js/dt-cart-owner.js?v=<?= @filemtime(__DIR__ . '/assets/js/dt-cart-owner.js') ?: '1' ?>"></script>
     <title><?php echo htmlspecialchars($page_title); ?></title>
     
     <link rel="manifest" href="/manifest.json">
@@ -3526,7 +3530,7 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
                     } else if (lType === 'reseller') {
                         window.location.href = '/reseller.php';
                     } else {
-                        checkUserAuth();
+                        window.location.reload();
                     }
                 } else {
                     showAccountNotice(data.message || 'Login failed. Please verify your credentials.', 'error');
@@ -3618,7 +3622,7 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
                         window.location.href = '/reseller.php';
                     } else {
                         // Customer -> Show member dashboard on account.php
-                        checkUserAuth();
+                        window.location.reload();
                     }
                 } else if (data && data.already_registered && !data.success) {
                     showAccountNotice(data.message || 'This WhatsApp number is already registered. Switching to Sign In.', 'error');
@@ -3688,7 +3692,7 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
             })
             .then(function() {
                 localStorage.removeItem('dtbrands_user');
-                checkUserAuth();
+                window.location.reload();
             })
             .catch(function() {
                 showAccountNotice('Could not sign out safely. Check your connection and try again.', 'error');

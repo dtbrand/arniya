@@ -292,6 +292,10 @@ function pdp_relative_date(string $ts): string
 <meta property="product:price:amount" content="<?= number_format($pPrice, 2, '.', '') ?>" />
 <meta property="product:price:currency" content="INR" />
 <meta property="product:availability" content="<?= $pInStock ? 'in stock' : 'out of stock' ?>" />
+<script>
+    window.DT_CURRENT_USER = <?= json_encode($pdpUser ? ['id' => (int)$pdpUser['id'], 'name' => (string)($pdpUser['name'] ?? ''), 'type' => $pdpUserRole] : null, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_UNICODE) ?>;
+</script>
+<script src="/assets/js/dt-cart-owner.js?v=<?= @filemtime(__DIR__ . '/assets/js/dt-cart-owner.js') ?: '1' ?>"></script>
 
 <!-- ════════════ SCHEMA.ORG JSON-LD STRUCTURED DATA ════════════ -->
 <script type="application/ld+json">

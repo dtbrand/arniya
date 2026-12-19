@@ -10,6 +10,7 @@
     "lint:css": "stylelint \"assets/css/**/*.css\" \"Shared/**/*.css\" \"admin/**/*.css\" --allow-empty-input",
     "format:check": "prettier --check \"**/*.{js,json,css,md,yml,yaml}\"",
     "format:fix": "prettier --write \"**/*.{js,json,css,md,yml,yaml}\"",
+    "test:cart-owner": "node --test tests/unit/cart-owner.test.js",
     "test:e2e": "playwright test",
     "test:ui": "playwright test tests/e2e/ui-regression.spec.js",
     "lhci": "lhci autorun --config=lighthouserc.cjs"

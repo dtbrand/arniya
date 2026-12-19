@@ -64,7 +64,7 @@ function cors_headers(): void
     }
 
     dt_send_header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
-    dt_send_header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With, X-CSRF-Token, X-XSRF-Token');
+    dt_send_header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With, X-CSRF-Token, X-XSRF-Token, X-DT-Cart-Owner, X-DT-Account-Owner');
     dt_send_header('Access-Control-Allow-Credentials: true');
     dt_send_header('Access-Control-Max-Age: 86400'); // 24 hours
     dt_send_header('Vary: Origin');

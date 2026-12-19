@@ -47,6 +47,7 @@ $dbProductsForCheckout = ProductCatalog::getForRole($userRole);
     window.allProducts = <?php echo json_encode($dbProductsForCheckout, $safeJsonFlags); ?>;
     <?php $GLOBALS['dt_all_products_bootstrapped'] = true; ?>
     </script>
+    <script src="/assets/js/dt-cart-owner.js?v=<?= @filemtime(__DIR__ . '/assets/js/dt-cart-owner.js') ?: '1' ?>"></script>
 </head>
 <body style="background: #14100C; margin: 0; padding: 0; color: #24211C; min-height: 100vh; display: flex; align-items: center; justify-content: center;">
 

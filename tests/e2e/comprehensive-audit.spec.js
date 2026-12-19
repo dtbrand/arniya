@@ -137,7 +137,7 @@ test.describe('DT Brand\'s Master Comprehensive E2E & Real-World UI Audit', () =
     await page.route('**/api/wishlist.php**', route => route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ success: true, items: [] }),
+      body: JSON.stringify({ success: true, customer_id: 88002, items: [] }),
     }));
 
     await page.goto('/wishlist.php', { waitUntil: 'domcontentloaded' });
@@ -165,7 +165,7 @@ test.describe('DT Brand\'s Master Comprehensive E2E & Real-World UI Audit', () =
       return route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ success: true, items: [] }),
+        body: JSON.stringify({ success: true, customer_id: 88003, items: [] }),
       });
     });
 
