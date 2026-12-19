@@ -224,3 +224,10 @@
 - The manager now confirms row existence when a driver reports zero changed rows. Missing products return failure, while retrying the current status remains idempotently successful across PDO drivers.
 - Added a SQLite regression for missing product IDs, an existing product, and an identical-status retry.
 - Validation: ProductCatalog PHPUnit (34 tests, 237 assertions), PHP syntax checks for the implementation and test, and `git diff --check` passed.
+
+## 369. Fail closed when review moderation cannot update a saved review
+
+- `ReviewManager::moderateReview()` used `rowCount() > 0 || true`, so it returned success and wrote an audit event even when the review ID did not exist. If a persistent database write failed, it could also fall through and report success after mutating the in-memory demo review instead.
+- Moderation now confirms the review exists when the driver reports zero changed rows, writes its audit event only for an existing row, and returns failure on persistent database errors without using mock data as a fallback.
+- Added SQLite regressions for missing IDs, database write failures, and repeat moderation of an existing review.
+- Validation: ReviewManager PHPUnit (3 tests), full PHPUnit, reviews admin suite, API security suite, and PHP syntax checks passed.
