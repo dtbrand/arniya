@@ -69,6 +69,8 @@ class OrderManagerTest extends TestCase
                 type TEXT DEFAULT 'retail',
                 status TEXT DEFAULT 'active',
                 kyc_status TEXT DEFAULT 'unverified',
+                credit_limit REAL DEFAULT 0.0,
+                outstanding_balance REAL DEFAULT 0.0,
                 total_orders INTEGER DEFAULT 0,
                 lifetime_spend REAL DEFAULT 0.0,
                 created_at TEXT
@@ -388,6 +390,47 @@ class OrderManagerTest extends TestCase
         $this->assertEquals(4800.00, (float)$itemRow['unit_price']);
         $this->assertEquals(5, (int)$itemRow['quantity']);
         $this->assertEquals(24000.00, (float)$itemRow['total_price']);
+    }
+
+    public function testTradeCreditOrdersEnforceAndAtomicallyRecordAvailableCredit(): void
+    {
+        $pdo = $this->createSqliteDatabase();
+        $_SESSION = ['admin_logged_in' => true];
+        $pdo->exec("INSERT INTO customers (id,name,phone,type,status,kyc_status,credit_limit,outstanding_balance,total_orders,lifetime_spend)
+            VALUES (901,'Wholesale Buyer','9876500901','wholesale','active','verified',30000,29000,0,0)");
+        $pdo->exec("INSERT INTO products (id,sku,title,mrp,retail_price,customer_price,sale_price,wholesale_price,reseller_price,stock_qty,status,selling_type,created_at)
+            VALUES (902,'DT-CREDIT-01','Credit Test Saree',1200,1100,0,0,1000,0,100,'active','single_piece',datetime('now'))");
+        $orderData = [
+            'order_number' => 'TRADE-CREDIT-OVER-LIMIT',
+            'customer_id' => 901,
+            'customer_name' => 'Wholesale Buyer',
+            'customer_phone' => '9876500901',
+            'channel' => 'wholesale',
+            'payment_method' => 'credit',
+            'payment_status' => 'credit',
+            'shipping' => 0,
+            'items' => [['id' => 902, 'quantity' => 2]],
+        ];
+
+        $rejected = OrderManager::createOrder($orderData);
+        $this->assertFalse($rejected['success'], 'The ₹2,100 order must be rejected when only ₹1,000 of credit remains.');
+        $this->assertStringContainsString('Trade credit limit exceeded', (string)($rejected['message'] ?? ''));
+        $this->assertArrayNotHasKey('db_error', $rejected, 'Database exception paths and raw SQL details are never part of the API result.');
+        $this->assertSame(0, (int)$pdo->query('SELECT COUNT(*) FROM orders')->fetchColumn());
+        $this->assertEquals(29000.0, (float)$pdo->query('SELECT outstanding_balance FROM customers WHERE id=901')->fetchColumn());
+        $this->assertSame(100, (int)$pdo->query('SELECT stock_qty FROM products WHERE id=902')->fetchColumn());
+
+        $pdo->exec('UPDATE customers SET credit_limit=50000 WHERE id=901');
+        $orderData['order_number'] = 'TRADE-CREDIT-WITHIN-LIMIT';
+        $orderData['idempotency_key'] = 'trade-credit-order-901';
+        $created = OrderManager::createOrder($orderData);
+        $this->assertTrue($created['success']);
+        $this->assertEquals(31100.0, (float)$pdo->query('SELECT outstanding_balance FROM customers WHERE id=901')->fetchColumn());
+
+        $retry = OrderManager::createOrder($orderData);
+        $this->assertTrue($retry['success']);
+        $this->assertTrue($retry['reused']);
+        $this->assertEquals(31100.0, (float)$pdo->query('SELECT outstanding_balance FROM customers WHERE id=901')->fetchColumn(), 'An idempotent retry must not add the same credit exposure twice.');
     }
 
     public function testInMemorySqliteOrderCreationWithFullSetSellingType(): void

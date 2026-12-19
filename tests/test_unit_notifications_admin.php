@@ -272,9 +272,20 @@ assertCondition(str_contains($whatsappAdminPageSource, 'disabled aria-disabled="
 
 $notificationDeleteDb = new PDO('sqlite::memory:');
 $notificationDeleteDb->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-$notificationDeleteDb->exec('CREATE TABLE notification_templates (id INTEGER PRIMARY KEY)');
-$notificationDeleteDb->exec('INSERT INTO notification_templates (id) VALUES (1)');
+$notificationDeleteDb->exec("CREATE TABLE notification_templates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, template_key TEXT UNIQUE, channel TEXT, title TEXT, subject TEXT,
+    category TEXT, content TEXT, variables_json TEXT, is_active INTEGER, meta_template_id TEXT,
+    dlt_template_id TEXT, created_at TEXT, updated_at TEXT
+)");
+$notificationDeleteDb->exec("INSERT INTO notification_templates (id,template_key,channel,title,subject,category,content,variables_json,is_active,created_at,updated_at)
+    VALUES (1,'dt_channel_edit','whatsapp','Original title',NULL,'Transactional','Original body','[]',1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)");
 Database::setPdo($notificationDeleteDb, false);
+assertCondition(NotificationManager::saveTemplate([
+    'template_key' => 'dt_channel_edit', 'channel' => 'email', 'title' => 'Updated title',
+    'category' => 'Transactional', 'content' => 'Updated body', 'variables_json' => [], 'is_active' => 1,
+]), "saveTemplate() updates an existing template's channel along with its other fields");
+$savedTemplateChannel = $notificationDeleteDb->query("SELECT channel FROM notification_templates WHERE template_key='dt_channel_edit'")->fetchColumn();
+assertCondition($savedTemplateChannel === 'email', 'An edited notification template persists its selected channel');
 assertCondition(NotificationManager::deleteTemplate(1) === true, "deleteTemplate() reports success after deleting an existing database record");
 assertCondition(NotificationManager::deleteTemplate(999) === false, "deleteTemplate() reports failure when a database record does not exist");
 Database::reset();

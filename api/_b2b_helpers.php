@@ -271,7 +271,11 @@ if (!function_exists('dt_b2b_submit_wallet_request')) {
                     $pdo->rollBack();
                     return ['success' => false, 'error' => 'Requested payout exceeds withdrawable wallet balance (₹' . number_format($withdrawable, 2) . ').'];
                 }
-                $pdo->prepare("UPDATE `wallets` SET pending_payout = pending_payout + ? WHERE id = ?")->execute([$amount, $walletId]);
+                $reserveStmt = $pdo->prepare("UPDATE `wallets` SET pending_payout = pending_payout + ? WHERE id = ?");
+                $reserveStmt->execute([$amount, $walletId]);
+                if ($reserveStmt->rowCount() !== 1) {
+                    throw new \RuntimeException('Wallet payout reservation could not be confirmed.');
+                }
                 $txType = 'payout';
                 $refNote = $note !== '' ? $note : 'Bank payout withdrawal request';
             } else {

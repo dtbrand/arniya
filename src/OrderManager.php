@@ -512,6 +512,19 @@ class OrderManager
             $customerId = (int)$_SESSION['user']['id'];
         }
 
+        $isCreditOrder = strtolower(trim((string)$paymentStatus)) === 'credit';
+        if ($isCreditOrder !== ($paymentMethod === 'credit')
+            || ($isCreditOrder && (empty($_SESSION['admin_logged_in'])
+                || !in_array($channel, ['wholesale', 'retailer'], true)
+                || $customerId <= 0))) {
+            return [
+                'success' => false,
+                'id' => 0,
+                'order_number' => $orderNumber,
+                'message' => 'Trade credit requires an administrator, a saved wholesale or retailer customer, and matching credit payment fields.',
+            ];
+        }
+
         // ── ENTERPRISE IDEMPOTENCY & ACTIVE ORDER REUSE GUARD ──
         // Eliminates duplicate order creation when users change payment methods,
         // retry failed payments, or double-click submit during checkout.
@@ -710,6 +723,7 @@ class OrderManager
         }
 
         $dbOrderId = 0;
+        $dbPublicMessage = null;
 
         if ($liveDb) {
             try {
@@ -760,6 +774,35 @@ class OrderManager
                         $insCust = $pdo->prepare("INSERT INTO customers ({$custCols}) VALUES ({$custVals})");
                         $insCust->execute($custParams);
                         $customerId = (int)$pdo->lastInsertId();
+                    }
+                }
+
+                if ($isCreditOrder) {
+                    if (!self::tableHasColumn($pdo, 'customers', 'credit_limit')
+                        || !self::tableHasColumn($pdo, 'customers', 'outstanding_balance')) {
+                        throw new \RuntimeException('Trade credit terms are unavailable for this customer database.');
+                    }
+                    $creditLock = $pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
+                    $creditCustomerStmt = $pdo->prepare("SELECT type, status, credit_limit, outstanding_balance FROM customers WHERE id = ? LIMIT 1{$creditLock}");
+                    $creditCustomerStmt->execute([$customerId]);
+                    $creditCustomer = $creditCustomerStmt->fetch(\PDO::FETCH_ASSOC);
+                    if (!$creditCustomer
+                        || strtolower(trim((string)($creditCustomer['type'] ?? ''))) !== $channel
+                        || strtolower(trim((string)($creditCustomer['status'] ?? ''))) !== 'active') {
+                        throw new \RuntimeException('Trade credit is limited to an active customer whose saved account type matches the order channel.');
+                    }
+                    $creditLimit = max(0.0, (float)$creditCustomer['credit_limit']);
+                    $outstanding = max(0.0, (float)$creditCustomer['outstanding_balance']);
+                    if ($grandTotal > max(0.0, $creditLimit - $outstanding) + 0.004) {
+                        throw new \RuntimeException('Trade credit limit exceeded. Available credit: ₹' . number_format(max(0.0, $creditLimit - $outstanding), 2) . '.');
+                    }
+                    $creditUpdate = $pdo->prepare("UPDATE customers
+                        SET outstanding_balance = COALESCE(outstanding_balance, 0) + ?
+                        WHERE id = ? AND LOWER(COALESCE(type, '')) = ? AND LOWER(COALESCE(status, '')) = 'active'
+                          AND COALESCE(outstanding_balance, 0) + ? <= COALESCE(credit_limit, 0)");
+                    $creditUpdate->execute([$grandTotal, $customerId, $channel, $grandTotal]);
+                    if ($creditUpdate->rowCount() !== 1) {
+                        throw new \RuntimeException('Trade credit balance update could not be confirmed; the order was not saved.');
                     }
                 }
 
@@ -1127,8 +1170,10 @@ class OrderManager
                 // persistence finish. A later exception rolls the transaction
                 // back, so never expose that now-invalid ID as a successful order.
                 $dbOrderId = 0;
-                $dbError = $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine();
-                error_log("[ORDER CREATION ERROR] " . $dbError);
+                error_log('[ORDER CREATION ERROR] ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
+                $dbPublicMessage = ($e instanceof \RuntimeException && !($e instanceof \PDOException))
+                    ? $e->getMessage()
+                    : 'Order could not be saved. Confirm the saved details and retry.';
             }
         }
 
@@ -1136,7 +1181,7 @@ class OrderManager
         $orderResultPayload = [
             'success' => $isSuccess,
             'id' => $dbOrderId,
-            'db_error' => $dbError ?? null,
+            'message' => $isSuccess ? null : ($dbPublicMessage ?? 'Order could not be saved. Confirm the saved details and retry.'),
             'order_number' => $orderNumber,
             'customer_name' => $customerName,
             'customer_phone' => $customerPhone,
@@ -1680,7 +1725,7 @@ class OrderManager
         return ['success' => true, 'cancelled' => $cancelled, 'skipped' => $skipped, 'scanned' => count($orderNumbers)];
     }
 
-    public static function updateStatus($orderIdentifier, string $status, ?string $trackingNumber = null, ?string $courier = null, string $updatedBy = 'Admin', string $reason = ''): bool
+    public static function updateStatus($orderIdentifier, string $status, ?string $trackingNumber = null, ?string $courier = null, string $updatedBy = 'Admin', string $reason = '', ?string $expectedCarrier = null): bool
     {
         $status = strtolower(trim($status));
         $reason = trim($reason);
@@ -1733,6 +1778,21 @@ class OrderManager
                 if (!$currentOrder) {
                     if ($ownsTransaction && $db->inTransaction()) $db->rollBack();
                     return false;
+                }
+
+                if ($expectedCarrier !== null) {
+                    $expectedCarrierKey = self::carrierIdentity($expectedCarrier);
+                    $savedCarrierNames = [];
+                    foreach (['courier_name', 'courier_partner'] as $carrierColumn) {
+                        $savedName = trim((string)($currentOrder[$carrierColumn] ?? ''));
+                        if ($savedName !== '') $savedCarrierNames[] = self::carrierIdentity($savedName);
+                    }
+                    if ($expectedCarrierKey === '' || $savedCarrierNames === []
+                        || in_array('', $savedCarrierNames, true)
+                        || array_filter($savedCarrierNames, static fn(string $saved): bool => !hash_equals($expectedCarrierKey, $saved)) !== []) {
+                        if ($ownsTransaction && $db->inTransaction()) $db->rollBack();
+                        return false;
+                    }
                 }
 
                 $prevStatus = strtolower(trim((string)($currentOrder['fulfillment_status'] ?? '')));
@@ -1952,6 +2012,16 @@ class OrderManager
             }
         }
         return false;
+    }
+
+    /** Normalize known carrier display-name variants to stable provider identities. */
+    private static function carrierIdentity(string $carrier): string
+    {
+        $compact = strtolower((string)preg_replace('/[^a-z0-9]/i', '', trim($carrier)));
+        if (str_contains($compact, 'delhivery')) return 'delhivery';
+        if (str_contains($compact, 'bluedart')) return 'bluedart';
+        if (str_contains($compact, 'tci')) return 'tci';
+        return $compact;
     }
 
     /** Restore inventory exactly once when an unpaid reserved order is cancelled. */

@@ -265,8 +265,7 @@ class CheckoutManager
             return [
                 'success' => false,
                 'step'    => 12,
-                'error'   => $orderResult['message'] ?? 'Failed to record order transaction in database.',
-                'db_error'=> $orderResult['db_error'] ?? null
+                'error'   => $orderResult['message'] ?? 'Failed to record order transaction in database.'
             ];
         }
 

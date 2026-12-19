@@ -377,7 +377,14 @@ try {
             exit;
         }
 
-        $storedStatus = strtolower(trim((string)($orderRecord['fulfillment_status'] ?? $orderRecord['order_status'] ?? '')));
+        $fulfillmentStatus = strtolower(trim((string)($orderRecord['fulfillment_status'] ?? '')));
+        $orderStatus = strtolower(trim((string)($orderRecord['order_status'] ?? '')));
+        // Older rows may have a blank fulfillment field while order_status is
+        // populated. Cancellation in either persisted field takes precedence
+        // so readers do not present a cancelled order as delivered.
+        $storedStatus = in_array('cancelled', [$fulfillmentStatus, $orderStatus], true)
+            ? 'cancelled'
+            : ($fulfillmentStatus !== '' ? $fulfillmentStatus : $orderStatus);
         $statusLabels = [
             'pending' => 'Pending', 'confirmed' => 'Confirmed', 'processing' => 'Processing',
             'packed' => 'Packed', 'shipped' => 'Shipped', 'dispatched' => 'Dispatched',

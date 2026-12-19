@@ -320,3 +320,40 @@
 - The form now rejects malformed or oversized order maps, and `ContentManager::reorderHomepageSections()` requires the complete current section set, locks the saved rows where supported, confirms changed row counts, and commits the full map together. Existing transactions use a savepoint, and all failures roll back the entire reorder.
 - Added regression coverage for partial stale maps, a trigger rejecting the second update after the first succeeds, and a successful complete save. Mock-mode reorders follow the same complete-map contract.
 - Validation: content and marketing suite (157/157), full PHPUnit (228 tests, 1,388 assertions), comprehensive app suite (387/387), API security suite (316/316), PHPStan (no errors), PHP syntax lint (2,213 files, 0 errors), and `git diff --check` passed. Reorder writes used isolated SQLite fixtures.
+
+## 383. Confirm B2B wallet withdrawal reservations before ledger commit
+
+- Withdrawal submission previously wrote its pending payout transaction even when a trigger or rejected database write left `wallets.pending_payout` unchanged.
+- The reservation now requires exactly one updated wallet row inside the same transaction. Failure rolls back and returns an error without adding a payout ledger row.
+- Added an isolated SQLite trigger regression proving a suppressed wallet update does not claim success or create a pending request. Validation: wallet request suite (6/6) passed.
+
+## 384. Enforce trade-credit terms and record debt with the order
+
+- Admin trade-credit orders previously bypassed the customer's available credit and did not change `outstanding_balance`.
+- Credit now requires an authenticated administrator, matching credit payment fields, a saved customer on the matching wholesale/retailer channel, and active saved account terms. The limit check and outstanding balance increment happen atomically with order, stock, and ledger writes; idempotent retries do not add debt a second time.
+- Added SQLite coverage for over-limit rejection with no order or stock mutation, successful debt booking, and no duplicate exposure on retry. Validation: OrderManager PHPUnit (25 tests, 165 assertions) passed.
+
+## 385. Reconcile legacy and cancelled shipment status fields
+
+- Tracking reported `Unknown` when legacy records had a blank `fulfillment_status` and a populated `order_status`. Return creation could also accept an order marked delivered in one status column and cancelled in the other.
+- Tracking now falls back to `order_status` and displays cancellation when either field records it. Return creation rejects cancellation from either field before opening a return row.
+- Added endpoint regressions for legacy delivered tracking, cancellation visibility, and the rejected return insert. Validation: API security suite (317/317) passed.
+
+## 386. Bind signed carrier callbacks to the saved shipment carrier
+
+- The three signed carrier webhook handlers looked up orders by AWB and could overwrite another provider's order if that provider submitted a matching AWB.
+- Carrier webhook status updates now verify the saved carrier identity against the sending provider under the existing order transaction and reject unknown, conflicting, or mismatched carrier data. Display-name variants such as `Blue Dart` and `BlueDart Express` normalize to one provider identity.
+- Added isolated order-status coverage proving a cross-provider callback leaves shipment state unchanged while the assigned provider can advance it. Validation: order-status progression and shipping suites passed (113/113 shipping checks).
+
+## 387. Persist notification template channel edits
+
+- Template upserts updated title and content but omitted `channel`, so the admin form reported success while retaining the previous delivery channel.
+- Both MySQL and SQLite upserts now update the channel. An isolated SQLite regression updates a saved template from WhatsApp to email and reads back the new channel.
+- Validation: notifications admin suite (94/94) passed.
+
+## 388. Keep database exception paths out of order API responses
+
+- Order creation returned `db_error` containing raw exception text, file paths, and line numbers; checkout passed that field to the client.
+- Detailed failures remain in server logs. API responses now return a safe message and omit the internal exception field; known application validation failures retain their actionable message.
+- Added a credit-limit regression asserting the API result has a useful controlled message and no `db_error` field.
+- Batch validation: full PHPUnit (229 tests, 1,399 assertions), comprehensive application suite (387/387), API security suite (317/317), shipping suite (113/113), notifications suite (94/94), wallet request suite (6/6), OrderManager suite (25 tests, 165 assertions), status progression suite, PHPStan (no errors), PHP lint (2,213 files, 0 errors), and `git diff --check` passed. All reproductions used isolated SQLite fixtures; no production database or customer records were touched.

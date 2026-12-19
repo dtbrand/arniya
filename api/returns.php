@@ -97,9 +97,11 @@ if ($action === 'create') {
             exit;
         }
         $fulfillment = strtolower(trim((string)($order['fulfillment_status'] ?? '')));
-        if ($fulfillment === '') $fulfillment = strtolower(trim((string)($order['order_status'] ?? '')));
+        $orderStatus = strtolower(trim((string)($order['order_status'] ?? '')));
+        $isCancelled = in_array('cancelled', [$fulfillment, $orderStatus], true);
+        if ($fulfillment === '') $fulfillment = $orderStatus;
         if ($fulfillment === 'new') $fulfillment = 'pending';
-        if ($fulfillment !== 'delivered') {
+        if ($isCancelled || $fulfillment !== 'delivered') {
             if ($ownsTransaction && $db->inTransaction()) $db->rollBack();
             http_response_code(404);
             echo json_encode(['success' => false, 'message' => 'A return request is available only for your delivered order.']);

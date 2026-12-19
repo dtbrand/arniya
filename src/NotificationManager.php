@@ -781,12 +781,28 @@ class NotificationManager
         $db = Database::getConnection();
         if ($db !== null && !Database::isMockMode()) {
             try {
-                $stmt = $db->prepare("
-                    INSERT INTO notification_templates 
+                $isSqlite = $db->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite';
+                $upsertSql = $isSqlite ? "
+                    INSERT INTO notification_templates
                         (template_key, channel, title, subject, category, content, variables_json, is_active, meta_template_id, dlt_template_id, created_at, updated_at)
-                    VALUES 
-                        (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON DUPLICATE KEY UPDATE 
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(template_key) DO UPDATE SET
+                        channel = excluded.channel,
+                        title = excluded.title,
+                        subject = excluded.subject,
+                        category = excluded.category,
+                        content = excluded.content,
+                        variables_json = excluded.variables_json,
+                        is_active = excluded.is_active,
+                        meta_template_id = excluded.meta_template_id,
+                        dlt_template_id = excluded.dlt_template_id,
+                        updated_at = excluded.updated_at
+                " : "
+                    INSERT INTO notification_templates
+                        (template_key, channel, title, subject, category, content, variables_json, is_active, meta_template_id, dlt_template_id, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON DUPLICATE KEY UPDATE
+                        channel = VALUES(channel),
                         title = VALUES(title),
                         subject = VALUES(subject),
                         category = VALUES(category),
@@ -796,7 +812,8 @@ class NotificationManager
                         meta_template_id = VALUES(meta_template_id),
                         dlt_template_id = VALUES(dlt_template_id),
                         updated_at = VALUES(updated_at)
-                ");
+                ";
+                $stmt = $db->prepare($upsertSql);
                 return $stmt->execute([$key, $channel, $title, $subject, $category, $content, $vars, $isActive, $metaId, $dltId, $now, $now]);
             } catch (Exception $e) {
                 error_log("NotificationManager::saveTemplate error: " . $e->getMessage());

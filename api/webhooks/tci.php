@@ -130,7 +130,7 @@ try {
         $newOrderStatus = 'returned';
     }
     if ($newOrderStatus !== null) {
-        $statusUpdated = OrderManager::updateStatus($awb, $newOrderStatus, $awb, 'TCI Freight Express', 'Tci Webhook');
+        $statusUpdated = OrderManager::updateStatus($awb, $newOrderStatus, $awb, 'TCI Freight Express', 'Tci Webhook', '', 'TCI Freight Express');
         if (!$statusUpdated) {
             throw new \RuntimeException('Tci shipment status was not persisted.');
         }

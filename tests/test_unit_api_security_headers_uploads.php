@@ -3190,6 +3190,19 @@ run_test("Sec55.4aa: Customer RMA creation requires session ownership, delivered
     $orders = file_get_contents(__DIR__ . '/../src/OrderManager.php');
     $returnsPage = file_get_contents(__DIR__ . '/../admin/orders/returns.php');
     $anonymous = invoke_endpoint('api/returns.php', null, [], ['action' => 'create', 'order_number' => 'ORDER-1']);
+    $cancelledDivergence = invoke_endpoint('api/returns.php', [
+        'user' => ['id' => 1, 'type' => 'wholesale', 'name' => 'Wholesale Test', 'phone' => '919100000001'],
+        'csrf_token' => 'test-csrf',
+    ], [], [
+        'action' => 'create', 'csrf_token' => 'test-csrf', 'order_number' => 'ORDER-DUAL-CANCEL',
+        'return_type' => 'refund', 'reason' => 'fabric_defect', 'reason_details' => 'Cancelled order return test',
+    ], [], [
+        "CREATE TABLE orders (id INTEGER PRIMARY KEY, order_number TEXT, customer_id INTEGER, customer_name TEXT, customer_phone TEXT, fulfillment_status TEXT, order_status TEXT, total_amount REAL)",
+        "INSERT INTO orders VALUES (71, 'ORDER-DUAL-CANCEL', 1, 'Wholesale Test', '919100000001', 'delivered', 'cancelled', 1000)",
+        "CREATE TABLE order_items (id INTEGER PRIMARY KEY, order_id INTEGER, quantity INTEGER)",
+        "INSERT INTO order_items VALUES (1, 71, 1)",
+        "CREATE TABLE order_returns (id INTEGER PRIMARY KEY AUTOINCREMENT, return_number TEXT, order_id INTEGER, order_number TEXT, customer_id INTEGER, customer_name TEXT, customer_phone TEXT, return_type TEXT, reason TEXT, reason_details TEXT, status TEXT, items_count INTEGER, refund_amount REAL)",
+    ], 'SELECT COUNT(*) AS count FROM order_returns');
     return $anonymous['status'] === 401
         && str_contains($api, '$customerId = (int)($customer[\'id\'] ?? 0)')
         && str_contains($api, 'AND customer_id = ?')
@@ -3203,7 +3216,10 @@ run_test("Sec55.4aa: Customer RMA creation requires session ownership, delivered
         && str_contains($api, 'This order has no returnable line items recorded.')
         && str_contains($api, 'is_string($rawOrderNumber)')
         && str_contains($api, '$detailsLength < 5 || $detailsLength > 1500')
-        && str_contains($api, "if (\$fulfillment === '') \$fulfillment = strtolower(trim((string)(\$order['order_status'] ?? '')))")
+        && str_contains($api, "\$orderStatus = strtolower(trim((string)(\$order['order_status'] ?? '')))")
+        && str_contains($api, "\$isCancelled || \$fulfillment !== 'delivered'")
+        && $cancelledDivergence['status'] === 404
+        && ($cancelledDivergence['inspect'][0]['count'] ?? -1) === 0
         && str_contains($api, 'dt_api_require_csrf($payload[\'csrf_token\'] ?? null, $payload)')
         && str_contains($account, "'X-CSRF-Token': sessionData.csrf_token")
         && str_contains($account, 'This form does not upload photos or videos.')
@@ -5041,14 +5057,31 @@ run_test("Sec61.10a: Shipping rate matrix validates visible required fields befo
         && !str_contains($saveFunction, "parseFloat(r.querySelector('.rate-free-threshold').value) || 0");
 });
 
+run_test("Sec61.10b: Shipment tracking falls back to legacy status and does not hide cancellation", function() {
+    $setup = [
+        "CREATE TABLE orders (id INTEGER PRIMARY KEY, order_number TEXT, fulfillment_status TEXT, order_status TEXT, tracking_number TEXT, awb_number TEXT, courier_name TEXT, courier_partner TEXT)",
+        "INSERT INTO orders VALUES (1, 'ORDER-TRACK-LEGACY', '', 'delivered', 'TRACK-LEGACY-1', NULL, NULL, NULL)",
+        "INSERT INTO orders VALUES (2, 'ORDER-TRACK-CANCELLED', 'delivered', 'cancelled', 'TRACK-CANCELLED-2', NULL, NULL, NULL)",
+    ];
+    $legacy = invoke_endpoint('api/shipping.php', null, ['action' => 'track', 'awb' => 'TRACK-LEGACY-1'], [], [], $setup);
+    $cancelled = invoke_endpoint('api/shipping.php', null, ['action' => 'track', 'awb' => 'TRACK-CANCELLED-2'], [], [], $setup);
+    return ($legacy['json']['current_status'] ?? '') === 'Delivered'
+        && ($cancelled['json']['current_status'] ?? '') === 'Cancelled';
+});
+
 run_test("Sec61.11: Carrier webhooks require POST and bounded signed payloads", function() {
-    $files = ['bluedart.php', 'delhivery.php', 'tci.php'];
-    foreach ($files as $file) {
+    $files = [
+        'bluedart.php' => "'', 'BlueDart Express')",
+        'delhivery.php' => "'', 'Delhivery Express')",
+        'tci.php' => "'', 'TCI Freight Express')",
+    ];
+    foreach ($files as $file => $carrierGuard) {
         $source = (string)file_get_contents(__DIR__ . '/../api/webhooks/' . $file);
         if (!str_contains($source, "!== 'POST'")
             || !str_contains($source, 'strlen($rawPayload) > 1048576')
             || !str_contains($source, 'is_string($rawProvidedSig)')
-            || !str_contains($source, 'TRACKING_FIELDS_REQUIRED')) return false;
+            || !str_contains($source, 'TRACKING_FIELDS_REQUIRED')
+            || !str_contains($source, $carrierGuard)) return false;
     }
     return true;
 });
