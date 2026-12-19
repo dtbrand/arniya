@@ -562,3 +562,10 @@
 - The page now reads the total count, binds a bounded page limit and offset, clamps invalid/out-of-range page requests, shows previous/next navigation and the visible row range, and reports only that no pending transaction rows were found. If the queue changes between the count and row reads, it asks the admin to refresh instead of showing an empty-result claim.
 - Added a SQLite regression with 53 pending rows proving page two returns the remaining three rows, keeps descending order, and joins order status for approval guards.
 - Validation: payment admin suite (182/182), PHPStan (0 errors), PHP syntax lint, admin page smoke check (167 pages, 0 fatals), Prettier audit-log check, and `git diff --check` passed.
+
+## 418. Make the Orders dashboard pagination controls functional
+
+- The Orders table displayed every loaded row but showed a five-control pagination bar with every button disabled. Its count therefore described the full loaded table rather than a page, and users could not move through long order lists.
+- Added 25-row client-side pagination after all existing search/status/payment/advanced filters. First/Previous/Next/Last controls and the visible row range now reflect the filtered result set. Changing pages collapses off-page detail rows and preserves selected matching orders for bulk actions; changing filters resets to page one and clears only selections that no longer match. Pagination controls follow the pale-gold button style and meet a 36px minimum height.
+- Added order lifecycle regressions for wired controls and bulk-selection behavior, plus a runtime JavaScript check with 53 rows covering the last page, filtered pages, and selection retained across navigation.
+- Validation: order status progression suite, JavaScript runtime check, `node --check` for changed scripts, PHP lint, PHPStan (0 errors), admin page smoke check (167 pages, 0 fatals), and `git diff --check` passed.

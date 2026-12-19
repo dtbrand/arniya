@@ -54,7 +54,7 @@ function dtBulkOrdersEscapeHtml(value) {
 
         onFilterChanged: function() {
             document.querySelectorAll('#ordersTableBody tr.dt-order-row').forEach(row => {
-                if (row.style.display !== 'none') return;
+                if (row.dataset.filterMatch !== 'false') return;
                 const checkbox = row.querySelector('.dt-order-check');
                 if (checkbox) checkbox.checked = false;
                 row.classList.remove('selected');

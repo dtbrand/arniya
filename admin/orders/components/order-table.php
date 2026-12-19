@@ -211,12 +211,12 @@ $ordersClientPayload = json_encode(
     <!-- Pagination Bar -->
     <div class="dt-pagination-bar">
         <div class="dt-pagination-info" id="ordersCountDisplay"><?= $ordersReadAvailable ? ('Showing ' . (count($orders_list) > 0 ? ('1–' . count($orders_list) . ' of ' . count($orders_list)) : '0') . ' Orders') : 'Order data unavailable' ?></div>
-        <div class="dt-pagination-controls">
-            <button type="button" class="dt-page-btn" disabled>&laquo;</button>
-            <button type="button" class="dt-page-btn" disabled>&lsaquo; Prev</button>
-            <button type="button" class="dt-page-btn active">1</button>
-            <button type="button" class="dt-page-btn" disabled>Next &rsaquo;</button>
-            <button type="button" class="dt-page-btn" disabled>&raquo;</button>
+        <div class="dt-pagination-controls" id="ordersPaginationControls">
+            <button type="button" class="dt-page-btn" data-page-action="first" aria-label="First orders page" disabled>First</button>
+            <button type="button" class="dt-page-btn" data-page-action="previous" aria-label="Previous orders page" disabled>Previous</button>
+            <span class="dt-page-btn active" id="ordersCurrentPage" aria-live="polite">Page 1 of 1</span>
+            <button type="button" class="dt-page-btn" data-page-action="next" aria-label="Next orders page" disabled>Next</button>
+            <button type="button" class="dt-page-btn" data-page-action="last" aria-label="Last orders page" disabled>Last</button>
         </div>
     </div>
 </div>

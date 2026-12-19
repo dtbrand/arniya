@@ -354,9 +354,20 @@ if (!str_contains($orderTable, "\$orderRowId = (int)(\$o['db_id'] ?? 0)")
 }
 if (!str_contains($bulkActions, "if (row.style.display === 'none') return;")
     || !str_contains($bulkActions, 'onFilterChanged: function()')
+    || !str_contains($bulkActions, "row.dataset.filterMatch !== 'false'")
     || !str_contains($orderListClient, 'window.DT_BULK_ACTIONS.onFilterChanged()')
     || !str_contains($bulkActions, 'window.setTimeout(() => window.location.reload(), 600)')) {
     $failures[] = 'Order bulk selection must track visible filtered rows and refresh server-derived counters after status changes.';
+}
+if (!str_contains($orderTable, 'id="ordersPaginationControls"')
+    || !str_contains($orderTable, 'data-page-action="next"')
+    || !str_contains($orderListClient, 'pageSize: 25')
+    || !str_contains($orderListClient, 'renderCurrentPage: function()')
+    || !str_contains($orderListClient, 'handlePaginationClick: function(event)')
+    || !str_contains($orderListClient, "row.dataset.filterMatch = 'true'")
+    || !str_contains($orderListClient, "row.style.display = isOnPage ? '' : 'none'")
+    || !str_contains($orderTable, 'Showing ')) {
+    $failures[] = 'Order table pagination controls must page filtered rows, keep selection state, and report the visible range.';
 }
 if (!str_contains($orderTable, 'Order data unavailable')
     || !str_contains($orderTable, 'data-source-available=')

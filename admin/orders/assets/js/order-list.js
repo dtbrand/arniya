@@ -7,6 +7,10 @@
     'use strict';
 
     window.DT_ORDER_LIST = {
+        pageSize: 25,
+        currentPage: 1,
+        filteredRows: [],
+
         filterTable: function() {
             const query = (document.getElementById('orderSearchInput')?.value || '').toLowerCase().trim();
             const statusFilter = (document.getElementById('statusFilterSelect')?.value || '').toLowerCase();
@@ -20,16 +24,23 @@
             const sourceAvailable = document.getElementById('ordersTableBody')?.dataset.sourceAvailable !== 'false';
 
             if (!sourceAvailable) {
+                this.filteredRows = [];
+                this.currentPage = 1;
                 const countDisplay = document.getElementById('ordersCountDisplay');
                 if (countDisplay) countDisplay.textContent = 'Order data unavailable';
                 const emptyState = document.getElementById('ordersEmptyState');
                 if (emptyState) emptyState.style.display = 'block';
+                this.updatePaginationControls(0);
                 return;
             }
 
-            let visibleCount = 0;
+            const matchingRows = [];
 
             rows.forEach(row => {
+                if (row.dataset.deleted === 'true') {
+                    row.dataset.filterMatch = 'false';
+                    return;
+                }
                 const orderId = (row.dataset.id || '').toLowerCase();
                 const customer = (row.dataset.customer || '').toLowerCase();
                 const phone = (row.dataset.phone || '').toLowerCase();
@@ -63,28 +74,94 @@
                     && (!endDate || (orderDate !== '' && orderDate <= endDate));
 
                 if (matchesQuery && matchesStatus && matchesPayment && matchesSegment && matchesMethod && matchesCourier && matchesDate) {
-                    row.style.display = '';
-                    visibleCount++;
+                    row.dataset.filterMatch = 'true';
+                    matchingRows.push(row);
                 } else {
-                    row.style.display = 'none';
+                    row.dataset.filterMatch = 'false';
                 }
             });
+
+            this.filteredRows = matchingRows;
+            this.currentPage = 1;
+            this.renderCurrentPage();
 
             if (window.DT_BULK_ACTIONS && typeof window.DT_BULK_ACTIONS.onFilterChanged === 'function') {
                 window.DT_BULK_ACTIONS.onFilterChanged();
             }
+        },
 
-            // Update visible counts
+        renderCurrentPage: function() {
+            const total = this.filteredRows.length;
+            const totalPages = Math.max(1, Math.ceil(total / this.pageSize));
+            this.currentPage = Math.max(1, Math.min(this.currentPage, totalPages));
+            const firstIndex = (this.currentPage - 1) * this.pageSize;
+            const lastIndex = Math.min(firstIndex + this.pageSize, total);
+            const pageRows = new Set(this.filteredRows.slice(firstIndex, lastIndex));
+
+            document.querySelectorAll('#ordersTableBody tr.dt-order-row').forEach(row => {
+                const isOnPage = pageRows.has(row);
+                row.style.display = isOnPage ? '' : 'none';
+                if (!isOnPage) {
+                    const detailsRow = document.getElementById('detailsRow_' + (row.dataset.dbId || ''));
+                    if (detailsRow) detailsRow.style.display = 'none';
+                    const expandButton = row.querySelector('.dt-expand-btn');
+                    if (expandButton) {
+                        expandButton.style.transform = 'rotate(0deg)';
+                        expandButton.style.color = '#64748B';
+                    }
+                }
+            });
+
             const countDisplay = document.getElementById('ordersCountDisplay');
             if (countDisplay) {
-                countDisplay.textContent = 'Showing ' + visibleCount + ' of ' + rows.length + ' Orders';
+                const firstVisible = total > 0 ? firstIndex + 1 : 0;
+                countDisplay.textContent = 'Showing ' + firstVisible + '–' + lastIndex + ' of ' + total + ' Orders';
             }
 
-            // Show empty state if 0 rows visible
             const emptyState = document.getElementById('ordersEmptyState');
             if (emptyState) {
-                emptyState.style.display = visibleCount === 0 ? 'block' : 'none';
+                emptyState.style.display = total === 0 ? 'block' : 'none';
             }
+
+            this.updatePaginationControls(totalPages);
+            if (window.DT_BULK_ACTIONS && typeof window.DT_BULK_ACTIONS.syncMasterCheckbox === 'function') {
+                window.DT_BULK_ACTIONS.syncMasterCheckbox();
+            }
+        },
+
+        updatePaginationControls: function(totalPages) {
+            const controls = document.getElementById('ordersPaginationControls');
+            if (!controls) return;
+            const pageCount = Math.max(1, totalPages);
+            const buttons = controls.querySelectorAll('[data-page-action]');
+            buttons.forEach(button => {
+                const action = button.dataset.pageAction;
+                button.disabled = action === 'first' || action === 'previous'
+                    ? this.currentPage <= 1
+                    : this.currentPage >= pageCount;
+            });
+            const currentLabel = document.getElementById('ordersCurrentPage');
+            if (currentLabel) currentLabel.textContent = 'Page ' + this.currentPage + ' of ' + pageCount;
+        },
+
+        goToPage: function(requestedPage) {
+            const page = Number(requestedPage);
+            if (!Number.isInteger(page)) return;
+            this.currentPage = page;
+            this.renderCurrentPage();
+        },
+
+        handlePaginationClick: function(event) {
+            const button = event.target.closest('[data-page-action]');
+            if (!button || button.disabled) return;
+            const totalPages = Math.max(1, Math.ceil(this.filteredRows.length / this.pageSize));
+            const action = button.dataset.pageAction;
+            const page = action === 'first' ? 1
+                : action === 'previous' ? this.currentPage - 1
+                : action === 'next' ? this.currentPage + 1
+                : action === 'last' ? totalPages
+                : this.currentPage;
+            this.goToPage(page);
         },
 
         selectStatusPill: function(statusKey, element, event) {
@@ -218,10 +295,19 @@
         }
     });
 
+    const initializeOrderList = function() {
+        window.DT_ORDER_LIST.initColumnPreferences();
+        window.DT_ORDER_LIST.filterTable();
+        const paginationControls = document.getElementById('ordersPaginationControls');
+        if (paginationControls) {
+            paginationControls.addEventListener('click', event => window.DT_ORDER_LIST.handlePaginationClick(event));
+        }
+    };
+
     // Auto-init on DOM ready
     if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', () => window.DT_ORDER_LIST.initColumnPreferences());
+        document.addEventListener('DOMContentLoaded', initializeOrderList);
     } else {
-        window.DT_ORDER_LIST.initColumnPreferences();
+        initializeOrderList();
     }
 })();
