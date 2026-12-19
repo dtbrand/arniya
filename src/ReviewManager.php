@@ -743,16 +743,31 @@ class ReviewManager
     /**
      * Batch moderate multiple reviews at once
      */
-    public static function batchModerate(array $ids, string $status, string $admin = 'admin', string $reason = ''): int
+    public static function batchModerate(array $ids, string $status, string $admin = 'admin', string $reason = ''): array
     {
-        $count = 0;
+        $requestedIds = [];
         foreach ($ids as $rawId) {
+            if (!is_int($rawId) && !(is_string($rawId) && preg_match('/^[1-9][0-9]{0,9}$/D', $rawId))) continue;
             $id = (int)$rawId;
-            if ($id > 0 && self::moderateReview($id, $status, $admin, $reason)) {
-                $count++;
+            if ($id > 0) $requestedIds[$id] = $id;
+        }
+
+        $updatedIds = [];
+        $failedIds = [];
+        foreach (array_values($requestedIds) as $id) {
+            if (self::moderateReview($id, $status, $admin, $reason)) {
+                $updatedIds[] = $id;
+            } else {
+                $failedIds[] = $id;
             }
         }
-        return $count;
+
+        return [
+            'requested_ids' => array_values($requestedIds),
+            'updated_ids' => $updatedIds,
+            'failed_ids' => $failedIds,
+            'affected' => count($updatedIds),
+        ];
     }
 
     /**

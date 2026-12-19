@@ -501,3 +501,10 @@
 - Refund rows now include orders with a saved refund transaction even when the order status disagrees, and that mismatch remains visible in the follow-up count.
 - Added isolated SQLite regressions for filtered reconciliation and strengthened refund-page checks for full, partial, mismatched, and unavailable evidence. The P&L alias regression was corrected to match the report catalog source.
 - Validation: PHPUnit (262 tests, 1,632 assertions), comprehensive application suite (388/388), API security suite (346/346), payment admin suite (176/176), report admin suite (268/268), full PHP syntax lint (2,223 files, 0 errors), and `git diff --check` passed. Reconciliation changes used isolated SQLite fixtures; no production order or payment data was changed.
+
+## 409. Report partial review moderation and preserve failed rows in the queue
+
+- Bulk review moderation returned only a count, so the API always claimed success and the browser removed every selected row even when one or more moderation writes failed.
+- The manager now returns requested, updated, and failed review IDs. The API validates a bounded list of positive IDs and reports complete, partial, and zero-update outcomes accurately. The pending queue removes only IDs confirmed updated by the server; failed rows remain selected and visible for retry.
+- Added regressions for mixed valid/missing review IDs and the client/API response contract.
+- Validation: review admin suite (88/88 assertions), API security suite (346/346), PHP syntax lint for changed files, and `git diff --check` passed. No live review records were changed.

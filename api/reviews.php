@@ -370,19 +370,53 @@ try {
             dt_api_require_admin('moderate reviews');
             dt_api_require_csrf($data['csrf_token'] ?? null, $data);
             $ids = $data['ids'] ?? [];
-            if (!is_array($ids) || empty($ids)) {
+            if (!is_array($ids) || empty($ids) || count($ids) > 100) {
                 if (!headers_sent()) http_response_code(400);
-                echo json_encode(['success' => false, 'message' => 'Array of review IDs is required.']);
+                echo json_encode(['success' => false, 'error' => 'invalid_ids', 'message' => 'Select between 1 and 100 valid review IDs.']);
                 exit;
             }
 
+            $validatedIds = [];
+            foreach ($ids as $rawId) {
+                if (is_int($rawId)) {
+                    $validatedId = $rawId;
+                } elseif (is_string($rawId) && preg_match('/^[1-9][0-9]{0,9}$/D', $rawId)) {
+                    $validatedId = (int)$rawId;
+                } else {
+                    if (!headers_sent()) http_response_code(400);
+                    echo json_encode(['success' => false, 'error' => 'invalid_ids', 'message' => 'Every review ID must be a positive integer.']);
+                    exit;
+                }
+                if ($validatedId <= 0) {
+                    if (!headers_sent()) http_response_code(400);
+                    echo json_encode(['success' => false, 'error' => 'invalid_ids', 'message' => 'Every review ID must be a positive integer.']);
+                    exit;
+                }
+                $validatedIds[$validatedId] = $validatedId;
+            }
+            $validatedIds = array_values($validatedIds);
+
             $targetStatus = $postAction === 'batch_approve' ? 'approved' : 'rejected';
-            $affected = ReviewManager::batchModerate($ids, $targetStatus, $adminUser, $reason ?: 'Batch action');
+            $batchResult = ReviewManager::batchModerate($validatedIds, $targetStatus, $adminUser, $reason ?: 'Batch action');
+            $updatedIds = array_values(array_map('intval', $batchResult['updated_ids'] ?? []));
+            $updatedLookup = array_fill_keys($updatedIds, true);
+            $failedIds = array_values(array_filter($validatedIds, static fn(int $id): bool => !isset($updatedLookup[$id])));
+            $affected = count($updatedIds);
+            $complete = $failedIds === [] && $affected === count($validatedIds);
+            $message = $complete
+                ? "$affected review(s) $targetStatus successfully."
+                : ($affected > 0
+                    ? "Updated $affected of " . count($validatedIds) . " reviews. Failed rows remain selected and visible."
+                    : 'No selected reviews were updated. All selected rows remain in the queue.');
 
             echo json_encode([
-                'success' => true,
+                'success' => $complete,
+                'partial' => !$complete && $affected > 0,
                 'affected' => $affected,
-                'message' => "$affected review(s) $targetStatus successfully."
+                'requested_ids' => $validatedIds,
+                'updated_ids' => $updatedIds,
+                'failed_ids' => $failedIds,
+                'message' => $message,
             ]);
             exit;
         }

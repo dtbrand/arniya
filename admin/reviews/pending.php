@@ -253,16 +253,20 @@ function executeBatchAction(action) {
         })
         .then(res => res.json())
         .then(data => {
-            if (!data || !data.success) {
+            if (!data || !Array.isArray(data.updated_ids) || !Array.isArray(data.failed_ids)) {
                 toast('Batch action failed: ' + ((data && data.message) ? data.message : 'Please try again.'));
                 return;
             }
-            ids.forEach(id => {
+            data.updated_ids.forEach(id => {
                 const r = document.getElementById('reviewRow_' + id);
                 if (r) r.remove();
             });
-            toast(data.message || 'Batch action completed successfully.');
             updateSelectedCount();
+            if (!data.success || data.failed_ids.length > 0) {
+                toast(data.message || `Updated ${data.updated_ids.length} review(s); ${data.failed_ids.length} remain selected for retry.`);
+                return;
+            }
+            toast(data.message || 'Batch action completed successfully.');
         })
         .catch(() => {
             toast('Network error during batch action.');

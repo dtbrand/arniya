@@ -202,13 +202,25 @@ class ReviewsAdminUnitTest
     {
         echo "\n9. Testing Batch Moderation...\n";
         ReviewManager::resetMockData();
-        $affected = ReviewManager::batchModerate([4, 5], 'approved', 'batch_admin', 'Bulk verified batch');
-        $this->assert($affected === 2, "Batch moderate affected 2 reviews");
+        $result = ReviewManager::batchModerate([4, 5], 'approved', 'batch_admin', 'Bulk verified batch');
+        $this->assert(($result['affected'] ?? 0) === 2 && ($result['updated_ids'] ?? []) === [4, 5] && ($result['failed_ids'] ?? []) === [], "Batch moderate returns both successfully updated review IDs");
 
         $rev4 = ReviewManager::getReviewById(4);
         $rev5 = ReviewManager::getReviewById(5);
         $this->assert(($rev4['status'] ?? '') === 'approved', "Batch review #4 status is approved");
         $this->assert(($rev5['status'] ?? '') === 'approved', "Batch review #5 status is approved");
+
+        $partialResult = ReviewManager::batchModerate([4, 999999, 5], 'rejected', 'batch_admin', 'Partial batch regression');
+        $this->assert(($partialResult['updated_ids'] ?? []) === [4, 5] && ($partialResult['failed_ids'] ?? []) === [999999], "Partial batch result separates persisted and missing review IDs");
+
+        $pendingPage = (string)file_get_contents(__DIR__ . '/../admin/reviews/pending.php');
+        $api = (string)file_get_contents(__DIR__ . '/../api/reviews.php');
+        $this->assert(str_contains($pendingPage, 'data.updated_ids.forEach')
+            && str_contains($pendingPage, 'data.failed_ids.length')
+            && !str_contains($pendingPage, "\n            ids.forEach(id =>")
+            && str_contains($api, "'updated_ids' => \$updatedIds")
+            && str_contains($api, "'failed_ids' => \$failedIds")
+            && str_contains($api, "'partial' => !\$complete"), "Bulk review UI removes only confirmed rows and API reports partial failures");
     }
 
     private function testAuditTrailLogging(): void
