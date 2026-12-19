@@ -2030,6 +2030,35 @@ run_test("Sec55.4x1: Wishlist writes require POST and strict CSRF even for fresh
         && $getMutation['status'] === 405;
 });
 
+run_test("Sec55.4x1a: Wishlist API preserves storage and reports failed registered-customer writes", function() {
+    $session = [
+        'user' => ['id' => 5, 'name' => 'Wishlist Customer', 'type' => 'retail', 'status' => 'active'],
+        'csrf_token' => 'wishlist-storage-csrf',
+        'wishlist_items' => [1],
+    ];
+    $setup = [
+        'CREATE TABLE wishlist_items (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL, product_id INTEGER NOT NULL, variant_id INTEGER NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP)',
+        'INSERT INTO wishlist_items (customer_id, product_id) VALUES (5, 1)',
+        "CREATE TRIGGER reject_wishlist_clear BEFORE DELETE ON wishlist_items BEGIN SELECT RAISE(ABORT, 'clear rejected'); END",
+    ];
+    $response = invoke_endpoint(
+        'api/wishlist.php',
+        $session,
+        [],
+        ['action' => 'clear', 'customer_id' => '5', 'csrf_token' => 'wishlist-storage-csrf'],
+        [],
+        $setup,
+        'SELECT COUNT(*) AS saved_count FROM wishlist_items WHERE customer_id = 5'
+    );
+    $api = (string)file_get_contents(__DIR__ . '/../api/wishlist.php');
+    return $response['status'] === 503
+        && ($response['json']['success'] ?? true) === false
+        && ($response['json']['status'] ?? '') === 'failed'
+        && (int)($response['inspect'][0]['saved_count'] ?? 0) === 1
+        && str_contains($api, "if (in_array(\$action, \$writeActions, true) && (!is_array(\$result) || empty(\$result['success'])))")
+        && str_contains($api, 'if ($cleared) $_SESSION[\'wishlist_items\'] = []');
+});
+
 run_test("Sec55.4x2: Cart writes require POST and strict CSRF even for fresh sessions", function() {
     $api = file_get_contents(__DIR__ . '/../api/cart.php');
     $getMutation = invoke_endpoint('api/cart.php', [], ['action' => 'clear']);

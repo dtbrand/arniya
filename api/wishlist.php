@@ -101,28 +101,53 @@ try {
         $result = WishlistManager::toggleItem($effectiveCustomerId, $productId, $variantId, $_SESSION['wishlist_items']);
         $status = $result['status'] ?? 'toggled';
 
-        // Synchronize session array
-        if ($status === 'removed') {
-            $_SESSION['wishlist_items'] = array_values(array_diff($_SESSION['wishlist_items'], [$productId]));
-        } else {
-            if (!in_array($productId, $_SESSION['wishlist_items'], true)) {
+        if (!empty($result['success'])) {
+            // Synchronize session state only after the authoritative operation succeeds.
+            if ($status === 'removed') {
+                $_SESSION['wishlist_items'] = array_values(array_diff($_SESSION['wishlist_items'], [$productId]));
+            } elseif (!in_array($productId, $_SESSION['wishlist_items'], true)) {
                 $_SESSION['wishlist_items'][] = $productId;
             }
         }
     } elseif ($action === 'add' && $productId > 0) {
         $result = WishlistManager::addItem($effectiveCustomerId, $productId, $variantId);
         $status = 'added';
-        if (!in_array($productId, $_SESSION['wishlist_items'], true)) {
+        if (!empty($result['success']) && !in_array($productId, $_SESSION['wishlist_items'], true)) {
             $_SESSION['wishlist_items'][] = $productId;
         }
     } elseif ($action === 'remove' && $productId > 0) {
         $result = WishlistManager::removeItem($effectiveCustomerId, $productId, $variantId);
         $status = 'removed';
-        $_SESSION['wishlist_items'] = array_values(array_diff($_SESSION['wishlist_items'], [$productId]));
+        if (!empty($result['success'])) {
+            $_SESSION['wishlist_items'] = array_values(array_diff($_SESSION['wishlist_items'], [$productId]));
+        }
     } elseif ($action === 'clear') {
-        WishlistManager::clearWishlist($effectiveCustomerId);
-        $_SESSION['wishlist_items'] = [];
+        $cleared = WishlistManager::clearWishlist($effectiveCustomerId);
+        $result = [
+            'success' => $cleared,
+            'error' => $cleared ? null : 'storage_unavailable',
+            'message' => $cleared ? 'Wishlist cleared.' : 'Wishlist storage is unavailable; saved items were not cleared.'
+        ];
         $status = 'cleared';
+        if ($cleared) $_SESSION['wishlist_items'] = [];
+    }
+
+    if (in_array($action, $writeActions, true) && (!is_array($result) || empty($result['success']))) {
+        $operationError = is_array($result) ? (string)($result['error'] ?? 'write_failed') : 'write_failed';
+        $httpStatus = match ($operationError) {
+            'storage_unavailable', 'storage_error' => 503,
+            'product_not_found' => 404,
+            'invalid_input' => 400,
+            default => 500,
+        };
+        http_response_code($httpStatus);
+        echo json_encode([
+            'success' => false,
+            'status' => 'failed',
+            'message' => is_array($result) ? (string)($result['message'] ?? 'Wishlist change could not be saved.') : 'Wishlist change could not be saved.',
+            'operation' => $result
+        ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+        exit;
     }
 
     // Role resolution for authoritative price rendering

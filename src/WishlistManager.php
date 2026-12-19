@@ -185,34 +185,53 @@ class WishlistManager
      */
     public static function addItem(int $customerId, int $productId, ?int $variantId = null): array
     {
-        if ($productId <= 0) {
-            return ['success' => false, 'message' => 'Invalid product ID.'];
-        }
-
-        $product = ProductCatalog::getById($productId);
-        if (!$product) {
-            return ['success' => false, 'message' => 'Product does not exist.'];
+        if ($customerId < 0 || $productId <= 0 || ($variantId !== null && $variantId <= 0)) {
+            return ['success' => false, 'error' => 'invalid_input', 'message' => 'A valid customer, product, and optional variant ID are required.'];
         }
 
         $db = Database::getConnection();
-        if ($customerId > 0 && $db !== null && !Database::isMockMode()) {
+        $product = ProductCatalog::getById($productId);
+        if (!$product) {
+            $storageUnavailable = $db === null || Database::isMockMode();
+            return [
+                'success' => false,
+                'error' => $storageUnavailable ? 'storage_unavailable' : 'product_not_found',
+                'message' => $storageUnavailable ? 'Product storage is unavailable; the wishlist was not changed.' : 'Product does not exist.'
+            ];
+        }
+
+        if ($customerId > 0) {
+            if ($db === null || Database::isMockMode()) {
+                return ['success' => false, 'error' => 'storage_unavailable', 'message' => 'Account wishlist storage is unavailable; the item was not saved.'];
+            }
             try {
-                // Check if already in DB
                 $checkStmt = $db->prepare("
                     SELECT id FROM `wishlist_items` 
                     WHERE customer_id = ? AND product_id = ? AND (variant_id = ? OR (variant_id IS NULL AND ? IS NULL)) 
                     LIMIT 1
                 ");
                 $checkStmt->execute([$customerId, $productId, $variantId, $variantId]);
-                if (!$checkStmt->fetch()) {
-                    $ins = $db->prepare("
-                        INSERT INTO `wishlist_items` (customer_id, product_id, variant_id, created_at)
-                        VALUES (?, ?, ?, NOW())
-                    ");
-                    $ins->execute([$customerId, $productId, $variantId]);
+                if ($checkStmt->fetch()) {
+                    return [
+                        'success' => true,
+                        'status' => 'added',
+                        'product_id' => $productId,
+                        'variant_id' => $variantId,
+                        'already_present' => true,
+                        'message' => "'{$product['name']}' is already in your wishlist."
+                    ];
+                }
+
+                $ins = $db->prepare("
+                    INSERT INTO `wishlist_items` (customer_id, product_id, variant_id, created_at)
+                    VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+                ");
+                if (!$ins->execute([$customerId, $productId, $variantId])) {
+                    return ['success' => false, 'error' => 'storage_error', 'message' => 'The item could not be saved to your wishlist.'];
                 }
             } catch (\Throwable $e) {
                 error_log('[WishlistManager::addItem Error] ' . $e->getMessage());
+                return ['success' => false, 'error' => 'storage_error', 'message' => 'The item could not be saved to your wishlist.'];
             }
         }
 
@@ -235,22 +254,30 @@ class WishlistManager
      */
     public static function removeItem(int $customerId, int $productId, ?int $variantId = null): array
     {
-        if ($productId <= 0) {
-            return ['success' => false, 'message' => 'Invalid product ID.'];
+        if ($customerId < 0 || $productId <= 0 || ($variantId !== null && $variantId <= 0)) {
+            return ['success' => false, 'error' => 'invalid_input', 'message' => 'A valid customer, product, and optional variant ID are required.'];
         }
 
         $db = Database::getConnection();
-        if ($customerId > 0 && $db !== null && !Database::isMockMode()) {
+        if ($customerId > 0) {
+            if ($db === null || Database::isMockMode()) {
+                return ['success' => false, 'error' => 'storage_unavailable', 'message' => 'Account wishlist storage is unavailable; the item was not removed.'];
+            }
             try {
                 if ($variantId !== null && $variantId > 0) {
                     $del = $db->prepare("DELETE FROM `wishlist_items` WHERE customer_id = ? AND product_id = ? AND variant_id = ?");
-                    $del->execute([$customerId, $productId, $variantId]);
+                    if (!$del->execute([$customerId, $productId, $variantId])) {
+                        return ['success' => false, 'error' => 'storage_error', 'message' => 'The item could not be removed from your wishlist.'];
+                    }
                 } else {
                     $del = $db->prepare("DELETE FROM `wishlist_items` WHERE customer_id = ? AND product_id = ?");
-                    $del->execute([$customerId, $productId]);
+                    if (!$del->execute([$customerId, $productId])) {
+                        return ['success' => false, 'error' => 'storage_error', 'message' => 'The item could not be removed from your wishlist.'];
+                    }
                 }
             } catch (\Throwable $e) {
                 error_log('[WishlistManager::removeItem Error] ' . $e->getMessage());
+                return ['success' => false, 'error' => 'storage_error', 'message' => 'The item could not be removed from your wishlist.'];
             }
         }
 
@@ -268,20 +295,28 @@ class WishlistManager
      */
     public static function toggleItem(int $customerId, int $productId, ?int $variantId = null, array $sessionItems = []): array
     {
+        if ($customerId < 0 || $productId <= 0 || ($variantId !== null && $variantId <= 0)) {
+            return ['success' => false, 'error' => 'invalid_input', 'message' => 'A valid customer, product, and optional variant ID are required.'];
+        }
+
         $db = Database::getConnection();
         $isExisting = false;
 
-        if ($customerId > 0 && $db !== null && !Database::isMockMode()) {
+        if ($customerId > 0) {
+            if ($db === null || Database::isMockMode()) {
+                return ['success' => false, 'error' => 'storage_unavailable', 'message' => 'Account wishlist storage is unavailable; the item was not changed.'];
+            }
             try {
                 $checkStmt = $db->prepare("
                     SELECT id FROM `wishlist_items` 
-                    WHERE customer_id = ? AND product_id = ? 
+                    WHERE customer_id = ? AND product_id = ? AND (variant_id = ? OR (variant_id IS NULL AND ? IS NULL))
                     LIMIT 1
                 ");
-                $checkStmt->execute([$customerId, $productId]);
+                $checkStmt->execute([$customerId, $productId, $variantId, $variantId]);
                 $isExisting = (bool)$checkStmt->fetch();
             } catch (\Throwable $e) {
-                $isExisting = false;
+                error_log('[WishlistManager::toggleItem Error] ' . $e->getMessage());
+                return ['success' => false, 'error' => 'storage_error', 'message' => 'The item could not be changed in your wishlist.'];
             }
         } else {
             $isExisting = in_array($productId, $sessionItems, true);
@@ -299,16 +334,19 @@ class WishlistManager
      */
     public static function clearWishlist(int $customerId): bool
     {
+        if ($customerId < 0) return false;
+        if ($customerId === 0) return true;
+
         $db = Database::getConnection();
-        if ($customerId > 0 && $db !== null && !Database::isMockMode()) {
-            try {
-                $stmt = $db->prepare("DELETE FROM `wishlist_items` WHERE customer_id = ?");
-                return $stmt->execute([$customerId]);
-            } catch (\Throwable $e) {
-                error_log('[WishlistManager::clearWishlist Error] ' . $e->getMessage());
-                return false;
-            }
+        if ($db === null || Database::isMockMode()) {
+            return false;
         }
-        return true;
+        try {
+            $stmt = $db->prepare("DELETE FROM `wishlist_items` WHERE customer_id = ?");
+            return $stmt->execute([$customerId]);
+        } catch (\Throwable $e) {
+            error_log('[WishlistManager::clearWishlist Error] ' . $e->getMessage());
+            return false;
+        }
     }
 }
