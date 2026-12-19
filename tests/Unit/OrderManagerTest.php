@@ -6,6 +6,7 @@ use PHPUnit\Framework\TestCase;
 use DTBrand\OrderManager;
 use DTBrand\Database;
 use DTBrand\ProductCatalog;
+use DTBrand\PaymentManager;
 use PDO;
 
 /**
@@ -171,6 +172,21 @@ class OrderManagerTest extends TestCase
                 unit_price REAL NOT NULL,
                 quantity INTEGER NOT NULL,
                 total_price REAL NOT NULL
+            );
+
+            CREATE TABLE inventory_ledger (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                product_id INTEGER NOT NULL,
+                variant_id INTEGER DEFAULT NULL,
+                sku TEXT DEFAULT NULL,
+                movement_type TEXT NOT NULL,
+                previous_qty INTEGER NOT NULL DEFAULT 0,
+                adjustment_qty INTEGER NOT NULL DEFAULT 0,
+                new_qty INTEGER NOT NULL DEFAULT 0,
+                reason TEXT DEFAULT NULL,
+                reference_id TEXT DEFAULT NULL,
+                operator TEXT DEFAULT 'System/OrderManager',
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
             );
 
             CREATE TABLE order_status_history (
@@ -460,11 +476,6 @@ class OrderManagerTest extends TestCase
             CREATE TABLE payment_transactions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, order_number TEXT NOT NULL, status TEXT NOT NULL
             );
-            CREATE TABLE inventory_ledger (
-                id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER NOT NULL, variant_id INTEGER,
-                sku TEXT, movement_type TEXT, previous_qty INTEGER, adjustment_qty INTEGER, new_qty INTEGER,
-                reason TEXT, reference_id TEXT, operator TEXT, created_at TEXT
-            );
             INSERT INTO customers (id, name, phone, type, status, kyc_status)
             VALUES (502, 'Verified Full Set Buyer', '9898000002', 'wholesale', 'active', 'verified');
             INSERT INTO products (id, sku, title, mrp, retail_price, wholesale_price, stock_qty, status, selling_type, created_at)
@@ -487,6 +498,8 @@ class OrderManagerTest extends TestCase
         $this->assertTrue($order['success'], $order['message'] ?? 'Full set checkout should ignore the archived variant.');
         $this->assertSame(8, (int)$pdo->query('SELECT stock_qty FROM products WHERE id = 701')->fetchColumn());
         $this->assertSame([4, 4, 0], array_map('intval', $pdo->query('SELECT stock_qty FROM product_variants WHERE product_id = 701 ORDER BY id')->fetchAll(PDO::FETCH_COLUMN)));
+        $deduction = $pdo->query("SELECT previous_qty, adjustment_qty, new_qty FROM inventory_ledger WHERE reference_id = 'DT-ORD-FULLSET-ACTIVE-01' AND movement_type = 'order_deduction'")->fetch(PDO::FETCH_ASSOC);
+        $this->assertSame(['previous_qty' => 10, 'adjustment_qty' => -2, 'new_qty' => 8], array_map('intval', $deduction));
 
         $cancelled = OrderManager::updateStatus('DT-ORD-FULLSET-ACTIVE-01', 'cancelled');
 
@@ -495,6 +508,57 @@ class OrderManagerTest extends TestCase
         $this->assertSame([5, 5, 0], array_map('intval', $pdo->query('SELECT stock_qty FROM product_variants WHERE product_id = 701 ORDER BY id')->fetchAll(PDO::FETCH_COLUMN)));
         $ledger = $pdo->query("SELECT previous_qty, adjustment_qty, new_qty FROM inventory_ledger WHERE movement_type = 'order_cancellation'")->fetch(PDO::FETCH_ASSOC);
         $this->assertSame(['previous_qty' => 8, 'adjustment_qty' => 2, 'new_qty' => 10], array_map('intval', $ledger));
+    }
+
+    public function testCheckoutReservationLedgerIsNotDuplicatedByPaymentCaptureRetry(): void
+    {
+        $pdo = $this->createSqliteDatabase();
+        $pdo->exec("ALTER TABLE orders ADD COLUMN stock_decremented INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE orders ADD COLUMN notes TEXT DEFAULT '';
+            ALTER TABLE orders ADD COLUMN payment_gateway TEXT DEFAULT NULL;
+            ALTER TABLE orders ADD COLUMN gateway_payment_id TEXT DEFAULT NULL;
+            ALTER TABLE orders ADD COLUMN updated_at TEXT DEFAULT NULL;
+            INSERT INTO products (id, sku, title, mrp, retail_price, wholesale_price, stock_qty, status, created_at)
+            VALUES (703, 'DT-LEDGER-CHECKOUT', 'Checkout Ledger Test Saree', 1000, 800, 600, 10, 'active', datetime('now'));");
+
+        $order = OrderManager::createOrder([
+            'order_number' => 'DT-ORD-CHECKOUT-CAPTURE-01',
+            'customer_name' => 'Ledger Checkout Buyer',
+            'customer_phone' => '9898000004',
+            'payment_status' => 'pending',
+            'items' => [['id' => 703, 'quantity' => 2]],
+        ]);
+
+        $this->assertTrue($order['success'], $order['message'] ?? 'Checkout should reserve stock and write its ledger row.');
+        $this->assertSame(8, (int)$pdo->query('SELECT stock_qty FROM products WHERE id = 703')->fetchColumn());
+        $this->assertSame(1, (int)$pdo->query("SELECT COUNT(*) FROM inventory_ledger WHERE reference_id = 'DT-ORD-CHECKOUT-CAPTURE-01' AND movement_type = 'order_deduction'")->fetchColumn());
+
+        $this->assertTrue(PaymentManager::markOrderPaidAndAdjustStock('DT-ORD-CHECKOUT-CAPTURE-01', 'razorpay', 'pay_checkout_ledger_01'));
+        $this->assertTrue(PaymentManager::markOrderPaidAndAdjustStock('DT-ORD-CHECKOUT-CAPTURE-01', 'razorpay', 'pay_checkout_ledger_01'));
+        $this->assertSame(8, (int)$pdo->query('SELECT stock_qty FROM products WHERE id = 703')->fetchColumn());
+        $this->assertSame(1, (int)$pdo->query("SELECT COUNT(*) FROM inventory_ledger WHERE reference_id = 'DT-ORD-CHECKOUT-CAPTURE-01' AND movement_type = 'order_deduction'")->fetchColumn());
+    }
+
+    public function testCheckoutRollsBackStockWhenInventoryLedgerWriteFails(): void
+    {
+        $pdo = $this->createSqliteDatabase();
+        $pdo->exec("INSERT INTO products (id, sku, title, mrp, retail_price, wholesale_price, stock_qty, status, created_at)
+            VALUES (704, 'DT-LEDGER-FAIL', 'Ledger Failure Test Saree', 1000, 800, 600, 10, 'active', datetime('now'));
+            CREATE TRIGGER reject_checkout_inventory_ledger BEFORE INSERT ON inventory_ledger
+            BEGIN SELECT RAISE(ABORT, 'ledger write rejected'); END;");
+
+        $order = OrderManager::createOrder([
+            'order_number' => 'DT-ORD-CHECKOUT-LEDGER-FAIL',
+            'customer_name' => 'Ledger Failure Buyer',
+            'customer_phone' => '9898000005',
+            'payment_status' => 'pending',
+            'items' => [['id' => 704, 'quantity' => 2]],
+        ]);
+
+        $this->assertFalse($order['success']);
+        $this->assertSame(10, (int)$pdo->query('SELECT stock_qty FROM products WHERE id = 704')->fetchColumn());
+        $this->assertSame(0, (int)$pdo->query("SELECT COUNT(*) FROM orders WHERE order_number = 'DT-ORD-CHECKOUT-LEDGER-FAIL'")->fetchColumn());
+        $this->assertSame(0, (int)$pdo->query("SELECT COUNT(*) FROM inventory_ledger WHERE reference_id = 'DT-ORD-CHECKOUT-LEDGER-FAIL'")->fetchColumn());
     }
 
     public function testFullSetCheckoutRollsBackWhenActiveVariantSetChangesAfterStockLock(): void

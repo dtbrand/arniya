@@ -887,6 +887,10 @@ class OrderManager
                     SET stock_qty = {$safeStockExpr}
                     WHERE product_id = ? AND stock_qty >= ?{$activeVariantFilter}
                 ");
+                $ledgerStockStmt = $pdo->prepare('SELECT stock_qty FROM products WHERE id = ? LIMIT 1');
+                $ledgerInsertStmt = $pdo->prepare("INSERT INTO inventory_ledger
+                    (product_id, variant_id, sku, movement_type, previous_qty, adjustment_qty, new_qty, reason, reference_id, operator, created_at)
+                    VALUES (?, ?, ?, 'order_deduction', ?, ?, ?, ?, ?, 'System/OrderManager', NOW())");
 
                 foreach ($items as $it) {
                     // $items has already been rewritten with catalogue prices,
@@ -897,6 +901,8 @@ class OrderManager
                     $unitPrice = (float)($it['price'] ?? 0);
                     $qty = max(1, (int)($it['quantity'] ?? $it['qty'] ?? 1));
                     $sellingType = $it['selling_type'] ?? 'single_piece';
+                    $varId = null;
+                    $totalPhysicalQty = $qty;
 
                     if ($sellingType === 'full_set') {
                         $fullSetPieces = max(1, (int)($it['full_set_pieces'] ?? 1));
@@ -998,6 +1004,29 @@ class OrderManager
                                 throw new \RuntimeException("Selected variant stock could not be reserved for product #{$prodId}.");
                             }
                         }
+                    }
+
+                    $movementQty = $sellingType === 'full_set' ? $totalPhysicalQty : $qty;
+                    $ledgerVariantId = $sellingType === 'full_set' ? null : ($varId !== null && $varId > 0 ? $varId : null);
+                    $ledgerStockStmt->execute([$prodId]);
+                    $stockAfter = $ledgerStockStmt->fetchColumn();
+                    if ($stockAfter === false) {
+                        throw new \RuntimeException("Inventory ledger could not read the reserved stock for product #{$prodId}.");
+                    }
+                    $stockAfter = (int)$stockAfter;
+                    $stockBefore = $stockAfter + $movementQty;
+                    $ledgerInsertStmt->execute([
+                        $prodId,
+                        $ledgerVariantId,
+                        substr((string)$prodSku, 0, 100),
+                        $stockBefore,
+                        -$movementQty,
+                        $stockAfter,
+                        'Checkout stock reservation',
+                        substr($orderNumber, 0, 100),
+                    ]);
+                    if ($ledgerInsertStmt->rowCount() !== 1) {
+                        throw new \RuntimeException("Inventory deduction audit could not be confirmed for product #{$prodId}.");
                     }
                 }
 

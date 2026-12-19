@@ -415,11 +415,98 @@ class ContentManager
 
     public static function reorderHomepageSections(array $orderMap): bool
     {
-        $success = true;
+        $normalized = [];
         foreach ($orderMap as $id => $order) {
-            if (!self::updateHomepageSection((int)$id, ['display_order' => (int)$order])) $success = false;
+            $idText = (string)$id;
+            $validOrder = is_int($order)
+                || (is_string($order) && preg_match('/^(?:0|[1-9][0-9]*)$/D', $order) === 1);
+            if (!preg_match('/^[1-9][0-9]*$/D', $idText)
+                || !$validOrder
+                || (int)$order < 0
+                || (int)$order > 2147483647) {
+                return false;
+            }
+            $sectionId = (int)$idText;
+            if ($sectionId > 2147483647 || array_key_exists($sectionId, $normalized)) return false;
+            $normalized[$sectionId] = (int)$order;
         }
-        return $success;
+        if ($normalized === []) return true;
+
+        $db = Database::getConnection();
+        if ($db === null || Database::isMockMode()) {
+            if (!self::demoContentAllowed()) return false;
+            $updatedSections = self::$mockSections;
+            $savedIds = array_map(static fn(array $section): int => (int)($section['id'] ?? 0), array_values($updatedSections));
+            $requestedIds = array_keys($normalized);
+            sort($savedIds);
+            sort($requestedIds);
+            if ($savedIds !== $requestedIds) return false;
+            foreach ($normalized as $sectionId => $displayOrder) {
+                $found = false;
+                foreach ($updatedSections as $key => $section) {
+                    if ((int)($section['id'] ?? 0) !== $sectionId) continue;
+                    $updatedSections[$key]['display_order'] = $displayOrder;
+                    $found = true;
+                    break;
+                }
+                if (!$found) return false;
+            }
+            self::$mockSections = $updatedSections;
+            return true;
+        }
+
+        $ownsTransaction = !$db->inTransaction();
+        $savepoint = 'homepage_section_reorder';
+        try {
+            if ($ownsTransaction) {
+                $db->beginTransaction();
+            } else {
+                $db->exec('SAVEPOINT ' . $savepoint);
+            }
+
+            $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
+            $lockClause = $driver === 'mysql' ? ' FOR UPDATE' : '';
+            $nowSql = $driver === 'sqlite' ? 'CURRENT_TIMESTAMP' : 'NOW()';
+            $savedRows = $db->query('SELECT id, display_order FROM homepage_sections ORDER BY id ASC' . $lockClause)->fetchAll(PDO::FETCH_ASSOC) ?: [];
+            $savedOrders = [];
+            foreach ($savedRows as $row) {
+                $savedOrders[(int)$row['id']] = (int)($row['display_order'] ?? 0);
+            }
+            $savedIds = array_keys($savedOrders);
+            $requestedIds = array_keys($normalized);
+            sort($savedIds);
+            sort($requestedIds);
+            if ($savedIds !== $requestedIds) throw new \RuntimeException('Homepage sections changed while the order form was open.');
+
+            $update = $db->prepare("UPDATE homepage_sections SET display_order = ?, updated_at = {$nowSql} WHERE id = ?");
+            foreach ($normalized as $sectionId => $displayOrder) {
+                if ($savedOrders[$sectionId] === $displayOrder) continue;
+                $update->execute([$displayOrder, $sectionId]);
+                if ($update->rowCount() !== 1) {
+                    throw new \RuntimeException('A homepage section order could not be confirmed.');
+                }
+            }
+
+            if ($ownsTransaction) {
+                $db->commit();
+            } else {
+                $db->exec('RELEASE SAVEPOINT ' . $savepoint);
+            }
+            return true;
+        } catch (\Throwable $e) {
+            if ($ownsTransaction && $db->inTransaction()) {
+                $db->rollBack();
+            } elseif ($db->inTransaction()) {
+                try {
+                    $db->exec('ROLLBACK TO SAVEPOINT ' . $savepoint);
+                    $db->exec('RELEASE SAVEPOINT ' . $savepoint);
+                } catch (\Throwable $rollbackError) {
+                    error_log('Homepage section reorder savepoint rollback failed: ' . $rollbackError->getMessage());
+                }
+            }
+            error_log('Homepage section reorder failed: ' . $e->getMessage());
+            return false;
+        }
     }
 
     /**

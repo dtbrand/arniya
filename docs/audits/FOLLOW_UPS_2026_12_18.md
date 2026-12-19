@@ -300,3 +300,23 @@
 - B2B wallet settlement could complete a payout ledger row after a database trigger ignored the wallet balance update. Settlement now checks the wallet write affected exactly one row whenever balances must change; otherwise the transaction rolls back and stays pending. A top-up rejection that needs no wallet mutation still cancels normally.
 - Product edit forms omitted blank optional metadata, making it impossible to clear a previously saved fabric, weave, description, badge, occasion, and related fields. Edit requests now send deliberate empty values; create requests and missing form elements remain omitted. The manager regression proves explicit blanks clear values while absent keys preserve them.
 - Validation: PHPUnit (223 tests, 1,368 assertions), comprehensive suite (387/387), payment admin suite (159/159), wallet settlement suite (6/6), API security suite (316/316), targeted PHPStan (no errors), product-form JavaScript syntax check, PHP lint for changed files, and `git diff --check` passed. All write failure cases used isolated SQLite fixtures; no production balances or product data were modified.
+
+## 380. Revoke customer sessions after password changes and resets
+
+- Customer password change and reset updated the stored credential but left older customer sessions accepted. Customer sessions now store a SHA-256 fingerprint of the password hash; `Auth::getCurrentUser()`, the active-customer API guard, and the strict customer guard compare it against the live customer row. A password change also logs out its current session. Sessions issued before this control are asked to sign in again.
+- Added two-session regression coverage for reset and change flows plus an API-guard regression. Missing customer storage, missing fingerprint, missing account row, and changed password hashes fail closed; the stored password hash is never returned in the refreshed customer object.
+- Validation: Auth and OrderManager PHPUnit focus (56 tests, 318 assertions), API security suite (316/316), full PHPUnit (228 tests, 1,388 assertions), comprehensive app suite (387/387), targeted PHPStan (no errors), full PHP syntax lint (2,213 files, 0 errors), and `git diff --check` passed. Session fixtures and reset writes used isolated SQLite only.
+
+## 381. Audit checkout inventory reservations in the movement ledger
+
+- Normal checkout decremented aggregate and variant inventory and tagged the order as already reserved, but only payment-time decrements wrote `order_deduction` rows. Payment-time reconciliation correctly skipped reserved stock, leaving ordinary paid orders without a deduction entry.
+- Checkout now records an `order_deduction` movement with the product aggregate before/after quantities, SKU, optional variant ID, and order reference in the same order transaction. A missing or rejected ledger insert rolls back the order and stock change. Payment capture sees the reservation marker and does not duplicate the movement; unpaid cancellation still records the matching restock movement.
+- Added full-set and single-item checkout coverage, payment retry coverage, and a trigger-based failure case proving stock and order writes roll back when ledger storage rejects the entry.
+- Validation: OrderManager PHPUnit (24 tests, 154 assertions), full PHPUnit (228 tests, 1,388 assertions), inventory ledger suite (47/47), payment admin suite (159/159), comprehensive app suite (387/387), PHPStan (no errors), PHP syntax lint (2,213 files, 0 errors), and `git diff --check` passed. All stock cases used isolated SQLite fixtures.
+
+## 382. Save homepage section order atomically from the legacy admin form
+
+- The linked legacy Marketing → Homepage form updated rows one at a time without a transaction. If a later update failed, earlier display-order changes remained even though the page showed a failure.
+- The form now rejects malformed or oversized order maps, and `ContentManager::reorderHomepageSections()` requires the complete current section set, locks the saved rows where supported, confirms changed row counts, and commits the full map together. Existing transactions use a savepoint, and all failures roll back the entire reorder.
+- Added regression coverage for partial stale maps, a trigger rejecting the second update after the first succeeds, and a successful complete save. Mock-mode reorders follow the same complete-map contract.
+- Validation: content and marketing suite (157/157), full PHPUnit (228 tests, 1,388 assertions), comprehensive app suite (387/387), API security suite (316/316), PHPStan (no errors), PHP syntax lint (2,213 files, 0 errors), and `git diff --check` passed. Reorder writes used isolated SQLite fixtures.

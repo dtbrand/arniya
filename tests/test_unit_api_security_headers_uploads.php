@@ -76,8 +76,8 @@ function invoke_endpoint(string $scriptRelativePath, ?array $session = null, arr
     $code .= "\$testPdo->exec(\"INSERT INTO users (id,name,email,role,status) VALUES (1,'Test Owner','owner@example.test','super_admin','active'),(2,'Test Admin','admin@example.test','admin','active'),(3,'Test Catalog','catalog@example.test','catalog_staff','active'),(4,'Test Staff','staff@example.test','staff','active'),(5,'Test Support','support@example.test','support_staff','active')\");\n";
     $code .= "\$testPdo->exec(\"CREATE TABLE admin_sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT UNIQUE, user_id INTEGER, user_name TEXT, role TEXT, ip_address TEXT, user_agent TEXT, device_type TEXT, status TEXT, last_activity TEXT, created_at TEXT)\");\n";
     $code .= "\$testPdo->exec(\"CREATE TABLE admin_role_permissions (role_slug TEXT, module TEXT, action TEXT)\");\n";
-    $code .= "\$testPdo->exec(\"CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, phone TEXT, type TEXT, status TEXT, kyc_status TEXT DEFAULT 'unverified', lifetime_spend NUMERIC)\");\n";
-    $code .= "\$testPdo->exec(\"INSERT INTO customers VALUES (1,'Wholesale Test','919100000001','wholesale','active','verified',1000),(2,'Retail Test','919100000002','retail','active','unverified',500),(3,'Reseller Test','919100000003','reseller','active','verified',750)\");\n";
+    $code .= "\$testPdo->exec(\"CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, phone TEXT, type TEXT, status TEXT, kyc_status TEXT DEFAULT 'unverified', lifetime_spend NUMERIC, password_hash TEXT)\");\n";
+    $code .= "\$testPdo->exec(\"INSERT INTO customers VALUES (1,'Wholesale Test','919100000001','wholesale','active','verified',1000,'api-test-password-1'),(2,'Retail Test','919100000002','retail','active','unverified',500,'api-test-password-2'),(3,'Reseller Test','919100000003','reseller','active','verified',750,'api-test-password-3'),(5,'Wishlist Customer','919100000005','retail','active','unverified',0,'api-test-password-5')\");\n";
     foreach ($setupSql as $setupStatement) {
         if (is_string($setupStatement) && trim($setupStatement) !== '') {
             $code .= "\$testPdo->exec(" . var_export($setupStatement, true) . ");\n";
@@ -91,6 +91,7 @@ function invoke_endpoint(string $scriptRelativePath, ?array $session = null, arr
     } else {
         $code .= "\$_SESSION = [];\n";
     }
+    $code .= "if (is_array(\$_SESSION['user'] ?? null) && (int)(\$_SESSION['user']['id'] ?? 0) > 0 && empty(\$_SESSION['customer_credential_fingerprint'])) { try { \$credentialStmt = \$testPdo->prepare('SELECT password_hash FROM customers WHERE id = ? LIMIT 1'); \$credentialStmt->execute([(int)\$_SESSION['user']['id']]); \$credentialHash = \$credentialStmt->fetchColumn(); if (is_string(\$credentialHash) && \$credentialHash !== '') \$_SESSION['customer_credential_fingerprint'] = hash('sha256', \$credentialHash); } catch (Throwable \$credentialError) {} }\n";
     if ($seedGuestCart) {
         $code .= "if (method_exists(\$testPdo, 'createFunction')) { \$testPdo->createFunction('NOW', static fn() => gmdate('Y-m-d H:i:s')); } else { \$testPdo->sqliteCreateFunction('NOW', static fn() => gmdate('Y-m-d H:i:s')); }\n";
         $code .= "\$testPdo->exec(\"CREATE TABLE IF NOT EXISTS cart_items (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NULL, session_id TEXT NOT NULL, product_id INTEGER NOT NULL, variant_id INTEGER NULL, color TEXT NULL, size TEXT NULL, lot_type TEXT NOT NULL DEFAULT 'single', quantity INTEGER NOT NULL DEFAULT 1, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)\");\n";
@@ -1212,14 +1213,26 @@ run_test("Sec55.4r6a: Order variants must belong to the submitted product and ma
 run_test("Sec55.4r8: Customer pricing roles come from active database rows, not stale sessions", function() {
     $pdo = new PDO('sqlite::memory:');
     $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-    $pdo->exec("CREATE TABLE customers (id INTEGER PRIMARY KEY, type TEXT, status TEXT, kyc_status TEXT DEFAULT 'unverified', phone TEXT)");
-    $pdo->exec("INSERT INTO customers (id, type, status, kyc_status, phone) VALUES (1, 'wholesale', 'active', 'verified', '9876500001'), (2, 'reseller', 'pending', 'pending', '9876500002'), (3, 'retailer', 'suspended', 'unverified', '9876500003'), (4, 'retailer', 'active', 'pending', '9876500004')");
+    $pdo->exec("CREATE TABLE customers (id INTEGER PRIMARY KEY, type TEXT, status TEXT, kyc_status TEXT DEFAULT 'unverified', phone TEXT, password_hash TEXT)");
+    $pdo->exec("INSERT INTO customers (id, type, status, kyc_status, phone, password_hash) VALUES (1, 'wholesale', 'active', 'verified', '9876500001', 'role-test-hash-1'), (2, 'reseller', 'pending', 'pending', '9876500002', 'role-test-hash-2'), (3, 'retailer', 'suspended', 'unverified', '9876500003', 'role-test-hash-3'), (4, 'retailer', 'active', 'pending', '9876500004', 'role-test-hash-4')");
     Database::setPdo($pdo, false);
+    $bindRoleSession = static function (int $id, string $type) use ($pdo): void {
+        $stmt = $pdo->prepare('SELECT password_hash FROM customers WHERE id = ?');
+        $stmt->execute([$id]);
+        $passwordHash = (string)$stmt->fetchColumn();
+        $_SESSION['user'] = ['id' => $id, 'type' => $type];
+        $_SESSION['customer_credential_fingerprint'] = hash('sha256', $passwordHash);
+    };
+    $bindRoleSession(1, 'customer');
     $activeRole = dt_api_resolve_customer_role(['id' => 1, 'type' => 'customer']);
+    $bindRoleSession(2, 'wholesale');
     $pendingRole = dt_api_resolve_customer_role(['id' => 2, 'type' => 'wholesale']);
+    $bindRoleSession(3, 'wholesale');
     $suspendedRole = dt_api_resolve_customer_role(['id' => 3, 'type' => 'wholesale']);
+    $bindRoleSession(4, 'retailer');
     $unverifiedBusinessRole = dt_api_resolve_customer_role(['id' => 4, 'type' => 'retailer']);
     Database::setPdo(null, true);
+    $bindRoleSession(1, 'wholesale');
     $offlineRole = dt_api_resolve_customer_role(['id' => 1, 'type' => 'wholesale']);
     Database::reset();
     $products = (string)file_get_contents(__DIR__ . '/../api/products.php');
@@ -1255,7 +1268,7 @@ run_test("Sec55.4r8: Customer pricing roles come from active database rows, not 
         && str_contains($mediaDownload, 'dt_api_resolve_customer_role($downloadUser)')
         && str_contains($guard, "'customer_store_unavailable'")
         && str_contains($guard, 'dt_api_require_customer DB error:')
-        && str_contains($guard, 'SELECT id, type, status, kyc_status, phone FROM customers WHERE id = ? LIMIT 1')
+        && str_contains($guard, 'SELECT id, type, status, kyc_status, phone, password_hash FROM customers WHERE id = ? LIMIT 1')
         && str_contains($guard, '$pdo === null || \\DTBrand\\Database::isMockMode()')
         && str_contains($authClass, 'function getVerifiedCurrentUser()')
         && str_contains($authClass, 'DT verified customer session lookup failed:')
@@ -2326,7 +2339,6 @@ run_test("Sec55.4x4h: Legacy auth alias merges persisted guest carts after succe
     $quote = static fn(string $value): string => "'" . str_replace("'", "''", $value) . "'";
     $setupSql = [
         'ALTER TABLE customers ADD COLUMN email TEXT',
-        'ALTER TABLE customers ADD COLUMN password_hash TEXT',
         'ALTER TABLE customers ADD COLUMN business_name TEXT',
         'ALTER TABLE customers ADD COLUMN city TEXT',
         'ALTER TABLE customers ADD COLUMN state TEXT',
