@@ -462,7 +462,25 @@
         if (el('dtAdminAddrLine1')) el('dtAdminAddrLine1').value = addr.address_line1 || '';
         if (el('dtAdminAddrLine2')) el('dtAdminAddrLine2').value = addr.address_line2 || '';
         if (el('dtAdminAddrCity')) el('dtAdminAddrCity').value = addr.city || '';
-        if (el('dtAdminAddrState')) el('dtAdminAddrState').value = addr.state || '';
+        if (el('dtAdminAddrState')) {
+            var stateSelect = el('dtAdminAddrState');
+            var savedState = String(addr.state || '').trim();
+            var stateMatch = Array.prototype.find.call(stateSelect.options, function (option) {
+                var aliases = String(option.getAttribute('data-aliases') || '').split('|').map(function (alias) { return alias.toUpperCase(); });
+                return option.value.toLowerCase() === savedState.toLowerCase() || aliases.indexOf(savedState.toUpperCase()) !== -1;
+            });
+            if (stateMatch) {
+                stateSelect.value = stateMatch.value;
+            } else if (savedState) {
+                var legacyOption = document.createElement('option');
+                legacyOption.value = savedState;
+                legacyOption.textContent = savedState + ' (saved value)';
+                stateSelect.appendChild(legacyOption);
+                stateSelect.value = savedState;
+            } else {
+                stateSelect.value = '';
+            }
+        }
         if (el('dtAdminAddrPin')) el('dtAdminAddrPin').value = addr.pincode || '';
         if (el('dtAdminAddrDefault')) el('dtAdminAddrDefault').checked = !!addr.is_default;
 

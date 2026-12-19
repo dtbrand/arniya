@@ -113,7 +113,8 @@ if (Database::getConnection() !== null && !Database::isMockMode()) {
         foreach (($cmsStmt ? $cmsStmt->fetchAll(PDO::FETCH_ASSOC) : []) as $cmsPage) {
             $slug = trim((string)($cmsPage['slug'] ?? ''));
             if (strlen($slug) > 100 || !preg_match('~^/?[A-Za-z0-9][A-Za-z0-9/_-]*$~D', $slug)
-                || str_contains($slug, '..') || str_contains($slug, '//')) continue;
+                || str_contains($slug, '..') || str_contains($slug, '//')
+                || strtolower(trim($slug, '/')) === 'about-us') continue;
             $cmsModDate = $today;
             if (!empty($cmsPage['updated_at'])) {
                 $cmsModTime = strtotime((string)$cmsPage['updated_at']);

@@ -17,6 +17,11 @@ if ($slug === '' || strlen($slug) > 100
     $pageTitle = 'Page not found';
     $pageContent = '';
 } else {
+    if (strtolower(trim($slug, '/')) === 'about-us') {
+        // The pretty route is the single canonical Brand Story URL.
+        header('Location: /about-us', true, 301);
+        exit;
+    }
     $pageTitle = '';
     $pageContent = '';
     $pdo = Database::getConnection();

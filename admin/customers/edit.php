@@ -573,26 +573,13 @@ $cust = [
                                 <div class="dt-form-group">
                                     <label id="custEditStateLabel" class="dt-form-label dt-state-label">State / Province</label>
                                     <?php
-                                    // The eight options below are a static fallback; country-picker.js
-                                    // replaces them when the country changes. A customer whose stored
-                                    // state is not among them would have been silently rewritten to
-                                    // whichever option came first, so carry the real value through.
-                                    $stCur   = trim((string)$cust['state']);
-                                    $stCodes = ['DL', 'GJ', 'MH', 'WB', 'RJ', 'KA', 'TS', 'UP'];
-                                    $stKnown = in_array(strtoupper($stCur), $stCodes, true);
+                                    // The shared list stores state names consistently with address rows
+                                    // and maps legacy two-letter state codes back to their full name.
+                                    $stCur = trim((string)$cust['state']);
                                     ?>
                                     <select id="custEditState" name="state" class="dt-cust-select dt-state-select" data-initial-state="<?php echo htmlspecialchars($stCur); ?>" style="width:100%; height:38px;">
-                                        <?php if (!$stKnown): ?>
-                                            <option value="<?php echo htmlspecialchars($stCur); ?>" selected><?php echo $stCur === '' ? 'Not set' : htmlspecialchars($stCur) . ' (current)'; ?></option>
-                                        <?php endif; ?>
-                                        <option value="DL" <?php echo strtoupper($stCur) === 'DL' ? 'selected' : ''; ?>>Delhi NCR</option>
-                                        <option value="GJ" <?php echo strtoupper($stCur) === 'GJ' ? 'selected' : ''; ?>>Gujarat</option>
-                                        <option value="MH" <?php echo strtoupper($stCur) === 'MH' ? 'selected' : ''; ?>>Maharashtra</option>
-                                        <option value="WB" <?php echo strtoupper($stCur) === 'WB' ? 'selected' : ''; ?>>West Bengal</option>
-                                        <option value="RJ" <?php echo strtoupper($stCur) === 'RJ' ? 'selected' : ''; ?>>Rajasthan</option>
-                                        <option value="KA" <?php echo strtoupper($stCur) === 'KA' ? 'selected' : ''; ?>>Karnataka</option>
-                                        <option value="TS" <?php echo strtoupper($stCur) === 'TS' ? 'selected' : ''; ?>>Telangana</option>
-                                        <option value="UP" <?php echo strtoupper($stCur) === 'UP' ? 'selected' : ''; ?>>Uttar Pradesh</option>
+                                        <?php if ($stCur === ''): ?><option value="" selected>Select a state or union territory</option><?php endif; ?>
+                                        <?php $customerSelectedState = $stCur; include __DIR__ . '/components/state-options.php'; ?>
                                     </select>
                                 </div>
                             </div>

@@ -3799,6 +3799,45 @@ run_test("Sec55.4f5a: CMS page edits require edit permission, stable IDs, and st
         && ($malformed['json']['success'] ?? true) === false;
 });
 
+run_test("Sec55.4f5a2: CMS cannot publish a duplicate Brand Story route", function() {
+    $session = [
+        'admin_logged_in' => true,
+        'admin_user' => ['id' => 2, 'role' => 'admin'],
+        'csrf_token' => 'test-csrf'
+    ];
+    $schema = [
+        'CREATE TABLE cms_pages (id INTEGER PRIMARY KEY AUTOINCREMENT, slug TEXT UNIQUE, title TEXT, content TEXT, status TEXT, created_at TEXT, updated_at TEXT)',
+        "INSERT INTO cms_pages (id,slug,title,content,status) VALUES (9,'/about-us','Legacy Brand Story','Old content','published')",
+        "INSERT INTO cms_pages (id,slug,title,content,status) VALUES (10,'/privacy-policy','Privacy','Draft privacy page','draft')",
+        "INSERT INTO admin_role_permissions (role_slug,module,action) VALUES ('admin','marketing','create'),('admin','marketing','edit'),('admin','marketing','publish')"
+    ];
+    $createReserved = invoke_endpoint('api/content.php', $session, [], [
+        'action' => 'save_cms_page', 'slug' => '/about-us', 'title' => 'Duplicate story',
+        'content' => 'Duplicate content', 'status' => 'draft', 'csrf_token' => 'test-csrf'
+    ], [], [$schema[0], $schema[3]], 'SELECT id,slug,status FROM cms_pages');
+    $unpublishLegacy = invoke_endpoint('api/content.php', $session, [], [
+        'action' => 'save_cms_page', 'id' => 9, 'slug' => '/about-us', 'title' => 'Legacy Brand Story',
+        'content' => 'Old content', 'status' => 'archived', 'csrf_token' => 'test-csrf'
+    ], [], $schema, 'SELECT id,slug,status FROM cms_pages');
+    $republishSchema = [
+        $schema[0],
+        "INSERT INTO cms_pages (id,slug,title,content,status) VALUES (9,'/about-us','Legacy Brand Story','Old content','archived')",
+        $schema[2],
+        $schema[3]
+    ];
+    $republishAll = invoke_endpoint('api/content.php', $session, [], [
+        'action' => 'publish_all_cms', 'csrf_token' => 'test-csrf'
+    ], [], $republishSchema, 'SELECT id,slug,status FROM cms_pages');
+    return $createReserved['status'] === 409
+        && ($createReserved['json']['success'] ?? true) === false
+        && $unpublishLegacy['status'] === 200
+        && ($unpublishLegacy['json']['success'] ?? false) === true
+        && ($unpublishLegacy['inspect'][0]['status'] ?? '') === 'archived'
+        && $republishAll['status'] === 200
+        && ($republishAll['inspect'][0]['status'] ?? '') === 'archived'
+        && ($republishAll['inspect'][1]['status'] ?? '') === 'published';
+});
+
 run_test("Sec55.4f5a1: Unpublishing a CMS page requires the publish grant", function() {
     $session = [
         'admin_logged_in' => true,

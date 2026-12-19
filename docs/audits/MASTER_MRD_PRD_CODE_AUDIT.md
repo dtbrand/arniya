@@ -2262,3 +2262,36 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 
 - Staff status changes, permanent account deletion, and single/all-other session revocation used raw browser confirmation. These actions now use the shared styled dialog and fail closed if it is unavailable. A shared request sender prevents duplicate in-flight actions and accepts success only when both the HTTP response and API result confirm it.
 - Added regressions for the confirmation provider, fail-closed behavior, response handling, action coverage, and script load order. Validation: full PHPUnit (167 tests, 1,062 assertions), Admin Security suite (1,272/1,272), Admin Comprehensive suite (181/181), B2B API security, ESLint (zero errors; existing warnings remain), Node syntax, PHP lint, and `git diff --check` passed. No staff account or session was changed by the tests.
+
+## 336. Follow-up — isolate customer cart and wishlist ownership and recover interrupted DDL
+
+- Storefront cart and wishlist data shared unscoped browser keys across signed-in accounts. Added a synchronous owner bootstrap that archives each account's own data, quarantines unowned legacy data, and promotes a guest cart only when its guest ownership was explicitly recorded. Storefront sync verifies the server session identity before uploading or clearing a cart; mutation endpoints reject stale-owner headers with HTTP 409. Wishlist writes use the same stale-session precondition.
+- The admin notification feed and single-item read updates could reach records belonging to other recipients. Reads and updates now include the authenticated admin recipient and exclude customer notifications.
+- Product CSV imports now reject SKUs longer than the catalog's 40-character limit before `ProductCatalog` can truncate or change the submitted identifier.
+- The customer credit-receipt index was part of a non-idempotent migration. Moved it to a metadata-guarded migration so a retry after successful DDL but before writing the migration ledger can continue safely.
+- Added browser-owner and migration-recovery regression coverage. Validation: API Security suite (339/339), migration runner safety (45/45), customer management (87/87), cart/checkout/stock safety (39/39), JavaScript unit tests (6/6), and GitHub desktop/mobile Playwright (78/78) passed. No production account, cart, notification, catalog, or database rows were changed.
+
+## 337. Follow-up — restore order-ledger export and JSON UPI verification
+
+- The customer-ledger Excel export referenced an undeclared `order` variable and stopped before creating a download. It now resolves the saved order from the current page context and renders the saved customer tier, with a truthful “Not recorded” fallback.
+- Manual UPI verification checked CSRF against form fields before decoding JSON, rejecting valid JSON clients whose CSRF token was in the request body. It now decodes and merges the request body before CSRF validation, reuses the validated payload, and bounds order number input to the 50-character schema limit.
+- Added VM-backed export tests for saved and missing account-tier data, an API security regression for JSON CSRF ordering, and a CI step that runs all JavaScript unit tests.
+- Validation: JavaScript unit tests (6/6), API Security suite (339/339), Payment Admin suite (172/172), Admin Master route audit (403 admin files; zero missing links or API references), and GitHub desktop/mobile Playwright (78/78) passed. CodeQL, Trivy, Scorecard, frontend quality, PHP/API, and deployable-artifact workflows passed. No live payment was verified and no production order was changed.
+
+## 338. Follow-up — normalize customer state values across profile and address forms
+
+- New customer creation stored abbreviations such as `GJ` in both the customer profile and its default address, while address editing offered full names such as `Gujarat`. The saved address then reopened with no selected state and failed required-field validation. The profile editor also had only eight state choices.
+- Added one shared list of all Indian states and union territories using full names as saved values. New and existing profile forms now use that list, legacy two-letter/GST codes map to the matching state, and address editing preserves unknown historical values instead of silently clearing them.
+- Validation: customer-management suite (88/88), shared-option render check (36 choices and `GJ` → Gujarat), PHP lint, focused ESLint, and `git diff --check` passed. Tests used local fixtures; no customer address was changed.
+
+## 339. Follow-up — preserve inactive inventory during product edits
+
+- The product form submits sellable variants only, but the server treated every omitted row as a deletion. An inactive variant with stock or order history therefore blocked unrelated title/metadata saves.
+- Variant reconciliation now preserves omitted non-active rows and their stock/history. Product stock reductions also count those preserved units, existing safeguards still reject removal of an active variant with stock, and inactive variants remain hidden from public product data.
+- Validation: ProductCatalog suite (44 tests, 296 assertions), full PHPUnit (262 tests, 1,621 assertions), and `git diff --check` passed. The SQLite regression reproduces an inactive stocked row through an unrelated product edit and verifies aggregate-stock protection; no production inventory was changed.
+
+## 340. Follow-up — reserve the canonical Brand Story URL
+
+- CMS accepted `/about-us` even though the storefront route is rendered by the separate About editor. This could create duplicate or misleading public content, a duplicate sitemap entry, and a bulk-publish path that republished a legacy row after it had been archived.
+- CMS creation and publishing now reject that reserved slug while legacy records can still be archived. Bulk publish skips it, its query route redirects to `/about-us`, the admin list points to the dedicated page, and the sitemap omits the duplicate entry.
+- Validation: API Security suite (340/340), CMS/marketing suite (157/157), Admin Comprehensive suite (181/181), Admin Master route audit (404 admin files; zero missing links/API references), shipping suite (113/113), JavaScript unit tests (6/6), PHP lint, focused ESLint, and full PHPUnit passed. Isolated SQLite tests covered create rejection, legacy archival, and bulk publishing; no live CMS record was changed.

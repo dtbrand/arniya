@@ -1645,6 +1645,51 @@ class ProductCatalog
         return $total;
     }
 
+    /** Include inactive rows that a sellable-variants form omits from its payload. */
+    private static function variantPayloadStockTotalWithPreservedInactive(int $productId, array $variants): int
+    {
+        $total = self::variantPayloadStockTotal($variants);
+        $pdo = Database::getConnection();
+        if ($productId <= 0 || $pdo === null || !self::tableHasColumn($pdo, 'product_variants', 'status')) {
+            return $total;
+        }
+
+        $stmt = $pdo->prepare('SELECT id, color_name, size_name, stock_qty, status FROM product_variants WHERE product_id = ? ORDER BY id ASC');
+        $stmt->execute([$productId]);
+        $existingRows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+        $existingByPair = [];
+        foreach ($existingRows as $row) {
+            $pair = strtolower(trim((string)($row['color_name'] ?? '')) . '|' . trim((string)($row['size_name'] ?? '')));
+            if (!isset($existingByPair[$pair])) $existingByPair[$pair] = (int)$row['id'];
+        }
+
+        $submittedIds = [];
+        $submittedPairs = [];
+        foreach ($variants as $variant) {
+            if (!is_array($variant)) continue;
+            $rawId = $variant['id'] ?? null;
+            if ((is_int($rawId) && $rawId > 0) || (is_string($rawId) && preg_match('/^[1-9][0-9]{0,9}$/D', $rawId))) {
+                $submittedIds[(int)$rawId] = true;
+                continue;
+            }
+            $color = trim((string)($variant['color'] ?? $variant['color_name'] ?? ''));
+            $size = trim((string)($variant['size'] ?? $variant['size_name'] ?? ''));
+            if ($color !== '' || $size !== '') {
+                $submittedPairs[strtolower($color . '|' . $size)] = true;
+            }
+        }
+        foreach ($submittedPairs as $pair => $_) {
+            if (isset($existingByPair[$pair])) $submittedIds[$existingByPair[$pair]] = true;
+        }
+
+        foreach ($existingRows as $row) {
+            $variantId = (int)($row['id'] ?? 0);
+            if (isset($submittedIds[$variantId]) || strtolower(trim((string)($row['status'] ?? 'active'))) === 'active') continue;
+            $total += max(0, (int)($row['stock_qty'] ?? 0));
+        }
+        return $total;
+    }
+
     /**
      * Validate the stock state captured when an admin edit form was rendered.
      * `variants: null` is used by quick edit, which only displays product-level
@@ -2080,6 +2125,10 @@ class ProductCatalog
         foreach ($existingRows as $old) {
             $variantId = (int)$old['id'];
             if (isset($retained[$variantId])) continue;
+            // Product edit forms intentionally submit sellable variants only.
+            // An inactive row can still carry stock or historical references,
+            // so omission from that form is not an instruction to remove it.
+            if ($hasStatus && strtolower(trim((string)($old['status'] ?? 'active'))) !== 'active') continue;
             if ((int)($old['stock_qty'] ?? 0) > 0) {
                 throw new \RuntimeException('Variant ' . (string)($old['sku'] ?? ('#' . $variantId)) . ' still has stock. Set its stock to zero before removing it.');
             }
@@ -2650,7 +2699,7 @@ class ProductCatalog
                 if ($variants !== null) {
                     // A complete variant payload replaces/updates this set.
                     // Omitted rows that can be archived or deleted have zero stock.
-                    $assignedVariantQty = self::variantPayloadStockTotal($variants);
+                    $assignedVariantQty = self::variantPayloadStockTotalWithPreservedInactive($id, $variants);
                 } else {
                     $variantTotalStmt = $pdo->prepare('SELECT COALESCE(SUM(stock_qty), 0) FROM product_variants WHERE product_id = ?');
                     $variantTotalStmt->execute([$id]);

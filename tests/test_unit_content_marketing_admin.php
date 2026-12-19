@@ -94,15 +94,20 @@ assertTest(str_contains($cmsHubSource, 'data-id="<?= (int)$p[\'id\'] ?>"')
 assertTest(str_contains($cmsApiSource, "SELECT id, status FROM cms_pages WHERE id = ? AND slug = ? LIMIT 1")
     && str_contains($cmsApiSource, 'A CMS page already uses this slug.')
     && str_contains($cmsApiSource, "!in_array(\$status, ['draft', 'published', 'archived'], true)")
+    && str_contains($cmsApiSource, "strtolower(trim(\$slug, '/')) === 'about-us'")
+    && str_contains($cmsApiSource, "LOWER(REPLACE(slug, '/', '')) <> 'about-us'")
+    && str_contains($cmsHubSource, 'Brand Story (managed in About editor)')
     && str_contains($cmsApiSource, 'strlen($content) > 1048576'),
-    'CMS API validates page fields, prevents slug overwrite, and binds edits to the saved ID');
+    'CMS API validates page fields, protects the dedicated Brand Story URL, prevents slug overwrite, and binds edits to the saved ID');
 $cmsPublicSource = (string)file_get_contents(__DIR__ . '/../cms-page.php');
 $sitemapSource = (string)file_get_contents(__DIR__ . '/../sitemap.php');
 assertTest(str_contains($cmsPublicSource, "status = 'published'")
     && str_contains($cmsPublicSource, 'htmlspecialchars(trim($paragraph), ENT_QUOTES | ENT_SUBSTITUTE, \'UTF-8\')')
+    && str_contains($cmsPublicSource, "header('Location: /about-us', true, 301)")
     && str_contains($cmsHubSource, "'/cms-page.php?' . http_build_query(['slug' => \$pageSlug]")
-    && str_contains($sitemapSource, "SELECT slug, updated_at FROM cms_pages WHERE status = 'published'"),
-    'Public CMS route renders only published pages as escaped text and links valid page URLs into the sitemap');
+    && str_contains($sitemapSource, "SELECT slug, updated_at FROM cms_pages WHERE status = 'published'")
+    && str_contains($sitemapSource, "strtolower(trim(\$slug, '/')) === 'about-us'"),
+    'Public CMS route renders only published pages as escaped text, canonicalizes the reserved Brand Story URL, and avoids duplicate sitemap entries');
 assertTest(str_contains($cmsHomepageSource, '$sectionsReadStatus')
     && str_contains($cmsHomepageSource, 'data-initial-active')
     && str_contains($cmsHomepageSource, "dtAdminFetch('/api/content.php'")

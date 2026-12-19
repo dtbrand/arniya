@@ -1169,6 +1169,31 @@ class ProductCatalogTest extends TestCase
         $this->assertSame('Kanjivaram Pure Zari Bridal Saree', $pdo->query('SELECT title FROM products WHERE id = 1')->fetchColumn());
         $this->assertSame(2, (int)$pdo->query('SELECT COUNT(*) FROM product_variants WHERE product_id = 1')->fetchColumn());
 
+        // The edit form omits inactive rows. Their stock and audit history must
+        // survive an unrelated save, while the public catalogue keeps hiding them.
+        $pdo->exec("UPDATE product_variants SET status = 'inactive' WHERE id = 2");
+        $inactiveOmission = ProductCatalog::update(1, $this->withStockSnapshot($pdo, 1, [
+            'title' => 'Product saved with inactive inventory preserved',
+            'variants' => [[
+                'id' => 1, 'color' => 'Royal Crimson', 'size' => 'Free Size',
+                'sku' => 'DT-KANJI-01-CRIMSON', 'stock_qty' => 20
+            ]]
+        ]));
+        $this->assertTrue($inactiveOmission['success'], $inactiveOmission['message'] ?? 'Inactive variant omission blocked an unrelated product edit');
+        $this->assertSame('inactive', $pdo->query('SELECT status FROM product_variants WHERE id = 2')->fetchColumn());
+        $this->assertSame(15, (int)$pdo->query('SELECT stock_qty FROM product_variants WHERE id = 2')->fetchColumn());
+        $this->assertSame(35, (int)$pdo->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn());
+        $this->assertSame(1, count(ProductCatalog::getById(1)['variants']), 'Inactive stocked options remain hidden from sellable catalogue data.');
+        $lowerThanInactiveStock = ProductCatalog::update(1, $this->withStockSnapshot($pdo, 1, [
+            'stock_qty' => 25,
+            'variants' => [[
+                'id' => 1, 'color' => 'Royal Crimson', 'size' => 'Free Size',
+                'sku' => 'DT-KANJI-01-CRIMSON', 'stock_qty' => 20
+            ]]
+        ]));
+        $this->assertFalse($lowerThanInactiveStock['success'], 'Product stock cannot be reduced below a preserved inactive variant inventory total.');
+        $this->assertSame(35, (int)$pdo->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn());
+
         $updated = ProductCatalog::update(1, $this->withStockSnapshot($pdo, 1, [
             'variants' => [
                 ['id' => 1, 'color' => 'Royal Crimson', 'size' => 'Free Size', 'sku' => 'DT-KANJI-01-CRIMSON', 'stock_qty' => 25],

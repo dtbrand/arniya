@@ -544,42 +544,7 @@ if (isset($dossierAddresses) && is_array($dossierAddresses)) {
                         <label class="dt-adm-field-label" for="dtAdminAddrState">State / Union Territory *</label>
                         <select id="dtAdminAddrState" class="dt-adm-field-select" required>
                             <option value="" disabled selected>Select a state or union territory</option>
-                            <option value="Gujarat">Gujarat (24)</option>
-                            <option value="Maharashtra">Maharashtra (27)</option>
-                            <option value="Delhi">Delhi (07)</option>
-                            <option value="Rajasthan">Rajasthan (08)</option>
-                            <option value="Uttar Pradesh">Uttar Pradesh (09)</option>
-                            <option value="Karnataka">Karnataka (29)</option>
-                            <option value="Tamil Nadu">Tamil Nadu (33)</option>
-                            <option value="Telangana">Telangana (36)</option>
-                            <option value="West Bengal">West Bengal (19)</option>
-                            <option value="Madhya Pradesh">Madhya Pradesh (23)</option>
-                            <option value="Haryana">Haryana (06)</option>
-                            <option value="Punjab">Punjab (03)</option>
-                            <option value="Kerala">Kerala (32)</option>
-                            <option value="Andhra Pradesh">Andhra Pradesh (37)</option>
-                            <option value="Bihar">Bihar (10)</option>
-                            <option value="Assam">Assam (18)</option>
-                            <option value="Odisha">Odisha (21)</option>
-                            <option value="Jharkhand">Jharkhand (20)</option>
-                            <option value="Chhattisgarh">Chhattisgarh (22)</option>
-                            <option value="Uttarakhand">Uttarakhand (05)</option>
-                            <option value="Himachal Pradesh">Himachal Pradesh (02)</option>
-                            <option value="Goa">Goa (30)</option>
-                            <option value="Tripura">Tripura (16)</option>
-                            <option value="Manipur">Manipur (14)</option>
-                            <option value="Meghalaya">Meghalaya (17)</option>
-                            <option value="Nagaland">Nagaland (13)</option>
-                            <option value="Arunachal Pradesh">Arunachal Pradesh (12)</option>
-                            <option value="Mizoram">Mizoram (15)</option>
-                            <option value="Sikkim">Sikkim (11)</option>
-                            <option value="Jammu & Kashmir">Jammu & Kashmir (01)</option>
-                            <option value="Ladakh">Ladakh (38)</option>
-                            <option value="Chandigarh">Chandigarh (04)</option>
-                            <option value="Puducherry">Puducherry (34)</option>
-                            <option value="Dadra & Nagar Haveli and Daman & Diu">Dadra & Nagar Haveli (26)</option>
-                            <option value="Andaman & Nicobar">Andaman & Nicobar (35)</option>
-                            <option value="Lakshadweep">Lakshadweep (31)</option>
+                            <?php $customerSelectedState = ''; include __DIR__ . '/state-options.php'; ?>
                         </select>
                     </div>
                 </div>

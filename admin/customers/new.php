@@ -278,18 +278,7 @@ $active_subnav = "new";
                                 <div class="dt-form-group">
                                     <label id="custNewStateLabel" class="dt-form-label dt-state-label">State / Union Territory</label>
                                     <select id="custNewState" name="state" class="dt-cust-select dt-state-select" style="width:100%; height:38px;">
-                                        <!-- A fixed list. country-picker.js used to rewrite this
-                                             select, but it is no longer loaded on this page, so
-                                             these nine options are the whole list. -->
-                                        <option value="GJ" selected>Gujarat</option>
-                                        <option value="MH">Maharashtra</option>
-                                        <option value="DL">Delhi NCR</option>
-                                        <option value="RJ">Rajasthan</option>
-                                        <option value="WB">West Bengal</option>
-                                        <option value="KA">Karnataka</option>
-                                        <option value="TS">Telangana</option>
-                                        <option value="UP">Uttar Pradesh</option>
-                                        <option value="">Other / Not listed</option>
+                                        <?php $customerSelectedState = 'Gujarat'; include __DIR__ . '/components/state-options.php'; ?>
                                     </select>
                                 </div>
 

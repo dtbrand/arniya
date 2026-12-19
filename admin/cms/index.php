@@ -24,7 +24,8 @@ $cmsCanPublish = \DTBrand\AdminSecurityManager::checkCurrentPermission('marketin
 $cmsPages = [];
 $cmsDataStatus = Database::isMockMode() ? 'demo' : 'unavailable';
 $cmsPageTypes = [
-    '/about-us' => 'Brand Story',
+    '/about-us' => 'Brand Story (managed in About editor)',
+    'about-us' => 'Brand Story (managed in About editor)',
     '/wholesale-policy' => 'B2B Policy',
     '/return-policy' => 'Customer Policy',
     '/privacy-policy' => 'Compliance',
@@ -43,7 +44,9 @@ if ($pdo !== null && !Database::isMockMode()) {
             $publicPageUrl = $pageStatus === 'published'
                 && preg_match('~^/?[A-Za-z0-9][A-Za-z0-9/_-]*$~D', $pageSlug)
                 && !str_contains($pageSlug, '..') && !str_contains($pageSlug, '//')
-                ? '/cms-page.php?' . http_build_query(['slug' => $pageSlug], '', '&', PHP_QUERY_RFC3986)
+                ? (strtolower(trim($pageSlug, '/')) === 'about-us'
+                    ? '/about-us'
+                    : '/cms-page.php?' . http_build_query(['slug' => $pageSlug], '', '&', PHP_QUERY_RFC3986))
                 : null;
             $cmsPages[] = [
                 'id' => (int)($row['id'] ?? 0),

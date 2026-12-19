@@ -576,6 +576,16 @@ if ($method === 'POST' || $method === 'PUT' || $method === 'DELETE') {
                     exit;
                 }
 
+                // /about-us is a dedicated storefront route controlled by the
+                // About editor. Keep old CMS rows editable for unpublishing, but
+                // do not create or republish a competing page at that URL.
+                $isReservedAboutSlug = strtolower(trim($slug, '/')) === 'about-us';
+                if ($isReservedAboutSlug && ($cmsId === 0 || $status === 'published')) {
+                    http_response_code(409);
+                    echo json_encode(['success' => false, 'message' => 'The /about-us URL is reserved for the Brand Story page. Manage it in the About editor.']);
+                    exit;
+                }
+
                 if ($cmsId > 0) {
                     $ex = $pdo->prepare('SELECT id, status FROM cms_pages WHERE id = ? AND slug = ? LIMIT 1');
                     $ex->execute([$cmsId, $slug]);
@@ -608,8 +618,8 @@ if ($method === 'POST' || $method === 'PUT' || $method === 'DELETE') {
                 exit;
 
             case 'publish_all_cms':
-                $pdo->exec("UPDATE cms_pages SET status = 'published', updated_at = NOW()");
-                echo json_encode(['success' => true, 'message' => 'All CMS pages synchronized and published live.']);
+                $pdo->exec("UPDATE cms_pages SET status = 'published', updated_at = CURRENT_TIMESTAMP WHERE LOWER(REPLACE(slug, '/', '')) <> 'about-us'");
+                echo json_encode(['success' => true, 'message' => 'All eligible CMS pages synchronized and published live. The dedicated Brand Story route was left unchanged.']);
                 exit;
 
             default:

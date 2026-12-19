@@ -233,6 +233,13 @@ assert_test(str_contains($analyticsSource, 'CustomerManager::getReadStatus()') &
 $addressJsSource = (string)file_get_contents(__DIR__ . '/../admin/customers/assets/js/customer-view.js');
 $addressUiSource = (string)file_get_contents(__DIR__ . '/../admin/customers/components/customer-addresses.php');
 assert_test(str_contains($addressJsSource, "el('dtAdminAddrPin').value = ''") && str_contains($addressJsSource, "!/^\\d{6}$/.test(pin)") && str_contains($addressUiSource, 'Select a state or union territory'), "Admin address form starts without fabricated city/PIN data and validates a real six-digit PIN");
+$customerNewSource = (string)file_get_contents(__DIR__ . '/../admin/customers/new.php');
+$customerStateOptionsSource = (string)file_get_contents(__DIR__ . '/../admin/customers/components/state-options.php');
+assert_test(str_contains($customerNewSource, "\$customerSelectedState = 'Gujarat'")
+    && str_contains($customerStateOptionsSource, "['Gujarat', 'Gujarat (24)', ['GJ', '24']]")
+    && str_contains($addressJsSource, "option.getAttribute('data-aliases')")
+    && str_contains($customerStateOptionsSource, "['Andhra Pradesh', 'Andhra Pradesh (37)'")
+    && str_contains($addressUiSource, "include __DIR__ . '/state-options.php'"), "Customer creation and address editing share full state names, cover all Indian states and union territories, and map legacy state codes on edit");
 $customerEditSource = (string)file_get_contents(__DIR__ . '/../admin/customers/edit.php');
 assert_test(str_contains($customerEditSource, 'getCustomerAddresses($customer_id, $addressReadStatus)') && str_contains($customerEditSource, 'if ($addressReadStatus !==') && str_contains($customerEditSource, 'Saved address could not be verified'), "Customer edit screen distinguishes an empty address book from an unavailable address store");
 $customerEditTypeStart = strpos($customerEditSource, '<select id="custEditType"');
