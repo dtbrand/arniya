@@ -113,23 +113,59 @@ try {
             echo json_encode(['success' => false, 'error' => 'Wallet storage is unavailable.']);
             exit;
         }
-        $settlement = dt_b2b_settle_wallet_request($pdo, (int)($data['transaction_id'] ?? 0), strtolower(trim((string)($data['decision'] ?? ''))));
-        if (empty($settlement['success'])) {
-            http_response_code(409);
-            echo json_encode($settlement);
+        try {
+            // Ensure the audit schema exists before the settlement transaction.
+            // MySQL schema setup may execute DDL, which can implicitly commit.
+            require_once __DIR__ . '/../src/AuditManager.php';
+            $auditLogger = \DTBrand\AuditManager::getInstance();
+        } catch (\Throwable $auditSetupError) {
+            error_log('B2B wallet settlement audit initialization failed: ' . $auditSetupError->getMessage());
+            http_response_code(503);
+            echo json_encode(['success' => false, 'error' => 'Wallet settlement audit storage is unavailable; no wallet change was made.']);
             exit;
         }
-        try {
-            require_once __DIR__ . '/../src/AuditManager.php';
-            \DTBrand\AuditManager::logQuick('payment', 'b2b_wallet_request_' . $settlement['status'], [
-                'transaction_id' => (int)($data['transaction_id'] ?? 0),
-                'customer_id' => $settlement['customer_id'],
-                'transaction_type' => $settlement['transaction_type'],
-                'amount' => $settlement['amount'],
-                'decision' => strtolower(trim((string)($data['decision'] ?? '')))
-            ]);
-        } catch (\Throwable $auditError) {
-            error_log('B2B wallet settlement audit logging failed: ' . $auditError->getMessage());
+
+        $adminSession = is_array($_SESSION['admin_user'] ?? null)
+            ? $_SESSION['admin_user']
+            : (is_array($_SESSION['admin'] ?? null) ? $_SESSION['admin'] : []);
+        $adminId = (int)($adminSession['id'] ?? $_SESSION['admin_user_id'] ?? $_SESSION['admin_id'] ?? 0);
+        $adminName = trim((string)($adminSession['name'] ?? $adminSession['email'] ?? $adminSession['username'] ?? $_SESSION['admin_user_name'] ?? 'admin'));
+        if ($adminName === '') $adminName = 'admin';
+        $adminRole = (string)($adminSession['role'] ?? $_SESSION['admin_role'] ?? 'admin');
+        $transactionId = (int)($data['transaction_id'] ?? 0);
+        $decision = strtolower(trim((string)($data['decision'] ?? '')));
+        $auditWriter = static function (array $event) use ($auditLogger, $adminId, $adminName, $adminRole): bool {
+            return $auditLogger->log([
+                'action' => 'b2b_wallet_request_' . (string)$event['status'],
+                'entity_type' => 'payment',
+                'entity_id' => (string)$event['transaction_id'],
+                'user_id' => $adminId > 0 ? $adminId : null,
+                'user_name' => $adminName,
+                'actor_role' => $adminRole,
+                'old_values' => [
+                    'status' => 'pending',
+                    'balance' => $event['old_balance'],
+                    'pending_payout' => $event['old_pending_payout'],
+                ],
+                'new_values' => [
+                    'status' => $event['status'],
+                    'transaction_type' => $event['transaction_type'],
+                    'amount' => $event['amount'],
+                    'balance' => $event['balance'],
+                    'pending_payout' => $event['pending_payout'],
+                    'decision' => $event['decision'],
+                    'customer_id' => $event['customer_id'],
+                ],
+                'status' => 'success',
+                'details' => 'B2B wallet request decision and balance change recorded atomically.',
+                'require_persistent' => true,
+            ]) > 0;
+        };
+        $settlement = dt_b2b_settle_wallet_request($pdo, $transactionId, $decision, $auditWriter);
+        if (empty($settlement['success'])) {
+            http_response_code(($settlement['error_code'] ?? '') === 'audit_unavailable' ? 503 : 409);
+            echo json_encode($settlement);
+            exit;
         }
         echo json_encode(['success' => true, 'message' => 'Wallet request ' . $settlement['status'] . '.', 'wallet' => $settlement]);
         exit;

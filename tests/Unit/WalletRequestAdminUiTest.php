@@ -61,6 +61,26 @@ final class WalletRequestAdminUiTest extends TestCase
         $this->assertStringContainsString("checkCurrentPermission('payments', 'approve')", $source);
     }
 
+    public function testWalletSettlementRequiresPersistentAuditInsideItsBalanceTransaction(): void
+    {
+        $api = $this->apiSource();
+        $helpers = $this->helperSource();
+        $routeStart = strpos($api, "if (\$action === 'admin_settle_wallet_request')");
+        $routeEnd = strpos($api, "// ── 1. GET RESELLER DASHBOARD", $routeStart ?: 0);
+        $route = $routeStart === false || $routeEnd === false ? '' : substr($api, $routeStart, $routeEnd - $routeStart);
+        $helperStart = strpos($helpers, 'function dt_b2b_settle_wallet_request');
+        $helperEnd = strpos($helpers, "if (!function_exists('dt_b2b_authorize_order_view'))", $helperStart ?: 0);
+        $helper = $helperStart === false || $helperEnd === false ? '' : substr($helpers, $helperStart, $helperEnd - $helperStart);
+
+        $this->assertNotSame('', $route, 'Wallet settlement API route exists.');
+        $this->assertStringContainsString("'require_persistent' => true", $route);
+        $this->assertStringContainsString('dt_b2b_settle_wallet_request($pdo, $transactionId, $decision, $auditWriter)', $route);
+        $this->assertStringNotContainsString('AuditManager::logQuick', $route);
+        $this->assertStringContainsString("if (\$auditWriter(\$auditEvent) !== true)", $helper);
+        $this->assertLessThan(strpos($helper, '$pdo->commit();'), strpos($helper, '$auditWriter($auditEvent)'));
+        $this->assertStringContainsString("'error_code' => \$e->getCode() === 5601 ? 'audit_unavailable'", $helper);
+    }
+
     public function testPendingQueueCanPageThroughEveryRequestAndShowsAccurateCounts(): void
     {
         $source = $this->source();

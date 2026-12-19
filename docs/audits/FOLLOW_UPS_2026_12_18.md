@@ -520,3 +520,10 @@
 - The admin page fatal-check script treated `admin/reports/report-filters.php` as a standalone page, although it only defines shared report-filter functions. This produced a false `EMPTY OUTPUT` failure despite all real admin pages rendering.
 - Added the helper to the smoke check's include-only list and added a report regression to keep that classification explicit.
 - Validation: report admin suite (269/269), admin page smoke test (167 pages, 0 failures), changed-file PHP syntax checks, and `git diff --check` passed.
+
+## 412. Commit B2B wallet settlements only with a durable audit event
+
+- Admin wallet approval/rejection previously committed its balance and transaction updates before attempting audit logging. The audit was best effort, so an audit-storage outage could leave a successful financial change without a durable actor and before/after record.
+- The settlement helper now requires an audit writer and calls it before commit. The API initializes AuditManager before the transaction (its schema setup may execute implicit-commit DDL), requests a persistent audit insert, and returns HTTP 503 when that insert cannot be confirmed. Failed audit writes roll back the balance and leave the request pending. Audit records include the decision, transaction/customer identifiers, amount, admin identity, and old/new balances and payout reservations.
+- Added runtime rollback coverage, settlement event assertions, and an API/helper regression that checks the persistent audit occurs before commit. Legacy admin session identity fields are also recognized when constructing the audit actor.
+- Validation: full PHPUnit (263 tests, 1,639 assertions), comprehensive suite (388/388), B2B wallet settlement (8/8), B2B wallet request (6/6), wallet admin UI PHPUnit (5 tests, 42 assertions), PHPStan (0 errors), full PHP syntax lint (2,223 files, 0 errors), and `git diff --check` passed. Database tests used isolated SQLite fixtures; no production wallet or payment records were changed.

@@ -306,7 +306,7 @@ if (!function_exists('dt_b2b_submit_wallet_request')) {
 
 if (!function_exists('dt_b2b_settle_wallet_request')) {
     /** Approve or reject one pending top-up/payout request atomically. */
-    function dt_b2b_settle_wallet_request(\PDO $pdo, int $transactionId, string $decision): array
+    function dt_b2b_settle_wallet_request(\PDO $pdo, int $transactionId, string $decision, callable $auditWriter): array
     {
         if ($transactionId <= 0 || !in_array($decision, ['approve', 'reject'], true)) {
             return ['success' => false, 'error' => 'A valid wallet request and decision are required.'];
@@ -358,6 +358,27 @@ if (!function_exists('dt_b2b_settle_wallet_request')) {
             if ($txUpdate->rowCount() !== 1) {
                 throw new \RuntimeException('Wallet request was changed by another settlement.');
             }
+
+            $auditEvent = [
+                'transaction_id' => $transactionId,
+                'decision' => $decision,
+                'status' => $status,
+                'transaction_type' => $type,
+                'customer_id' => (int)$tx['customer_id'],
+                'amount' => $amount,
+                'old_balance' => $balance,
+                'balance' => $newBalance,
+                'old_pending_payout' => $pendingPayout,
+                'pending_payout' => $newPendingPayout,
+            ];
+            try {
+                if ($auditWriter($auditEvent) !== true) {
+                    throw new \RuntimeException('Required wallet audit writer did not confirm a saved record.');
+                }
+            } catch (\Throwable $auditError) {
+                throw new \RuntimeException('Required wallet audit could not be saved.', 5601, $auditError);
+            }
+
             $pdo->commit();
             return [
                 'success' => true,
@@ -371,7 +392,11 @@ if (!function_exists('dt_b2b_settle_wallet_request')) {
         } catch (\Throwable $e) {
             if ($pdo->inTransaction()) $pdo->rollBack();
             error_log('B2B wallet request settlement failed: ' . $e->getMessage());
-            return ['success' => false, 'error' => 'Wallet request could not be settled. Refresh the ledger and try again.'];
+            return [
+                'success' => false,
+                'error_code' => $e->getCode() === 5601 ? 'audit_unavailable' : 'wallet_settlement_failed',
+                'error' => 'Wallet request could not be settled. Refresh the ledger and try again.'
+            ];
         }
     }
 }
