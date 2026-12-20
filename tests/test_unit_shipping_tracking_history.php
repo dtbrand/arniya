@@ -56,9 +56,38 @@ if (!empty($missing['available']) || $missing['events'] !== []) {
     $failures[] = 'A missing history table must be reported as unavailable.';
 }
 
+$trackingOrders = [
+    ['id' => 10, 'order_number' => 'JH-101', 'tracking_number' => 'AWB-101'],
+    ['id' => 11, 'order_number' => 'JH-102', 'tracking_number' => 'AWB-102'],
+];
+$byId = ShippingTracking::resolveInitialOrderSelection($trackingOrders, '11', 'AWB-101');
+if (!$byId['requested'] || $byId['order_id'] !== 11) {
+    $failures[] = 'A dashboard order ID must take priority over a stale AWB query value.';
+}
+$byAwb = ShippingTracking::resolveInitialOrderSelection($trackingOrders, null, 'awb-102');
+if (!$byAwb['requested'] || $byAwb['order_id'] !== 11) {
+    $failures[] = 'A case-insensitive saved AWB must select its matching order.';
+}
+$byOrderNumber = ShippingTracking::resolveInitialOrderSelection($trackingOrders, null, 'JH-101');
+if ($byOrderNumber['order_id'] !== 10) {
+    $failures[] = 'An order-number lookup must select the matching order.';
+}
+$missingSelection = ShippingTracking::resolveInitialOrderSelection($trackingOrders, '99', 'missing');
+if (!$missingSelection['requested'] || $missingSelection['order_id'] !== null) {
+    $failures[] = 'A missing requested order must remain an explicit no-match state.';
+}
+$malformedSelection = ShippingTracking::resolveInitialOrderSelection($trackingOrders, ['11'], ['AWB-101']);
+if (!$malformedSelection['requested'] || $malformedSelection['order_id'] !== null) {
+    $failures[] = 'Array-shaped query parameters must not select an order.';
+}
+$defaultSelection = ShippingTracking::resolveInitialOrderSelection($trackingOrders, null, null);
+if ($defaultSelection['requested'] || $defaultSelection['order_id'] !== null) {
+    $failures[] = 'A request without a tracking selector must keep the default selection behavior.';
+}
+
 if ($failures !== []) {
     fwrite(STDERR, implode("\n", $failures) . "\n");
     exit(1);
 }
 
-echo "Shipping tracking history compatibility passed (4 scenarios).\n";
+echo "Shipping tracking history and initial-selection checks passed (10 scenarios).\n";

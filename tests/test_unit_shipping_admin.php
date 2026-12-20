@@ -352,6 +352,13 @@ dt_assert("Tracking hub excludes orders cancelled in either saved status field",
         && strpos($trackingPage, "LOWER(COALESCE(o.order_status, '')) != 'cancelled'") !== false
         && strpos($trackingPage, "COALESCE(NULLIF(TRIM(c.phone), ''), o.customer_phone)") !== false
 );
+dt_assert("Tracking dashboard links select their requested saved order on page load",
+    strpos($trackingPage, 'ShippingTracking::resolveInitialOrderSelection') !== false
+        && strpos($trackingPage, 'window.DT_SHIPPING_INITIAL_SELECTION') !== false
+        && strpos($trackingPage, 'initialSelection.order_id') !== false
+        && strpos($trackingPage, "clearTrackingDossier('No saved order matches the requested tracking link')") !== false
+        && strpos($shippingDashboard, 'tracking.php?order_id=<?= $orderId ?>&awb=') !== false
+);
 dt_assert("A failed tracking lookup clears the previous order dossier and disables status actions",
     strpos($trackingPage, 'function clearTrackingDossier(message)') !== false
         && strpos($trackingPage, "clearTrackingDossier('No saved order matches this AWB or order number')") !== false

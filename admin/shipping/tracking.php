@@ -13,8 +13,10 @@ require_once $__dtg;
  */
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/PhoneNumber.php';
+require_once __DIR__ . '/../../src/ShippingTracking.php';
 use DTBrand\Database;
 use DTBrand\PhoneNumber;
+use DTBrand\ShippingTracking;
 
 $pdo = Database::getConnection();
 $shippingOrders = [];
@@ -74,6 +76,12 @@ if ($pdo !== null && !Database::isMockMode()) {
         $shippingOrders = [];
     }
 }
+
+$initialTrackingSelection = ShippingTracking::resolveInitialOrderSelection(
+    $shippingOrders,
+    $_GET['order_id'] ?? null,
+    $_GET['awb'] ?? null
+);
 
 $page_title = "Multi-Carrier Consignment Tracking Hub";
 $active_nav = "shipping";
@@ -381,6 +389,7 @@ $active_subnav = "tracking";
 
 <script>
 window.DT_SHIPPING_ORDERS = <?php echo json_encode($shippingOrders, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_INVALID_UTF8_SUBSTITUTE); ?>;
+window.DT_SHIPPING_INITIAL_SELECTION = <?php echo json_encode($initialTrackingSelection, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_INVALID_UTF8_SUBSTITUTE); ?>;
 var currentTrackedOrder = null;
 
 function renderTelemetry(order) {
@@ -628,6 +637,15 @@ function escapeHtml(str) {
 // Initialize with first consignment
 document.addEventListener('DOMContentLoaded', function() {
     var orders = window.DT_SHIPPING_ORDERS || [];
+    var initialSelection = window.DT_SHIPPING_INITIAL_SELECTION || { requested: false, order_id: null };
+    if (initialSelection.requested) {
+        var requestedOrder = initialSelection.order_id
+            ? orders.find(function(order) { return Number(order.id) === Number(initialSelection.order_id); })
+            : null;
+        if (requestedOrder) renderTelemetry(requestedOrder);
+        else clearTrackingDossier('No saved order matches the requested tracking link');
+        return;
+    }
     if (orders.length > 0) {
         renderTelemetry(orders[0]);
     }
