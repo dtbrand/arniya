@@ -31,12 +31,41 @@ $cardCollections = 0.0;
 $codCollections = 0.0;
 $pendingVerificationsCount = 0;
 
-$filterGateway = trim((string)($_GET['gateway'] ?? ''));
-$filterStatus = trim((string)($_GET['status'] ?? ''));
-$searchQuery = trim((string)($_GET['q'] ?? ''));
+$rawGateway = $_GET['gateway'] ?? '';
+$rawStatus = $_GET['status'] ?? '';
+$rawSearch = $_GET['q'] ?? '';
+$rawPage = $_GET['page'] ?? '1';
+$invalidLedgerFilter = !is_string($rawGateway) || !is_string($rawStatus) || !is_string($rawSearch);
+$filterGateway = is_string($rawGateway) ? strtolower(trim($rawGateway)) : '';
+$filterStatus = is_string($rawStatus) ? strtolower(trim($rawStatus)) : '';
+$searchQuery = is_string($rawSearch) ? trim($rawSearch) : '';
+$allowedGateways = ['direct_upi', 'razorpay', 'cashfree', 'cod', 'whatsapp_pay', 'bank_wire'];
+$allowedStatuses = ['captured', 'pending', 'authorized', 'failed', 'refunded'];
+if ($filterGateway !== '' && !in_array($filterGateway, $allowedGateways, true)) {
+    $filterGateway = '';
+    $invalidLedgerFilter = true;
+}
+if ($filterStatus !== '' && !in_array($filterStatus, $allowedStatuses, true)) {
+    $filterStatus = '';
+    $invalidLedgerFilter = true;
+}
+if (strlen($searchQuery) > 200) {
+    $searchQuery = mb_substr($searchQuery, 0, 200, 'UTF-8');
+    $invalidLedgerFilter = true;
+}
+$currentPage = is_string($rawPage) && preg_match('/^[1-9][0-9]{0,5}$/D', $rawPage) === 1
+    ? (int)$rawPage
+    : 1;
+if ($currentPage === 1 && $rawPage !== '1' && $rawPage !== 1) {
+    $invalidLedgerFilter = true;
+}
 
 $transactions = [];
 $ledgerAvailable = $pdo !== null && !Database::isMockMode();
+$ledgerTotal = null;
+$ledgerPageSize = 100;
+$ledgerOffset = 0;
+$ledgerPageCount = 1;
 $whereClause = '';
 $params = [];
 
@@ -77,7 +106,14 @@ if ($pdo !== null && !Database::isMockMode()) {
         }
 
         $whereClause = !empty($where) ? "WHERE " . implode(" AND ", $where) : "";
-        $sql = "SELECT * FROM `payment_transactions` {$whereClause} ORDER BY `id` DESC LIMIT 100";
+        $countStmt = $pdo->prepare("SELECT COUNT(*) FROM `payment_transactions` {$whereClause}");
+        $countStmt->execute($params);
+        $ledgerTotal = (int)$countStmt->fetchColumn();
+        $ledgerPageCount = max(1, (int)ceil($ledgerTotal / $ledgerPageSize));
+        $currentPage = min($currentPage, $ledgerPageCount);
+        $ledgerOffset = ($currentPage - 1) * $ledgerPageSize;
+
+        $sql = "SELECT * FROM `payment_transactions` {$whereClause} ORDER BY `id` DESC LIMIT {$ledgerPageSize} OFFSET {$ledgerOffset}";
         $stmt = $pdo->prepare($sql);
         $stmt->execute($params);
         $transactions = $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -140,6 +176,16 @@ if (($_GET['export'] ?? '') === 'csv') {
     exit;
 }
 
+$paginationFilters = [];
+foreach (['gateway' => $filterGateway, 'status' => $filterStatus, 'q' => $searchQuery] as $key => $value) {
+    if ($value !== '') {
+        $paginationFilters[$key] = $value;
+    }
+}
+$paymentPageUrl = static fn(int $page): string => '?' . http_build_query($paginationFilters + ['page' => $page]);
+$hasPageRows = $ledgerAvailable && $ledgerTotal !== null && count($transactions) > 0;
+$pageFirstRecord = $hasPageRows ? $ledgerOffset + 1 : 0;
+$pageLastRecord = $hasPageRows ? min((int)$ledgerTotal, $ledgerOffset + count($transactions)) : 0;
 $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1.5px; display:inline-block;"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>';
 ?>
 <!DOCTYPE html>
@@ -259,6 +305,11 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                     <strong>Payment ledger unavailable.</strong> The live payment database could not be read. Totals and transaction results are not verified.
                 </div>
             <?php endif; ?>
+            <?php if ($invalidLedgerFilter): ?>
+                <div role="status" style="margin:0 0 16px; padding:12px 16px; border:1px solid #FCD34D; border-radius:10px; background:#FFFBEB; color:#78350F;">
+                    One or more filter values were invalid. Unsupported filters were cleared and the search text was limited to 200 characters.
+                </div>
+            <?php endif; ?>
 
             <!-- KPI Metric Cards with Real Indian Rupee (₹) SVGs -->
             <div class="adm-kpi-grid">
@@ -326,6 +377,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                     <option value="cashfree" <?= $filterGateway === 'cashfree' ? 'selected' : '' ?>>Cashfree PG</option>
                     <option value="cod" <?= $filterGateway === 'cod' ? 'selected' : '' ?>>Cash on Delivery</option>
                     <option value="whatsapp_pay" <?= $filterGateway === 'whatsapp_pay' ? 'selected' : '' ?>>WhatsApp Pay</option>
+                    <option value="bank_wire" <?= $filterGateway === 'bank_wire' ? 'selected' : '' ?>>Bank Transfer / NEFT</option>
                 </select>
 
                 <select name="status" class="dt-filter-select">
@@ -349,8 +401,8 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
             <!-- Transactions Audit Table -->
             <div class="adm-table-card">
                 <div class="adm-table-toolbar">
-                    <div><h3 style="font-family:var(--adm-font-serif); font-size:1.05rem; font-weight:800; margin:0;">Transaction Audit Trail (<?= count($transactions) ?> Records)</h3></div>
-                    <button class="dt-btn dt-btn-pale dt-btn-sm" style="display:inline-flex; align-items:center; gap:6px;" onclick="exportPaymentLedgerCsv()">
+                    <div><h3 style="font-family:var(--adm-font-serif); font-size:1.05rem; font-weight:800; margin:0;">Transaction Audit Trail (<?= $ledgerAvailable && $ledgerTotal !== null ? number_format($ledgerTotal) . ' matching records' : 'Unavailable' ?>)</h3></div>
+                    <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" <?= !$ledgerAvailable ? 'disabled title="Payment ledger data is unavailable"' : '' ?> style="display:inline-flex; align-items:center; gap:6px;" onclick="exportPaymentLedgerCsv()">
                         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                         <span>Export CSV</span>
                     </button>
@@ -430,6 +482,24 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                     </table>
                 </div>
             </div>
+            <?php if ($ledgerAvailable && $ledgerTotal !== null): ?>
+                <nav aria-label="Payment transaction pages" style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin:12px 0 4px;">
+                    <span style="font-size:0.8rem; color:#64748B;">Showing <?= number_format($pageFirstRecord) ?>–<?= number_format($pageLastRecord) ?> of <?= number_format($ledgerTotal) ?> transactions</span>
+                    <div style="display:flex; align-items:center; gap:8px;">
+                        <?php if ($currentPage > 1): ?>
+                            <a rel="prev" class="dt-btn dt-btn-pale" href="<?= htmlspecialchars($paymentPageUrl($currentPage - 1), ENT_QUOTES, 'UTF-8') ?>" style="text-decoration:none; min-height:36px; display:inline-flex; align-items:center;">Previous</a>
+                        <?php else: ?>
+                            <span class="dt-btn dt-btn-pale" aria-disabled="true" style="min-height:36px; display:inline-flex; align-items:center; opacity:0.55;">Previous</span>
+                        <?php endif; ?>
+                        <span aria-current="page" style="font-size:0.8rem; color:#475569; min-width:78px; text-align:center;">Page <?= number_format($currentPage) ?> of <?= number_format($ledgerPageCount) ?></span>
+                        <?php if ($currentPage < $ledgerPageCount): ?>
+                            <a rel="next" class="dt-btn dt-btn-gold" href="<?= htmlspecialchars($paymentPageUrl($currentPage + 1), ENT_QUOTES, 'UTF-8') ?>" style="text-decoration:none; min-height:36px; display:inline-flex; align-items:center;">Next</a>
+                        <?php else: ?>
+                            <span class="dt-btn dt-btn-gold" aria-disabled="true" style="min-height:36px; display:inline-flex; align-items:center; opacity:0.55;">Next</span>
+                        <?php endif; ?>
+                    </div>
+                </nav>
+            <?php endif; ?>
 
         </main>
         <?php include_once __DIR__ . '/../includes/adminfooter.php'; ?>

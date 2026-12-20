@@ -908,3 +908,9 @@
 - Product CSV import mapped each normalized header to its last occurrence and selected the first supported alias for a catalog field. Duplicate columns or combinations such as `title` plus `product_title` could therefore silently discard one column and import values from the other without telling staff.
 - Added a shared header parser that strips the export BOM, rejects duplicate headers after case/whitespace normalization, and rejects multiple aliases for the same product field before database access. Added focused PHPUnit cases and an API wiring regression.
 - Validation: Product CSV header tests (3/3), API Security suite (382/382), full PHPUnit (289 tests / 1,769 assertions), comprehensive admin suite (181/181), PHPStan (480 files / 0 errors), changed-file PHP lint, and `git diff --check` passed.
+
+## 474. Paginate the complete payment transaction ledger
+
+- The main Payments page showed only the newest 100 transactions, without pagination or a total filtered count. Older transactions were reachable through CSV export but hidden from the interactive audit table. Gateway, status, search, and page query values also lacked scalar/allowlist checks.
+- Added a filtered transaction count, bounded 100-row pages, range and page labels, and Previous/Next links that preserve active filters. Added the Bank Transfer / NEFT gateway filter. Malformed filters are cleared with a visible notice, and search input is limited to 200 characters. Export remains complete across all filtered rows and is disabled while ledger storage is unavailable.
+- Validation: Payment Admin suite (190/190), full PHPUnit (289 tests / 1,769 assertions), comprehensive admin suite (181/181), PHPStan (480 files / 0 errors), changed-page PHP lint, and `git diff --check` passed.
