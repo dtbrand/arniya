@@ -104,14 +104,14 @@ $active_subnav = "overview";
                 
                 <div class="adm-kpi-card">
                     <div class="adm-kpi-top">
-                        <span class="adm-kpi-label">Total Inventory Value</span>
+                        <span class="adm-kpi-label">Wholesale Price Estimate</span>
                         <div class="adm-kpi-icon-box">
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
                         </div>
                     </div>
                     <div class="adm-kpi-val"><?= $inventoryAvailable ? $valFormatted : 'N/A' ?></div>
                     <div class="adm-kpi-bottom">
-                        <span class="adm-kpi-delta up">At Wholesale Base Price</span>
+                        <span class="adm-kpi-delta up">Units × wholesale price; excludes recorded costs</span>
                     </div>
                 </div>
                 
@@ -149,7 +149,7 @@ $active_subnav = "overview";
                     <div class="adm-page-actions" style="display:flex; gap:8px;">
                         <a href="/admin/inventory/stock-in.php" class="dt-btn dt-btn-gold" style="text-decoration:none; height:34px; padding:0 12px; font-size:12px; font-weight:800; display:inline-flex; align-items:center; gap:6px;">+ Stock Inward</a>
                         <a href="/admin/inventory/stock-out.php" class="dt-btn dt-btn-pale" style="text-decoration:none; height:34px; padding:0 12px; font-size:12px; font-weight:750; display:inline-flex; align-items:center; gap:6px;">- Stock Outward</a>
-                        <button type="button" onclick="window.dtDownloadCsv('/admin/inventory/export.php?download=1', 'DT_Brands_Inventory_Valuation.csv')" class="dt-btn dt-btn-pale" style="height:34px; padding:0 12px; font-size:12px; font-weight:750; display:inline-flex; align-items:center; gap:6px;">Export CSV</button>
+                        <button type="button" onclick="window.dtDownloadCsv('/admin/inventory/export.php?download=1', 'DT_Brands_Wholesale_Price_Estimate.csv')" class="dt-btn dt-btn-pale" style="height:34px; padding:0 12px; font-size:12px; font-weight:750; display:inline-flex; align-items:center; gap:6px;">Export CSV</button>
                     </div>
                 </div>
                 <div class="adm-table-responsive">

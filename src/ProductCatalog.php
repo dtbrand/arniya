@@ -2903,7 +2903,8 @@ class ProductCatalog
         string $operator = 'Admin', 
         ?int $variantId = null, 
         string $ref = '', 
-        string $movementType = ''
+        string $movementType = '',
+        ?string $receiptUnitCost = null
     ): array {
         if ($id <= 0) {
             return ['success' => false, 'message' => 'Invalid product ID.'];
@@ -2934,6 +2935,17 @@ class ProductCatalog
                 'message' => 'Movement type does not match the quantity direction; no stock was changed.'
             ];
         }
+        if ($receiptUnitCost !== null) {
+            $receiptUnitCost = trim($receiptUnitCost);
+            if (!preg_match('/^(?:0|[1-9][0-9]{0,9})(?:\\.[0-9]{1,2})?$/D', $receiptUnitCost)) {
+                return ['success' => false, 'message' => 'Receipt unit cost must be a non-negative amount with at most two decimal places.'];
+            }
+            if ($movementType !== 'inward') {
+                return ['success' => false, 'message' => 'Receipt unit cost can only be recorded for inward stock movements.'];
+            }
+            $costParts = explode('.', $receiptUnitCost, 2);
+            $receiptUnitCost = $costParts[0] . '.' . str_pad($costParts[1] ?? '', 2, '0');
+        }
         $pdo = Database::getConnection();
         if ($pdo === null || Database::isMockMode()) {
             return ['success' => false, 'message' => 'The database is not reachable, so stock was not changed.'];
@@ -2958,6 +2970,11 @@ class ProductCatalog
                     $pdo->exec('RELEASE SAVEPOINT ' . $savepoint);
                 }
             };
+
+            if ($receiptUnitCost !== null && !self::tableHasColumn($pdo, 'inventory_ledger', 'receipt_unit_cost')) {
+                $rollbackAdjustment();
+                return ['success' => false, 'error' => 'receipt_cost_schema_unavailable', 'message' => 'Receipt cost cannot be recorded until the inventory cost migration is applied. No stock was changed.'];
+            }
 
             // Keep lock ordering aligned with order placement: product, then variant.
             $lockSuffix = $isSqlite ? '' : ' FOR UPDATE';
@@ -3031,12 +3048,9 @@ class ProductCatalog
             $previousQty = $previousVariantQty ?? $previousProductQty;
             $newQty = $newVariantQty ?? $newProductQty;
             $nowExpr = $isSqlite ? "datetime('now')" : "NOW()";
-            $insLedger = $pdo->prepare("
-                    INSERT INTO inventory_ledger 
-                    (product_id, variant_id, sku, movement_type, previous_qty, adjustment_qty, new_qty, reason, reference_id, operator, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, {$nowExpr})
-                ");
-            $insLedger->execute([
+            $ledgerColumns = 'product_id, variant_id, sku, movement_type, previous_qty, adjustment_qty, new_qty, reason, reference_id, operator, created_at';
+            $ledgerValues = '?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ' . $nowExpr;
+            $ledgerParams = [
                 $id,
                 $variantId,
                 $sku,
@@ -3047,7 +3061,14 @@ class ProductCatalog
                 $reason ?: ($delta >= 0 ? "Stock increment (+{$delta})" : "Stock decrement ({$delta})"),
                 $ref ?: null,
                 $operator ?: 'Admin'
-            ]);
+            ];
+            if ($receiptUnitCost !== null) {
+                $ledgerColumns .= ', receipt_unit_cost';
+                $ledgerValues .= ', ?';
+                $ledgerParams[] = $receiptUnitCost;
+            }
+            $insLedger = $pdo->prepare("INSERT INTO inventory_ledger ({$ledgerColumns}) VALUES ({$ledgerValues})");
+            $insLedger->execute($ledgerParams);
 
             if ($ownsTransaction) $pdo->commit();
             else $pdo->exec('RELEASE SAVEPOINT ' . $savepoint);

@@ -81,6 +81,7 @@ $sqlite->exec("
         movement_type TEXT NOT NULL,
         previous_qty INTEGER NOT NULL,
         adjustment_qty INTEGER NOT NULL,
+        receipt_unit_cost DECIMAL(12,2) NULL,
         new_qty INTEGER NOT NULL,
         reason TEXT,
         reference_id TEXT,
@@ -115,22 +116,42 @@ assert_test((int)$check2 === 75, "Stock correctly incremented to 75 units");
 Database::setPdo($sqlite, false);
 $ledgerAvailable = InventoryManager::isLedgerAvailable();
 assert_test($ledgerAvailable, "Ledger availability check confirms a readable ledger schema");
-$adjustResult = ProductCatalog::adjustStock(1, 5, 'Test inward receipt', 'Unit Test', null, 'TEST-1', 'inward');
+$legacySqlite = new \PDO('sqlite::memory:');
+$legacySqlite->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
+$legacySqlite->exec("CREATE TABLE products (id INTEGER PRIMARY KEY, stock_qty INTEGER NOT NULL, title TEXT, sku TEXT);
+    CREATE TABLE product_variants (id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL, stock_qty INTEGER NOT NULL, sku TEXT);
+    CREATE TABLE inventory_ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER, variant_id INTEGER NULL, sku TEXT, movement_type TEXT, previous_qty INTEGER, adjustment_qty INTEGER, new_qty INTEGER, reason TEXT, reference_id TEXT, operator TEXT, created_at TEXT);
+    INSERT INTO products VALUES (1, 10, 'Legacy item', 'LEGACY-1');");
+Database::setPdo($legacySqlite, false);
+$legacyReceipt = ProductCatalog::adjustStock(1, 2, 'Legacy schema cost guard', 'Unit Test', null, 'LEGACY-COST-1', 'inward', '25.00');
+assert_test(!($legacyReceipt['success'] ?? true)
+    && ($legacyReceipt['error'] ?? '') === 'receipt_cost_schema_unavailable'
+    && (int)$legacySqlite->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn() === 10
+    && (int)$legacySqlite->query('SELECT COUNT(*) FROM inventory_ledger')->fetchColumn() === 0,
+    "Receipt-cost entry fails closed on an unmigrated database without changing stock or ledger history");
+Database::setPdo($sqlite, false);
+$adjustResult = ProductCatalog::adjustStock(1, 5, 'Test inward receipt', 'Unit Test', null, 'TEST-1', 'inward', '2500.5');
 $savedStock = (int)$sqlite->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn();
-$savedLedger = $sqlite->query('SELECT previous_qty, adjustment_qty, new_qty FROM inventory_ledger ORDER BY id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
+$savedLedger = $sqlite->query('SELECT previous_qty, adjustment_qty, receipt_unit_cost, new_qty FROM inventory_ledger ORDER BY id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
 assert_test(($adjustResult['success'] ?? false) && $savedStock === 80, "Stock adjustment commits the changed quantity");
-assert_test($savedLedger && (int)$savedLedger['previous_qty'] === 75 && (int)$savedLedger['adjustment_qty'] === 5 && (int)$savedLedger['new_qty'] === 80, "Stock adjustment commits a matching ledger entry");
+assert_test($savedLedger && (int)$savedLedger['previous_qty'] === 75 && (int)$savedLedger['adjustment_qty'] === 5 && (string)$savedLedger['receipt_unit_cost'] === '2500.5' && (int)$savedLedger['new_qty'] === 80, "Stock adjustment commits the exact optional receipt unit cost with its matching ledger entry");
 InventoryManager::getLedger();
 InventoryManager::getLedgerCount();
 assert_test(InventoryManager::getLastLedgerDataStatus() === 'available' && InventoryManager::getLastLedgerCountStatus() === 'available', "Ledger readers expose successful populated reads separately from empty and failed queries");
 
 $wrongInwardDirection = ProductCatalog::adjustStock(1, -3, 'Invalid inward test', 'Unit Test', null, '', 'inward');
 $wrongOutwardDirection = ProductCatalog::adjustStock(1, 3, 'Invalid outward test', 'Unit Test', null, '', 'outward');
+$invalidReceiptCostPrecision = ProductCatalog::adjustStock(1, 1, 'Invalid cost test', 'Unit Test', null, '', 'inward', '1.999');
+$costOnAdjustment = ProductCatalog::adjustStock(1, 1, 'Adjustment cost test', 'Unit Test', null, '', 'adjustment', '12.00');
 $afterWrongDirectionsStock = (int)$sqlite->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn();
 $afterWrongDirectionsLedgerCount = (int)$sqlite->query('SELECT COUNT(*) FROM inventory_ledger')->fetchColumn();
 assert_test(!($wrongInwardDirection['success'] ?? true) && !($wrongOutwardDirection['success'] ?? true)
     && $afterWrongDirectionsStock === 80 && $afterWrongDirectionsLedgerCount === 1,
     "Stock movement direction must agree with its signed quantity before stock or ledger writes");
+assert_test(!($invalidReceiptCostPrecision['success'] ?? true) && !($costOnAdjustment['success'] ?? true)
+    && (int)$sqlite->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn() === 80
+    && (int)$sqlite->query('SELECT COUNT(*) FROM inventory_ledger')->fetchColumn() === 1,
+    "Receipt unit cost rejects unsupported precision and non-inward movements without changing stock");
 
 $zeroResult = ProductCatalog::adjustStock(1, 0, 'No-op');
 $overdrawResult = ProductCatalog::adjustStock(1, -100, 'Overdraw test');
@@ -307,6 +328,23 @@ assert_test(
         && !str_contains($stockInPage, 'Jai Hanuman Tex Mills')
         && !str_contains($stockInPage, 'Bhiwandi Western Hub'),
     "Stock receipt form does not prefill fictional quantities, suppliers, or warehouse balances"
+);
+$receiptCostMigration = (string)file_get_contents(__DIR__ . '/../database/migrations/2026_12_20_000003_add_receipt_unit_cost_to_inventory_ledger.sql');
+$schemaSql = (string)file_get_contents(__DIR__ . '/../database/schema.sql');
+$ledgerPage = (string)file_get_contents(__DIR__ . '/../admin/inventory/ledger.php');
+assert_test(
+    str_contains($stockInPage, 'id="inwardUnitCost"')
+        && str_contains($stockInPage, "params.append('receipt_unit_cost', unitCost)")
+        && str_contains($stockInPage, 'id="inwardReferenceInput"')
+        && str_contains($stockInPage, 'maxlength="100" placeholder="Supplier invoice or receipt number"')
+        && str_contains($productApi, "'reference_id' => 100, 'ref' => 100")
+        && str_contains($productApi, 'Stock reference must be text of 100 characters or fewer.')
+        && str_contains($ledgerPage, 'Receipt Unit Cost')
+        && str_contains($inventoryExport, 'Receipt Unit Cost (INR)')
+        && str_contains($receiptCostMigration, 'information_schema.COLUMNS')
+        && str_contains($receiptCostMigration, 'DECIMAL(12,2) NULL DEFAULT NULL')
+        && str_contains($schemaSql, '`receipt_unit_cost` DECIMAL(12,2) NULL DEFAULT NULL'),
+    "Receipt costs and invoice references flow through stock entry, append-only ledger, CSV export, and rerunnable schema migration"
 );
 $ledgerPage = (string)file_get_contents(__DIR__ . '/../admin/inventory/ledger.php');
 assert_test(

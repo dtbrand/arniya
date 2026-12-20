@@ -491,6 +491,7 @@ CREATE TABLE IF NOT EXISTS `inventory_ledger` (
     `movement_type` ENUM('inward', 'outward', 'adjustment', 'order_deduction', 'order_cancellation', 'audit') NOT NULL DEFAULT 'adjustment',
     `previous_qty` INT NOT NULL DEFAULT 0,
     `adjustment_qty` INT NOT NULL DEFAULT 0,
+    `receipt_unit_cost` DECIMAL(12,2) NULL DEFAULT NULL,
     `new_qty` INT NOT NULL DEFAULT 0,
     `reason` VARCHAR(255) NULL,
     `reference_id` VARCHAR(100) NULL,

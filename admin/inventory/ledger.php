@@ -138,14 +138,14 @@ $metrics = $inventoryAvailable ? InventoryManager::getSummaryMetrics() : null;
 
                 <div class="adm-kpi-card">
                     <div class="adm-kpi-top">
-                        <span class="adm-kpi-label">Inventory Valuation</span>
+                        <span class="adm-kpi-label">Wholesale Price Estimate</span>
                         <div class="adm-kpi-icon-box">
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
                         </div>
                     </div>
                     <div class="adm-kpi-val"><?= $metrics ? htmlspecialchars($metrics['valuation_formatted'], ENT_QUOTES, 'UTF-8') : 'N/A' ?></div>
                     <div class="adm-kpi-bottom">
-                        <span class="adm-kpi-delta up">At Wholesale Base Price</span>
+                        <span class="adm-kpi-delta up">Not an acquisition-cost valuation</span>
                     </div>
                 </div>
 
@@ -232,13 +232,14 @@ $metrics = $inventoryAvailable ? InventoryManager::getSummaryMetrics() : null;
                                 <th>Before</th>
                                 <th>Movement</th>
                                 <th>After</th>
+                                <th>Receipt Unit Cost</th>
                                 <th>Reason / Order Reference</th>
                                 <th style="text-align:right;">Auditor / Operator</th>
                             </tr>
                         </thead>
                         <tbody>
                             <?php if ($ledgerReadFailed): ?>
-                                <tr><td colspan="8" style="text-align:center; padding:36px; color:#B91C1C;">Inventory ledger data is unavailable. Check database connectivity and ledger schema.</td></tr>
+                                <tr><td colspan="9" style="text-align:center; padding:36px; color:#B91C1C;">Inventory ledger data is unavailable. Check database connectivity and ledger schema.</td></tr>
                             <?php elseif (!empty($ledgerRecords)): ?>
                                 <?php foreach ($ledgerRecords as $rec): ?>
                                     <?php
@@ -279,6 +280,15 @@ $metrics = $inventoryAvailable ? InventoryManager::getSummaryMetrics() : null;
                                         <td>
                                             <strong style="color:#181512; font-size:12.5px;"><?= (int)$rec['new_qty'] ?></strong>
                                         </td>
+                                        <td style="white-space:nowrap;">
+                                            <?php if (($rec['receipt_unit_cost'] ?? null) !== null && ($rec['receipt_unit_cost'] ?? '') !== ''): ?>
+                                                <strong style="color:#705114; font-size:12px;">₹<?= number_format((float)$rec['receipt_unit_cost'], 2) ?></strong>
+                                            <?php elseif ($mtype === 'inward'): ?>
+                                                <span style="color:#64748B; font-size:11px;">Not recorded</span>
+                                            <?php else: ?>
+                                                <span style="color:#94A3B8;">—</span>
+                                            <?php endif; ?>
+                                        </td>
                                         <td>
                                             <div style="color:#181512; font-weight:600; font-size:11.5px;"><?= htmlspecialchars($rec['reason'] ?: '—') ?></div>
                                             <?php if (!empty($rec['reference_id'])): ?>
@@ -291,10 +301,10 @@ $metrics = $inventoryAvailable ? InventoryManager::getSummaryMetrics() : null;
                                     </tr>
                                 <?php endforeach; ?>
                             <?php elseif ($ledgerReadMismatch): ?>
-                                <tr><td colspan="8" style="text-align:center; padding:36px; color:#713F12;">Ledger records changed while this page was loading. Refresh to show the current results.</td></tr>
+                                <tr><td colspan="9" style="text-align:center; padding:36px; color:#713F12;">Ledger records changed while this page was loading. Refresh to show the current results.</td></tr>
                             <?php else: ?>
                                 <tr>
-                                    <td colspan="8" style="text-align:center; padding:36px; color:#64748B;">
+                                    <td colspan="9" style="text-align:center; padding:36px; color:#64748B;">
                                         No inventory movements are recorded for the selected filters.
                                     </td>
                                 </tr>

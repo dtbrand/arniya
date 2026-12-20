@@ -110,6 +110,15 @@ $requestedVariantId = is_string($rawRequestedVariantId) && preg_match('/^[1-9][0
                             <label class="adm-form-label" style="font-weight:700; font-size:0.75rem; color:#181512; margin-bottom:4px; display:block;">Supplier / Consignor (optional)</label>
                             <input type="text" id="inwardMillInput" class="adm-form-input" maxlength="90" placeholder="Enter the actual supplier or receipt reference" style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; font-weight:600; padding:0 12px; box-sizing:border-box;">
                         </div>
+                        <div class="adm-form-group">
+                            <label class="adm-form-label" for="inwardUnitCost" style="font-weight:700; font-size:0.75rem; color:#181512; margin-bottom:4px; display:block;">Recorded unit cost (₹, optional)</label>
+                            <input type="number" id="inwardUnitCost" class="adm-form-input" min="0" max="9999999999.99" step="0.01" inputmode="decimal" placeholder="Leave blank if unknown" style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; font-weight:600; padding:0 12px; box-sizing:border-box;">
+                            <small style="display:block; margin-top:5px; color:#64748B;">Saved only as entered for this receipt. Past stock stays uncosted; this is not a P&amp;L valuation.</small>
+                        </div>
+                        <div class="adm-form-group">
+                            <label class="adm-form-label" for="inwardReferenceInput" style="font-weight:700; font-size:0.75rem; color:#181512; margin-bottom:4px; display:block;">Invoice / receipt reference (optional)</label>
+                            <input type="text" id="inwardReferenceInput" class="adm-form-input" maxlength="100" placeholder="Supplier invoice or receipt number" style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; font-weight:600; padding:0 12px; box-sizing:border-box;">
+                        </div>
                     </div>
                     
                     <div style="margin-top:20px; display:flex; justify-content:flex-end; gap:10px;">
@@ -142,12 +151,18 @@ function handleStockInward(e) {
     const qty = Number(document.getElementById('inwardQty').value);
     const supplier = document.getElementById('inwardMillInput').value.trim();
     const location = document.getElementById('inwardDepotSelect').value.trim();
+    const unitCost = document.getElementById('inwardUnitCost').value.trim();
+    const reference = document.getElementById('inwardReferenceInput').value.trim();
     const notes = [supplier && `Supplier: ${supplier}`, location && `Location note: ${location}`].filter(Boolean).join(' | ');
     const reason = notes ? `Received stock — ${notes}` : 'Received stock';
     const button = e.submitter;
     const originalButton = button ? button.innerHTML : '';
     if (!Number.isInteger(qty) || qty < 1 || qty > 1000) {
         if (typeof window.showToast === 'function') window.showToast('Enter a whole-number inward quantity from 1 to 1,000.', 'error');
+        return;
+    }
+    if (unitCost !== '' && (!/^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/.test(unitCost) || !Number.isFinite(Number(unitCost)))) {
+        if (typeof window.showToast === 'function') window.showToast('Enter a non-negative unit cost with no more than two decimal places.', 'error');
         return;
     }
     if (button) { button.disabled = true; button.textContent = 'Saving inward stock...'; }
@@ -158,6 +173,8 @@ function handleStockInward(e) {
     params.append('adjustment', qty);
     params.append('reason', reason);
     params.append('movement_type', 'inward');
+    if (reference) params.append('reference_id', reference);
+    if (unitCost !== '') params.append('receipt_unit_cost', unitCost);
     if (variantId) params.append('variant_id', variantId);
 
     window.dtAdminFetch('/api/products.php', { method: 'POST', body: params })

@@ -128,7 +128,7 @@ try {
             'border' => 100, 'blouse_piece' => 100, 'blouse' => 100, 'occasion' => 100,
             'description' => 10000, 'short_description' => 2000, 'status' => 30, 'stock_status' => 30,
             'image' => 255, 'primary_image' => 255,
-            'selling_type' => 20, 'reason' => 255, 'movement_type' => 20, 'reference_id' => 120, 'ref' => 120,
+            'selling_type' => 20, 'reason' => 255, 'movement_type' => 20, 'reference_id' => 100, 'ref' => 100,
         ];
         foreach ($productTextLimits as $field => $maxLength) {
             if (!array_key_exists($field, $data)) continue;
@@ -430,10 +430,26 @@ try {
                 echo json_encode(['success' => false, 'message' => 'Movement type does not match the quantity direction; no stock was changed.'], JSON_PRETTY_PRINT);
                 exit;
             }
+            $rawReceiptUnitCost = $data['receipt_unit_cost'] ?? null;
+            $receiptUnitCost = null;
+            if ($rawReceiptUnitCost !== null && $rawReceiptUnitCost !== '') {
+                if (!is_string($rawReceiptUnitCost) && !is_int($rawReceiptUnitCost) && !is_float($rawReceiptUnitCost)) {
+                    http_response_code(400);
+                    echo json_encode(['success' => false, 'message' => 'Receipt unit cost must be a decimal amount.'], JSON_PRETTY_PRINT);
+                    exit;
+                }
+                $rawReceiptUnitCost = trim((string)$rawReceiptUnitCost);
+                if ($movementType !== 'inward' || !preg_match('/^(?:0|[1-9][0-9]{0,9})(?:\\.[0-9]{1,2})?$/D', $rawReceiptUnitCost)) {
+                    http_response_code(400);
+                    echo json_encode(['success' => false, 'message' => 'Receipt unit cost must be a non-negative amount with at most two decimal places and can only be used for inward stock.'], JSON_PRETTY_PRINT);
+                    exit;
+                }
+                $receiptUnitCost = $rawReceiptUnitCost;
+            }
             $rawReference = $data['reference_id'] ?? ($data['ref'] ?? '');
-            if (!is_scalar($rawReference) || strlen((string)$rawReference) > 120) {
+            if (!is_scalar($rawReference) || strlen((string)$rawReference) > 100) {
                 http_response_code(400);
-                echo json_encode(['success' => false, 'message' => 'Stock reference must be text of 120 characters or fewer.'], JSON_PRETTY_PRINT);
+                echo json_encode(['success' => false, 'message' => 'Stock reference must be text of 100 characters or fewer.'], JSON_PRETTY_PRINT);
                 exit;
             }
             $ref = trim((string)$rawReference);
@@ -448,9 +464,11 @@ try {
                 echo json_encode(['success' => false, 'error' => 'invalid_variant_id', 'message' => 'Variant ID must be a positive integer.'], JSON_PRETTY_PRINT);
                 exit;
             }
-            $res = ProductCatalog::adjustStock($targetId, $delta, $reason, $operator, $variantId, $ref, $movementType);
+            $res = ProductCatalog::adjustStock($targetId, $delta, $reason, $operator, $variantId, $ref, $movementType, $receiptUnitCost);
             if (($res['error'] ?? '') === 'invalid_movement_direction') {
                 http_response_code(400);
+            } elseif (($res['error'] ?? '') === 'receipt_cost_schema_unavailable') {
+                http_response_code(503);
             }
             echo json_encode($res, JSON_PRETTY_PRINT);
             exit;

@@ -8,7 +8,7 @@ if (!is_file($__dtg)) {
 require_once $__dtg;
 
 /**
- * export.php — Warehouse Inventory & Stock Valuation Exporter
+ * export.php — Warehouse Inventory & Wholesale Price Exposure Exporter
  * DT Brand's & Jai Hanuman Tex — Master Wholesale Architecture
  */
 
@@ -55,7 +55,7 @@ if ($exportType === 'ledger') {
         exit('Inventory ledger export could not be prepared. No file was generated.');
     }
     fputs($out, "\xEF\xBB\xBF"); // UTF-8 BOM
-    fputcsv($out, ['Audit ID', 'Timestamp', 'SKU', 'Product Title', 'Movement Type', 'Previous Qty', 'Adjustment Qty', 'New Qty', 'Reason / Observation', 'Reference ID', 'Operator']);
+    fputcsv($out, ['Audit ID', 'Timestamp', 'SKU', 'Product Title', 'Movement Type', 'Previous Qty', 'Adjustment Qty', 'New Qty', 'Receipt Unit Cost (INR)', 'Reason / Observation', 'Reference ID', 'Operator']);
 
     $exportedRecords = 0;
     for ($offset = 0; $offset < $totalRecords; $offset += 1000) {
@@ -70,6 +70,7 @@ if ($exportType === 'ledger') {
                 (int)$r['previous_qty'],
                 (int)$r['adjustment_qty'],
                 (int)$r['new_qty'],
+                ($r['receipt_unit_cost'] ?? null) === null ? '' : number_format((float)$r['receipt_unit_cost'], 2, '.', ''),
                 $sanitizeCsv($r['reason'] ?? ''),
                 $sanitizeCsv($r['reference_id'] ?? ''),
                 $sanitizeCsv($r['operator'] ?? '')
@@ -94,20 +95,20 @@ if ($exportType === 'ledger') {
     exit;
 }
 
-// 2. Direct CSV Download for Current Stock Valuation
+// 2. Direct CSV Download for Current Wholesale Price Exposure Estimate
 if (isset($_GET['download']) && $_GET['download'] === '1') {
     $pdo = Database::getConnection();
     if ($pdo === null || Database::isMockMode()) {
         http_response_code(503);
         header('Content-Type: text/plain; charset=utf-8');
-        exit('Stock valuation export is unavailable until live product data can be read.');
+        exit('Wholesale-price estimate export is unavailable until live product data can be read.');
     }
     try {
         $productCount = (int)$pdo->query('SELECT COUNT(*) FROM products')->fetchColumn();
     } catch (\Throwable $e) {
         http_response_code(503);
         header('Content-Type: text/plain; charset=utf-8');
-        exit('Stock valuation export is unavailable until live product data can be read.');
+        exit('Wholesale-price estimate export is unavailable until live product data can be read.');
     }
     try {
         $allProds = ProductCatalog::getAll(true);
@@ -115,20 +116,20 @@ if (isset($_GET['download']) && $_GET['download'] === '1') {
         error_log('Inventory stock export product read failed: ' . $e->getMessage());
         http_response_code(503);
         header('Content-Type: text/plain; charset=utf-8');
-        exit('Stock valuation export is unavailable until the complete product list can be read.');
+        exit('Wholesale-price estimate export is unavailable until the complete product list can be read.');
     }
     if (count($allProds) !== $productCount) {
         http_response_code(503);
         header('Content-Type: text/plain; charset=utf-8');
-        exit('Stock valuation export is unavailable because the complete product list could not be read. No file was generated.');
+        exit('Wholesale-price estimate export is unavailable because the complete product list could not be read. No file was generated.');
     }
-    $filename = "DT_Brands_Inventory_Valuation_" . date('Y-m-d') . ".csv";
+    $filename = "DT_Brands_Wholesale_Price_Estimate_" . date('Y-m-d') . ".csv";
 
     header('Content-Type: text/csv; charset=utf-8');
     header('Content-Disposition: attachment; filename=' . $filename);
     $out = fopen('php://output', 'w');
     fputs($out, "\xEF\xBB\xBF"); // UTF-8 BOM
-    fputcsv($out, ['Product ID', 'SKU', 'Product Title', 'Category', 'Recorded Stock Units', 'Wholesale Price (INR)', 'Retail Price (INR)', 'Wholesale Price Exposure (INR)', 'Stock Status', 'Variant ID', 'Variant SKU', 'Variant Attributes', 'Variant Stock Units', 'Variant Stock Status']);
+    fputcsv($out, ['Product ID', 'SKU', 'Product Title', 'Category', 'Recorded Stock Units', 'Wholesale Price (INR)', 'Retail Price (INR)', 'Wholesale Price Estimate (INR, not acquisition valuation)', 'Stock Status', 'Variant ID', 'Variant SKU', 'Variant Attributes', 'Variant Stock Units', 'Variant Stock Status']);
 
     foreach ($allProds as $p) {
         $qty = (int)($p['stock_qty'] ?? 0);
@@ -170,7 +171,7 @@ if (isset($_GET['download']) && $_GET['download'] === '1') {
     exit;
 }
 
-$page_title = "Inventory Stock & Valuation Exporter";
+$page_title = "Inventory Stock & Wholesale Price Estimate Exporter";
 $active_nav = "inventory";
 $metricsAvailable = Database::getConnection() !== null && !Database::isMockMode();
 $metrics = ['total_skus' => null, 'total_stock_units' => null, 'valuation_formatted' => null];
@@ -206,7 +207,7 @@ if ($metricsAvailable) {
             <div class="adm-page-head" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title" style="display:flex; align-items:center; gap:8px; margin:0;">
-                        <span>Inventory Stock &amp; Valuation Exporter</span>
+                        <span>Inventory Stock &amp; Wholesale Price Estimate Exporter</span>
                         <span class="adm-badge gold" style="font-size:0.68rem;">CSV Exports</span>
                     </h1>
                     <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Generate UTF-8 CSV snapshots of saved stock and movement records. Review the exported figures before using them for accounting or external reporting.</p>
@@ -245,9 +246,9 @@ if ($metricsAvailable) {
                             <div style="margin-top:4px;">Wholesale Price Exposure: <strong style="color:#8A681F;"><?= $metricsAvailable ? htmlspecialchars($metrics['valuation_formatted'], ENT_QUOTES, 'UTF-8') : 'N/A' ?></strong></div>
                         </div>
                     </div>
-                    <button type="button" onclick="window.dtDownloadCsv('/admin/inventory/export.php?download=1', 'DT_Brands_Inventory_Valuation.csv')" class="dt-btn dt-btn-gold" style="height:40px; display:inline-flex; align-items:center; justify-content:center; gap:8px; font-size:13px; font-weight:800;">
+                    <button type="button" onclick="window.dtDownloadCsv('/admin/inventory/export.php?download=1', 'DT_Brands_Wholesale_Price_Estimate.csv')" class="dt-btn dt-btn-gold" style="height:40px; display:inline-flex; align-items:center; justify-content:center; gap:8px; font-size:13px; font-weight:800;">
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-                        <span>Download Stock Valuation CSV</span>
+                        <span>Download Wholesale Price Estimate CSV</span>
                     </button>
                 </div>
 

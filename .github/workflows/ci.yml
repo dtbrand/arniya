@@ -172,6 +172,9 @@ jobs:
       - name: Install Candidate Database Schema
         run: php database/migrate.php run
 
+      - name: Verify Receipt-Cost Migration Is Idempotent
+        run: php tests/integration/mysql_inventory_receipt_cost_migration.php
+
       - name: Verify Legacy Order Item Total Backfill
         run: php tests/integration/mysql_legacy_order_item_totals_migration.php
 

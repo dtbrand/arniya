@@ -4285,6 +4285,38 @@ run_test("Sec55.4fc: Manual stock adjustment API rejects unsupported movement ty
     return $res['status'] === 400 && str_contains($res['json']['message'] ?? '', 'Unsupported manual stock movement type');
 });
 
+run_test("Sec55.4fc1: Stock API validates receipt unit cost and restricts it to inbound stock", function() {
+    $session = [
+        'admin_logged_in' => true,
+        'admin_user' => ['id' => 1, 'role' => 'super_admin', 'name' => 'Audit Admin'],
+        'csrf_token' => 'test-csrf'
+    ];
+    $malformedCost = invoke_endpoint('api/products.php', $session, [], [
+        'action' => 'adjust_stock', 'id' => 1, 'delta' => 1, 'movement_type' => 'inward',
+        'receipt_unit_cost' => ['12.50'], 'csrf_token' => 'test-csrf'
+    ]);
+    $booleanCost = invoke_endpoint('api/products.php', $session, [], [
+        'action' => 'adjust_stock', 'id' => 1, 'delta' => 1, 'movement_type' => 'inward',
+        'receipt_unit_cost' => true, 'csrf_token' => 'test-csrf'
+    ]);
+    $costOnOutward = invoke_endpoint('api/products.php', $session, [], [
+        'action' => 'adjust_stock', 'id' => 1, 'delta' => -1, 'movement_type' => 'outward',
+        'receipt_unit_cost' => '12.50', 'csrf_token' => 'test-csrf'
+    ]);
+    $oversizedReference = invoke_endpoint('api/products.php', $session, [], [
+        'action' => 'adjust_stock', 'id' => 1, 'delta' => 1, 'movement_type' => 'inward',
+        'reference_id' => str_repeat('R', 101), 'csrf_token' => 'test-csrf'
+    ]);
+    return $malformedCost['status'] === 400
+        && str_contains($malformedCost['json']['message'] ?? '', 'decimal amount')
+        && $booleanCost['status'] === 400
+        && str_contains($booleanCost['json']['message'] ?? '', 'decimal amount')
+        && $costOnOutward['status'] === 400
+        && str_contains($costOnOutward['json']['message'] ?? '', 'only be used for inward stock')
+        && $oversizedReference['status'] === 400
+        && ($oversizedReference['json']['field'] ?? '') === 'reference_id';
+});
+
 run_test("Sec55.4fd: Stock adjustment API rejects malformed variant IDs", function() {
     $session = [
         'admin_logged_in' => true,
