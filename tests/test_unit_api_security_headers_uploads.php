@@ -706,6 +706,22 @@ run_test("Sec55.4m4: System toggles reject missing or malformed boolean state be
         && !str_contains($api, "(bool)(\$_POST['enabled'] ?? false)");
 });
 
+run_test("Sec55.4m4a: Feature-flag API distinguishes an empty registry from a failed registry read", function() {
+    $session = [
+        'admin_logged_in' => true,
+        'admin_user' => ['id' => 1, 'role' => 'super_admin'],
+        'csrf_token' => 'system-flag-read-test-csrf',
+    ];
+    $res = invoke_endpoint('api/system.php', $session, ['action' => 'feature_flags'], [], [], [
+        'CREATE TABLE feature_flags (id INTEGER PRIMARY KEY, flag_key TEXT NOT NULL)',
+    ]);
+    return $res['status'] === 200
+        && ($res['json']['success'] ?? false) === true
+        && ($res['json']['available'] ?? false) === true
+        && ($res['json']['read_status'] ?? '') === 'query_error'
+        && ($res['json']['flags'] ?? null) === [];
+});
+
 run_test("Sec55.4m5: System Governance validates text fields before dispatch and re-auth", function() {
     $csrf = 'system-text-test-csrf';
     $session = [

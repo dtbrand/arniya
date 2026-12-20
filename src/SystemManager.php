@@ -1674,40 +1674,51 @@ HTML;
     // =========================================================================
 
     /**
-     * Retrieve feature flags list
+     * Read registered flags without collapsing a failed query into a real empty registry.
+     * @return array{status:'database'|'query_error'|'demo'|'unavailable',flags:array<string,array<string,mixed>>}
+     */
+    public function getFeatureFlagsReadResult(?string $category = null): array
+    {
+        if (!$this->databaseAvailable()) {
+            return ['status' => Database::isDemoMode() ? 'demo' : 'unavailable', 'flags' => []];
+        }
+
+        try {
+            $sql = 'SELECT * FROM `feature_flags`';
+            $params = [];
+            if ($category !== null) {
+                $sql .= ' WHERE `category` = ?';
+                $params[] = $category;
+            }
+            $sql .= ' ORDER BY `category` ASC, `flag_key` ASC';
+            $stmt = $this->pdo->prepare($sql);
+            $stmt->execute($params);
+            $flags = [];
+            while ($row = $stmt->fetch(\PDO::FETCH_ASSOC)) {
+                $flags[$row['flag_key']] = [
+                    'id' => (int)$row['id'],
+                    'title' => $row['title'],
+                    'description' => $row['description'],
+                    'is_enabled' => (int)$row['is_enabled'],
+                    'category' => $row['category'],
+                    'runtime_wired' => (string)$row['flag_key'] === 'maintenance_mode',
+                    'updated_at' => $row['updated_at']
+                ];
+            }
+            return ['status' => 'database', 'flags' => $flags];
+        } catch (\Throwable $e) {
+            error_log('SystemManager feature flag read failed: ' . $e->getMessage());
+            return ['status' => 'query_error', 'flags' => []];
+        }
+    }
+
+    /**
+     * Retrieve feature flags list for legacy callers.
      * @return array<string,array<string,mixed>>
      */
     public function getFeatureFlags(?string $category = null): array
     {
-        $flags = [];
-
-        if (!$this->databaseAvailable()) return [];
-        if ($this->databaseAvailable()) {
-            try {
-                $sql = 'SELECT * FROM `feature_flags`';
-                $params = [];
-                if ($category !== null) {
-                    $sql .= ' WHERE `category` = ?';
-                    $params[] = $category;
-                }
-                $sql .= ' ORDER BY `category` ASC, `flag_key` ASC';
-                $stmt = $this->pdo->prepare($sql);
-                $stmt->execute($params);
-                while ($row = $stmt->fetch(\PDO::FETCH_ASSOC)) {
-                    $flags[$row['flag_key']] = [
-                        'id' => (int)$row['id'],
-                        'title' => $row['title'],
-                        'description' => $row['description'],
-                        'is_enabled' => (int)$row['is_enabled'],
-                        'category' => $row['category'],
-                        'runtime_wired' => (string)$row['flag_key'] === 'maintenance_mode',
-                        'updated_at' => $row['updated_at']
-                    ];
-                }
-            } catch (\Throwable $e) {}
-        }
-
-        return $flags;
+        return $this->getFeatureFlagsReadResult($category)['flags'];
     }
 
     /**

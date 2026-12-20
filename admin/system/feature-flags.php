@@ -19,8 +19,15 @@ $sm    = SystemManager::getInstance();
 $csrf  = $_SESSION['csrf_token'] ?? bin2hex(random_bytes(16));
 $_SESSION['csrf_token'] = $csrf;
 
-$flags = $sm->getFeatureFlags();
-$flagsTableAvailable = $sm->isSystemTableAvailable('feature_flags');
+$flagReadResult = $sm->getFeatureFlagsReadResult();
+$flags = $flagReadResult['flags'];
+$flagReadStatus = $flagReadResult['status'];
+$flagEmptyTitle = match ($flagReadStatus) {
+    'database' => 'No Feature Flag Records Found',
+    'query_error' => 'Feature Flag Registry Could Not Be Read',
+    'demo' => 'Feature Flag Registry Unavailable in Demo Mode',
+    default => 'Feature Flag Registry Unavailable',
+};
 
 // Group by category
 $grouped = [];
@@ -59,8 +66,12 @@ $page_title    = 'Feature Flags — DT Brand\'s';
                     <p class="adm-page-subtitle" style="margin:4px 0 0;color:#64748B;font-size:.82rem;">Review stored flag values and whether application code currently consumes them.</p>
                 </div>
                 <div style="display:flex;gap:8px;align-items:center;">
-                    <span class="sys-health-badge pass" style="font-size:.68rem;"><?= count(array_filter($flags, fn($f) => !empty($f['is_enabled']))) ?> Enabled in registry</span>
-                    <span class="sys-health-badge" style="font-size:.68rem;background:#F1F5F9;color:#64748B;"><?= count(array_filter($flags, fn($f) => empty($f['is_enabled']))) ?> Disabled in registry</span>
+                    <?php if ($flagReadStatus === 'database'): ?>
+                        <span class="sys-health-badge pass" style="font-size:.68rem;"><?= count(array_filter($flags, fn($f) => !empty($f['is_enabled']))) ?> Enabled in registry</span>
+                        <span class="sys-health-badge" style="font-size:.68rem;background:#F1F5F9;color:#64748B;"><?= count(array_filter($flags, fn($f) => empty($f['is_enabled']))) ?> Disabled in registry</span>
+                    <?php else: ?>
+                        <span class="sys-health-badge warn" role="status" style="font-size:.68rem;">Registry counts unavailable</span>
+                    <?php endif; ?>
                     <a href="/admin/system/" class="sys-btn-pale">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="15 18 9 12 15 6"/></svg>
                         Suite
@@ -72,8 +83,18 @@ $page_title    = 'Feature Flags — DT Brand\'s';
             <div class="sys-card">
                 <div class="sys-card-body" style="text-align:center;padding:40px;color:#94A3B8;">
                     <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="margin:0 auto 12px;display:block;color:#CBD5E1;"><line x1="4" y1="9" x2="20" y2="9"/><line x1="4" y1="15" x2="20" y2="15"/><line x1="10" y1="3" x2="8" y2="21"/><line x1="16" y1="3" x2="14" y2="21"/></svg>
-                    <div style="font-size:14px;font-weight:700;color:#64748B;margin-bottom:6px;"><?= $flagsTableAvailable ? 'No Feature Flag Records Found' : 'Feature Flag Table Unavailable' ?></div>
-                    <div style="font-size:12.5px;"><?= $flagsTableAvailable ? 'Create feature flag records through the approved migration or administration workflow.' : 'The database does not currently expose the feature_flags table.' ?></div>
+                    <div style="font-size:14px;font-weight:700;color:#64748B;margin-bottom:6px;"><?= htmlspecialchars($flagEmptyTitle) ?></div>
+                    <div style="font-size:12.5px;">
+                        <?php if ($flagReadStatus === 'database'): ?>
+                            The database returned no saved feature-flag rows.
+                        <?php elseif ($flagReadStatus === 'query_error'): ?>
+                            The registry query failed. The saved flag count is unknown; check the database schema and read permissions.
+                        <?php elseif ($flagReadStatus === 'demo'): ?>
+                            Feature-flag registry data is not available in demo mode.
+                        <?php else: ?>
+                            The database is unavailable, so the saved flag count is unknown.
+                        <?php endif; ?>
+                    </div>
                 </div>
             </div>
             <?php else: ?>

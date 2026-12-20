@@ -186,7 +186,13 @@ if ($method === 'GET') {
 
         // ── Feature flags list ───────────────────────────
         case 'feature_flags':
-            echo json_encode(['success' => true, 'available' => $sm->isDatabaseAvailable(), 'flags' => $sm->getFeatureFlags()]);
+            $flagReadResult = $sm->getFeatureFlagsReadResult();
+            echo json_encode([
+                'success' => true,
+                'available' => $sm->isDatabaseAvailable(),
+                'read_status' => $flagReadResult['status'],
+                'flags' => $flagReadResult['flags'],
+            ]);
             break;
 
         // ── Storage usage ────────────────────────────────
