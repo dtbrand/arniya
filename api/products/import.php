@@ -20,9 +20,11 @@ header('Content-Type: application/json; charset=utf-8');
 
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/ProductCatalog.php';
+require_once __DIR__ . '/../../src/ProductImportCsv.php';
 require_once __DIR__ . '/../_guard.php';
 
 use DTBrand\Database;
+use DTBrand\ProductImportCsv;
 use DTBrand\ProductCatalog;
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -86,16 +88,14 @@ if ($header === false || count($header) === 0) {
     echo json_encode(['success' => false, 'message' => 'The file is empty or missing a header row.']);
     exit;
 }
-$map = [];
-foreach ($header as $i => $col) {
-    $key = strtolower(trim((string)$col));
-    // Product exports include a UTF-8 BOM for spreadsheet compatibility.
-    // Remove it from the first column name so exported CSVs can be re-imported.
-    if ($i === 0) {
-        $key = preg_replace('/^\xEF\xBB\xBF/', '', $key) ?? $key;
-    }
-    $map[$key] = $i;
+$headerMapping = ProductImportCsv::mapHeaders($header);
+if ($headerMapping['error'] !== null) {
+    fclose($handle);
+    http_response_code(400);
+    echo json_encode(['success' => false, 'message' => $headerMapping['error']]);
+    exit;
 }
+$map = $headerMapping['map'];
 $hasTitleColumn = count(array_intersect(['title', 'name', 'product_title', 'product name'], array_keys($map))) > 0;
 $hasPriceColumn = count(array_intersect(['retail_price', 'price', 'selling_price'], array_keys($map))) > 0;
 if (!$hasTitleColumn || !$hasPriceColumn) {

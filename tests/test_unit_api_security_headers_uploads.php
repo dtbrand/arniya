@@ -5396,13 +5396,23 @@ run_test("Sec59.1b0a: Product export rejects malformed scopes, selectors, and me
 run_test("Sec59.1b1: Product CSV importer strips the export BOM from its first header", function() {
     $exportApi = (string)file_get_contents(__DIR__ . '/../api/products/export.php');
     $importApi = (string)file_get_contents(__DIR__ . '/../api/products/import.php');
+    $importHeaders = (string)file_get_contents(__DIR__ . '/../src/ProductImportCsv.php');
     $headers = str_getcsv("\xEF\xBB\xBFtitle,sku", ',', '"', '');
     $firstKey = strtolower(trim((string)($headers[0] ?? '')));
     $firstKey = preg_replace('/^\xEF\xBB\xBF/', '', $firstKey) ?? $firstKey;
     return str_contains($exportApi, 'fwrite($out, "\\xEF\\xBB\\xBF")')
-        && str_contains($importApi, 'if ($i === 0)')
-        && str_contains($importApi, "preg_replace('/^\\xEF\\xBB\\xBF/'")
+        && str_contains($importApi, 'ProductImportCsv::mapHeaders($header)')
+        && str_contains($importHeaders, "preg_replace('/^\\xEF\\xBB\\xBF/'")
         && $firstKey === 'title';
+});
+
+run_test("Sec59.1b14: Product CSV import rejects duplicate and ambiguous field headers before database access", function() {
+    $importApi = (string)file_get_contents(__DIR__ . '/../api/products/import.php');
+    $importHeaders = (string)file_get_contents(__DIR__ . '/../src/ProductImportCsv.php');
+    return str_contains($importApi, 'ProductImportCsv::mapHeaders($header)')
+        && str_contains($importHeaders, 'CSV headers must be unique after case and whitespace normalization')
+        && str_contains($importHeaders, 'CSV includes more than one column for ')
+        && strpos($importApi, "if (\$headerMapping['error'] !== null)") < strpos($importApi, '$pdo = Database::getConnection()');
 });
 
 run_test("Sec59.1b3: Product CSV import enforces the advertised file and batch limits before writes", function() {
