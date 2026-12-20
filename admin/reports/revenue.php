@@ -56,6 +56,7 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
     <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700;800&family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/admin/assets/css/admin.css?v=<?= @filemtime(__DIR__ . '/../assets/css/admin.css') ?: '3.2.1' ?>">
     <link rel="stylesheet" href="/admin/reports/reports.css?v=<?= @filemtime(__DIR__ . '/reports.css') ?: '3.2.1' ?>">
+    <link rel="stylesheet" href="/admin/reports/report-range-controls.css?v=<?= @filemtime(__DIR__ . '/report-range-controls.css') ?: '1' ?>">
 </head>
 <body>
 <div class="adm-layout">

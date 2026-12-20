@@ -237,7 +237,7 @@ assertTest(str_contains($reportsIndex, '$salesUnavailable') && str_contains($rep
 $salesPage = file_get_contents(__DIR__ . '/../admin/reports/sales.php');
 $ordersPage = file_get_contents(__DIR__ . '/../admin/reports/orders.php');
 $reportsApiSource = file_get_contents(__DIR__ . '/../api/reports.php');
-$reportsCss = file_get_contents(__DIR__ . '/../admin/reports/reports.css');
+$reportRangeCss = file_get_contents(__DIR__ . '/../admin/reports/report-range-controls.css');
 $reportManagerSource = file_get_contents(__DIR__ . '/../src/ReportManager.php');
 $exportStudioPage = file_get_contents(__DIR__ . '/../admin/reports/export.php');
 $productsPage = file_get_contents(__DIR__ . '/../admin/reports/products.php');
@@ -309,25 +309,38 @@ assertTest(str_contains($productsPage, 'Product report data could not be loaded'
 assertTest(str_contains($productsPage, 'Recorded Order Item Total') && !str_contains($productsPage, 'Subtotal') && str_contains($reportManagerSource, 'Recorded Order Item Total (INR)') && !str_contains($reportManagerSource, 'Recorded Order Item Subtotal (INR)'), "Product page and CSV label the canonical total_price values as order item totals");
 assertTest(str_contains($productsPage, 'Lifetime Volume Band') && str_contains($productsPage, 'Recorded Purchase Cost') && !str_contains($productsPage, 'stock turn velocity'), "Product report labels lifetime unit bands and does not claim an unavailable stock turn or cost");
 assertTest(str_contains($revenuePage, 'Revenue records could not be loaded') && str_contains($revenuePage, '$revenueUnavailable'), "Revenue report exposes failed and unavailable source states");
-$supportedRevenueRanges = [];
-$revenueRangeOptions = [];
-$revenueRangeSourceStart = strpos($revenuePage, $rangeSourcePrefix);
-if ($revenueRangeSourceStart !== false) {
-    $revenueRangeSourceStart += strlen($rangeSourcePrefix);
-    $revenueRangeSourceEnd = strpos($revenuePage, "], 'all')", $revenueRangeSourceStart);
-    $revenueRangeSource = $revenueRangeSourceEnd === false ? '' : substr($revenuePage, $revenueRangeSourceStart, $revenueRangeSourceEnd - $revenueRangeSourceStart);
-    preg_match_all("/'([^']+)'/", $revenueRangeSource, $supportedRevenueRangeValues);
-    $supportedRevenueRanges = $supportedRevenueRangeValues[1] ?? [];
+$extractReportRanges = static function (string $source) use ($rangeSourcePrefix): array {
+    $supportedRanges = [];
+    $visibleRanges = [];
+    $rangeSourceStart = strpos($source, $rangeSourcePrefix);
+    if ($rangeSourceStart !== false) {
+        $rangeSourceStart += strlen($rangeSourcePrefix);
+        $rangeSourceEnd = strpos($source, "], 'all')", $rangeSourceStart);
+        $rangeSource = $rangeSourceEnd === false ? '' : substr($source, $rangeSourceStart, $rangeSourceEnd - $rangeSourceStart);
+        preg_match_all("/'([^']+)'/", $rangeSource, $supportedRangeMatches);
+        $supportedRanges = $supportedRangeMatches[1] ?? [];
+    }
+    if (preg_match('/<div class="dt-report-pill-group">(.*?)<\/div>/s', $source, $rangeGroupMatch) === 1) {
+        preg_match_all('/\bdata-range="([^"]+)"/', $rangeGroupMatch[1], $visibleRangeMatches);
+        $visibleRanges = $visibleRangeMatches[1] ?? [];
+    }
+    return [$supportedRanges, $visibleRanges];
+};
+foreach ([
+    'Reports dashboard' => $reportsIndex,
+    'Sales' => $salesPage,
+    'Orders' => $ordersPage,
+    'Revenue & P&L' => $revenuePage,
+    'Payments' => $paymentsPage,
+    'Shipping' => $shippingPage,
+] as $reportName => $reportPageSource) {
+    [$supportedRanges, $visibleRanges] = $extractReportRanges($reportPageSource);
+    assertTest(
+        $supportedRanges !== [] && $supportedRanges === $visibleRanges && str_contains($reportPageSource, '/admin/reports/report-range-controls.css'),
+        "{$reportName} exposes all supported date ranges and loads responsive controls"
+    );
 }
-if (preg_match('/<div class="dt-report-pill-group">(.*?)<\/div>/s', $revenuePage, $revenueRangeGroupMatch) === 1) {
-    preg_match_all('/\bdata-range="([^"]+)"/', $revenueRangeGroupMatch[1], $revenueRangeButtonValues);
-    $revenueRangeOptions = $revenueRangeButtonValues[1] ?? [];
-}
-assertTest(
-    $supportedRevenueRanges !== [] && $supportedRevenueRanges === $revenueRangeOptions,
-    "Revenue & P&L exposes every backend-supported date range, including yesterday, last month, and YTD"
-);
-assertTest(str_contains($reportsCss, '.dt-report-pill-group {') && str_contains($reportsCss, 'flex-wrap: wrap;') && str_contains($reportsCss, 'max-width: 100%;') && str_contains($reportsCss, 'min-height: 36px;'), "Report date-range controls wrap within mobile width and meet the touch-target height");
+assertTest(str_contains($reportRangeCss, '.dt-report-pill-group {') && str_contains($reportRangeCss, 'flex-wrap: wrap;') && str_contains($reportRangeCss, 'max-width: 100%;') && str_contains($reportRangeCss, 'min-height: 38px;'), "Report date-range controls wrap within mobile width and meet the touch-target height");
 assertTest(str_contains($inventoryPage, 'Inventory data could not be loaded') && str_contains($inventoryPage, '$reportUnavailable'), "Inventory report displays a clear source error instead of zero stock");
 assertTest(str_contains($inventoryPage, 'current-stock cost value is unavailable') && str_contains($inventoryPage, 'Listed Price Exposure'), "Inventory report distinguishes listed-price exposure from reconciled stock cost");
 assertTest(str_contains($customersPage, 'Customer report data could not be loaded') && str_contains($customersPage, '$reportUnavailable'), "Customer report displays a clear source error instead of an empty customer list");

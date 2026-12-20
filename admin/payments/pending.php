@@ -37,6 +37,7 @@ if ($validatedPage !== false) {
 $pendingReadStatus = 'unavailable';
 $canApprovePayments = AdminSecurityManager::checkCurrentPermission('payments', 'approve');
 $pageCsrfToken = function_exists('dt_csrf_token') ? dt_csrf_token() : (string)($_SESSION['csrf_token'] ?? '');
+$pendingQueueFilter = "p.`status` IN ('pending', 'authorized') OR (p.`status` = 'captured' AND p.`gateway` = 'direct_upi' AND o.`payment_status` = 'pending' AND o.`payment_method` IN ('direct_upi', 'upi') AND p.`notes` LIKE '%Manually verified via admin UPI verification%')";
 
 if (!$canApprovePayments) {
     http_response_code(403);
@@ -47,17 +48,17 @@ if (Database::isDemoMode() && ($pdo === null || Database::isMockMode())) {
     $pendingReadStatus = 'demo';
 } elseif ($pdo !== null && !Database::isMockMode()) {
     try {
-        $countStmt = $pdo->query("SELECT COUNT(*) FROM `payment_transactions` WHERE `status` IN ('pending', 'authorized')");
+        $countStmt = $pdo->query("SELECT COUNT(*) FROM `payment_transactions` AS p LEFT JOIN `orders` AS o ON o.`order_number` = p.`order_number` WHERE ({$pendingQueueFilter})");
         $pendingCount = (int)$countStmt->fetchColumn();
         $pendingTotalPages = max(1, (int)ceil($pendingCount / $pendingPageSize));
         $pendingPage = min($pendingPage, $pendingTotalPages);
         $pendingOffset = ($pendingPage - 1) * $pendingPageSize;
 
         $stmt = $pdo->prepare("
-            SELECT p.*, o.`payment_status` AS `order_payment_status`, o.`payment_method` AS `order_payment_method`
+            SELECT p.*, o.`payment_status` AS `order_payment_status`, o.`payment_method` AS `order_payment_method`, o.`total_amount` AS `order_total_amount`
             FROM `payment_transactions` AS p
             LEFT JOIN `orders` AS o ON o.`order_number` = p.`order_number`
-            WHERE p.`status` IN ('pending', 'authorized')
+            WHERE ({$pendingQueueFilter})
             ORDER BY p.`id` DESC
             LIMIT :limit OFFSET :offset
         ");
@@ -95,9 +96,9 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title">
                         <span>Pending Payments &amp; UTR Verification</span>
-                        <span class="adm-badge gold"><?= $pendingReadStatus === 'database' ? number_format($pendingCount) : '—' ?> Pending</span>
+                        <span class="adm-badge gold"><?= $pendingReadStatus === 'database' ? number_format($pendingCount) : '—' ?> Needs Review</span>
                     </h1>
-                    <p class="adm-page-subtitle">Verify customer-submitted 12-digit UPI UTR references, NEFT Bank Wire, and pending online gateways.</p>
+                    <p class="adm-page-subtitle">Verify pending UPI and gateway references, and retry order reconciliation for captured Direct UPI transactions that previously could not finish inventory or audit checks.</p>
                 </div>
                 <div class="adm-page-actions">
                     <a href="/admin/payments/" class="dt-btn dt-btn-pale" style="text-decoration:none; height:32px; font-size:12px; font-weight:700; display:inline-flex; align-items:center; gap:6px;">
@@ -126,7 +127,7 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
 
             <div class="adm-table-card">
                 <div class="adm-table-toolbar">
-                    <div><h3 style="font-family:var(--adm-font-serif); font-size:1.05rem; font-weight:800; margin:0;">Pending UTR &amp; Gateway Audit Queue</h3></div>
+                    <div><h3 style="font-family:var(--adm-font-serif); font-size:1.05rem; font-weight:800; margin:0;">Pending &amp; Reconciliation Queue</h3></div>
                 </div>
                 <div class="adm-table-responsive">
                     <table class="adm-table">
@@ -136,6 +137,7 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                                 <th>Order Number</th>
                                 <th>Customer</th>
                                 <th>Gateway</th>
+                                <th>Transaction State</th>
                                 <th>Amount</th>
                                 <th>UTR / Reference</th>
                                 <th>Date &amp; Time</th>
@@ -145,6 +147,20 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                         <tbody>
                             <?php if (!empty($pendingTransactions)): ?>
                                 <?php foreach ($pendingTransactions as $tx): ?>
+                                    <?php
+                                        $transactionStatus = strtolower((string)($tx['status'] ?? ''));
+                                        $transactionGateway = strtolower((string)($tx['gateway'] ?? ''));
+                                        $hasValidUtr = preg_match('/^\d{12}$/', (string)($tx['utr_reference'] ?? '')) === 1;
+                                        $isCapturedRecovery = $transactionStatus === 'captured'
+                                            && $transactionGateway === 'direct_upi'
+                                            && strtoupper((string)($tx['currency'] ?? '')) === 'INR'
+                                            && str_contains((string)($tx['notes'] ?? ''), 'Manually verified via admin UPI verification')
+                                            && strtolower((string)($tx['order_payment_status'] ?? '')) === 'pending'
+                                            && in_array(strtolower((string)($tx['order_payment_method'] ?? '')), ['direct_upi', 'upi'], true)
+                                            && $hasValidUtr
+                                            && isset($tx['order_total_amount'])
+                                            && (int)round((float)($tx['amount'] ?? 0) * 100) === (int)round((float)$tx['order_total_amount'] * 100);
+                                    ?>
                                     <tr>
                                         <td>#<?= $tx['id'] ?></td>
                                         <td><strong><?= htmlspecialchars($tx['order_number']) ?></strong></td>
@@ -155,6 +171,11 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                                         <td>
                                             <span class="adm-badge <?= $tx['gateway'] === 'direct_upi' ? 'gold' : 'blue' ?>">
                                                 <?= strtoupper(htmlspecialchars($tx['gateway'])) ?>
+                                            </span>
+                                        </td>
+                                        <td>
+                                            <span class="adm-badge <?= $transactionStatus === 'captured' ? 'gold' : 'blue' ?>">
+                                                <?= htmlspecialchars(ucfirst($transactionStatus !== '' ? $transactionStatus : 'Unknown')) ?>
                                             </span>
                                         </td>
                                         <td><strong style="color:#8A681F;"><?= $rupeeSvg ?> <?= number_format((float)$tx['amount'], 2) ?></strong></td>
@@ -175,17 +196,20 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                                                 <span style="color:#92400E; font-size:0.75rem; font-weight:700;">Order state blocks approval</span>
                                             <?php elseif (!in_array(strtolower((string)($tx['order_payment_method'] ?? '')), ['direct_upi', 'upi'], true)): ?>
                                                 <span style="color:#92400E; font-size:0.75rem; font-weight:700;">Order payment method mismatch</span>
-                                            <?php elseif (($tx['gateway'] ?? '') === 'direct_upi' && preg_match('/^\d{12}$/', (string)($tx['utr_reference'] ?? ''))): ?>
+                                            <?php elseif ($transactionGateway === 'direct_upi' && $hasValidUtr && (in_array($transactionStatus, ['pending', 'authorized'], true) || $isCapturedRecovery)): ?>
                                             <form class="upi-approval-form" style="margin:0;">
                                                 <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($pageCsrfToken, ENT_QUOTES, 'UTF-8') ?>">
                                                 <input type="hidden" name="transaction_id" value="<?= (int)$tx['id'] ?>">
                                                 <input type="hidden" name="order_number" value="<?= htmlspecialchars($tx['order_number']) ?>">
                                                 <input type="hidden" name="utr_reference" value="<?= htmlspecialchars($tx['utr_reference'] ?? '') ?>">
+                                                <input type="hidden" name="operation" value="<?= $isCapturedRecovery ? 'retry_reconciliation' : 'approve' ?>">
                                                 <button type="submit" class="dt-btn dt-btn-gold dt-btn-sm" style="padding:4px 10px; font-size:0.75rem; display:inline-flex; align-items:center; gap:5px;">
                                                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                                                    <span>Approve &amp; Mark Paid</span>
+                                                    <span><?= $isCapturedRecovery ? 'Retry Reconciliation' : 'Approve &amp; Mark Paid' ?></span>
                                                 </button>
                                             </form>
+                                            <?php elseif ($transactionStatus === 'captured'): ?>
+                                                <span style="color:#92400E; font-size:0.75rem; font-weight:700;">Captured UPI evidence needs order, UTR, currency, or amount review; retry is blocked</span>
                                             <?php else: ?>
                                                 <span style="color:#64748B; font-size:0.75rem;">Awaiting verified gateway or UTR</span>
                                             <?php endif; ?>
@@ -194,9 +218,9 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                                 <?php endforeach; ?>
                             <?php else: ?>
                                 <tr>
-                                    <td colspan="8" style="text-align:center; padding:35px; color:#64748B;">
+                                    <td colspan="9" style="text-align:center; padding:35px; color:#64748B;">
                                         <?php if ($pendingReadStatus === 'database' && $pendingCount === 0): ?>
-                                            No pending transaction rows were found in the live queue.
+                                            No pending or recoverable transaction rows were found in the live queue.
                                         <?php elseif ($pendingReadStatus === 'database'): ?>
                                             The queue changed while loading this page. Refresh to see the latest pending transactions.
                                         <?php elseif ($pendingReadStatus === 'demo'): ?>
@@ -216,7 +240,7 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                     <?php $pendingFirstRow = ($pendingPage - 1) * $pendingPageSize + 1; ?>
                     <?php $pendingLastRow = min($pendingFirstRow + count($pendingTransactions) - 1, $pendingCount); ?>
                     <nav aria-label="Pending payment pages" style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; padding:14px 16px; border-top:1px solid #E2E8F0;">
-                        <span style="color:#64748B; font-size:0.8rem; font-weight:600;">Showing <?= number_format($pendingFirstRow) ?>–<?= number_format($pendingLastRow) ?> of <?= number_format($pendingCount) ?> pending transactions</span>
+                        <span style="color:#64748B; font-size:0.8rem; font-weight:600;">Showing <?= number_format($pendingFirstRow) ?>–<?= number_format($pendingLastRow) ?> of <?= number_format($pendingCount) ?> review transactions</span>
                         <div style="display:flex; flex-wrap:wrap; gap:8px;">
                             <?php if ($pendingPage > 1): ?>
                                 <a class="dt-btn dt-btn-pale" href="?page=<?= $pendingPage - 1 ?>" aria-label="Previous pending payment page">Previous</a>
@@ -289,6 +313,7 @@ document.querySelectorAll('.upi-approval-form').forEach((form) => {
                     transaction_id: fields.get('transaction_id'),
                     order_number: fields.get('order_number'),
                     utr_reference: fields.get('utr_reference'),
+                    operation: fields.get('operation'),
                     csrf_token: fields.get('csrf_token')
                 })
             });

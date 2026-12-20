@@ -44,8 +44,11 @@ dt_api_require_csrf($data['csrf_token'] ?? null, $data);
 $orderNumberValue = $data['order_number'] ?? '';
 $utrReferenceValue = $data['utr_reference'] ?? '';
 $transactionIdValue = $data['transaction_id'] ?? null;
+$operationValue = $data['operation'] ?? 'approve';
 if ((!is_string($orderNumberValue) && !is_int($orderNumberValue))
     || !is_string($utrReferenceValue)
+    || !is_string($operationValue)
+    || !in_array($operationValue, ['approve', 'retry_reconciliation'], true)
     || ($transactionIdValue !== null
         && !(is_int($transactionIdValue) && $transactionIdValue > 0)
         && !(is_string($transactionIdValue) && preg_match('/^[1-9][0-9]{0,9}$/D', $transactionIdValue)))) {
@@ -56,10 +59,17 @@ if ((!is_string($orderNumberValue) && !is_int($orderNumberValue))
 $orderNumber = trim((string)$orderNumberValue);
 $utrReference = trim($utrReferenceValue);
 $transactionId = (int)($transactionIdValue ?? 0);
+$operation = $operationValue;
+$manualUtrNote = 'Manually verified via admin UPI verification';
 
 if ($orderNumber === '' || strlen($orderNumber) > 50 || $utrReference === '' || $transactionId > 2147483647) {
     http_response_code(400);
     echo json_encode(['success' => false, 'message' => 'A valid order number of at most 50 characters and a UTR reference are required']);
+    exit;
+}
+if ($operation === 'retry_reconciliation' && $transactionId <= 0) {
+    http_response_code(400);
+    echo json_encode(['success' => false, 'message' => 'A saved transaction ID is required to retry captured UPI reconciliation.']);
     exit;
 }
 
@@ -175,14 +185,19 @@ try {
     }
 
     if ($transactionId > 0) {
-        $selectedStmt = $db->prepare('SELECT id, order_number, gateway, amount, utr_reference, status FROM payment_transactions WHERE id = ? AND order_number = ? LIMIT 1');
+        $selectedStmt = $db->prepare('SELECT id, order_number, gateway, amount, currency, utr_reference, status, notes FROM payment_transactions WHERE id = ? AND order_number = ? LIMIT 1');
         $selectedStmt->execute([$transactionId, $orderNumber]);
         $selectedTransaction = $selectedStmt->fetch(\PDO::FETCH_ASSOC);
+        $selectedStatus = strtolower((string)($selectedTransaction['status'] ?? ''));
+        $allowedSelectedStatuses = $operation === 'retry_reconciliation' ? ['captured'] : ['pending', 'authorized'];
         if (!$selectedTransaction
             || strtolower((string)$selectedTransaction['gateway']) !== 'direct_upi'
-            || !in_array(strtolower((string)$selectedTransaction['status']), ['pending', 'authorized'], true)
+            || !in_array($selectedStatus, $allowedSelectedStatuses, true)
             || (string)$selectedTransaction['utr_reference'] !== $utrReference
-            || (int)round((float)$selectedTransaction['amount'] * 100) !== (int)round((float)$order['total_amount'] * 100)) {
+            || strtoupper((string)($selectedTransaction['currency'] ?? '')) !== 'INR'
+            || (int)round((float)$selectedTransaction['amount'] * 100) !== (int)round((float)$order['total_amount'] * 100)
+            || ($operation === 'retry_reconciliation'
+                && !str_contains((string)($selectedTransaction['notes'] ?? ''), $manualUtrNote))) {
             http_response_code(409);
             echo json_encode(['success' => false, 'message' => 'The selected UPI transaction no longer matches this unpaid order and its submitted UTR. Refresh the queue and try again.']);
             exit;
@@ -191,26 +206,48 @@ try {
     
     // Reuse a previously verified row for this order so an inventory retry
     // does not create a second captured transaction with the same UTR.
-    $stmt = $db->prepare('SELECT id, order_number, gateway, amount FROM payment_transactions WHERE utr_reference = ? ORDER BY id DESC LIMIT 1');
+    $stmt = $db->prepare('SELECT id, order_number, gateway, amount, currency, status, notes FROM payment_transactions WHERE utr_reference = ? ORDER BY id DESC LIMIT 1');
     $stmt->execute([$utrReference]);
     $existingUtr = $stmt->fetch(\PDO::FETCH_ASSOC);
     if ($existingUtr && ((string)$existingUtr['order_number'] !== $orderNumber
         || strtolower((string)$existingUtr['gateway']) !== 'direct_upi'
+        || strtoupper((string)($existingUtr['currency'] ?? '')) !== 'INR'
         || (int)round((float)$existingUtr['amount'] * 100) !== (int)round((float)$order['total_amount'] * 100))) {
         http_response_code(409);
         echo json_encode(['success' => false, 'message' => 'This UTR is linked to another transaction or its amount does not match this order.']);
         exit;
     }
+    $existingUtrStatus = strtolower((string)($existingUtr['status'] ?? ''));
+    if ($existingUtr && !in_array($existingUtrStatus, ['pending', 'authorized', 'captured'], true)) {
+        http_response_code(409);
+        echo json_encode(['success' => false, 'message' => 'This UTR belongs to a closed transaction and cannot be reused for order reconciliation.']);
+        exit;
+    }
+    if ($existingUtr && (($operation === 'retry_reconciliation'
+            && ($existingUtrStatus !== 'captured'
+                || strtoupper((string)($existingUtr['currency'] ?? '')) !== 'INR'
+                || !str_contains((string)($existingUtr['notes'] ?? ''), $manualUtrNote)))
+        || ($operation !== 'retry_reconciliation' && $existingUtrStatus === 'captured'))) {
+        http_response_code(409);
+        echo json_encode(['success' => false, 'message' => 'Captured UPI evidence can be retried only through the matching reconciliation action.']);
+        exit;
+    }
+    if ($transactionId > 0 && (!$existingUtr || (int)$existingUtr['id'] !== $transactionId)) {
+        http_response_code(409);
+        echo json_encode(['success' => false, 'message' => 'The selected transaction is no longer the saved record for this UTR. Refresh the queue and try again.']);
+        exit;
+    }
 
     $txnId = (int)($existingUtr['id'] ?? 0);
     if ($txnId > 0) {
-        $statusGuard = $transactionId > 0 ? " AND status IN ('pending', 'authorized')" : '';
-        $reuseStmt = $db->prepare("UPDATE payment_transactions SET status = 'captured', notes = 'Manually verified via admin UPI verification', updated_at = NOW() WHERE id = ? AND order_number = ? AND gateway = 'direct_upi'{$statusGuard}");
-        $reuseStmt->execute([$txnId, $orderNumber]);
-        if ($transactionId > 0 && $reuseStmt->rowCount() !== 1) {
-            http_response_code(409);
-            echo json_encode(['success' => false, 'message' => 'The selected UPI transaction changed before approval. Refresh the queue and try again.']);
-            exit;
+        if ($existingUtrStatus !== 'captured') {
+            $reuseStmt = $db->prepare("UPDATE payment_transactions SET status = 'captured', notes = ?, updated_at = NOW() WHERE id = ? AND order_number = ? AND gateway = 'direct_upi' AND status IN ('pending', 'authorized')");
+            $reuseStmt->execute([$manualUtrNote, $txnId, $orderNumber]);
+            if ($reuseStmt->rowCount() !== 1) {
+                http_response_code(409);
+                echo json_encode(['success' => false, 'message' => 'The selected UPI transaction changed before approval. Refresh the queue and try again.']);
+                exit;
+            }
         }
     } else {
         $txnId = PaymentManager::recordTransaction([
@@ -227,11 +264,12 @@ try {
             // A concurrent admin verification may have inserted this UTR
             // after the initial lookup. Reuse the row only if ownership and
             // amount still match this order.
-            $raceCheck = $db->prepare('SELECT id, order_number, gateway, amount FROM payment_transactions WHERE utr_reference = ? ORDER BY id DESC LIMIT 1');
+            $raceCheck = $db->prepare('SELECT id, order_number, gateway, amount, currency FROM payment_transactions WHERE utr_reference = ? ORDER BY id DESC LIMIT 1');
             $raceCheck->execute([$utrReference]);
             $racedUtr = $raceCheck->fetch(\PDO::FETCH_ASSOC);
             if ($racedUtr && ((string)$racedUtr['order_number'] !== $orderNumber
                 || strtolower((string)$racedUtr['gateway']) !== 'direct_upi'
+                || strtoupper((string)($racedUtr['currency'] ?? '')) !== 'INR'
                 || (int)round((float)$racedUtr['amount'] * 100) !== (int)round((float)$order['total_amount'] * 100))) {
                 http_response_code(409);
                 echo json_encode(['success' => false, 'message' => 'This UTR is linked to another transaction or its amount does not match this order.']);
@@ -277,11 +315,16 @@ try {
     }
 
     $cancelledOrder = strtolower((string)($order['fulfillment_status'] ?? '')) === 'cancelled';
-    $finalOrderStmt = $db->prepare('SELECT payment_status, fulfillment_status FROM orders WHERE order_number = ? LIMIT 1');
+    $finalOrderStmt = $db->prepare('SELECT payment_status, payment_gateway, gateway_payment_id, fulfillment_status FROM orders WHERE order_number = ? LIMIT 1');
     $finalOrderStmt->execute([$orderNumber]);
     $finalOrder = $finalOrderStmt->fetch(\PDO::FETCH_ASSOC);
-    if (!$finalOrder || strtolower((string)($finalOrder['payment_status'] ?? '')) !== 'paid') {
-        throw new RuntimeException('Saved order payment status could not be confirmed after UPI verification.');
+    $finalGateway = strtolower(trim((string)($finalOrder['payment_gateway'] ?? '')));
+    $finalPaymentReference = trim((string)($finalOrder['gateway_payment_id'] ?? ''));
+    if (!$finalOrder || strtolower((string)($finalOrder['payment_status'] ?? '')) !== 'paid'
+        || $finalGateway !== 'direct_upi'
+        || $finalPaymentReference === ''
+        || !hash_equals($finalPaymentReference, $utrReference)) {
+        throw new RuntimeException('Saved order payment identity could not be confirmed against the submitted UPI transaction.');
     }
     $writeUpiAudit(
         'manual_upi_payment_verified',

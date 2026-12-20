@@ -184,6 +184,7 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                         <thead>
                             <tr>
                                 <th>Zone Code &amp; Title</th>
+                                <th>Rate Matrix State</th>
                                 <th>States Mapped</th>
                                 <th>Major City Hubs</th>
                                 <th>Pincode Prefixes</th>
@@ -199,6 +200,10 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                                     <td>
                                         <div style="font-weight:800; color:#181512; font-size:13px;"><?= htmlspecialchars($z['zone_name']) ?></div>
                                         <code style="font-size:11px; background:#FAF5E8; color:#8A681F; padding:2px 5px; border-radius:4px; border:1px solid #D4AF37; font-weight:700;"><?= htmlspecialchars($z['zone_code']) ?></code>
+                                    </td>
+                                    <td>
+                                        <?php $zoneIsActive = (int)($z['is_active'] ?? 0) === 1; ?>
+                                        <span class="adm-badge" style="color:<?= $zoneIsActive ? '#166534' : '#475569' ?>; background:<?= $zoneIsActive ? '#DCFCE7' : '#F1F5F9' ?>; border:1px solid <?= $zoneIsActive ? '#86EFAC' : '#CBD5E1' ?>;"><?= $zoneIsActive ? 'Active' : 'Inactive' ?></span>
                                     </td>
                                     <td style="max-width:220px; font-size:12px; color:#4B5563;">
                                         <?= htmlspecialchars($z['state_names'] ?? '') ?>
@@ -286,6 +291,13 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                 <label style="display:block; font-size:12px; font-weight:700; color:#374151; margin-bottom:4px;">Internal delivery note (not a carrier SLA)</label>
                 <input type="text" id="zSla" placeholder="Optional planning note" style="width:100%; border:1px solid #D1D5DB; border-radius:6px; padding:7px 10px; font-size:12.5px;">
             </div>
+            <div style="margin-bottom:16px;">
+                <label for="zActive" style="display:block; font-size:12px; font-weight:700; color:#374151; margin-bottom:4px;">Rate Matrix State</label>
+                <select id="zActive" style="width:100%; min-height:38px; border:1px solid #D1D5DB; border-radius:6px; padding:7px 10px; font:inherit; color:#1F2937; background:#FFFFFF;">
+                    <option value="1">Active — included in configured rates</option>
+                    <option value="0">Inactive — saved but excluded from active rates</option>
+                </select>
+            </div>
             <div style="display:flex; justify-content:flex-end; gap:8px;">
                 <button type="button" class="dt-btn dt-btn-pale dt-btn-sm" onclick="closeZoneModal()">Cancel</button>
                 <button type="submit" class="dt-btn dt-btn-gold dt-btn-sm" style="font-weight:800;">Save Zone</button>
@@ -307,6 +319,7 @@ function openZoneModal() {
     document.getElementById('zPerUnit').value = '';
     document.getElementById('zFree').value = '';
     document.getElementById('zSla').value = '';
+    document.getElementById('zActive').value = '1';
     document.getElementById('dtZoneModal').classList.add('active');
 }
 
@@ -322,6 +335,7 @@ function editZoneData(z) {
     document.getElementById('zPerUnit').value = z.per_unit_rate;
     document.getElementById('zFree').value = z.free_threshold;
     document.getElementById('zSla').value = z.sla || '';
+    document.getElementById('zActive').value = Number(z.is_active) === 1 ? '1' : '0';
     document.getElementById('dtZoneModal').classList.add('active');
 }
 
@@ -341,7 +355,7 @@ function saveZone() {
         per_unit_rate: parseFloat(document.getElementById('zPerUnit').value) || 0,
         free_threshold: parseFloat(document.getElementById('zFree').value) || 0,
         sla: document.getElementById('zSla').value,
-        is_active: 1
+        is_active: document.getElementById('zActive').value
     };
 
     window.dtAdminFetch('/api/shipping.php', {

@@ -2448,6 +2448,52 @@ run_test("Sec55.4u4: UPI inventory reconciliation failure retains evidence and p
         && ($row['audit_status'] ?? '') === 'warning';
 });
 
+run_test("Sec55.4u5: Matching captured Direct UPI evidence can retry order and inventory reconciliation", function() use ($manualUpiSchemaSql) {
+    $csrf = 'test-manual-upi-csrf';
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'name' => 'Test Owner', 'role' => 'super_admin'], 'csrf_token' => $csrf];
+    $auditSchema = 'CREATE TABLE audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, correlation_id TEXT NULL, user_id INTEGER NULL, user_name TEXT DEFAULT \'system\', actor_role TEXT DEFAULT \'admin\', action TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, old_values TEXT NULL, new_values TEXT NULL, status TEXT NOT NULL DEFAULT \'success\', details TEXT NULL, ip_address TEXT NULL, user_agent TEXT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP)';
+    $setup = array_merge($manualUpiSchemaSql, [$auditSchema, "INSERT INTO payment_transactions (id,order_number,gateway,payment_method,amount,currency,status,utr_reference,notes) VALUES (50,'ORD-UPI-1','direct_upi','upi',100,'INR','captured','123456789012','Manually verified via admin UPI verification')"]);
+    $inspect = "SELECT o.payment_status, o.payment_gateway, o.gateway_payment_id, p.status AS transaction_status, p.utr_reference, pr.stock_qty, (SELECT COUNT(*) FROM payment_transactions WHERE order_number = 'ORD-UPI-1') AS transaction_count, (SELECT COUNT(*) FROM inventory_ledger WHERE reference_id = 'ORD-UPI-1') AS inventory_count, (SELECT COUNT(*) FROM audit_logs WHERE action = 'manual_upi_payment_verified') AS success_audit_count FROM orders o JOIN payment_transactions p ON p.order_number = o.order_number JOIN products pr ON pr.id = 20 WHERE o.order_number = 'ORD-UPI-1'";
+    $res = invoke_endpoint('api/payments/upi_verify.php', $session, [], [
+        'order_number' => 'ORD-UPI-1', 'utr_reference' => '123456789012', 'transaction_id' => '50', 'operation' => 'retry_reconciliation', 'csrf_token' => $csrf,
+    ], [], $setup, $inspect, false, true);
+    $row = $res['inspect'][0] ?? [];
+    return $res['status'] === 200 && ($res['json']['success'] ?? false) === true
+        && (int)($res['json']['transaction_id'] ?? 0) === 50
+        && ($row['payment_status'] ?? '') === 'paid'
+        && ($row['payment_gateway'] ?? '') === 'direct_upi' && ($row['gateway_payment_id'] ?? '') === '123456789012'
+        && ($row['transaction_status'] ?? '') === 'captured' && ($row['utr_reference'] ?? '') === '123456789012'
+        && (int)($row['stock_qty'] ?? -1) === 8 && (int)($row['transaction_count'] ?? -1) === 1
+        && (int)($row['inventory_count'] ?? -1) === 1 && (int)($row['success_audit_count'] ?? -1) === 1;
+});
+
+run_test("Sec55.4u6: Captured UPI retry is limited to the exact INR manual-verification transaction", function() use ($manualUpiSchemaSql) {
+    $csrf = 'test-manual-upi-csrf';
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'name' => 'Test Owner', 'role' => 'super_admin'], 'csrf_token' => $csrf];
+    $auditSchema = 'CREATE TABLE audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, correlation_id TEXT NULL, user_id INTEGER NULL, user_name TEXT DEFAULT \'system\', actor_role TEXT DEFAULT \'admin\', action TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, old_values TEXT NULL, new_values TEXT NULL, status TEXT NOT NULL DEFAULT \'success\', details TEXT NULL, ip_address TEXT NULL, user_agent TEXT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP)';
+    $inspect = "SELECT o.payment_status, p.status AS transaction_status, pr.stock_qty FROM orders o JOIN payment_transactions p ON p.order_number = o.order_number JOIN products pr ON pr.id = 20 WHERE o.order_number = 'ORD-UPI-1'";
+    $cases = [
+        ['approve-captured', 'INR', 'Manually verified via admin UPI verification', 'captured', 100, 'approve', '123456789012', '123456789012'],
+        ['approve-wrong-currency', 'USD', 'Customer-submitted UTR', 'pending', 100, 'approve', '123456789012', '123456789012'],
+        ['retry-pending', 'INR', 'Customer-submitted UTR', 'pending', 100, 'retry_reconciliation', '123456789012', '123456789012'],
+        ['retry-wrong-utr', 'INR', 'Manually verified via admin UPI verification', 'captured', 100, 'retry_reconciliation', '123456789012', '123456789013'],
+        ['retry-wrong-amount', 'INR', 'Manually verified via admin UPI verification', 'captured', 99, 'retry_reconciliation', '123456789012', '123456789012'],
+        ['retry-wrong-currency', 'USD', 'Manually verified via admin UPI verification', 'captured', 100, 'retry_reconciliation', '123456789012', '123456789012'],
+        ['retry-missing-provenance', 'INR', 'Imported captured row', 'captured', 100, 'retry_reconciliation', '123456789012', '123456789012'],
+    ];
+    foreach ($cases as [$caseName, $currency, $notes, $status, $amount, $operation, $savedUtr, $submittedUtr]) {
+        $setup = array_merge($manualUpiSchemaSql, [$auditSchema, "INSERT INTO payment_transactions (id,order_number,gateway,payment_method,amount,currency,status,utr_reference,notes) VALUES (50,'ORD-UPI-1','direct_upi','upi',{$amount},'{$currency}','{$status}','{$savedUtr}','{$notes}')"]);
+        $res = invoke_endpoint('api/payments/upi_verify.php', $session, [], [
+            'order_number' => 'ORD-UPI-1', 'utr_reference' => $submittedUtr, 'transaction_id' => '50', 'operation' => $operation, 'csrf_token' => $csrf,
+        ], [], $setup, $inspect, false, true);
+        $row = $res['inspect'][0] ?? [];
+        if ($res['status'] !== 409 || ($res['json']['success'] ?? true) !== false
+            || ($row['payment_status'] ?? '') !== 'pending' || ($row['transaction_status'] ?? '') !== $status
+            || (int)($row['stock_qty'] ?? -1) !== 10) return false;
+    }
+    return true;
+});
+
 run_test("Sec55.4v: UPI status polling is owner-gated and cannot mark orders paid", function() {
     $source = file_get_contents(__DIR__ . '/../api/payments/upi_status.php');
     return str_contains($source, 'Auth::getCurrentUser()')
@@ -6275,6 +6321,29 @@ run_test("Sec61.10d: Successful shipping mutations and audit records commit toge
         && $exceptionResult['status'] === 200 && ($exceptionResult['json']['success'] ?? false) === true
         && ($exceptionResult['inspect'][0]['status'] ?? '') === 'RESOLVED' && ($exceptionResult['inspect'][0]['resolution_notes'] ?? '') === 'Customer confirmed delivery'
         && !empty($exceptionResult['inspect'][0]['resolved_at']) && (int)($exceptionResult['inspect'][0]['audit_count'] ?? 0) === 1;
+});
+
+run_test("Sec61.10e: Editing an inactive shipping zone preserves its state unless explicitly activated", function() {
+    $shippingAdmin = ['csrf_token' => 'test-csrf', 'admin_logged_in' => true, 'admin_user' => ['id' => 1, 'name' => 'Test Owner', 'role' => 'super_admin']];
+    $setup = [
+        "CREATE TABLE shipping_zones (id INTEGER PRIMARY KEY AUTOINCREMENT, zone_code TEXT NOT NULL UNIQUE, zone_name TEXT NOT NULL, state_names TEXT NULL, city_names TEXT NULL, pincode_prefixes TEXT NULL, base_rate REAL NOT NULL DEFAULT 0, per_unit_rate REAL NOT NULL DEFAULT 0, free_threshold REAL NOT NULL DEFAULT 0, sla TEXT NOT NULL DEFAULT '', is_active INTEGER NOT NULL DEFAULT 0, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)",
+        "INSERT INTO shipping_zones (zone_code, zone_name, base_rate, per_unit_rate, free_threshold, is_active) VALUES ('W', 'Inactive West', 10, 1, 500, 0)",
+        "CREATE TABLE shipping_audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, event_type TEXT NOT NULL, carrier TEXT NULL, awb_number TEXT NULL, order_number TEXT NULL, admin_user TEXT NOT NULL, ip_address TEXT NULL, details TEXT NULL, status_code INTEGER DEFAULT 200, created_at TEXT DEFAULT CURRENT_TIMESTAMP)",
+    ];
+    $editPayload = [
+        'action' => 'save_zone', 'csrf_token' => 'test-csrf', 'zone_code' => 'W', 'zone_name' => 'Renamed West',
+        'state_names' => 'Gujarat', 'city_names' => 'Surat', 'pincode_prefixes' => '39',
+        'base_rate' => '19.00', 'per_unit_rate' => '2.00', 'free_threshold' => '900.00', 'sla' => 'Planning note', 'is_active' => '0',
+    ];
+    $inactiveEdit = invoke_endpoint('api/shipping.php', $shippingAdmin, [], $editPayload, [], $setup, "SELECT is_active, zone_name, (SELECT COUNT(*) FROM shipping_audit_logs) AS audit_count FROM shipping_zones WHERE zone_code = 'W'");
+    $activatePayload = $editPayload;
+    $activatePayload['is_active'] = '1';
+    $activateResult = invoke_endpoint('api/shipping.php', $shippingAdmin, [], $activatePayload, [], $setup, "SELECT is_active, zone_name FROM shipping_zones WHERE zone_code = 'W'");
+    return $inactiveEdit['status'] === 200 && ($inactiveEdit['json']['success'] ?? false) === true
+        && (int)($inactiveEdit['inspect'][0]['is_active'] ?? -1) === 0 && ($inactiveEdit['inspect'][0]['zone_name'] ?? '') === 'Renamed West'
+        && (int)($inactiveEdit['inspect'][0]['audit_count'] ?? 0) === 1
+        && $activateResult['status'] === 200 && ($activateResult['json']['success'] ?? false) === true
+        && (int)($activateResult['inspect'][0]['is_active'] ?? -1) === 1;
 });
 
 run_test("Sec61.10a: Shipping rate matrix validates visible required fields before sending", function() {

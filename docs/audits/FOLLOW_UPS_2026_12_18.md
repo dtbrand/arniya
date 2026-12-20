@@ -632,3 +632,21 @@
 - Access to an internal address sheet now also fails closed when its audit event cannot be recorded, so sensitive order address data is not returned without an access record.
 - Added isolated SQLite endpoint regressions for failed-audit rollback and successful mutation/audit pairing across all three shipping settings and exception writes.
 - Validation: API security suite (361/361), shipping admin suite (113/113), reports suite (272/272), comprehensive application suite (388/388), PHPUnit (263 tests / 1,655 assertions), PHPStan (0 errors at 512 MB), changed-file PHP lint, and `git diff --check` passed. No production shipping records were changed.
+
+## 428. Align report date controls across all report pages
+
+- The eight backend-supported date ranges were available in Revenue & P&L but absent from the other report pages. Added the full allowlist to the dashboard, Sales, Orders, Payments, and Shipping controls, and added a parity regression that checks every page against its PHP range allowlist.
+- Moved wrapping rules to a small dedicated stylesheet so the controls remain inside narrow screens without reformatting the large legacy report stylesheet. The controls wrap and provide a minimum 38px touch target.
+- Validation: Reports & Analytics suite (277/277), PHP lint for changed PHP, Prettier for the dedicated stylesheet, and `git diff --check`. No report data was changed.
+
+## 429. Preserve shipping-zone active state on edits
+
+- Editing a shipping zone previously sent `is_active: 1` unconditionally, silently enabling inactive rate rows. The zone list now displays state, the edit form loads the saved state, and the API request carries the administrator's selected active/inactive value.
+- Added endpoint coverage proving an edit keeps an inactive zone inactive and that activating it requires the explicit active choice. Zone writes and audit records remain atomic.
+- Validation: Shipping Admin suite (114/114), API/security suite (364/364), PHP lint, and `git diff --check`. No production shipping-zone records were changed.
+
+## 430. Recover captured manual-UPI reconciliation safely
+
+- A manually verified UPI transaction could be durably captured while order or stock reconciliation failed. Because the ordinary queue hid captured rows and normal approval rejected them, staff had no safe retry path. The queue now surfaces only matching captured Direct UPI rows tied to an unpaid UPI order and labels their transaction state.
+- Added an explicit reconciliation retry operation. It requires the saved transaction ID, exact order/UTR/paise amount, INR currency, and the saved manual-verification provenance note; it does not recapture or duplicate the transaction. Normal approval still accepts only pending/authorized rows. Final success also verifies the order's gateway and payment reference match this UTR.
+- Added recovery success and negative-case regressions for wrong operation, status, UTR, amount, currency, or provenance. Validation: Payment Admin suite (188/188), API/security suite (364/364), PHPStan (0 errors), comprehensive suite (388/388), full PHPUnit (263 tests / 1,655 assertions), PHP lint, and Prettier for the new report stylesheet. No payment, stock, or production records were changed.

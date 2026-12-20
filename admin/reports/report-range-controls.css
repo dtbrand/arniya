@@ -1,0 +1,9 @@
+.dt-report-pill-group {
+    box-sizing: border-box;
+    flex-wrap: wrap;
+    max-width: 100%;
+}
+
+.dt-report-pill {
+    min-height: 38px;
+}

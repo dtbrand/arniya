@@ -109,6 +109,13 @@ dt_assert("Zones screen has no default pricing/coverage fixture and labels servi
         && strpos($zonesAdminContent, 'Carrier check unavailable') !== false
         && strpos($zonesAdminContent, 'max="99999999.99" step="0.01"') !== false
 );
+dt_assert("Zone edits preserve active state and offer an explicit rate-matrix state control",
+    strpos($zonesAdminContent, 'id="zActive"') !== false
+        && strpos($zonesAdminContent, "Number(z.is_active) === 1 ? '1' : '0'") !== false
+        && strpos($zonesAdminContent, "is_active: document.getElementById('zActive').value") !== false
+        && strpos($zonesAdminContent, 'is_active: 1') === false
+        && strpos($zonesAdminContent, 'Rate Matrix State') !== false
+);
 
 // ── TEST 3: Zero Provider Secret Exposure Audit ──
 echo "\n3. Testing Zero Provider Secret Exposure (Section 27 Mandate)...\n";
