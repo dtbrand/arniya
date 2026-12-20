@@ -4723,6 +4723,9 @@ run_test("Sec55.6d: Developer API rejects malformed action fields and unknown re
     $badGateway = invoke_endpoint('api/developer.php', $adminSession, [], [
         'action' => 'hmac_test', 'gateway' => ['razorpay'], 'secret' => 'test-secret', '_csrf' => $csrf,
     ]);
+    $customGateway = invoke_endpoint('api/developer.php', $adminSession, [], [
+        'action' => 'hmac_test', 'gateway' => 'custom', 'payload' => '{"event":"test"}', 'secret' => 'test-secret', '_csrf' => $csrf,
+    ]);
     $badQueueFilter = invoke_endpoint('api/developer.php', $adminSession, ['action' => 'queue', 'status' => ['pending']]);
     $badWebhookFilter = invoke_endpoint('api/developer.php', $adminSession, ['action' => 'webhooks', 'direction' => ['inbound']]);
     $badKeyName = invoke_endpoint('api/developer.php', $adminSession, [], [
@@ -4738,7 +4741,9 @@ run_test("Sec55.6d: Developer API rejects malformed action fields and unknown re
         if ($response['status'] !== 400 || ($response['json']['error'] ?? '') !== 'invalid_field'
             || str_contains($response['body'], 'Array to string conversion')) return false;
     }
-    return true;
+    return $customGateway['status'] === 200 && ($customGateway['json']['status'] ?? '') === 'success'
+        && ($customGateway['json']['data']['gateway'] ?? '') === 'custom'
+        && str_contains((string)($customGateway['json']['data']['headers_format'] ?? ''), 'X-Signature:');
 });
 
 run_test("Sec55.6a: Restricted staff role cannot access developer system APIs", function() {

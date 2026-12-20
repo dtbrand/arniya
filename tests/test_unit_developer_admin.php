@@ -158,6 +158,10 @@ assertTest('Cashfree HMAC sandbox matches timestamp plus raw-body signature form
     $cashfreeHmac['calculated_signature'] === $cashfreeExpected
         && str_contains($cashfreeHmac['headers_format'], 'x-webhook-timestamp: ' . $cashfreeTimestamp)
         && str_contains($cashfreeHmac['headers_format'], 'x-webhook-signature: ' . $cashfreeExpected));
+$customHmac = $dev->testHmacSignature('custom', '{"event":"test"}', 'custom_secret');
+assertTest('Custom webhook HMAC uses a raw-body hex digest and standard signature header',
+    $customHmac['calculated_signature'] === hash_hmac('sha256', '{"event":"test"}', 'custom_secret')
+        && str_contains($customHmac['headers_format'], 'X-Signature: ' . $customHmac['calculated_signature']));
 
 // 9. Queue Statistics & Jobs
 $qStats = $dev->getQueueStats();
@@ -289,6 +293,26 @@ assertTest('Developer telemetry distinguishes unavailable lifetime total from bo
         && $apiTelemetryResponse['data']['total_webhooks'] === null
         && ($apiTelemetryResponse['data']['recent_webhooks_returned'] ?? null) === 0
         && ($apiTelemetryResponse['data']['webhooks_read_status'] ?? '') === 'database');
+$apiCustomHmac = $invokeDeveloperApi([
+    'action' => 'hmac_test',
+    'gateway' => 'custom',
+    'payload' => '{"event":"test"}',
+    'secret' => 'custom_secret',
+]);
+assertTest('Developer HMAC API accepts the Custom gateway exposed by its UI',
+    ($apiCustomHmac['status'] ?? '') === 'success'
+        && ($apiCustomHmac['data']['gateway'] ?? '') === 'custom'
+        && str_contains((string)($apiCustomHmac['data']['headers_format'] ?? ''), 'X-Signature:'));
+$apiUnknownHmac = $invokeDeveloperApi([
+    'action' => 'hmac_test',
+    'gateway' => 'unknown',
+    'payload' => '{}',
+    'secret' => 'custom_secret',
+]);
+assertTest('Developer HMAC API still rejects unsupported gateway names',
+    ($apiUnknownHmac['status'] ?? '') === 'error'
+        && ($apiUnknownHmac['error'] ?? '') === 'invalid_field'
+        && ($apiUnknownHmac['field'] ?? '') === 'gateway');
 $apiWebhooksReadResponse = $invokeDeveloperApi(['action' => 'webhooks']);
 assertTest('Developer webhook API identifies an empty database ledger as a successful database read',
     ($apiWebhooksReadResponse['status'] ?? '') === 'success'

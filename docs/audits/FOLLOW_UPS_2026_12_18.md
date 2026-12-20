@@ -812,3 +812,9 @@
 - Webhook and queue readers used mock-mode fallback rows when the database was missing, and API/UI readers could report an empty result as if the database query succeeded. The Developer overview also rendered a zero webhook count during a read failure, while the API registry still described live probes and showed fabricated uptime in its sample response.
 - Webhook and queue records now return samples only in explicit demo mode and expose `database`, `demo`, `unavailable`, or `query_error` read states. API read failures return errors; admin counts and empty states show unavailable instead of zero. Queue totals use a database aggregate instead of silently counting only the newest 1,000 records. Telemetry now leaves the unmeasured lifetime webhook total null and names its capped result count `recent_webhooks_returned`. Updated the endpoint specification and HMAC helper description to match the implemented read-only capabilities and unavailable live metrics.
 - Validation: Developer admin suite (65/65), API Security suite (371/371), full PHPUnit (285 tests / 1,757 assertions), comprehensive admin suite (181/181), PHPStan (0 errors), changed-file PHP lint, and `git diff --check` passed.
+
+## 458. Match the Custom HMAC option to the Developer API
+
+- The webhook HMAC tool offered a Custom provider with the standard raw-body hex digest and `X-Signature` header, but the API gateway allowlist rejected `custom` with HTTP 400.
+- Added `custom` to the API allowlist and covered both its expected signature/header and continued rejection of unknown gateway values through unit and API-security tests.
+- Validation: Developer admin suite (68/68), API Security suite (371/371), PHPStan (0 errors), changed-file PHP lint, and `git diff --check` passed.

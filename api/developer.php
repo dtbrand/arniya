@@ -245,7 +245,7 @@ try {
             $payload = $readDeveloperText($_POST, 'payload', '{}', 65536);
             $secret = $readDeveloperText($_POST, 'secret', '', 1024);
             $timestamp = $readDeveloperText($_POST, 'timestamp', '', 20);
-            if ($gateway === null || !in_array($gateway, ['razorpay', 'cashfree', 'whatsapp'], true)) $rejectDeveloperField('gateway');
+            if ($gateway === null || !in_array($gateway, ['razorpay', 'cashfree', 'whatsapp', 'custom'], true)) $rejectDeveloperField('gateway');
             if ($payload === null) $rejectDeveloperField('payload');
             if ($secret === null) $rejectDeveloperField('secret');
             if ($timestamp === null) $rejectDeveloperField('timestamp');
