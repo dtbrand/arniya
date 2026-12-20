@@ -214,10 +214,14 @@ $activeAnnouncements = array_filter($announcements, fn($a) => ($a['status'] ?? '
                         $color = trim((string)$value);
                         return preg_match('/^#[0-9a-fA-F]{6}$/', $color) ? $color : $fallback;
                     };
-                    $firstActive = !empty($activeAnnouncements) ? reset($activeAnnouncements) : null;
+                    $topbarPreviewAnnouncements = array_values(array_filter(
+                        $activeAnnouncements,
+                        static fn($announcement): bool => ($announcement['placement'] ?? 'topbar') === 'topbar'
+                    ));
+                    $firstActive = $topbarPreviewAnnouncements[0] ?? null;
                     $prevBg = $safeCssColor($firstActive['bg_color'] ?? '', '#8A681F');
                     $prevText = $safeCssColor($firstActive['text_color'] ?? '', '#FFFFFF');
-                    $prevMsg = $firstActive['message'] ?? 'No active announcement saved.';
+                    $prevMsg = $firstActive['message'] ?? 'No active top-bar announcement saved.';
                 ?>
                 <div class="dt-marquee-bar" style="background:<?php echo $prevBg; ?>; color:<?php echo $prevText; ?>;">
                     <span style="display:inline-flex; align-items:center; gap:8px;">
@@ -232,7 +236,7 @@ $activeAnnouncements = array_filter($announcements, fn($a) => ($a['status'] ?? '
                 <div class="adm-card-head" style="padding:14px 18px; border-bottom:1px solid #EAE5D9;">
                     <h3 class="adm-card-title" style="margin:0; font-size:1.1rem; font-weight:800; color:#181512; display:flex; align-items:center; gap:8px;">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
-                        <span>Active Marquee List</span>
+                        <span>Announcement List</span>
                     </h3>
                 </div>
                 <div class="adm-table-responsive" style="overflow-x:auto;">

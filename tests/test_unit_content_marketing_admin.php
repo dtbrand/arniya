@@ -363,6 +363,12 @@ assertTest($setOk, "ContentManager::setCuratedProducts('featured', [1, 2]) persi
 
 // ── TEST GROUP 5: Announcements & Topbar Marquee ──
 echo "\n--- Group 5: Announcements & Topbar Marquee ---\n";
+$announcementAdminPage = (string)file_get_contents(__DIR__ . '/../admin/marketing/announcements.php');
+$topbarPreviewSelection = str_contains($announcementAdminPage, '$topbarPreviewAnnouncements = array_values(array_filter(')
+    && str_contains($announcementAdminPage, "static fn(\$announcement): bool => (\$announcement['placement'] ?? 'topbar') === 'topbar'")
+    && str_contains($announcementAdminPage, '$firstActive = $topbarPreviewAnnouncements[0] ?? null;')
+    && str_contains($announcementAdminPage, '<span>Announcement List</span>');
+assertTest($topbarPreviewSelection, 'Announcement preview selects active topbar records and the table label includes inactive rows');
 $announcements = ContentManager::getAnnouncements(true);
 assertTest(is_array($announcements) && count($announcements) > 0, "ContentManager::getAnnouncements returns active announcements");
 

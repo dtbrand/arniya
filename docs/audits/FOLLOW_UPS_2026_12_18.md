@@ -710,3 +710,9 @@
 - The dedicated backup-list endpoint returned a successful empty list when its archive folder was missing, unreadable, or blocked as a symlink. This gave API clients no way to distinguish a healthy empty store from a failed storage read.
 - Reused the SystemManager read-state result in the dedicated endpoint and added `available` plus `read_status`, while preserving its verified-only snapshot list and existing response fields.
 - Added endpoint-response and backup safety regressions. Validation: backup read-state tests (3/3, 12 assertions), backup safety suite (17/17), API/security suite (369/369), full PHPUnit (285 tests / 1,753 assertions), PHPStan (0 errors at 512 MB), changed-file PHP lint, and `git diff --check`.
+
+## 441. Match the announcement preview to top-bar placement
+
+- The “Live Storefront Top-Bar Simulator” used the first active announcement even when that record targeted the cart drawer or checkout. The table also said “Active Marquee List” while showing inactive rows.
+- The preview now selects only active top-bar announcements and gives a placement-specific empty message. The table label now accurately covers both active and inactive records.
+- Added a Marketing regression for placement selection and the table label. Validation: Marketing Section 29 suite (158/158), full PHPUnit (285 tests / 1,753 assertions), changed-file PHP lint, and `git diff --check`.
