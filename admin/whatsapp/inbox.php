@@ -66,8 +66,8 @@ $current_subnav = 'inbox';
                         </div>
                         <span class="wa-inbox-live-label"><span class="wa-radar-dot" aria-hidden="true"></span> Received</span>
                     </div>
-                    <label class="wa-inbox-search-label" for="waInboxSearch">Search conversations</label>
-                    <input id="waInboxSearch" class="wa-input wa-inbox-search" type="search" maxlength="120" placeholder="Name, number, or message" autocomplete="off">
+                    <label class="wa-inbox-search-label" for="waInboxSearch">Search loaded conversations</label>
+                    <input id="waInboxSearch" class="wa-input wa-inbox-search" type="search" maxlength="120" placeholder="Name, number, or message" autocomplete="off" aria-describedby="waInboxConversationCount">
                     <div id="waInboxConversationList" class="wa-inbox-conversation-list" aria-live="polite">
                         <p class="wa-inbox-empty">Loading conversations…</p>
                     </div>

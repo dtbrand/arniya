@@ -6,6 +6,7 @@
 
     const state = {
         conversations: [],
+        totalConversations: 0,
         selectedSender: '',
         thread: [],
         hasMoreConversations: false,
@@ -119,16 +120,28 @@
                 element(
                     'p',
                     'wa-inbox-empty',
-                    query ? 'No conversations match this search.' : 'No inbound conversations have been received yet.'
+                    query
+                        ? state.hasMoreConversations
+                            ? 'No loaded conversations match. Load older conversations to search further.'
+                            : 'No conversations match this search.'
+                        : 'No inbound conversations have been received yet.'
                 )
             );
         } else {
             visible.forEach((conversation) => listNode.append(makeConversation(conversation)));
         }
-        nodes.count.textContent = state.conversations.length
-            ? `${state.conversations.length} loaded`
-            : 'No conversations';
-        nodes.moreConversations.hidden = !state.hasMoreConversations || Boolean(query);
+        if (query) {
+            const matchLabel = visible.length === 1 ? 'match' : 'matches';
+            nodes.count.textContent = `${visible.length} ${matchLabel} in ${state.conversations.length} loaded of ${state.totalConversations} conversations`;
+        } else if (state.totalConversations > state.conversations.length) {
+            nodes.count.textContent = `${state.conversations.length} of ${state.totalConversations} conversations loaded`;
+        } else if (state.totalConversations === 0) {
+            nodes.count.textContent = 'No conversations';
+        } else {
+            nodes.count.textContent =
+                state.totalConversations === 1 ? '1 conversation' : `${state.totalConversations} conversations`;
+        }
+        nodes.moreConversations.hidden = !state.hasMoreConversations;
     }
 
     async function loadConversations({ append = false } = {}) {
@@ -148,6 +161,8 @@
             });
             const incoming = Array.isArray(data.conversations) ? data.conversations : [];
             state.conversations = append ? state.conversations.concat(incoming) : incoming;
+            state.totalConversations =
+                Number.isSafeInteger(data.total) && data.total >= 0 ? data.total : state.conversations.length;
             state.hasMoreConversations = data.has_more === true;
             renderConversations();
         } catch (error) {
