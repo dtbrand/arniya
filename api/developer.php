@@ -349,12 +349,24 @@ try {
             break;
 
         case 'api_keys':
-            $keys = $devManager->getApiKeys();
+            $keyRegistry = $devManager->getApiKeyRegistryRead();
+            if (in_array($keyRegistry['status'], ['unavailable', 'query_error'], true)) {
+                http_response_code(503);
+                echo json_encode([
+                    'status' => 'error',
+                    'action' => 'api_keys',
+                    'read_status' => $keyRegistry['status'],
+                    'message' => $keyRegistry['status'] === 'query_error' ? 'API key registry could not be read.' : 'API key registry is unavailable.',
+                    'keys' => [],
+                ], JSON_UNESCAPED_SLASHES);
+                exit;
+            }
             echo json_encode([
                 'status' => 'success',
-                'demo' => Database::isMockMode(),
+                'demo' => $keyRegistry['status'] === 'demo',
                 'action' => 'api_keys',
-                'keys' => $keys
+                'read_status' => $keyRegistry['status'],
+                'keys' => $keyRegistry['keys']
             ], JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
             break;
 

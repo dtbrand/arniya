@@ -93,6 +93,7 @@ assertTest('Developer queue UI disables unavailable execution and retry controls
 assertTest('Developer API key registry does not imply authentication or expose unsupported mutations',
     str_contains($developerDiagnosticsSource, 'Developer API key authentication, creation, and revocation are unavailable.')
         && str_contains($developerDiagnosticsSource, 'Listed records do not authorize API requests.')
+        && str_contains($developerDiagnosticsSource, "['status'], ['unavailable', 'query_error']")
         && str_contains($developerDiagnosticsSource, 'Creation unavailable')
         && str_contains($developerDiagnosticsSource, 'Revocation unavailable')
         && str_contains($developerDiagnosticsSource, 'Registered only')
@@ -158,8 +159,43 @@ assertTest('Diagnostics does not invent a database connection or latency', $diag
 assertTest('Diagnostics environment reports presence without revealing credentials', isset($diag['sanitized_env']['DB_PASS']) && !preg_match('/^[A-Za-z0-9_-]{8,}$/', $diag['sanitized_env']['DB_PASS']));
 
 // 13. API Keys Management
-$keys = $dev->getApiKeys();
-assertTest('API keys list returns configured tokens', is_array($keys) && count($keys) >= 1);
+$keyRegistryRead = $dev->getApiKeyRegistryRead();
+$keys = $keyRegistryRead['keys'];
+assertTest('API key registry reports its read state and returns only matching rows',
+    in_array($keyRegistryRead['status'], ['database', 'demo', 'unavailable', 'query_error'], true)
+        && is_array($keys)
+        && $dev->getApiKeys() === $keys
+        && ($keyRegistryRead['status'] !== 'unavailable' || $keys === []));
+$originalPdo = Database::getConnection();
+$originalDemoMode = Database::isDemoMode();
+Database::setPdo(null, false);
+DeveloperManager::resetInstance();
+$unavailableKeyRead = DeveloperManager::getInstance()->getApiKeyRegistryRead();
+assertTest('API key registry does not substitute demo rows when database storage is unavailable',
+    $unavailableKeyRead['status'] === 'unavailable' && $unavailableKeyRead['keys'] === []);
+
+Database::setPdo(null, true);
+DeveloperManager::resetInstance();
+$demoKeyRead = DeveloperManager::getInstance()->getApiKeyRegistryRead();
+assertTest('API key registry identifies explicit demo rows separately', $demoKeyRead['status'] === 'demo' && count($demoKeyRead['keys']) >= 1);
+
+if (in_array('sqlite', PDO::getAvailableDrivers(), true)) {
+    $brokenRegistryPdo = new PDO('sqlite::memory:');
+    $brokenRegistryPdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    Database::setPdo($brokenRegistryPdo, false);
+    DeveloperManager::resetInstance();
+    $brokenRegistryDev = DeveloperManager::getInstance($brokenRegistryPdo);
+    $brokenRegistryPdo->exec('DROP TABLE developer_api_keys');
+    $queryErrorKeyRead = $brokenRegistryDev->getApiKeyRegistryRead();
+    assertTest('API key registry separates query errors from confirmed empty results',
+        $queryErrorKeyRead['status'] === 'query_error' && $queryErrorKeyRead['keys'] === []);
+} else {
+    assertTest('API key registry query-error fixture requires SQLite', false);
+}
+Database::setPdo($originalPdo, $originalDemoMode);
+DeveloperManager::resetInstance();
+$dev = DeveloperManager::getInstance($originalPdo);
+
 $newKey = $dev->createApiKey('Automated Unit Test Key', 'test_runner', ['test:run'], 100);
 assertTest('API key creation does not return a token that would not be persisted or authenticated', empty($newKey['success']) && $newKey['plain_token'] === null);
 $revokeRes = $dev->revokeApiKey(1);
@@ -171,6 +207,12 @@ $invokeDeveloperApi = static function (array $payload) use ($devApiHarness): arr
     $cmd = 'php ' . escapeshellarg($devApiHarness) . ' ' . escapeshellarg($encoded);
     return json_decode((string)shell_exec($cmd), true) ?: [];
 };
+$apiKeysReadResponse = $invokeDeveloperApi(['action' => 'api_keys']);
+assertTest('Developer API key listing includes a database read state',
+    ($apiKeysReadResponse['status'] ?? '') === 'success'
+        && ($apiKeysReadResponse['read_status'] ?? '') === 'database'
+        && is_array($apiKeysReadResponse['keys'] ?? null)
+        && $apiKeysReadResponse['keys'] === []);
 $apiQueueRun = $invokeDeveloperApi(['action' => 'queue_run']);
 assertTest('Developer API queue_run returns error when no queue processor exists', ($apiQueueRun['status'] ?? '') === 'error' && ($apiQueueRun['result']['processed_count'] ?? -1) === 0);
 $apiWebhookRetry = $invokeDeveloperApi(['action' => 'webhook_retry', 'event_id' => 'evt_fail_05']);

@@ -800,3 +800,9 @@
 - Diagnostics offered API key creation and revocation even though both service methods fail closed; the create modal also described a plaintext token as successfully generated. The API does not authenticate these registry records.
 - Removed the unreachable mutation dialogs and handlers, disabled create/revoke controls, labeled stored rows as registry-only state, and added a persistent notice that listed records do not authorize requests. Demo rows are identified as sample data.
 - Validation: Developer admin suite, API Security suite, PHPStan, changed-file PHP lint, and `git diff --check`.
+
+## 456. Separate API key registry demo and database read states
+
+- `getApiKeys()` treated every mock-mode state as demo data, including a missing or failed database connection, and converted query exceptions into an empty list. The API then returned success and the admin page could mistake an outage for an empty registry.
+- Added explicit `database`, `demo`, `unavailable`, and `query_error` read states. Only explicit demo mode returns sample rows; API and admin views now expose failures separately from a confirmed empty database result.
+- Validation: Developer admin suite, API Security suite, PHPStan, changed-file PHP lint, and `git diff --check`.

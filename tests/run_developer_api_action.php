@@ -27,14 +27,16 @@ $session = $pdo->prepare("INSERT INTO admin_sessions (session_id, user_id, user_
 $session->execute([session_id()]);
 DTBrand\Database::setPdo($pdo, false);
 
-$_SERVER['REQUEST_METHOD'] = 'POST';
 $_SERVER['REQUEST_URI'] = '/api/developer.php';
 $_SERVER['SCRIPT_NAME'] = '/api/developer.php';
 $_SERVER['REMOTE_ADDR'] = '127.0.0.1';
 $_SERVER['HTTP_USER_AGENT'] = 'DT Developer API unit harness';
 $_SERVER['HTTP_X_CSRF_TOKEN'] = $_SESSION['csrf_token'];
 $payload = base64_decode((string)($argv[1] ?? ''), true);
-$_POST = is_string($payload) ? (json_decode($payload, true) ?: []) : [];
-$_GET = [];
+$decodedPayload = is_string($payload) ? (json_decode($payload, true) ?: []) : [];
+$isApiKeyRead = is_array($decodedPayload) && ($decodedPayload['action'] ?? null) === 'api_keys';
+$_SERVER['REQUEST_METHOD'] = $isApiKeyRead ? 'GET' : 'POST';
+$_POST = $isApiKeyRead ? [] : (is_array($decodedPayload) ? $decodedPayload : []);
+$_GET = $isApiKeyRead && is_array($decodedPayload) ? $decodedPayload : [];
 
 require __DIR__ . '/../api/developer.php';

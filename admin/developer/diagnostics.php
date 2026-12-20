@@ -13,15 +13,14 @@ require_once $__dtg;
  * DT Brand's & Jai Hanuman Tex — Section 37
  */
 
-require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/DeveloperManager.php';
 
-use DTBrand\Database;
 use DTBrand\DeveloperManager;
 
 $dev = DeveloperManager::getInstance();
 $diag = $dev->getDiagnostics();
-$apiKeys = $dev->getApiKeys();
+$apiKeyRead = $dev->getApiKeyRegistryRead();
+$apiKeys = $apiKeyRead['keys'];
 
 $active_nav = 'developer';
 $active_subnav = 'diagnostics';
@@ -48,7 +47,7 @@ $page_title = 'System Diagnostics & API Key Registry — DT Brand\'s Developer S
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
             <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">
-                <?php if (Database::isMockMode()): ?>Demo mode: displayed API key rows are sample records. <?php endif; ?>Developer API key authentication, creation, and revocation are unavailable. Listed records do not authorize API requests.
+                <?php if ($apiKeyRead['status'] === 'demo'): ?>Demo mode: displayed API key rows are sample records. <?php elseif ($apiKeyRead['status'] === 'unavailable'): ?>API key registry records are unavailable because the database is not connected. <?php elseif ($apiKeyRead['status'] === 'query_error'): ?>API key registry records could not be read from the database.<?php endif; ?> Developer API key authentication, creation, and revocation are unavailable. Listed records do not authorize API requests.
             </div>
 
             <div class="dev-container">
@@ -218,7 +217,11 @@ $page_title = 'System Diagnostics & API Key Registry — DT Brand\'s Developer S
                                 </tr>
                             </thead>
                             <tbody>
-                                <?php if (empty($apiKeys)): ?>
+                                <?php if (in_array($apiKeyRead['status'], ['unavailable', 'query_error'], true)): ?>
+                                <tr>
+                                    <td colspan="7" style="text-align:center; padding:30px; color:#64748B;">API key registry records are unavailable; no empty result is being assumed.</td>
+                                </tr>
+                                <?php elseif (empty($apiKeys)): ?>
                                 <tr>
                                     <td colspan="7" style="text-align:center; padding:30px; color:#64748B;">No API key registry records were found.</td>
                                 </tr>

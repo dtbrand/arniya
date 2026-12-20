@@ -1108,18 +1108,30 @@ class DeveloperManager
      */
     public function getApiKeys(): array
     {
-        if ($this->pdo !== null && !Database::isMockMode()) {
-            try {
-                $stmt = $this->pdo->query("SELECT * FROM `developer_api_keys` ORDER BY `id` DESC");
-                $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
-                return $rows;
-            } catch (\Throwable $e) {
-                error_log('[DeveloperManager] API key query failed: ' . $e->getMessage());
-                return [];
-            }
+        return $this->getApiKeyRegistryRead()['keys'];
+    }
+
+    /**
+     * Read the API-key registry without confusing demo, empty, and failed reads.
+     * @return array{status:string,keys:array<int,array<string,mixed>>}
+     */
+    public function getApiKeyRegistryRead(): array
+    {
+        if (Database::isDemoMode()) {
+            return ['status' => 'demo', 'keys' => $this->mockApiKeys];
         }
 
-        return $this->mockApiKeys;
+        if ($this->pdo === null) {
+            return ['status' => 'unavailable', 'keys' => []];
+        }
+
+        try {
+            $stmt = $this->pdo->query("SELECT * FROM `developer_api_keys` ORDER BY `id` DESC");
+            return ['status' => 'database', 'keys' => $stmt->fetchAll(\PDO::FETCH_ASSOC)];
+        } catch (\Throwable $e) {
+            error_log('[DeveloperManager] API key query failed: ' . $e->getMessage());
+            return ['status' => 'query_error', 'keys' => []];
+        }
     }
 
     /**
