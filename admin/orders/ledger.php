@@ -95,9 +95,6 @@ if ($rawOrder) {
         } elseif ($orderPhone !== '') {
             $stmt = $db->prepare('SELECT * FROM orders WHERE customer_phone = ? ORDER BY id ASC');
             $stmt->execute([$orderPhone]);
-        } elseif ($orderCustomerName !== '') {
-            $stmt = $db->prepare('SELECT * FROM orders WHERE customer_name = ? ORDER BY id ASC');
-            $stmt->execute([$orderCustomerName]);
         } else {
             $stmt = $db->prepare('SELECT * FROM orders WHERE id = ? ORDER BY id ASC');
             $stmt->execute([(int)($rawOrder['id'] ?? 0)]);

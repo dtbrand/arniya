@@ -944,3 +944,9 @@
 - The order-detail page intercepted “View Ledger” and opened a client-side modal that calculated lifetime totals from orders already present in the browser. The detail page does not load the full order list, so the modal could display empty or incomplete account totals beside the complete server ledger.
 - The “View Ledger” link now opens the validated server-backed ledger directly, and the unused modal is no longer rendered on the order-detail page. Printing and spreadsheet export remain available from the complete report.
 - Validation: Admin Security suite (1,298/1,298), ledger JavaScript suite (2/2), full PHPUnit (289 tests / 1,769 assertions), comprehensive admin suite (181/181), PHPStan (0 errors), changed-file PHP lint, and `git diff --check` passed.
+
+## 480. Avoid ambiguous customer-name matching in account ledgers
+
+- The account ledger still grouped historical orders by exact customer name when neither customer ID nor phone was recorded. Exact names are not unique identifiers and could combine separate businesses' balances.
+- The ledger now uses the saved customer ID when present, exact saved phone when available, and otherwise only the explicitly selected order. Added a regression that rejects customer-name history queries.
+- Validation: Admin Security suite (1,298/1,298), full PHPUnit (289 tests / 1,769 assertions), comprehensive admin suite (181/181), PHPStan (0 errors), changed-file PHP lint, and `git diff --check` passed.
