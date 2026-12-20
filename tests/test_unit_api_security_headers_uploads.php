@@ -4367,14 +4367,17 @@ run_test("Sec55.4f5b1: Homepage section toggle validates visibility and rejects 
         'csrf_token' => 'test-csrf'
     ];
     $schema = [
-        'CREATE TABLE homepage_sections (id INTEGER PRIMARY KEY, title TEXT, display_order INTEGER, is_active INTEGER, updated_at TEXT)',
-        "INSERT INTO homepage_sections VALUES (2,'Saved Section',1,0,NULL)"
+        'CREATE TABLE homepage_sections (id INTEGER PRIMARY KEY, section_key TEXT, section_type TEXT, title TEXT, display_order INTEGER, is_active INTEGER, updated_at TEXT)',
+        "INSERT INTO homepage_sections VALUES (2,'featured_products','product_carousel','Saved Section',1,0,NULL),(3,'custom_html','custom_html','Unmapped Section',2,1,NULL)"
     ];
     $missing = invoke_endpoint('api/content.php', $session, [], [
         'action' => 'toggle_section', 'id' => 9, 'is_active' => 1, 'csrf_token' => 'test-csrf'
     ], [], $schema, 'SELECT id,is_active FROM homepage_sections ORDER BY id');
     $updated = invoke_endpoint('api/content.php', $session, [], [
         'action' => 'toggle_section', 'id' => 2, 'is_active' => 1, 'csrf_token' => 'test-csrf'
+    ], [], $schema, 'SELECT id,is_active FROM homepage_sections ORDER BY id');
+    $sameState = invoke_endpoint('api/content.php', $session, [], [
+        'action' => 'toggle_section', 'id' => 2, 'is_active' => 0, 'csrf_token' => 'test-csrf'
     ], [], $schema, 'SELECT id,is_active FROM homepage_sections ORDER BY id');
     $invalidState = invoke_endpoint('api/content.php', $session, [], [
         'action' => 'toggle_section', 'id' => 2, 'is_active' => 2, 'csrf_token' => 'test-csrf'
@@ -4385,16 +4388,23 @@ run_test("Sec55.4f5b1: Homepage section toggle validates visibility and rejects 
     $oversizedId = invoke_endpoint('api/content.php', $session, [], [
         'action' => 'toggle_section', 'id' => '2147483648', 'is_active' => 1, 'csrf_token' => 'test-csrf'
     ], [], $schema);
+    $unsupported = invoke_endpoint('api/content.php', $session, [], [
+        'action' => 'toggle_section', 'id' => 3, 'is_active' => 0, 'csrf_token' => 'test-csrf'
+    ], [], $schema, 'SELECT id,is_active FROM homepage_sections ORDER BY id');
     return $missing['status'] === 404
         && ($missing['json']['success'] ?? true) === false
         && (int)($missing['inspect'][0]['is_active'] ?? -1) === 0
         && $updated['status'] === 200
         && ($updated['json']['is_active'] ?? null) === 1
         && (int)($updated['inspect'][0]['is_active'] ?? 0) === 1
+        && $sameState['status'] === 200
+        && (int)($sameState['inspect'][0]['is_active'] ?? -1) === 0
         && $invalidState['status'] === 400
         && (int)($invalidState['inspect'][0]['is_active'] ?? 0) === 0
         && $malformedId['status'] === 400
-        && $oversizedId['status'] === 400;
+        && $oversizedId['status'] === 400
+        && $unsupported['status'] === 422
+        && (int)($unsupported['inspect'][1]['is_active'] ?? 0) === 1;
 });
 
 run_test("Sec55.4f6: Catalog staff cannot delete category records", function() {

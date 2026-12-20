@@ -328,12 +328,19 @@ if ($method === 'POST' || $method === 'PUT' || $method === 'DELETE') {
                 $pdo->beginTransaction();
                 try {
                     $lockSuffix = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
-                    $sectionExists = $pdo->prepare('SELECT id FROM homepage_sections WHERE id = ? LIMIT 1' . $lockSuffix);
+                    $sectionExists = $pdo->prepare('SELECT id, section_key, section_type FROM homepage_sections WHERE id = ? LIMIT 1' . $lockSuffix);
                     $sectionExists->execute([$sid]);
-                    if ($sectionExists->fetchColumn() === false) {
+                    $sectionRow = $sectionExists->fetch(PDO::FETCH_ASSOC);
+                    if (!$sectionRow) {
                         $pdo->rollBack();
                         http_response_code(404);
                         echo json_encode(['success' => false, 'message' => 'Homepage section not found. Reload the layout and try again.']);
+                        exit;
+                    }
+                    if (!\DTBrand\HomepageSectionLayout::supports((string)($sectionRow['section_key'] ?? ''), (string)($sectionRow['section_type'] ?? ''))) {
+                        $pdo->rollBack();
+                        http_response_code(422);
+                        echo json_encode(['success' => false, 'message' => 'This section has no connected storefront template and cannot be toggled here.']);
                         exit;
                     }
                     $updateSection = $pdo->prepare('UPDATE homepage_sections SET is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?');

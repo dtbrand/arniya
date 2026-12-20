@@ -4,6 +4,8 @@ namespace DTBrand;
 use PDO;
 use Exception;
 
+require_once __DIR__ . '/HomepageSectionLayout.php';
+
 /**
  * ContentManager — Central Marketing, Homepage Curation & Content Engine
  * Section 29 (Marketing / Content Admin)
@@ -377,14 +379,25 @@ class ContentManager
 
     public static function createHomepageSection(array $data): int
     {
-        $key = trim((string)($data['section_key'] ?? ''));
-        if ($key === '') return 0;
+        if (!is_string($data['section_key'] ?? null)
+            || !is_string($data['title'] ?? null)
+            || !is_string($data['section_type'] ?? null)
+            || (isset($data['subtitle']) && !is_string($data['subtitle']))) return 0;
 
-        $title = trim((string)($data['title'] ?? 'Section'));
+        $key = trim($data['section_key']);
+        $title = trim($data['title']);
         $subtitle = trim((string)($data['subtitle'] ?? ''));
-        $type = trim((string)($data['section_type'] ?? 'product_grid'));
-        $order = (int)($data['display_order'] ?? 1);
-        $active = isset($data['is_active']) ? (int)$data['is_active'] : 1;
+        $type = trim($data['section_type']);
+        if (!HomepageSectionLayout::supports($key, $type)) return 0;
+        $rawOrder = $data['display_order'] ?? 1;
+        $order = filter_var($rawOrder, FILTER_VALIDATE_INT);
+        $rawActive = $data['is_active'] ?? 1;
+        if ($title === ''
+            || (function_exists('mb_strlen') ? mb_strlen($title, 'UTF-8') : strlen($title)) > 150
+            || (function_exists('mb_strlen') ? mb_strlen($subtitle, 'UTF-8') : strlen($subtitle)) > 255
+            || $order === false || $order < 0 || $order > 100000
+            || !in_array($rawActive, [true, false, 0, 1, '0', '1'], true)) return 0;
+        $active = in_array($rawActive, [true, 1, '1'], true) ? 1 : 0;
         try {
             $config = json_encode($data['config'] ?? [], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
         } catch (\Throwable $e) {
@@ -433,11 +446,37 @@ class ContentManager
     public static function updateHomepageSection(int $id, array $data): bool
     {
         if ($id <= 0) return false;
+        $normalizedData = [];
+        if (array_key_exists('title', $data)) {
+            if (!is_string($data['title'])) return false;
+            $title = trim($data['title']);
+            if ($title === '' || (function_exists('mb_strlen') ? mb_strlen($title, 'UTF-8') : strlen($title)) > 150) return false;
+            $normalizedData['title'] = $title;
+        }
+        if (array_key_exists('subtitle', $data)) {
+            if (!is_string($data['subtitle'])) return false;
+            $subtitle = trim($data['subtitle']);
+            if ((function_exists('mb_strlen') ? mb_strlen($subtitle, 'UTF-8') : strlen($subtitle)) > 255) return false;
+            $normalizedData['subtitle'] = $subtitle;
+        }
+        if (array_key_exists('display_order', $data)) {
+            $displayOrder = filter_var($data['display_order'], FILTER_VALIDATE_INT);
+            if ($displayOrder === false || $displayOrder < 0 || $displayOrder > 100000) return false;
+            $normalizedData['display_order'] = $displayOrder;
+        }
+        if (array_key_exists('is_active', $data)) {
+            if (!in_array($data['is_active'], [true, false, 0, 1, '0', '1'], true)) return false;
+            $normalizedData['is_active'] = in_array($data['is_active'], [true, 1, '1'], true) ? 1 : 0;
+        }
+        if ($normalizedData === []) return false;
+        $data = $normalizedData;
+
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
             if (!self::demoContentAllowed()) return false;
             foreach (self::$mockSections as $k => $sec) {
                 if ((int)($sec['id'] ?? 0) === $id) {
+                    if (!HomepageSectionLayout::supports((string)($sec['section_key'] ?? ''), (string)($sec['section_type'] ?? ''))) return false;
                     self::$mockSections[$k] = array_merge($sec, $data);
                     return true;
                 }
@@ -446,9 +485,11 @@ class ContentManager
         }
 
         try {
-            $exists = $db->prepare('SELECT 1 FROM `homepage_sections` WHERE `id` = :id LIMIT 1');
+            $exists = $db->prepare('SELECT section_key, section_type FROM `homepage_sections` WHERE `id` = :id LIMIT 1');
             $exists->execute([':id' => $id]);
-            if ($exists->fetchColumn() === false) return false;
+            $section = $exists->fetch(PDO::FETCH_ASSOC);
+            if (!is_array($section)
+                || !HomepageSectionLayout::supports((string)($section['section_key'] ?? ''), (string)($section['section_type'] ?? ''))) return false;
 
             $fields = [];
             $params = [':id' => $id];
@@ -1627,11 +1668,14 @@ class ContentManager
     private static function getFallbackHomepageSections(bool $onlyActive): array
     {
         return [
-            ['id' => 1, 'section_key' => 'hero_slider', 'title' => 'Hero Banner Carousel', 'subtitle' => 'Main showcase', 'section_type' => 'hero_slider', 'display_order' => 1, 'is_active' => 1],
-            ['id' => 2, 'section_key' => 'featured_reel', 'title' => 'Featured Designer Sarees', 'subtitle' => 'Hand-curated pieces from the weaving floor', 'section_type' => 'product_carousel', 'display_order' => 2, 'is_active' => 1],
-            ['id' => 3, 'section_key' => 'collections_grid', 'title' => 'Wholesale Catalogues & Sets', 'subtitle' => 'Full lot sarees for retail textile showrooms', 'section_type' => 'collection_grid', 'display_order' => 3, 'is_active' => 1],
-            ['id' => 4, 'section_key' => 'bestsellers_reel', 'title' => 'Best Selling Surat Collections', 'subtitle' => 'Top moving lots with maximum reseller profit margins', 'section_type' => 'product_carousel', 'display_order' => 4, 'is_active' => 1],
-            ['id' => 5, 'section_key' => 'new_arrivals', 'title' => 'Fresh Weaving Arrivals', 'subtitle' => 'Brand new releases added today', 'section_type' => 'product_carousel', 'display_order' => 5, 'is_active' => 1]
+            ['id' => 1, 'section_key' => 'hero_slider', 'title' => 'Hero Banner', 'subtitle' => '', 'section_type' => 'hero_slider', 'display_order' => 1, 'is_active' => 1],
+            ['id' => 2, 'section_key' => 'category_grid', 'title' => 'Shop By Category', 'subtitle' => '', 'section_type' => 'category_grid', 'display_order' => 2, 'is_active' => 1],
+            ['id' => 3, 'section_key' => 'featured_products', 'title' => 'Trending Now', 'subtitle' => '', 'section_type' => 'product_carousel', 'display_order' => 3, 'is_active' => 1],
+            ['id' => 4, 'section_key' => 'deals', 'title' => 'Current Offers', 'subtitle' => '', 'section_type' => 'product_carousel', 'display_order' => 4, 'is_active' => 1],
+            ['id' => 5, 'section_key' => 'collections_grid', 'title' => 'Signature Collections', 'subtitle' => '', 'section_type' => 'collection_grid', 'display_order' => 5, 'is_active' => 1],
+            ['id' => 6, 'section_key' => 'recommended_products', 'title' => 'Browse the Collection', 'subtitle' => '', 'section_type' => 'product_carousel', 'display_order' => 6, 'is_active' => 1],
+            ['id' => 7, 'section_key' => 'customer_reviews', 'title' => 'Reviews from Our Customers', 'subtitle' => '', 'section_type' => 'review_carousel', 'display_order' => 7, 'is_active' => 1],
+            ['id' => 8, 'section_key' => 'product_videos', 'title' => 'Watch Product Videos', 'subtitle' => '', 'section_type' => 'video_reel', 'display_order' => 8, 'is_active' => 1],
         ];
     }
 

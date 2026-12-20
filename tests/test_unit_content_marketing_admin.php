@@ -14,6 +14,7 @@ require_once __DIR__ . '/../src/ProductCatalog.php';
 
 use DTBrand\Database;
 use DTBrand\ContentManager;
+use DTBrand\HomepageSectionLayout;
 use DTBrand\ProductCatalog;
 
 $totalTests = 0;
@@ -114,6 +115,17 @@ assertTest(str_contains($cmsHomepageSource, '$sectionsReadStatus')
     && str_contains($cmsApiSource, 'Homepage sections changed since this page was loaded.')
     && str_contains($cmsApiSource, "checkCurrentPermission('marketing', 'publish')"),
     'Homepage layout fails closed on unavailable storage, preserves complete rows, and requires publish permission for visibility changes');
+$marketingHomepageSource = (string)file_get_contents(__DIR__ . '/../admin/marketing/homepage.php');
+assertTest(str_contains($marketingHomepageSource, "checkCurrentPermission('marketing', 'create')")
+    && str_contains($marketingHomepageSource, "checkCurrentPermission('marketing', 'edit')")
+    && str_contains($marketingHomepageSource, "checkCurrentPermission('marketing', 'publish')")
+    && str_contains($marketingHomepageSource, "'create_section' => \$homepageCanCreate && \$homepageCanPublish")
+    && str_contains($marketingHomepageSource, "'update_section' => \$homepageCanEdit")
+    && str_contains($marketingHomepageSource, "array_key_exists('is_active', \$_POST) && !\$homepageCanPublish")
+    && str_contains($marketingHomepageSource, "'toggle_active' => \$homepageCanPublish")
+    && str_contains($marketingHomepageSource, "document.getElementById('secActive').disabled = true")
+    && str_contains($marketingHomepageSource, 'http_response_code(403)'),
+    'Direct marketing homepage writes enforce create, edit, and publish permissions server-side');
 
 $subcategoryView = (string)file_get_contents(__DIR__ . '/../admin/catalogue/subcategories/view.php');
 $merchIncludePosition = strpos($subcategoryView, "include_once __DIR__ . '/../components/merchandising-panel.php'");
@@ -270,28 +282,67 @@ assertTest(!ContentManager::deleteBanner($testBannerId), 'ContentManager::delete
 // ── TEST GROUP 2: Homepage Sections Architecture ──
 echo "\n--- Group 2: Homepage Sections Architecture ---\n";
 $sections = ContentManager::getHomepageSections(false);
-assertTest(is_array($sections) && count($sections) >= 5, "ContentManager::getHomepageSections returns at least 5 default sections");
+assertTest(is_array($sections) && count($sections) === count(HomepageSectionLayout::definitions()), "ContentManager::getHomepageSections returns the complete storefront template registry");
 
-$newSectionKey = 'test_section_' . time();
+$layout = HomepageSectionLayout::normalize([
+    ['id' => 3, 'section_key' => 'featured_products', 'section_type' => 'product_carousel', 'title' => 'Featured Sarees', 'display_order' => 7, 'is_active' => 1],
+    ['id' => 4, 'section_key' => 'deals', 'section_type' => 'product_carousel', 'title' => 'Offers', 'display_order' => 4, 'is_active' => 0],
+    ['id' => 8, 'section_key' => 'unsafe_markup', 'section_type' => 'custom_html', 'title' => '<script>bad()</script>', 'display_order' => 1, 'is_active' => 1],
+    ['id' => 5, 'section_key' => 'deals', 'section_type' => 'hero_slider', 'title' => 'Wrong type', 'display_order' => 2, 'is_active' => 1],
+]);
+assertTest(count($layout) === 2
+    && ($layout['featured_products']['display_order'] ?? 0) === 7
+    && HomepageSectionLayout::attributes($layout, 'featured_products') !== ''
+    && str_contains(HomepageSectionLayout::attributes($layout, 'deals'), 'hidden style="display:none"')
+    && HomepageSectionLayout::attributes($layout, 'unsafe_markup') === '',
+    'Homepage renderer accepts only allowlisted keys with matching public template types');
+$homepageIndexSource = (string)file_get_contents(__DIR__ . '/../index.php');
+$homepageRenderWiring = str_contains($homepageIndexSource, 'ContentManager::getHomepageSections(false)')
+    && str_contains($homepageIndexSource, 'data-homepage-layout-key')
+    && str_contains($homepageIndexSource, 'homepage-section-slot');
+foreach (array_keys(HomepageSectionLayout::definitions()) as $homepageRenderKey) {
+    $homepageRenderWiring = $homepageRenderWiring && str_contains($homepageIndexSource, "homeSectionAttributes('{$homepageRenderKey}')");
+}
+assertTest($homepageRenderWiring, 'Every allowlisted homepage section is connected to public visibility and ordering controls');
+
+$newSectionKey = 'customer_reviews';
 $newSecId = ContentManager::createHomepageSection([
     'section_key' => $newSectionKey,
     'title' => 'Test Spotlight Section',
     'subtitle' => 'Special Spotlight',
-    'section_type' => 'product_carousel',
+    'section_type' => 'review_carousel',
     'display_order' => 99,
     'is_active' => 1
 ]);
 assertTest($newSecId > 0, "ContentManager::createHomepageSection creates section");
+$unsupportedSectionId = ContentManager::createHomepageSection([
+    'section_key' => 'unmapped_custom_block',
+    'title' => 'Unmapped Section',
+    'section_type' => 'custom_html',
+]);
+$invalidOrderSectionId = ContentManager::createHomepageSection([
+    'section_key' => 'deals',
+    'title' => 'Invalid Order',
+    'section_type' => 'product_carousel',
+    'display_order' => 100001,
+]);
+$invalidVisibilitySectionId = ContentManager::createHomepageSection([
+    'section_key' => 'featured_products',
+    'title' => 'Invalid Visibility',
+    'section_type' => 'product_carousel',
+    'is_active' => 2,
+]);
 $duplicateSectionId = ContentManager::createHomepageSection([
     'section_key' => $newSectionKey,
     'title' => 'Overwritten Spotlight Section',
+    'section_type' => 'review_carousel',
 ]);
 $createdSection = null;
 foreach (ContentManager::getHomepageSections(false) as $section) {
     if ((int)($section['id'] ?? 0) === $newSecId) { $createdSection = $section; break; }
 }
-assertTest($duplicateSectionId === 0 && ($createdSection['title'] ?? '') === 'Test Spotlight Section',
-    'Homepage create rejects duplicate section keys instead of overwriting the saved section');
+assertTest($duplicateSectionId === 0 && $unsupportedSectionId === 0 && $invalidOrderSectionId === 0 && $invalidVisibilitySectionId === 0 && ($createdSection['title'] ?? '') === 'Test Spotlight Section',
+    'Homepage create rejects duplicate keys, unsupported templates, and invalid order or visibility values');
 
 $reorderOk = ContentManager::reorderHomepageSections([$newSecId => 15]);
 assertTest($reorderOk, "ContentManager::reorderHomepageSections reorders successfully");
@@ -338,20 +389,27 @@ $sectionCreateFixture->exec("CREATE TABLE homepage_sections (
 INSERT INTO homepage_sections (id, section_key, title, section_type, display_order, is_active) VALUES (7, 'saved_section', 'Saved Section', 'product_grid', 1, 1);");
 Database::setPdo($sectionCreateFixture, false);
 $databaseCreatedSectionId = ContentManager::createHomepageSection([
-    'section_key' => 'new_section',
+    'section_key' => 'customer_reviews',
     'title' => 'New Section',
-    'section_type' => 'product_carousel',
+    'section_type' => 'review_carousel',
 ]);
-$databaseCreatedRowId = (int)$sectionCreateFixture->query("SELECT id FROM homepage_sections WHERE section_key = 'new_section'")->fetchColumn();
+$databaseCreatedRowId = (int)$sectionCreateFixture->query("SELECT id FROM homepage_sections WHERE section_key = 'customer_reviews'")->fetchColumn();
 $databaseDuplicateRejected = ContentManager::createHomepageSection([
-    'section_key' => 'saved_section',
+    'section_key' => 'customer_reviews',
     'title' => 'Must Not Replace Saved Section',
+    'section_type' => 'review_carousel',
 ]) === 0;
-$databaseExistingTitle = (string)$sectionCreateFixture->query("SELECT title FROM homepage_sections WHERE section_key = 'saved_section'")->fetchColumn();
+$databaseExistingTitle = (string)$sectionCreateFixture->query("SELECT title FROM homepage_sections WHERE section_key = 'customer_reviews'")->fetchColumn();
+$databaseInvalidOrderUpdate = !ContentManager::updateHomepageSection($databaseCreatedSectionId, ['display_order' => 100001]);
+$databaseInvalidVisibilityUpdate = !ContentManager::updateHomepageSection($databaseCreatedSectionId, ['is_active' => 2]);
+$databaseCreatedState = $sectionCreateFixture->query("SELECT display_order, is_active FROM homepage_sections WHERE section_key = 'customer_reviews'")->fetch(\PDO::FETCH_ASSOC);
 assertTest($databaseCreatedSectionId === 8 && $databaseCreatedRowId === 8,
     'Database homepage create returns the inserted row ID instead of a success sentinel');
-assertTest($databaseDuplicateRejected && $databaseExistingTitle === 'Saved Section',
-    'Database homepage create rejects duplicate keys without updating the existing row');
+assertTest($databaseDuplicateRejected && $databaseExistingTitle === 'New Section'
+    && $databaseInvalidOrderUpdate && $databaseInvalidVisibilityUpdate
+    && (int)($databaseCreatedState['display_order'] ?? -1) === 1
+    && (int)($databaseCreatedState['is_active'] ?? -1) === 1,
+    'Database homepage writes reject duplicate keys and invalid state without changing existing rows');
 Database::setPdo($previousSectionCreatePdo, $previousSectionCreateMock);
 
 
@@ -952,11 +1010,12 @@ foreach (['curated_collections', 'announcements', 'share_templates', 'social_cha
     } elseif ($deleteTable === 'social_channels') {
         $deleteFixture->exec('CREATE TABLE `social_channels` (id INTEGER PRIMARY KEY, display_name TEXT, handle TEXT, account_url TEXT, is_active INTEGER, sort_order INTEGER, updated_at TEXT)');
     } elseif ($deleteTable === 'homepage_sections') {
-        $deleteFixture->exec('CREATE TABLE `homepage_sections` (id INTEGER PRIMARY KEY, title TEXT, subtitle TEXT, display_order INTEGER, is_active INTEGER, updated_at TEXT)');
+        $deleteFixture->exec('CREATE TABLE `homepage_sections` (id INTEGER PRIMARY KEY, section_key TEXT, section_type TEXT, title TEXT, subtitle TEXT, display_order INTEGER, is_active INTEGER, updated_at TEXT)');
+        $deleteFixture->exec("INSERT INTO `homepage_sections` (id, section_key, section_type) VALUES (1, 'category_grid', 'category_grid')");
     } else {
         $deleteFixture->exec("CREATE TABLE `{$deleteTable}` (id INTEGER PRIMARY KEY)");
     }
-    $deleteFixture->exec("INSERT INTO `{$deleteTable}` (id) VALUES (1)");
+    if ($deleteTable !== 'homepage_sections') $deleteFixture->exec("INSERT INTO `{$deleteTable}` (id) VALUES (1)");
 }
 Database::setPdo($deleteFixture, false);
 $existingUpdateResults = [

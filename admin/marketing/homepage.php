@@ -19,6 +19,7 @@ require_once __DIR__ . '/_require_live_content_storage.php';
 
 use DTBrand\Database;
 use DTBrand\ContentManager;
+use DTBrand\HomepageSectionLayout;
 
 $page_title = "Homepage Layout & Sections Manager";
 $active_nav = "marketing";
@@ -26,11 +27,24 @@ $active_subnav = "homepage";
 
 $message = '';
 $error = '';
+$homepageCanCreate = \DTBrand\AdminSecurityManager::checkCurrentPermission('marketing', 'create');
+$homepageCanEdit = \DTBrand\AdminSecurityManager::checkCurrentPermission('marketing', 'edit');
+$homepageCanPublish = \DTBrand\AdminSecurityManager::checkCurrentPermission('marketing', 'publish');
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = trim((string)($_POST['action'] ?? ''));
+    $homepageActionAuthorized = match ($action) {
+        'create_section' => $homepageCanCreate && $homepageCanPublish,
+        'update_section' => $homepageCanEdit,
+        'toggle_active' => $homepageCanPublish,
+        'save_orders' => $homepageCanEdit,
+        default => true,
+    };
 
-    if ($action === 'create_section') {
+    if (!$homepageActionAuthorized) {
+        http_response_code(403);
+        $error = 'Your account does not have permission to make this homepage change.';
+    } elseif ($action === 'create_section') {
         $data = [
             'section_key' => trim((string)($_POST['section_key'] ?? '')),
             'title' => trim((string)($_POST['title'] ?? '')),
@@ -47,21 +61,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($newId > 0) {
                 $message = "Homepage section '{$data['title']}' created successfully!";
             } else {
-                $error = "Homepage section was not created. The section key may already exist; reload the page and verify the saved layout.";
+                $error = "Homepage section was not created. Choose an available storefront template and reload if another administrator changed the layout.";
             }
         }
     } elseif ($action === 'update_section') {
-        $id = (int)($_POST['id'] ?? 0);
-        $data = [
-            'title' => trim((string)($_POST['title'] ?? '')),
-            'subtitle' => trim((string)($_POST['subtitle'] ?? '')),
-            'display_order' => (int)($_POST['display_order'] ?? 0),
-            'is_active' => (int)($_POST['is_active'] ?? 1),
-        ];
+        if (array_key_exists('is_active', $_POST) && !$homepageCanPublish) {
+            http_response_code(403);
+            $error = 'Publishing permission is required to change homepage section visibility.';
+        } else {
+            $id = (int)($_POST['id'] ?? 0);
+            $data = [
+                'title' => trim((string)($_POST['title'] ?? '')),
+                'subtitle' => trim((string)($_POST['subtitle'] ?? '')),
+                'display_order' => (int)($_POST['display_order'] ?? 0),
+            ];
+            if (array_key_exists('is_active', $_POST)) $data['is_active'] = (int)$_POST['is_active'];
 
-        if ($id > 0) {
-            if (ContentManager::updateHomepageSection($id, $data)) $message = "Section #{$id} updated successfully.";
-            else $error = "Section #{$id} could not be updated.";
+            if ($id > 0) {
+                if (ContentManager::updateHomepageSection($id, $data)) $message = "Section #{$id} updated successfully.";
+                else $error = "Section #{$id} could not be updated.";
+            }
         }
     } elseif ($action === 'toggle_active') {
         $id = (int)($_POST['id'] ?? 0);
@@ -96,6 +115,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 $sections = ContentManager::getHomepageSections(false);
 $contentReadStatus = ContentManager::getReadStatus('homepage_sections');
+$existingHomepageKeys = array_fill_keys(array_map(static fn(array $section): string => (string)($section['section_key'] ?? ''), $sections), true);
+$availableHomepageSections = array_diff_key(HomepageSectionLayout::definitions(), $existingHomepageKeys);
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -231,7 +252,7 @@ $contentReadStatus = ContentManager::getReadStatus('homepage_sections');
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
                         <span>Product Curation</span>
                     </a>
-                    <button type="button" class="dt-btn-gold" onclick="openAddSectionModal()">
+                    <button type="button" class="dt-btn-gold" onclick="openAddSectionModal()" <?= !$homepageCanCreate || !$homepageCanPublish || $availableHomepageSections === [] || $contentReadStatus !== 'connected' ? 'disabled aria-disabled="true" title="Create and publish permission plus an available storefront template are required."' : '' ?>>
                         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#111827" stroke-width="2.8"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
                         <span>+ Add Section</span>
                     </button>
@@ -249,7 +270,7 @@ $contentReadStatus = ContentManager::getReadStatus('homepage_sections');
 
                 <div style="margin-bottom: 16px; display:flex; justify-content:space-between; align-items:center;">
                     <div style="font-size:12px; color:#64748B;">Change the order numbers below and click <strong>Save Layout Order</strong> to update the live storefront hierarchy.</div>
-                    <button type="submit" class="dt-btn-gold">
+                    <button type="submit" class="dt-btn-gold" <?= !$homepageCanEdit ? 'disabled aria-disabled="true" title="Marketing edit permission is required."' : '' ?>>
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>
                         <span>Save Layout Order</span>
                     </button>
@@ -264,6 +285,7 @@ $contentReadStatus = ContentManager::getReadStatus('homepage_sections');
                         $sSub = htmlspecialchars($sec['subtitle'] ?? '');
                         $sType = htmlspecialchars($sec['section_type'] ?? 'product_carousel');
                         $sActive = (int)($sec['is_active'] ?? 1);
+                        $sRendered = HomepageSectionLayout::supports((string)($sec['section_key'] ?? ''), (string)($sec['section_type'] ?? ''));
                     ?>
                     <div class="dt-section-card <?php echo $sActive === 1 ? '' : 'inactive'; ?>">
                         <div class="dt-order-handle">
@@ -277,15 +299,16 @@ $contentReadStatus = ContentManager::getReadStatus('homepage_sections');
                                 <span><?php echo $sTitle; ?></span>
                                 <span class="adm-badge gold" style="font-size:10px;"><?php echo $sKey; ?></span>
                                 <span class="adm-badge" style="background:#EFF6FF; color:#1D4ED8; font-size:10px;"><?php echo $sType; ?></span>
+                                <span class="adm-badge <?= $sRendered ? 'gold' : 'warning' ?>" style="font-size:10px;"><?= $sRendered ? 'Connected to storefront' : 'No storefront template' ?></span>
                             </h4>
                             <p class="dt-section-sub"><?php echo $sSub ?: 'No subtitle specified'; ?></p>
                         </div>
                         <div style="display:flex; align-items:center; gap:8px;">
-                            <button type="button" class="dt-btn-pale" style="font-size:11.5px;" onclick='openEditSectionModal(<?php echo htmlspecialchars(json_encode($sec, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, "UTF-8"); ?>)'>
+                            <button type="button" class="dt-btn-pale" <?= !$sRendered || !$homepageCanEdit ? 'disabled title="A connected storefront template and marketing edit permission are required."' : '' ?> style="font-size:11.5px;" onclick='openEditSectionModal(<?php echo htmlspecialchars(json_encode($sec, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, "UTF-8"); ?>)'>
                                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
                                 <span>Edit</span>
                             </button>
-                            <button type="submit" form="formToggle-<?php echo $sId; ?>" class="dt-btn-pale" style="font-size:11.5px;">
+                            <button type="submit" form="formToggle-<?php echo $sId; ?>" class="dt-btn-pale" <?= !$sRendered || !$homepageCanPublish ? 'disabled title="A connected storefront template and publish permission are required."' : '' ?> style="font-size:11.5px;">
                                 <?php echo $sActive === 1 ? 'Disable' : 'Enable'; ?>
                             </button>
                         </div>
@@ -319,7 +342,12 @@ $contentReadStatus = ContentManager::getReadStatus('homepage_sections');
             <div style="display:flex; flex-direction:column; gap:12px;">
                 <div id="divSecKey">
                     <label style="font-size:0.75rem; font-weight:700; color:#181512; display:block; margin-bottom:4px;">Section Key * (Unique Identifier)</label>
-                    <input type="text" name="section_key" id="secKey" required placeholder="e.g. wedding_silks_reel" style="width:100%; height:36px; border:1.5px solid #CBD5E1; border-radius:6px; padding:0 10px; font-weight:600; box-sizing:border-box;">
+                    <select name="section_key" id="secKey" required style="width:100%; height:36px; border:1.5px solid #CBD5E1; border-radius:6px; padding:0 10px; font-weight:600; box-sizing:border-box;">
+                        <option value="">Choose a storefront section</option>
+                        <?php foreach ($availableHomepageSections as $key => $definition): ?>
+                            <option value="<?= htmlspecialchars($key, ENT_QUOTES, 'UTF-8') ?>" data-default-title="<?= htmlspecialchars($definition['title'], ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($definition['title'], ENT_QUOTES, 'UTF-8') ?> (<?= htmlspecialchars($key, ENT_QUOTES, 'UTF-8') ?>)</option>
+                        <?php endforeach; ?>
+                    </select>
                 </div>
                 <div>
                     <label style="font-size:0.75rem; font-weight:700; color:#181512; display:block; margin-bottom:4px;">Display Title *</label>
@@ -331,20 +359,15 @@ $contentReadStatus = ContentManager::getReadStatus('homepage_sections');
                 </div>
                 <div id="divSecType">
                     <label style="font-size:0.75rem; font-weight:700; color:#181512; display:block; margin-bottom:4px;">Section Type</label>
-                    <select name="section_type" id="secType" style="width:100%; height:36px; border:1.5px solid #CBD5E1; border-radius:6px; padding:0 8px; font-weight:600;">
-                        <option value="product_carousel">Product Carousel Reel</option>
-                        <option value="collection_grid">Curated Collection Grid</option>
-                        <option value="banner">Promotional Banner</option>
-                        <option value="hero_slider">Hero Slider</option>
-                        <option value="custom_html">Custom Block</option>
-                    </select>
+                    <input type="hidden" name="section_type" id="secType" value="">
+                    <span id="secTypeLabel" style="display:block;padding:9px 10px;border:1px solid #CBD5E1;border-radius:6px;color:#64748B;font-size:0.8rem;">Choose a storefront section template.</span>
                 </div>
                 <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
                     <div>
                         <label style="font-size:0.75rem; font-weight:700; color:#181512; display:block; margin-bottom:4px;">Display Order</label>
                         <input type="number" name="display_order" id="secOrder" value="1" min="0" max="99" style="width:100%; height:36px; border:1.5px solid #CBD5E1; border-radius:6px; padding:0 10px; font-weight:600; box-sizing:border-box;">
                     </div>
-                    <div>
+                    <div id="divSecActive">
                         <label style="font-size:0.75rem; font-weight:700; color:#181512; display:block; margin-bottom:4px;">Status</label>
                         <select name="is_active" id="secActive" style="width:100%; height:36px; border:1.5px solid #CBD5E1; border-radius:6px; padding:0 8px; font-weight:600;">
                             <option value="1">Active</option>
@@ -355,21 +378,40 @@ $contentReadStatus = ContentManager::getReadStatus('homepage_sections');
             </div>
             <div style="margin-top:16px; display:flex; justify-content:flex-end; gap:8px;">
                 <button type="button" class="dt-btn-pale" onclick="closeSectionModal()">Cancel</button>
-                <button type="submit" class="dt-btn-gold" id="btnSecSubmit">Save Section</button>
+                <button type="submit" class="dt-btn-gold" id="btnSecSubmit" <?= (!$homepageCanEdit && (!$homepageCanCreate || !$homepageCanPublish)) ? 'disabled aria-disabled="true" title="Section create or edit permission is required."' : '' ?>>Save Section</button>
             </div>
         </form>
     </div>
 </div>
 
 <script>
+window.HOMEPAGE_SECTION_PERMISSIONS = <?= json_encode(['create' => $homepageCanCreate, 'edit' => $homepageCanEdit, 'publish' => $homepageCanPublish]) ?>;
+window.HOMEPAGE_SECTION_DEFINITIONS = <?= json_encode($availableHomepageSections, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) ?>;
+document.getElementById('secKey')?.addEventListener('change', function() {
+    var definition = window.HOMEPAGE_SECTION_DEFINITIONS[this.value] || null;
+    var typeInput = document.getElementById('secType');
+    var typeLabel = document.getElementById('secTypeLabel');
+    if (typeInput) typeInput.value = definition ? definition.section_type : '';
+    if (typeLabel) typeLabel.textContent = definition ? definition.section_type.replace(/_/g, ' ') : 'Choose a storefront section template.';
+    var titleInput = document.getElementById('secTitle');
+    var previousDefaultTitle = window.HOMEPAGE_SECTION_DEFAULT_TITLE || '';
+    if (titleInput && definition && (!titleInput.value.trim() || titleInput.value === previousDefaultTitle)) titleInput.value = definition.title;
+    window.HOMEPAGE_SECTION_DEFAULT_TITLE = definition ? definition.title : '';
+});
+
 function openAddSectionModal() {
     document.getElementById('secModalHeading').textContent = 'Add Homepage Section';
     document.getElementById('secFormAction').value = 'create_section';
     document.getElementById('secId').value = '';
     document.getElementById('divSecKey').style.display = 'block';
     document.getElementById('divSecType').style.display = 'block';
+    document.getElementById('divSecActive').style.display = 'block';
+    document.getElementById('secActive').disabled = false;
     document.getElementById('secKey').value = '';
+    document.getElementById('secType').value = '';
+    document.getElementById('secTypeLabel').textContent = 'Choose a storefront section template.';
     document.getElementById('secTitle').value = '';
+    window.HOMEPAGE_SECTION_DEFAULT_TITLE = '';
     document.getElementById('secSubtitle').value = '';
     document.getElementById('secOrder').value = '10';
     document.getElementById('secActive').value = '1';
@@ -386,7 +428,8 @@ function openEditSectionModal(sec) {
     document.getElementById('secTitle').value = sec.title || '';
     document.getElementById('secSubtitle').value = sec.subtitle || '';
     document.getElementById('secOrder').value = sec.display_order || '0';
-    document.getElementById('secActive').value = sec.is_active || '1';
+    document.getElementById('divSecActive').style.display = 'none';
+    document.getElementById('secActive').disabled = true;
     document.getElementById('btnSecSubmit').textContent = 'Update Section';
     document.getElementById('sectionModal').style.display = 'flex';
 }

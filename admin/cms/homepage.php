@@ -15,7 +15,9 @@ $page_title = "Homepage Layout & Section Manager";
 $active_nav = "cms";
 
 require_once __DIR__ . '/../../src/Database.php';
+require_once __DIR__ . '/../../src/HomepageSectionLayout.php';
 use DTBrand\Database;
+use DTBrand\HomepageSectionLayout;
 
 $sections = [];
 $sectionsReadStatus = 'unavailable';
@@ -33,6 +35,7 @@ if ($sectionsPdo !== null && !Database::isMockMode()) {
 }
 $homepageCanEdit = \DTBrand\AdminSecurityManager::checkCurrentPermission('marketing', 'edit');
 $homepageCanPublish = \DTBrand\AdminSecurityManager::checkCurrentPermission('marketing', 'publish');
+$renderableSectionCount = count(array_filter($sections, static fn(array $section): bool => HomepageSectionLayout::supports((string)($section['section_key'] ?? ''), (string)($section['section_type'] ?? ''))));
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -76,7 +79,7 @@ $homepageCanPublish = \DTBrand\AdminSecurityManager::checkCurrentPermission('mar
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="9" y1="21" x2="9" y2="9"></line></svg>
                     <span>Homepage Sections Manager</span>
                 </h3>
-                <button type="button" id="saveHomepageLayoutBtn" class="dt-btn dt-btn-gold" <?= $sectionsReadStatus !== 'database' || !$sections || !$homepageCanEdit ? 'disabled aria-disabled="true" title="A saved section list and marketing edit permission are required."' : '' ?> style="display:inline-flex; align-items:center; gap:6px; height:34px; padding:0 14px; font-size:12.5px; font-weight:800;" onclick="window.saveHomepageLayout(this)">
+                <button type="button" id="saveHomepageLayoutBtn" class="dt-btn dt-btn-gold" <?= $sectionsReadStatus !== 'database' || $renderableSectionCount === 0 || !$homepageCanEdit ? 'disabled aria-disabled="true" title="A rendered section list and marketing edit permission are required."' : '' ?> style="display:inline-flex; align-items:center; gap:6px; height:34px; padding:0 14px; font-size:12.5px; font-weight:800;" onclick="window.saveHomepageLayout(this)">
                     <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.8"><polyline points="20 6 9 17 4 12"></polyline></svg>
                     <span>Save Layout</span>
                 </button>
@@ -88,21 +91,23 @@ $homepageCanPublish = \DTBrand\AdminSecurityManager::checkCurrentPermission('mar
                     <p role="status" style="color:#64748B; font-size:0.85rem;">No homepage sections are saved yet.</p>
                 <?php else: ?>
                     <?php foreach ($sections as $idx => $sec): ?>
-                        <div class="hp-sec-row" data-id="<?= (int)$sec['id'] ?>" style="display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 12px; border:1px solid #EAE5D9; border-radius:8px; margin-bottom:8px; background:#fff;">
+                        <?php $secRendered = HomepageSectionLayout::supports((string)($sec['section_key'] ?? ''), (string)($sec['section_type'] ?? '')); ?>
+                        <div class="hp-sec-row" data-id="<?= (int)$sec['id'] ?>" data-rendered="<?= $secRendered ? '1' : '0' ?>" style="display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 12px; border:1px solid #EAE5D9; border-radius:8px; margin-bottom:8px; background:#fff;">
                             <div style="display:flex; align-items:center; gap:10px; min-width:0;">
                                 <span class="hp-order-num adm-badge gold" style="min-width:26px; text-align:center;">#<?= $idx + 1 ?></span>
                                 <div style="min-width:0;">
                                     <strong style="font-size:0.86rem; color:#181512; display:block;"><?= htmlspecialchars((string)$sec['title'], ENT_QUOTES, 'UTF-8') ?></strong>
                                     <small style="color:#78716C; font-size:0.74rem;"><?= htmlspecialchars((string)($sec['subtitle'] ?: $sec['section_key']), ENT_QUOTES, 'UTF-8') ?> (<code><?= htmlspecialchars((string)$sec['section_key'], ENT_QUOTES, 'UTF-8') ?></code>)</small>
+                                    <span class="adm-badge <?= $secRendered ? 'gold' : 'warning' ?>" style="margin-top:4px;font-size:0.65rem;"><?= $secRendered ? 'Connected to storefront' : 'No storefront template' ?></span>
                                 </div>
                             </div>
                             <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
                                 <label style="display:inline-flex; align-items:center; gap:5px; font-size:0.76rem; font-weight:700; cursor:pointer;">
-                                    <input type="checkbox" class="hp-active-chk" data-initial-active="<?= !empty($sec['is_active']) ? '1' : '0' ?>" <?= !empty($sec['is_active']) ? 'checked' : '' ?> <?= !$homepageCanPublish ? 'disabled title="Publishing permission is required to change visibility."' : '' ?>>
+                                    <input type="checkbox" class="hp-active-chk" data-initial-active="<?= !empty($sec['is_active']) ? '1' : '0' ?>" <?= !empty($sec['is_active']) ? 'checked' : '' ?> <?= !$homepageCanPublish || !$secRendered ? 'disabled title="Visibility can only be changed for a connected storefront template and requires publishing permission."' : '' ?>>
                                     <span>Visible</span>
                                 </label>
-                                <button type="button" class="dt-btn dt-btn-pale hp-move-up" <?= !$homepageCanEdit || $idx === 0 ? 'disabled' : '' ?> style="height:26px; padding:0 8px; font-size:11px;" onclick="window.moveHpSection(this, -1)" title="Move Up">Up</button>
-                                <button type="button" class="dt-btn dt-btn-pale hp-move-down" <?= !$homepageCanEdit || $idx === count($sections) - 1 ? 'disabled' : '' ?> style="height:26px; padding:0 8px; font-size:11px;" onclick="window.moveHpSection(this, 1)" title="Move Down">Down</button>
+                                <button type="button" class="dt-btn dt-btn-pale hp-move-up" <?= !$homepageCanEdit || !$secRendered || $idx === 0 ? 'disabled' : '' ?> style="height:26px; padding:0 8px; font-size:11px;" onclick="window.moveHpSection(this, -1)" title="Move Up">Up</button>
+                                <button type="button" class="dt-btn dt-btn-pale hp-move-down" <?= !$homepageCanEdit || !$secRendered || $idx === count($sections) - 1 ? 'disabled' : '' ?> style="height:26px; padding:0 8px; font-size:11px;" onclick="window.moveHpSection(this, 1)" title="Move Down">Down</button>
                             </div>
                         </div>
                     <?php endforeach; ?>
@@ -119,19 +124,20 @@ $homepageCanPublish = \DTBrand\AdminSecurityManager::checkCurrentPermission('mar
 window.refreshHpOrders = function() {
     var rows = Array.from(document.querySelectorAll('#hpSectionsList .hp-sec-row'));
     rows.forEach(function(row, idx) {
+        var rendered = row.dataset.rendered === '1';
         var badge = row.querySelector('.hp-order-num');
         if (badge) badge.textContent = '#' + (idx + 1);
         var up = row.querySelector('.hp-move-up');
         var down = row.querySelector('.hp-move-down');
-        if (up) up.disabled = idx === 0 || !window.HP_CAN_EDIT;
-        if (down) down.disabled = idx === rows.length - 1 || !window.HP_CAN_EDIT;
+        if (up) up.disabled = !rendered || idx === 0 || !window.HP_CAN_EDIT;
+        if (down) down.disabled = !rendered || idx === rows.length - 1 || !window.HP_CAN_EDIT;
     });
 };
 window.HP_CAN_EDIT = <?= $homepageCanEdit ? 'true' : 'false' ?>;
 window.moveHpSection = function(btn, dir) {
     var row = btn.closest('.hp-sec-row');
     var list = document.getElementById('hpSectionsList');
-    if (!row || !list) return;
+    if (!row || !list || row.dataset.rendered !== '1') return;
     if (dir < 0 && row.previousElementSibling) {
         list.insertBefore(row, row.previousElementSibling);
     } else if (dir > 0 && row.nextElementSibling) {

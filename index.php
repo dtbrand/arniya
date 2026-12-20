@@ -16,6 +16,7 @@ require_once __DIR__ . '/src/ProductCatalog.php';
 require_once __DIR__ . '/src/Database.php';
 require_once __DIR__ . '/src/Auth.php';
 require_once __DIR__ . '/src/ContentManager.php';
+require_once __DIR__ . '/src/HomepageSectionLayout.php';
 require_once __DIR__ . '/src/BannerRenderer.php';
 
 use DTBrand\ProductCatalog;
@@ -53,6 +54,10 @@ foreach (($products ?? []) as $dealCandidate) {
     }
 }
 $homeCollections = ContentManager::getCuratedCollections(true);
+$homeSectionLayout = HomepageSectionLayout::normalize(ContentManager::getHomepageSections(false));
+$homeSectionAttributes = static fn(string $key): string => HomepageSectionLayout::attributes($homeSectionLayout, $key);
+$homeSectionTitle = static fn(string $key, string $fallback): string => HomepageSectionLayout::title($homeSectionLayout, $key, $fallback);
+$homeSectionSubtitle = static fn(string $key, string $fallback = ''): string => HomepageSectionLayout::subtitle($homeSectionLayout, $key, $fallback);
 
 $dbCategories = [];
 $dbApprovedReviews = [];
@@ -251,7 +256,7 @@ $total_products = count($products);
 <div class="page-wrapper">
 
     <!-- ════════════ SECTION 1.5: COYU LUXURY HERO VIDEO BANNER SLIDER ════════════ -->
-    <section class="coyu-hero-video-section" aria-label="Featured Collection Banner">
+    <section class="coyu-hero-video-section" aria-label="<?= htmlspecialchars($homeSectionTitle('hero_slider', 'Featured Collection Banner'), ENT_QUOTES, 'UTF-8') ?>"<?= $homeSectionSubtitle('hero_slider') !== '' ? ' aria-description="' . htmlspecialchars($homeSectionSubtitle('hero_slider'), ENT_QUOTES, 'UTF-8') . '"' : '' ?><?= $homeSectionAttributes('hero_slider') ?>>
         <div class="coyu-hero-video-container">
             <div class="coyu-video-slider" id="coyuHeroVideoSlider">
                 <div class="coyu-video-track">
@@ -413,12 +418,13 @@ $total_products = count($products);
 
     <!-- ════════════ SECTION 5: SHOP BY CATEGORY (SMART LUXURY SCROLL RAIL) ════════════ -->
     <?php if (!empty($categoriesList)): ?>
-    <section class="home-section home-category-section" id="section-categories">
+    <section class="home-section home-category-section" id="section-categories"<?= $homeSectionAttributes('category_grid') ?>>
         <div class="home-section-container">
             <div class="home-section-header home-cat-section-header">
                 <div>
                     <span class="home-section-tag"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>CURATED ETHNIC COLLECTIONS</span>
-                    <h2 class="home-section-title">Shop By Category</h2>
+                    <h2 class="home-section-title"><?= htmlspecialchars($homeSectionTitle('category_grid', 'Shop By Category'), ENT_QUOTES, 'UTF-8') ?></h2>
+                    <?php if ($homeSectionSubtitle('category_grid') !== ''): ?><p class="home-section-desc"><?= htmlspecialchars($homeSectionSubtitle('category_grid'), ENT_QUOTES, 'UTF-8') ?></p><?php endif; ?>
                 </div>
                 <div class="home-cat-header-actions">
                     <!-- Carousel Navigation Controls -->
@@ -464,12 +470,13 @@ $total_products = count($products);
 
     <!-- ════════════ SECTION 6: TRENDING NOW (MAIN STOREFRONT LISTING) ════════════ -->
     <?php if (!empty($products)): ?>
-    <section class="home-section home-trending-section" id="section-trending">
+    <section class="home-section home-trending-section" id="section-trending"<?= $homeSectionAttributes('featured_products') ?>>
         <div class="home-section-container">
             <div class="home-section-header home-trending-section-header">
                 <div>
                     <span class="home-section-tag trending-tag"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 3z"></path></svg>HOTTEST PICKS THIS WEEK</span>
-                    <h2 class="home-section-title">Trending Now</h2>
+                    <h2 class="home-section-title"><?= htmlspecialchars($homeSectionTitle('featured_products', 'Trending Now'), ENT_QUOTES, 'UTF-8') ?></h2>
+                    <?php if ($homeSectionSubtitle('featured_products') !== ''): ?><p class="home-section-desc"><?= htmlspecialchars($homeSectionSubtitle('featured_products'), ENT_QUOTES, 'UTF-8') ?></p><?php endif; ?>
                 </div>
                 <div class="home-trending-header-actions">
                     <!-- Carousel Navigation Controls -->
@@ -581,12 +588,13 @@ $total_products = count($products);
 
     <!-- ════════════ SECTION 11: CURRENT CATALOG OFFERS ════════════ -->
     <?php if (!empty($dealProducts)): ?>
-    <section class="home-section home-deals-section" id="section-deals">
+    <section class="home-section home-deals-section" id="section-deals"<?= $homeSectionAttributes('deals') ?>>
         <div class="home-section-container">
             <div class="home-deal-header">
                 <div class="deal-header-left">
                     <span class="home-section-tag deal-tag"><span class="deal-live-dot" aria-hidden="true"></span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>CURRENT CATALOG OFFERS</span>
-                    <h2 class="home-section-title deal-section-title">Current Offers — Up to <?= (int)$dealMaxDiscount ?>% OFF</h2>
+                    <h2 class="home-section-title deal-section-title"><?= htmlspecialchars($homeSectionTitle('deals', 'Current Offers'), ENT_QUOTES, 'UTF-8') ?> — Up to <?= (int)$dealMaxDiscount ?>% OFF</h2>
+                    <?php if ($homeSectionSubtitle('deals') !== ''): ?><p class="home-section-desc"><?= htmlspecialchars($homeSectionSubtitle('deals'), ENT_QUOTES, 'UTF-8') ?></p><?php endif; ?>
                     <p class="deal-section-subtitle">Available discounts and prices are based on your account pricing.</p>
                 </div>
                 <div class="deal-header-actions">
@@ -665,12 +673,13 @@ $total_products = count($products);
 
     <!-- ════════════ SECTION 19: COLLECTION BANNERS ════════════ -->
     <?php if (!empty($homeCollections)): ?>
-    <section class="home-section" id="section-collections">
+    <section class="home-section" id="section-collections"<?= $homeSectionAttributes('collections_grid') ?>>
         <div class="home-section-container">
             <div class="home-section-header">
                 <div>
                     <span class="home-section-tag"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>EDITORIAL CURATIONS</span>
-                    <h2 class="home-section-title">Signature Collections</h2>
+                    <h2 class="home-section-title"><?= htmlspecialchars($homeSectionTitle('collections_grid', 'Signature Collections'), ENT_QUOTES, 'UTF-8') ?></h2>
+                    <?php if ($homeSectionSubtitle('collections_grid') !== ''): ?><p class="home-section-desc"><?= htmlspecialchars($homeSectionSubtitle('collections_grid'), ENT_QUOTES, 'UTF-8') ?></p><?php endif; ?>
                 </div>
             </div>
 
@@ -698,7 +707,7 @@ $total_products = count($products);
 
     <!-- ════════════ SECTION 20: CATALOG BROWSE (2-LINE HORIZONTAL SCROLL) ════════════ -->
     <?php if (!empty($products)): ?>
-    <section class="home-section rec-section" id="section-recommended">
+    <section class="home-section rec-section" id="section-recommended"<?= $homeSectionAttributes('recommended_products') ?>>
         <div class="home-section-container">
             <!-- Luxury Section Header with Badges, Subtitle and Controls -->
             <div class="rec-section-header">
@@ -706,8 +715,8 @@ $total_products = count($products);
                     <div class="rec-label-wrap">
                         <span class="rec-label-pill">CATALOG PICKS</span>
                     </div>
-                    <h2 class="home-section-title rec-title" id="recommendedTitle">Browse the Collection</h2>
-                    <p class="rec-subtitle">Explore products currently available in our catalog.</p>
+                    <h2 class="home-section-title rec-title" id="recommendedTitle"><?= htmlspecialchars($homeSectionTitle('recommended_products', 'Browse the Collection'), ENT_QUOTES, 'UTF-8') ?></h2>
+                    <p class="rec-subtitle"><?= htmlspecialchars($homeSectionSubtitle('recommended_products', 'Explore products currently available in our catalog.'), ENT_QUOTES, 'UTF-8') ?></p>
                 </div>
                 
                 <div class="rec-header-controls">
@@ -847,13 +856,13 @@ $total_products = count($products);
 
     <!-- ════════════ SECTION 26: PUBLISHED CUSTOMER REVIEWS ════════════ -->
     <?php if (!empty($reviewsReadAvailable)): ?>
-    <section class="home-section section-reviews-luxury" id="section-reviews">
+    <section class="home-section section-reviews-luxury" id="section-reviews"<?= $homeSectionAttributes('customer_reviews') ?>>
         <div class="home-section-container">
             <div class="home-section-header rev-header-flex">
                 <div>
                     <span class="home-section-tag rev-section-tag">CUSTOMER FEEDBACK</span>
-                    <h2 class="home-section-title">Reviews from Our Customers</h2>
-                    <p class="home-section-desc">Approved reviews shared by customers.</p>
+                    <h2 class="home-section-title"><?= htmlspecialchars($homeSectionTitle('customer_reviews', 'Reviews from Our Customers'), ENT_QUOTES, 'UTF-8') ?></h2>
+                    <p class="home-section-desc"><?= htmlspecialchars($homeSectionSubtitle('customer_reviews', 'Approved reviews shared by customers.'), ENT_QUOTES, 'UTF-8') ?></p>
                 </div>
                 <?php if (count($dbApprovedReviews) > 1): ?>
                 <div class="rev-nav-arrows">
@@ -904,7 +913,7 @@ $total_products = count($products);
 
     <!-- ════════════ SECTION 29: PRODUCT VIDEO FEED ════════════ -->
     <?php if (!empty($homeReelProducts)): ?>
-    <section class="home-section section-reels-luxury" id="section-reels">
+    <section class="home-section section-reels-luxury" id="section-reels"<?= $homeSectionAttributes('product_videos') ?>>
         <div class="home-section-container">
             <div class="home-section-header reels-header-flex">
                 <div>
@@ -912,8 +921,8 @@ $total_products = count($products);
                         <svg viewBox="0 0 24 24" class="tag-live-icon"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
                         REAL PRODUCT VIDEOS
                     </span>
-                    <h2 class="home-section-title">Watch Product Videos</h2>
-                    <p class="home-section-desc">View product media and craftsmanship details before you buy.</p>
+                    <h2 class="home-section-title"><?= htmlspecialchars($homeSectionTitle('product_videos', 'Watch Product Videos'), ENT_QUOTES, 'UTF-8') ?></h2>
+                    <p class="home-section-desc"><?= htmlspecialchars($homeSectionSubtitle('product_videos', 'View product media and craftsmanship details before you buy.'), ENT_QUOTES, 'UTF-8') ?></p>
                 </div>
                 
                 <div class="reels-header-controls">
@@ -1006,6 +1015,31 @@ $total_products = count($products);
             </div>
         </div>
     </section>
+
+    <script>
+    (function () {
+        var wrapper = document.querySelector('.page-wrapper');
+        if (!wrapper) return;
+        var sections = Array.prototype.slice.call(wrapper.querySelectorAll(':scope > [data-homepage-layout-key]'));
+        if (sections.length < 2) return;
+        var positions = new Map(sections.map(function (section, index) { return [section, index]; }));
+        var ordered = sections.slice().sort(function (a, b) {
+            var orderDelta = Number(a.dataset.homepageLayoutOrder) - Number(b.dataset.homepageLayoutOrder);
+            return orderDelta || positions.get(a) - positions.get(b);
+        });
+        if (ordered.every(function (section, index) { return section === sections[index]; })) return;
+        var slots = sections.map(function (section) {
+            var slot = document.createComment('homepage-section-slot');
+            section.parentNode.insertBefore(slot, section);
+            section.remove();
+            return slot;
+        });
+        ordered.forEach(function (section, index) {
+            slots[index].parentNode.insertBefore(section, slots[index]);
+        });
+        slots.forEach(function (slot) { slot.remove(); });
+    })();
+    </script>
 
     <!-- ════════════ SECTION 30.5: MASTER LUXURY DESIGNER FOOTER ════════════ -->
     <?php include_once __DIR__ . '/includes/footer.php'; ?>

@@ -87,13 +87,23 @@ try {
     $shippingMigration = file_get_contents(__DIR__ . '/../database/migrations/2026_09_12_000003_create_shipping_admin_tables.sql');
     $shippingApiSource = file_get_contents(__DIR__ . '/../api/shipping.php');
     $assert(is_string($shippingMigration) && !str_contains($shippingMigration, 'INSERT IGNORE INTO `shipping_zones`') && str_contains($shippingMigration, '`base_rate` DECIMAL(10,2) NOT NULL DEFAULT 0.00') && str_contains($shippingMigration, "`sla` VARCHAR(100) NOT NULL DEFAULT 'Not configured'") && str_contains($shippingMigration, "'Delhivery', 'express'") && !str_contains($shippingMigration, '19,000+ Pincodes'), 'Shipping migration must not seed estimated rates or unverified carrier service claims');
-    $assert(is_string($shippingApiSource) && str_contains($shippingApiSource, '`base_rate` DECIMAL(10,2) NOT NULL DEFAULT 0.00') && str_contains($shippingApiSource, '`is_active` TINYINT(1) NOT NULL DEFAULT 0'), 'Runtime-created shipping zones must default to unpriced and inactive');
+    $assert(is_string($shippingApiSource) && str_contains($shippingApiSource, "shippingTableExists(\$pdo, 'shipping_zones')") && str_contains($shippingApiSource, "shippingTableExists(\$pdo, 'shipping_audit_logs')") && !str_contains($shippingApiSource, 'CREATE TABLE'), 'Shipping API must fail closed when migration-backed storage is unavailable instead of creating runtime tables');
     $marketingMigration = file_get_contents(__DIR__ . '/../database/migrations/2026_09_12_000005_create_marketing_content_tables.sql');
     $contentSyncMigration = file_get_contents(__DIR__ . '/../database/migrations/2026_09_16_000001_schema_sync_variants_sizes_and_content.sql');
     $marketingCleanupMigration = file_get_contents(__DIR__ . '/../database/migrations/2026_12_17_000003_disable_unverified_seeded_marketing.sql');
     $assert(is_string($marketingMigration) && str_contains($marketingMigration, '`is_active` TINYINT(1) NOT NULL DEFAULT 0') && str_contains($marketingMigration, '`is_marquee` TINYINT(1) NOT NULL DEFAULT 0') && !str_contains($marketingMigration, 'INSERT IGNORE INTO `announcements`') && !str_contains($marketingMigration, 'INSERT IGNORE INTO `share_templates`') && !str_contains($marketingMigration, 'facebook.com/dtbrands') && !str_contains($marketingMigration, '100% Cash On Delivery'), 'Marketing migration must not publish unverified announcements, social profiles, or share copy');
     $assert(is_string($contentSyncMigration) && !str_contains($contentSyncMigration, 'INSERT INTO `seo_metadata`') && !str_contains($contentSyncMigration, '100% COD & fast delivery'), 'Content schema migration must not seed unverified promotional SEO claims');
     $assert(is_string($marketingCleanupMigration) && str_contains($marketingCleanupMigration, "WHERE `message` = 'Surat Mill Direct Wholesale & Reseller HUB") && str_contains($marketingCleanupMigration, "`account_url` = 'https://facebook.com/dtbrands'") && str_contains($marketingCleanupMigration, "`meta_description` = 'Direct from Surat weaving mill") && str_contains($marketingCleanupMigration, "`is_active` = 0"), 'Forward migration must disable or remove only unchanged known sample marketing records');
+    $homepageLayoutMigration = file_get_contents(__DIR__ . '/../database/migrations/2026_12_20_000005_wire_homepage_sections_to_storefront.sql');
+    $homepageLayoutKeys = ['hero_slider', 'category_grid', 'featured_products', 'deals', 'collections_grid', 'recommended_products', 'customer_reviews', 'product_videos'];
+    $homepageLayoutHasEveryTemplate = is_string($homepageLayoutMigration);
+    foreach ($homepageLayoutKeys as $homepageLayoutKey) {
+        $homepageLayoutHasEveryTemplate = $homepageLayoutHasEveryTemplate && str_contains($homepageLayoutMigration, "('{$homepageLayoutKey}',");
+    }
+    $assert($homepageLayoutHasEveryTemplate
+        && str_contains((string)$homepageLayoutMigration, 'INSERT IGNORE INTO `homepage_sections`')
+        && !str_contains((string)$homepageLayoutMigration, 'custom_html'),
+        'Homepage layout migration must idempotently register only allowlisted public templates');
     $seederSource = file_get_contents(__DIR__ . '/../database/seeders/DatabaseSeeder.php');
     $assert(is_string($seederSource) && str_contains($seederSource, "getenv('INITIAL_ADMIN_PASSWORD')") && str_contains($seederSource, 'strlen($initialAdminPassword) < 12') && !preg_match("/(?:INITIAL_ADMIN_PASSWORD|adminPassword)\\s*=\\s*[\"'][^\"']{12,}[\"']/", $seederSource), 'Database seeder must require a configured strong initial-admin password and contain no hard-coded password assignment');
 
