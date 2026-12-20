@@ -722,3 +722,9 @@
 - Curated collections, announcements, share templates, and social channels reported deletion success when the requested row did not exist. SQL `execute()` can succeed while deleting zero rows, and mock deletion also returned true after repeated deletes.
 - Each delete path now checks that exactly one saved row existed and was removed. Mock mode checks that the requested ID is present before removal.
 - Added repeated-delete regressions for all four resources and an isolated SQLite fixture covering the database branches. Validation: Marketing Section 29 suite (163/163), full PHPUnit (285 tests / 1,753 assertions), PHPStan (0 errors at 512 MB), changed-file PHP lint, and `git diff --check`.
+
+## 443. Reject stale Marketing content updates
+
+- Share-template and social-channel update methods returned success when the requested ID did not exist. Empty updates could also claim success without confirming the row.
+- Both database paths now confirm the target record before accepting an update or no-op. Missing IDs fail in database and mock mode. Share-template timestamps now use portable `CURRENT_TIMESTAMP` syntax.
+- Added existing-row and stale-ID regressions with an isolated SQLite fixture. Validation: Marketing Section 29 suite (166/166), full PHPUnit (285 tests / 1,753 assertions), PHPStan (0 errors at 512 MB), changed-file PHP lint, and `git diff --check`.

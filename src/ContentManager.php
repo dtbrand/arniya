@@ -1240,6 +1240,7 @@ class ContentManager
 
     public static function updateShareTemplate(int $id, array $data): bool
     {
+        if ($id <= 0) return false;
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
             if (!self::demoContentAllowed()) return false;
@@ -1251,6 +1252,10 @@ class ContentManager
         }
 
         try {
+            $exists = $db->prepare('SELECT 1 FROM `share_templates` WHERE `id` = :id LIMIT 1');
+            $exists->execute([':id' => $id]);
+            if ($exists->fetchColumn() === false) return false;
+
             $fields = [];
             $params = [':id' => $id];
             if (isset($data['title'])) { $fields[] = "`title` = :t"; $params[':t'] = $data['title']; }
@@ -1258,7 +1263,7 @@ class ContentManager
             if (isset($data['content_body'])) { $fields[] = "`template_body` = :b"; $params[':b'] = $data['content_body']; }
 
             if (empty($fields)) return true;
-            $sql = "UPDATE `share_templates` SET " . implode(", ", $fields) . ", `updated_at` = NOW() WHERE `id` = :id";
+            $sql = "UPDATE `share_templates` SET " . implode(", ", $fields) . ", `updated_at` = CURRENT_TIMESTAMP WHERE `id` = :id";
             $stmt = $db->prepare($sql);
             return $stmt->execute($params);
         } catch (\Throwable $e) {
@@ -1443,6 +1448,10 @@ class ContentManager
         }
 
         try {
+            $exists = $db->prepare('SELECT 1 FROM `social_channels` WHERE `id` = :id LIMIT 1');
+            $exists->execute([':id' => $id]);
+            if ($exists->fetchColumn() === false) return false;
+
             $fields = [];
             $params = [':id' => $id];
             if (isset($data['title'])) { $fields[] = "`display_name` = :n"; $params[':n'] = $data['title']; }

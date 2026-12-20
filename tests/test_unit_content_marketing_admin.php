@@ -437,6 +437,7 @@ $testTemplateId = ContentManager::createShareTemplate([
 ]);
 $templateDeleteSucceeded = $testTemplateId > 0 && ContentManager::deleteShareTemplate($testTemplateId);
 assertTest($templateDeleteSucceeded && !ContentManager::deleteShareTemplate($testTemplateId), 'Share-template deletion reports stale IDs as not found');
+assertTest(!ContentManager::updateShareTemplate($testTemplateId, ['title' => 'Stale template']), 'Share-template updates report stale IDs as not found');
 
 
 // ── TEST GROUP 8: Social Channels & Concierge ──
@@ -472,6 +473,7 @@ assertTest($testChannelUpdated && ($inactiveChannel['status'] ?? '') === 'inacti
     'Social-channel status update removes the channel from active results');
 $socialDeleteSucceeded = $testChannelId > 0 && ContentManager::deleteSocialChannel($testChannelId);
 assertTest($socialDeleteSucceeded && !ContentManager::deleteSocialChannel($testChannelId), 'Social-channel deletion reports stale IDs as not found');
+assertTest(!ContentManager::updateSocialChannel($testChannelId, ['status' => 'active']), 'Social-channel updates report stale IDs as not found');
 
 $previousSocialPdo = Database::getConnection();
 $previousSocialMock = Database::isMockMode();
@@ -900,10 +902,24 @@ assertTest(str_contains($couponUsagePage, 'COUNT(*) AS total_redemptions') && st
 $deleteFixture = new \PDO('sqlite::memory:');
 $deleteFixture->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
 foreach (['curated_collections', 'announcements', 'share_templates', 'social_channels'] as $deleteTable) {
-    $deleteFixture->exec("CREATE TABLE `{$deleteTable}` (id INTEGER PRIMARY KEY)");
+    if ($deleteTable === 'share_templates') {
+        $deleteFixture->exec('CREATE TABLE `share_templates` (id INTEGER PRIMARY KEY, title TEXT, channel TEXT, template_body TEXT, updated_at TEXT)');
+    } elseif ($deleteTable === 'social_channels') {
+        $deleteFixture->exec('CREATE TABLE `social_channels` (id INTEGER PRIMARY KEY, display_name TEXT, handle TEXT, account_url TEXT, is_active INTEGER, sort_order INTEGER, updated_at TEXT)');
+    } else {
+        $deleteFixture->exec("CREATE TABLE `{$deleteTable}` (id INTEGER PRIMARY KEY)");
+    }
     $deleteFixture->exec("INSERT INTO `{$deleteTable}` (id) VALUES (1)");
 }
 Database::setPdo($deleteFixture, false);
+$existingUpdateResults = [
+    ContentManager::updateShareTemplate(1, ['title' => 'Existing template']),
+    ContentManager::updateSocialChannel(1, ['title' => 'Existing channel']),
+];
+$missingUpdateResults = [
+    ContentManager::updateShareTemplate(2, ['title' => 'Missing template']),
+    ContentManager::updateSocialChannel(2, ['title' => 'Missing channel']),
+];
 $deleteOperations = [
     static fn(): bool => ContentManager::deleteCuratedCollection(1),
     static fn(): bool => ContentManager::deleteAnnouncement(1),
@@ -912,6 +928,7 @@ $deleteOperations = [
 ];
 $firstDeleteResults = array_map(static fn(callable $delete): bool => $delete(), $deleteOperations);
 $staleDeleteResults = array_map(static fn(callable $delete): bool => $delete(), $deleteOperations);
+assertTest(!in_array(false, $existingUpdateResults, true) && !in_array(true, $missingUpdateResults, true), 'Database-backed share-template and social-channel updates distinguish existing and stale IDs');
 assertTest(!in_array(false, $firstDeleteResults, true) && !in_array(true, $staleDeleteResults, true), 'Database-backed content deletion succeeds once and reports stale IDs as missing');
 
 echo "\n=======================================================\n";
