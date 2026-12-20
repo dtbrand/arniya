@@ -128,7 +128,13 @@ $diskPct   = $diskKnown ? round(($diskUsed / (float)$diskTotal) * 100) : null;
                             if ($exists) {
                                 try {
                                     $rit = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($full, FilesystemIterator::SKIP_DOTS));
-                                    foreach ($rit as $f) { $fileCount++; $size += $f->getSize(); }
+                                    foreach ($rit as $f) {
+                                        if (!$f->isFile()) continue;
+                                        $fileSize = $f->getSize();
+                                        if (!is_int($fileSize) || $fileSize < 0) throw new RuntimeException('File size unavailable.');
+                                        $fileCount++;
+                                        $size += $fileSize;
+                                    }
                                 } catch (Throwable $e) {
                                     $scanComplete = false;
                                 }
