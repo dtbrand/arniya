@@ -62,10 +62,13 @@ final class SystemBackupReadStateTest extends TestCase
     public function testBackupListApiAndAdminPageExposeArchiveReadState(): void
     {
         $api = (string)file_get_contents(__DIR__ . '/../../api/system.php');
+        $dedicatedApi = (string)file_get_contents(__DIR__ . '/../../api/system/backup.php');
         $page = (string)file_get_contents(__DIR__ . '/../../admin/system/backups.php');
 
         $this->assertStringContainsString("'read_status' => \$backupReadResult['status']", $api);
         $this->assertStringContainsString("'database_available' => \$sm->isDatabaseAvailable()", $api);
+        $this->assertStringContainsString('$backupReadResult = SystemManager::getInstance()->getBackupHistoryReadResult();', $dedicatedApi);
+        $this->assertStringContainsString("'read_status' => \$backupStoreStatus", $dedicatedApi);
         $this->assertStringContainsString('$backupReadResult = $sm->getBackupHistoryReadResult();', $page);
         $this->assertStringContainsString("\$backupCanManage = strtolower((string)(\$_SESSION['admin_user']['role'] ?? '')) === 'super_admin';", $page);
         $this->assertStringContainsString('<?php if ($backupCanManage): ?>', $page);

@@ -18,6 +18,7 @@ $checks = [
     'Snapshot manager does not normalize selectors or return raw restore exception text' => !str_contains($systemManager, 'basename(trim($name))') && str_contains($systemManager, 'some changes may have been applied') && !str_contains($systemManager, "'message' => 'Database restore failed: ' . \$e->getMessage()"),
     'Managed snapshot files and directory receive private permissions' => str_contains($systemManager, 'chmod($backupDir, 0700)') && str_contains($systemManager, 'chmod($tempPath, 0600)'),
     'Backup management refuses a symlinked archive path' => str_contains($backupApi, "if (is_link(\$dir) || is_link(\$dir . '/' . \$name)) return null;"),
+    'Direct backup list reports archive storage read state' => str_contains($backupApi, 'getBackupHistoryReadResult()') && str_contains($backupApi, "'read_status' => \$backupStoreStatus") && str_contains($backupApi, "'available' => \$backupStoreStatus === 'ok'"),
 ];
 
 $failed = 0;

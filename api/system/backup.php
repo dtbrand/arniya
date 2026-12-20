@@ -182,9 +182,13 @@ if ($action === 'create') {
 }
 
 // GET list — only structurally verified snapshots.
-$backups = is_dir($backupDir) && !is_link($backupDir) ? dt_backup_list($backupDir) : [];
+$backupReadResult = SystemManager::getInstance()->getBackupHistoryReadResult();
+$backupStoreStatus = $backupReadResult['status'];
+$backups = $backupStoreStatus === 'ok' ? dt_backup_list($backupDir) : [];
 echo json_encode([
     'success' => true,
+    'available' => $backupStoreStatus === 'ok',
+    'read_status' => $backupStoreStatus,
     'count' => count($backups),
     'backups' => $backups,
 ]);

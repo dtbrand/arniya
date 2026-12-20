@@ -704,3 +704,9 @@
 - The backup page rendered create, download, and delete actions to regular Admin accounts, but the API requires a Super Admin for each operation. Those controls always failed for the visible role.
 - The page now shows backup management controls only to a Super Admin and labels the read-only state for regular Admins. File listing remains visible under the existing page permission.
 - Added a page/API permission-alignment regression. Validation: backup read-state tests (3/3, 10 assertions), backup safety suite (16/16), API/security suite (369/369), comprehensive admin suite (181/181), full PHPUnit (285 tests / 1,751 assertions), PHPStan (0 errors at 512 MB), changed-file PHP lint, and `git diff --check`.
+
+## 440. Expose unavailable backup storage in the dedicated API
+
+- The dedicated backup-list endpoint returned a successful empty list when its archive folder was missing, unreadable, or blocked as a symlink. This gave API clients no way to distinguish a healthy empty store from a failed storage read.
+- Reused the SystemManager read-state result in the dedicated endpoint and added `available` plus `read_status`, while preserving its verified-only snapshot list and existing response fields.
+- Added endpoint-response and backup safety regressions. Validation: backup read-state tests (3/3, 12 assertions), backup safety suite (17/17), API/security suite (369/369), full PHPUnit (285 tests / 1,753 assertions), PHPStan (0 errors at 512 MB), changed-file PHP lint, and `git diff --check`.

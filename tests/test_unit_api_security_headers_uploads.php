@@ -1229,6 +1229,8 @@ run_test("Sec55.4m10: GET backup listing does not create storage", function() {
 
     return $res['status'] === 200
         && ($res['json']['success'] ?? false) === true
+        && ($res['json']['read_status'] ?? '') === 'unavailable'
+        && ($res['json']['available'] ?? true) === false
         && !str_contains($api, '@mkdir($backupDir')
         && (!$storageWasAbsent || (!file_exists($backupDir) && !is_link($backupDir)));
 });
