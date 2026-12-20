@@ -62,6 +62,7 @@ $developerHealthSource = (string)file_get_contents(__DIR__ . '/../admin/develope
 $developerRegistrySource = (string)file_get_contents(__DIR__ . '/../admin/developer/api-registry.php');
 $developerScriptSource = (string)file_get_contents(__DIR__ . '/../admin/developer/developer.js');
 $developerQueueSource = (string)file_get_contents(__DIR__ . '/../admin/developer/queue.php');
+$developerWebhooksSource = (string)file_get_contents(__DIR__ . '/../admin/developer/webhooks.php');
 $developerDiagnosticsSource = (string)file_get_contents(__DIR__ . '/../admin/developer/diagnostics.php');
 assertTest('Developer UI disables nonfunctional endpoint probe buttons and labels the API inventory accurately',
     str_contains($developerOverviewSource, 'Live endpoint probes and request telemetry are unavailable.')
@@ -69,6 +70,7 @@ assertTest('Developer UI disables nonfunctional endpoint probe buttons and label
         && !str_contains($developerOverviewSource, 'live tester')
         && str_contains($developerOverviewSource, 'disabled aria-disabled="true"')
         && str_contains($developerOverviewSource, 'Endpoint inventory and current probe availability.')
+        && str_contains($developerOverviewSource, 'Database::isDemoMode()')
         && !str_contains($developerOverviewSource, 'real-time response latency bars')
         && !str_contains($developerOverviewSource, 'DevStudio.pingEndpoint(')
         && str_contains($developerHealthSource, 'API Probe Availability')
@@ -89,7 +91,21 @@ assertTest('Developer queue UI disables unavailable execution and retry controls
         && !str_contains($developerQueueSource, 'DevStudio.runQueueJob(')
         && !str_contains($developerQueueSource, 'retryJob(')
         && !str_contains($developerScriptSource, 'runQueueJob')
-        && !str_contains($developerScriptSource, 'runAllPendingJobs'));
+        && !str_contains($developerScriptSource, 'runAllPendingJobs')
+        && str_contains($developerQueueSource, 'getQueueReadStatus()')
+        && str_contains($developerQueueSource, "['unavailable', 'query_error']")
+        && !str_contains($developerQueueSource, 'Database::isMockMode()'));
+assertTest('Developer webhook and queue records distinguish sample data from database outages',
+    str_contains($developerWebhooksSource, "['unavailable', 'query_error']")
+        && str_contains($developerWebhooksSource, 'No empty result is assumed.')
+        && !str_contains($developerWebhooksSource, 'Database::isMockMode()')
+        && str_contains($developerOverviewSource, '$webhookCount === null')
+        && str_contains($developerOverviewSource, 'Webhook records are unavailable; an empty list is not confirmed.')
+        && str_contains($developerRegistrySource, 'API Registry &amp; cURL Examples')
+        && str_contains($developerRegistrySource, 'Live requests are unavailable.')
+        && !str_contains($developerRegistrySource, 'live test runner')
+        && !str_contains($developerRegistrySource, '99.98%')
+        && !str_contains($developerRegistrySource, 'live endpoint ping'));
 assertTest('Developer API key registry does not imply authentication or expose unsupported mutations',
     str_contains($developerDiagnosticsSource, 'Developer API key authentication, creation, and revocation are unavailable.')
         && str_contains($developerDiagnosticsSource, 'Listed records do not authorize API requests.')
@@ -110,10 +126,15 @@ assertTest('Ping does not invent request latency', $pingResult['latency_ms'] ===
 
 // 6. Webhook Events
 $webhooks = $dev->getWebhookEvents();
-assertTest('Webhook events ledger returns records', is_array($webhooks) && count($webhooks) >= 3);
-assertTest('Webhook ledger identifies demo records as non-persistent sample data', $dev->getWebhookReadStatus() === 'demo');
+$webhookReadStatus = $dev->getWebhookReadStatus();
+assertTest('Webhook ledger identifies demo, unavailable, and database read states',
+    in_array($webhookReadStatus, ['database', 'demo', 'unavailable', 'query_error'], true)
+        && is_array($webhooks)
+        && ($webhookReadStatus !== 'unavailable' || $webhooks === [])
+        && ($webhookReadStatus !== 'demo' || count($webhooks) >= 3));
 $inbound = $dev->getWebhookEvents(['direction' => 'inbound']);
-assertTest('Webhook events filter by inbound works', count($inbound) >= 2);
+assertTest('Webhook events filter by inbound works',
+    $dev->getWebhookReadStatus() === 'demo' ? count($inbound) >= 2 : ($dev->getWebhookReadStatus() === 'unavailable' ? $inbound === [] : is_array($inbound)));
 
 // 7. Webhook Redelivery
 $retryRes = $dev->retryWebhook('evt_fail_05');
@@ -135,9 +156,14 @@ assertTest('Cashfree HMAC sandbox matches timestamp plus raw-body signature form
 
 // 9. Queue Statistics & Jobs
 $qStats = $dev->getQueueStats();
-assertTest('Queue statistics returns counts', isset($qStats['pending'], $qStats['completed'], $qStats['failed']));
+assertTest('Queue statistics returns counts and a read status',
+    array_key_exists('pending', $qStats) && array_key_exists('completed', $qStats) && array_key_exists('failed', $qStats)
+        && in_array($qStats['read_status'] ?? '', ['database', 'demo', 'unavailable', 'query_error'], true));
 $qJobs = $dev->getQueueJobs('all');
-assertTest('Queue jobs list returns records', is_array($qJobs) && count($qJobs) >= 3);
+assertTest('Queue jobs are sample rows only in explicit demo mode',
+    is_array($qJobs)
+        && ($dev->getQueueReadStatus() !== 'unavailable' || $qJobs === [])
+        && ($dev->getQueueReadStatus() !== 'demo' || count($qJobs) >= 3));
 
 // 10. Queue Job Execution & Retry
 $runRes = $dev->runQueueJob('job_rep_904');
@@ -170,14 +196,33 @@ $originalPdo = Database::getConnection();
 $originalDemoMode = Database::isDemoMode();
 Database::setPdo(null, false);
 DeveloperManager::resetInstance();
-$unavailableKeyRead = DeveloperManager::getInstance()->getApiKeyRegistryRead();
+$unavailableManager = DeveloperManager::getInstance();
+$unavailableKeyRead = $unavailableManager->getApiKeyRegistryRead();
+$unavailableWebhookRows = $unavailableManager->getWebhookEvents();
+$unavailableQueueRows = $unavailableManager->getQueueJobs();
+$unavailableQueueStats = $unavailableManager->getQueueStats();
 assertTest('API key registry does not substitute demo rows when database storage is unavailable',
     $unavailableKeyRead['status'] === 'unavailable' && $unavailableKeyRead['keys'] === []);
+assertTest('Webhook and queue reads do not substitute demo rows during database outages',
+    $unavailableManager->getWebhookReadStatus() === 'unavailable'
+        && $unavailableWebhookRows === []
+        && $unavailableManager->getQueueReadStatus() === 'unavailable'
+        && $unavailableQueueRows === []
+        && $unavailableQueueStats['read_status'] === 'unavailable'
+        && $unavailableQueueStats['pending'] === null);
 
 Database::setPdo(null, true);
 DeveloperManager::resetInstance();
-$demoKeyRead = DeveloperManager::getInstance()->getApiKeyRegistryRead();
+$demoManager = DeveloperManager::getInstance();
+$demoKeyRead = $demoManager->getApiKeyRegistryRead();
+$demoWebhookRows = $demoManager->getWebhookEvents();
+$demoQueueRows = $demoManager->getQueueJobs();
 assertTest('API key registry identifies explicit demo rows separately', $demoKeyRead['status'] === 'demo' && count($demoKeyRead['keys']) >= 1);
+assertTest('Webhook and queue sample rows are returned only in explicit demo mode',
+    $demoManager->getWebhookReadStatus() === 'demo'
+        && count($demoWebhookRows) >= 3
+        && $demoManager->getQueueReadStatus() === 'demo'
+        && count($demoQueueRows) >= 3);
 
 if (in_array('sqlite', PDO::getAvailableDrivers(), true)) {
     $brokenRegistryPdo = new PDO('sqlite::memory:');
@@ -185,10 +230,29 @@ if (in_array('sqlite', PDO::getAvailableDrivers(), true)) {
     Database::setPdo($brokenRegistryPdo, false);
     DeveloperManager::resetInstance();
     $brokenRegistryDev = DeveloperManager::getInstance($brokenRegistryPdo);
+    $queueInsert = $brokenRegistryPdo->prepare("INSERT INTO queue_jobs (job_id, job_type, status) VALUES (:job_id, 'test', :status)");
+    for ($queueIndex = 1; $queueIndex <= 1001; $queueIndex++) {
+        $queueInsert->execute([':job_id' => 'queue-count-' . $queueIndex, ':status' => $queueIndex % 2 === 0 ? 'completed' : 'pending']);
+    }
+    $completeQueueStats = $brokenRegistryDev->getQueueStats();
+    assertTest('Queue statistics count every saved job, not only the latest 1,000 rows',
+        $completeQueueStats['read_status'] === 'database'
+            && $completeQueueStats['total'] === 1001
+            && $completeQueueStats['pending'] === 501
+            && $completeQueueStats['completed'] === 500);
     $brokenRegistryPdo->exec('DROP TABLE developer_api_keys');
     $queryErrorKeyRead = $brokenRegistryDev->getApiKeyRegistryRead();
+    $brokenRegistryPdo->exec('DROP TABLE webhook_events');
+    $queryErrorWebhookRows = $brokenRegistryDev->getWebhookEvents();
+    $brokenRegistryPdo->exec('DROP TABLE queue_jobs');
+    $queryErrorQueueStats = $brokenRegistryDev->getQueueStats();
     assertTest('API key registry separates query errors from confirmed empty results',
         $queryErrorKeyRead['status'] === 'query_error' && $queryErrorKeyRead['keys'] === []);
+    assertTest('Webhook and queue query errors remain distinct from empty ledgers',
+        $brokenRegistryDev->getWebhookReadStatus() === 'query_error'
+            && $queryErrorWebhookRows === []
+            && $queryErrorQueueStats['read_status'] === 'query_error'
+            && $queryErrorQueueStats['pending'] === null);
 } else {
     assertTest('API key registry query-error fixture requires SQLite', false);
 }
@@ -213,6 +277,30 @@ assertTest('Developer API key listing includes a database read state',
         && ($apiKeysReadResponse['read_status'] ?? '') === 'database'
         && is_array($apiKeysReadResponse['keys'] ?? null)
         && $apiKeysReadResponse['keys'] === []);
+$apiWebhooksReadResponse = $invokeDeveloperApi(['action' => 'webhooks']);
+assertTest('Developer webhook API identifies an empty database ledger as a successful database read',
+    ($apiWebhooksReadResponse['status'] ?? '') === 'success'
+        && ($apiWebhooksReadResponse['read_status'] ?? '') === 'database'
+        && ($apiWebhooksReadResponse['count'] ?? null) === 0
+        && ($apiWebhooksReadResponse['events'] ?? null) === []);
+$apiQueueReadResponse = $invokeDeveloperApi(['action' => 'queue']);
+assertTest('Developer queue API identifies an empty database queue as a successful database read',
+    ($apiQueueReadResponse['status'] ?? '') === 'success'
+        && ($apiQueueReadResponse['read_status'] ?? '') === 'database'
+        && ($apiQueueReadResponse['jobs'] ?? null) === []
+        && ($apiQueueReadResponse['stats']['pending'] ?? null) === 0);
+$apiWebhookReadErrorResponse = $invokeDeveloperApi(['action' => 'webhooks', '_simulate_read_error' => 'webhook_events']);
+assertTest('Developer webhook API reports a failed ledger query instead of successful empty results',
+    ($apiWebhookReadErrorResponse['status'] ?? '') === 'error'
+        && ($apiWebhookReadErrorResponse['read_status'] ?? '') === 'query_error'
+        && ($apiWebhookReadErrorResponse['events'] ?? null) === []);
+$apiQueueReadErrorResponse = $invokeDeveloperApi(['action' => 'queue', '_simulate_read_error' => 'queue_jobs']);
+assertTest('Developer queue API reports a failed job query instead of zero jobs',
+    ($apiQueueReadErrorResponse['status'] ?? '') === 'error'
+        && ($apiQueueReadErrorResponse['read_status'] ?? '') === 'query_error'
+        && ($apiQueueReadErrorResponse['jobs'] ?? null) === []
+        && array_key_exists('pending', $apiQueueReadErrorResponse['stats'] ?? [])
+        && $apiQueueReadErrorResponse['stats']['pending'] === null);
 $apiQueueRun = $invokeDeveloperApi(['action' => 'queue_run']);
 assertTest('Developer API queue_run returns error when no queue processor exists', ($apiQueueRun['status'] ?? '') === 'error' && ($apiQueueRun['result']['processed_count'] ?? -1) === 0);
 $apiWebhookRetry = $invokeDeveloperApi(['action' => 'webhook_retry', 'event_id' => 'evt_fail_05']);

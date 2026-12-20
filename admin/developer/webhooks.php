@@ -13,10 +13,8 @@ require_once $__dtg;
  * DT Brand's & Jai Hanuman Tex — Section 37
  */
 
-require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/DeveloperManager.php';
 
-use DTBrand\Database;
 use DTBrand\DeveloperManager;
 
 $dev = DeveloperManager::getInstance();
@@ -32,10 +30,11 @@ $webhooks = $dev->getWebhookEvents([
 
 $allWebhooks = $dev->getWebhookEvents();
 $webhookReadStatus = $dev->getWebhookReadStatus();
-$successfulCount = count(array_filter($allWebhooks, fn($w) => in_array(($w['status'] ?? ''), ['processed', 'delivered'], true)));
-$failedCount = count(array_filter($allWebhooks, fn($w) => in_array(($w['status'] ?? ''), ['failed', 'pending', 'processing'], true)));
-$gatewayCount = count(array_unique(array_filter(array_map(fn($w) => trim((string)($w['source_gateway'] ?? '')), $allWebhooks))));
-$totalCount = count($allWebhooks);
+$webhookReadUnavailable = in_array($webhookReadStatus, ['unavailable', 'query_error'], true);
+$successfulCount = $webhookReadUnavailable ? null : count(array_filter($allWebhooks, fn($w) => in_array(($w['status'] ?? ''), ['processed', 'delivered'], true)));
+$failedCount = $webhookReadUnavailable ? null : count(array_filter($allWebhooks, fn($w) => in_array(($w['status'] ?? ''), ['failed', 'pending', 'processing'], true)));
+$gatewayCount = $webhookReadUnavailable ? null : count(array_unique(array_filter(array_map(fn($w) => trim((string)($w['source_gateway'] ?? '')), $allWebhooks))));
+$totalCount = $webhookReadUnavailable ? null : count($allWebhooks);
 $successRate = $totalCount > 0 ? (int)round(($successfulCount / $totalCount) * 100) : null;
 
 $active_nav = 'developer';
@@ -62,7 +61,7 @@ $page_title = 'Webhook Events & Deliveries — DT Brand\'s Developer Studio';
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
-            <?php if ($webhookReadStatus === 'demo'): ?><div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">Demo mode: webhook rows are sample records. Delivery execution and signature verification are unavailable.</div><?php elseif ($webhookReadStatus === 'query_error'): ?><div role="alert" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #DC2626;border-radius:10px;background:#FEF2F2;color:#991B1B;font-weight:600;">Webhook ledger could not be read. The empty result is not evidence that no events exist.</div><?php endif; ?>
+            <?php if ($webhookReadStatus === 'demo'): ?><div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">Demo mode: webhook rows are sample records. Delivery execution and signature verification are unavailable.</div><?php elseif ($webhookReadStatus === 'unavailable'): ?><div role="alert" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #DC2626;border-radius:10px;background:#FEF2F2;color:#991B1B;font-weight:600;">Webhook ledger is unavailable because the database is not connected. No empty result is assumed.</div><?php elseif ($webhookReadStatus === 'query_error'): ?><div role="alert" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #DC2626;border-radius:10px;background:#FEF2F2;color:#991B1B;font-weight:600;">Webhook ledger could not be read. The empty result is not evidence that no events exist.</div><?php endif; ?>
 
             <div class="dev-container">
                 <!-- Page Header -->
@@ -74,7 +73,7 @@ $page_title = 'Webhook Events & Deliveries — DT Brand\'s Developer Studio';
                                 <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
                             </svg>
                             <span>Webhook Events &amp; Delivery Ledger</span>
-                            <span class="dev-badge-gold"><?= $totalCount ?> Events (latest 100 records)</span>
+                            <span class="dev-badge-gold"><?= $totalCount === null ? 'Unavailable' : $totalCount ?> Events (latest 100 records)</span>
                         </h1>
                         <p>Ledger of recorded inbound payment, messaging, and carrier callbacks, plus outbound events where available.</p>
                     </div>
@@ -85,7 +84,7 @@ $page_title = 'Webhook Events & Deliveries — DT Brand\'s Developer Studio';
                     <a href="/admin/developer/index.php" class="dev-tab">Overview</a>
                     <a href="/admin/developer/api-registry.php" class="dev-tab">API Registry</a>
                     <a href="/admin/developer/api-health.php" class="dev-tab">API Probe Availability</a>
-                    <a href="/admin/developer/webhooks.php" class="dev-tab active">Webhook Events (<?= $totalCount ?>)</a>
+                    <a href="/admin/developer/webhooks.php" class="dev-tab active">Webhook Events (<?= $totalCount === null ? 'Unavailable' : $totalCount ?>)</a>
                     <a href="/admin/developer/queue.php" class="dev-tab">Queue / Jobs</a>
                     <a href="/admin/developer/routes.php" class="dev-tab">Route Map</a>
                     <a href="/admin/developer/migrations.php" class="dev-tab">Migrations</a>
@@ -107,7 +106,7 @@ $page_title = 'Webhook Events & Deliveries — DT Brand\'s Developer Studio';
                             <span>Failed / In Progress</span>
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#DC2626" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg>
                         </div>
-                        <div class="dev-kpi-value" style="color:<?= $failedCount > 0 ? '#DC2626' : '#15803D' ?>;"><?= $failedCount ?></div>
+                        <div class="dev-kpi-value" style="color:<?= ($failedCount ?? 0) > 0 ? '#DC2626' : '#15803D' ?>;"><?= $failedCount === null ? 'Unavailable' : $failedCount ?></div>
                         <div class="dev-kpi-sub">Automatic webhook delivery retry is not implemented.</div>
                     </div>
                     <div class="dev-kpi-card">
@@ -115,7 +114,7 @@ $page_title = 'Webhook Events & Deliveries — DT Brand\'s Developer Studio';
                             <span>Gateways in Ledger</span>
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"></rect><line x1="1" y1="10" x2="23" y2="10"></line></svg>
                         </div>
-                        <div class="dev-kpi-value"><?= $gatewayCount ?></div>
+                        <div class="dev-kpi-value"><?= $gatewayCount === null ? 'Unavailable' : $gatewayCount ?></div>
                         <div class="dev-kpi-sub">Distinct sources within the latest 100 ledger records</div>
                     </div>
                     <div class="dev-kpi-card">
@@ -187,7 +186,7 @@ $page_title = 'Webhook Events & Deliveries — DT Brand\'s Developer Studio';
                             <tbody>
                                 <?php if (empty($webhooks)): ?>
                                 <tr>
-                                    <td colspan="8" style="text-align:center; padding:30px; color:#64748B;">No webhook records matching the selected filter.</td>
+                                    <td colspan="8" style="text-align:center; padding:30px; color:#64748B;"><?= $webhookReadUnavailable ? 'Webhook records are unavailable; an empty list is not confirmed.' : 'No webhook records matching the selected filter.' ?></td>
                                 </tr>
                                 <?php else: ?>
                                     <?php foreach ($webhooks as $wh):

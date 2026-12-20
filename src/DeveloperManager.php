@@ -25,6 +25,7 @@ class DeveloperManager
     private static ?self $instance = null;
     private ?\PDO $pdo = null;
     private string $webhookReadStatus = 'unknown';
+    private string $queueReadStatus = 'unknown';
 
     /** @var array<string,array<string,mixed>> In-memory fallback API registry */
     private array $mockApiRegistry = [];
@@ -230,7 +231,7 @@ class DeveloperManager
      */
     private function ensureTablesExist(): void
     {
-        if ($this->pdo === null || Database::isMockMode()) {
+        if ($this->pdo === null || Database::isDemoMode()) {
             return;
         }
 
@@ -486,15 +487,15 @@ class DeveloperManager
                 'endpoint' => '/api/developer.php',
                 'name' => 'Developer & API Studio API',
                 'category' => 'Developer',
-                'description' => 'Section 37 Developer tools backend: API registry, live endpoint ping, webhook manager, queue runner.',
+                'description' => 'Section 37 Developer tools API: endpoint registry, telemetry summary, and read-only webhook and queue inventories. Live probes and job execution are unavailable.',
                 'methods' => ['GET', 'POST'],
                 'auth' => 'Super Admin Only',
                 'rate_limit' => '120/min',
                 'csrf' => true,
                 'params' => [
-                    ['name' => 'action', 'type' => 'string', 'required' => true, 'default' => 'telemetry', 'desc' => 'telemetry, api_list, api_ping, webhooks, webhook_retry, queue, queue_run, routes, diagnostics']
+                    ['name' => 'action', 'type' => 'string', 'required' => true, 'default' => 'telemetry', 'desc' => 'telemetry, api_list, health, webhooks, queue, routes, migrations, diagnostics; api_ping, webhook_retry, queue_run/queue_retry, and API-key mutations are unavailable']
                 ],
-                'sample_response' => '{"status":"success","action":"telemetry","data":{"total_apis":14,"uptime":"99.98%"}}',
+                'sample_response' => '{"status":"success","action":"telemetry","data":{"total_apis":null,"health_score":null,"avg_latency_ms":null,"uptime_percent":null,"webhooks_read_status":"unavailable","queue_read_status":"unavailable"}}',
                 'status' => 'active'
             ],
             'api/whatsapp.php' => [
@@ -722,7 +723,7 @@ class DeveloperManager
             'healthy_count' => null,
             'avg_latency_ms' => null,
             'status' => 'unavailable',
-            'demo' => $this->pdo === null || Database::isMockMode(),
+            'demo' => Database::isDemoMode(),
             'endpoints' => $results,
             'checked_at' => null,
         ];
@@ -753,7 +754,7 @@ class DeveloperManager
      */
     public function recordTelemetry(string $endpoint, string $method, int $statusCode, int $latencyMs): void
     {
-        if ($this->pdo === null || Database::isMockMode()) {
+        if ($this->pdo === null || Database::isDemoMode()) {
             return;
         }
 
@@ -782,7 +783,27 @@ class DeveloperManager
      */
     public function getWebhookEvents(array $filter = []): array
     {
-        if ($this->pdo !== null && !Database::isMockMode()) {
+        if (Database::isDemoMode()) {
+            $this->webhookReadStatus = 'demo';
+            $filtered = $this->mockWebhooks;
+            if (!empty($filter['status']) && $filter['status'] !== 'all') {
+                $filtered = array_filter($filtered, fn($w) => $w['status'] === $filter['status']);
+            }
+            if (!empty($filter['gateway']) && $filter['gateway'] !== 'all') {
+                $filtered = array_filter($filtered, fn($w) => $w['source_gateway'] === $filter['gateway']);
+            }
+            if (!empty($filter['direction']) && $filter['direction'] !== 'all') {
+                $filtered = array_filter($filtered, fn($w) => $w['direction'] === $filter['direction']);
+            }
+            return array_values($filtered);
+        }
+
+        if ($this->pdo === null) {
+            $this->webhookReadStatus = 'unavailable';
+            return [];
+        }
+
+        if ($this->pdo !== null) {
             try {
                 $sql = "SELECT * FROM `webhook_events` WHERE 1=1";
                 $params = [];
@@ -832,19 +853,8 @@ class DeveloperManager
             }
         }
 
-        $this->webhookReadStatus = 'demo';
-        $filtered = $this->mockWebhooks;
-        if (!empty($filter['status']) && $filter['status'] !== 'all') {
-            $filtered = array_filter($filtered, fn($w) => $w['status'] === $filter['status']);
-        }
-        if (!empty($filter['gateway']) && $filter['gateway'] !== 'all') {
-            $filtered = array_filter($filtered, fn($w) => $w['source_gateway'] === $filter['gateway']);
-        }
-        if (!empty($filter['direction']) && $filter['direction'] !== 'all') {
-            $filtered = array_filter($filtered, fn($w) => $w['direction'] === $filter['direction']);
-        }
-
-        return array_values($filtered);
+        $this->webhookReadStatus = 'unavailable';
+        return [];
     }
 
     public function getWebhookReadStatus(): string
@@ -890,25 +900,54 @@ class DeveloperManager
      */
     public function getQueueStats(): array
     {
-        $jobs = $this->getQueueJobs('all', 1000);
         $counts = [
-            'total' => count($jobs),
+            'total' => 0,
             'pending' => 0,
             'running' => 0,
             'completed' => 0,
             'failed' => 0
         ];
 
-        foreach ($jobs as $job) {
-            $status = $job['status'] ?? 'pending';
-            if (isset($counts[$status])) {
-                $counts[$status]++;
+        if (Database::isDemoMode()) {
+            $jobs = $this->getQueueJobs('all', count($this->mockQueueJobs));
+            $counts['total'] = count($jobs);
+            foreach ($jobs as $job) {
+                $status = $job['status'] ?? 'pending';
+                if (isset($counts[$status])) $counts[$status]++;
+            }
+        } elseif ($this->pdo === null) {
+            $this->queueReadStatus = 'unavailable';
+        } else {
+            try {
+                $stmt = $this->pdo->query("SELECT COUNT(*) AS total,
+                    SUM(CASE WHEN `status` = 'pending' THEN 1 ELSE 0 END) AS pending,
+                    SUM(CASE WHEN `status` = 'running' THEN 1 ELSE 0 END) AS running,
+                    SUM(CASE WHEN `status` = 'completed' THEN 1 ELSE 0 END) AS completed,
+                    SUM(CASE WHEN `status` = 'failed' THEN 1 ELSE 0 END) AS failed
+                    FROM `queue_jobs`");
+                $row = $stmt !== false ? $stmt->fetch(\PDO::FETCH_ASSOC) : false;
+                if (!is_array($row)) {
+                    throw new \RuntimeException('Queue count query did not return a result row.');
+                }
+                foreach (array_keys($counts) as $key) $counts[$key] = (int)($row[$key] ?? 0);
+                $this->queueReadStatus = 'database';
+            } catch (\Throwable $e) {
+                error_log('[DeveloperManager] Queue statistics query failed: ' . $e->getMessage());
+                $this->queueReadStatus = 'query_error';
             }
         }
 
+        $counts['read_status'] = $this->queueReadStatus;
+        $counts['demo'] = $this->queueReadStatus === 'demo';
+        if (in_array($this->queueReadStatus, ['unavailable', 'query_error'], true)) {
+            $counts['total'] = null;
+            $counts['pending'] = null;
+            $counts['running'] = null;
+            $counts['completed'] = null;
+            $counts['failed'] = null;
+        }
         $counts['active_workers'] = null;
         $counts['queue_latency_ms'] = null;
-        $counts['demo'] = $this->pdo === null || Database::isMockMode();
         return $counts;
     }
 
@@ -918,7 +957,21 @@ class DeveloperManager
      */
     public function getQueueJobs(string $status = 'all', int $limit = 50): array
     {
-        if ($this->pdo !== null && !Database::isMockMode()) {
+        if (Database::isDemoMode()) {
+            $this->queueReadStatus = 'demo';
+            $filtered = $this->mockQueueJobs;
+            if ($status !== 'all') {
+                $filtered = array_filter($filtered, fn($j) => $j['status'] === $status);
+            }
+            return array_slice(array_values($filtered), 0, max(0, $limit));
+        }
+
+        if ($this->pdo === null) {
+            $this->queueReadStatus = 'unavailable';
+            return [];
+        }
+
+        if ($this->pdo !== null) {
             try {
                 $sql = "SELECT * FROM `queue_jobs` WHERE 1=1";
                 $params = [];
@@ -930,21 +983,22 @@ class DeveloperManager
                 $stmt = $this->pdo->prepare($sql);
                 $stmt->execute($params);
                 $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
-                if (!empty($rows)) {
-                    return $rows;
-                }
-                return [];
+                $this->queueReadStatus = 'database';
+                return $rows;
             } catch (\Throwable $e) {
                 error_log('[DeveloperManager] Queue query failed: ' . $e->getMessage());
+                $this->queueReadStatus = 'query_error';
                 return [];
             }
         }
 
-        $filtered = $this->mockQueueJobs;
-        if ($status !== 'all') {
-            $filtered = array_filter($filtered, fn($j) => $j['status'] === $status);
-        }
-        return array_slice(array_values($filtered), 0, $limit);
+        $this->queueReadStatus = 'unavailable';
+        return [];
+    }
+
+    public function getQueueReadStatus(): string
+    {
+        return $this->queueReadStatus;
     }
 
     /**
@@ -1041,10 +1095,10 @@ class DeveloperManager
      */
     public function getDiagnostics(): array
     {
-        $dbStatus = ($this->pdo === null || Database::isMockMode()) ? 'unavailable' : 'unknown';
+        $dbStatus = ($this->pdo === null || Database::isDemoMode()) ? 'unavailable' : 'unknown';
         $dbLatency = null;
 
-        if ($this->pdo !== null && !Database::isMockMode()) {
+        if ($this->pdo !== null && !Database::isDemoMode()) {
             try {
                 $start = microtime(true);
                 $this->pdo->query("SELECT 1");

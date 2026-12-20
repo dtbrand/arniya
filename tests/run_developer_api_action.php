@@ -26,6 +26,9 @@ $user->execute();
 $session = $pdo->prepare("INSERT INTO admin_sessions (session_id, user_id, user_name, role, ip_address, user_agent, device_type, status, last_activity, created_at) VALUES (?, 1, 'Developer API Test Admin', 'super_admin', '127.0.0.1', 'DT Developer API unit harness', 'test', 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)");
 $session->execute([session_id()]);
 DTBrand\Database::setPdo($pdo, false);
+require_once __DIR__ . '/../src/DeveloperManager.php';
+DTBrand\DeveloperManager::resetInstance();
+$developerManager = DTBrand\DeveloperManager::getInstance($pdo);
 
 $_SERVER['REQUEST_URI'] = '/api/developer.php';
 $_SERVER['SCRIPT_NAME'] = '/api/developer.php';
@@ -34,9 +37,14 @@ $_SERVER['HTTP_USER_AGENT'] = 'DT Developer API unit harness';
 $_SERVER['HTTP_X_CSRF_TOKEN'] = $_SESSION['csrf_token'];
 $payload = base64_decode((string)($argv[1] ?? ''), true);
 $decodedPayload = is_string($payload) ? (json_decode($payload, true) ?: []) : [];
-$isApiKeyRead = is_array($decodedPayload) && ($decodedPayload['action'] ?? null) === 'api_keys';
-$_SERVER['REQUEST_METHOD'] = $isApiKeyRead ? 'GET' : 'POST';
-$_POST = $isApiKeyRead ? [] : (is_array($decodedPayload) ? $decodedPayload : []);
-$_GET = $isApiKeyRead && is_array($decodedPayload) ? $decodedPayload : [];
+$simulateReadError = $decodedPayload['_simulate_read_error'] ?? null;
+if (in_array($simulateReadError, ['webhook_events', 'queue_jobs'], true)) {
+    $pdo->exec('DROP TABLE `' . $simulateReadError . '`');
+    unset($decodedPayload['_simulate_read_error']);
+}
+$isReadAction = is_array($decodedPayload) && in_array(($decodedPayload['action'] ?? null), ['api_keys', 'webhooks', 'queue'], true);
+$_SERVER['REQUEST_METHOD'] = $isReadAction ? 'GET' : 'POST';
+$_POST = $isReadAction ? [] : (is_array($decodedPayload) ? $decodedPayload : []);
+$_GET = $isReadAction && is_array($decodedPayload) ? $decodedPayload : [];
 
 require __DIR__ . '/../api/developer.php';

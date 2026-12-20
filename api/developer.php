@@ -89,21 +89,24 @@ try {
             $health = $devManager->getApiHealth();
             $queueStats = $devManager->getQueueStats();
             $webhooks = $devManager->getWebhookEvents();
+            $webhookReadStatus = $devManager->getWebhookReadStatus();
             $routes = $devManager->getRouteMap();
 
             echo json_encode([
                 'status' => 'success',
-                'demo' => Database::isMockMode(),
+                'demo' => Database::isDemoMode(),
                 'action' => 'telemetry',
                 'data' => [
                     'total_apis' => count($registry),
                     'health_score' => $health['health_score'],
                     'avg_latency_ms' => $health['avg_latency_ms'],
                     'uptime_percent' => $health['uptime_percent'],
-                    'total_webhooks' => count($webhooks),
-                    'queue_pending' => $queueStats['pending'] ?? 0,
-                    'queue_completed' => $queueStats['completed'] ?? 0,
-                    'queue_failed' => $queueStats['failed'] ?? 0,
+                    'total_webhooks' => in_array($webhookReadStatus, ['unavailable', 'query_error'], true) ? null : count($webhooks),
+                    'webhooks_read_status' => $webhookReadStatus,
+                    'queue_pending' => $queueStats['pending'],
+                    'queue_completed' => $queueStats['completed'],
+                    'queue_failed' => $queueStats['failed'],
+                    'queue_read_status' => $queueStats['read_status'],
                     'total_routes' => count($routes),
                     'php_version' => PHP_VERSION,
                     'timestamp' => date('Y-m-d H:i:s')
@@ -115,7 +118,7 @@ try {
             $registry = $devManager->getApiRegistry();
             echo json_encode([
                 'status' => 'success',
-                'demo' => Database::isMockMode(),
+                'demo' => Database::isDemoMode(),
                 'action' => 'api_list',
                 'count' => count($registry),
                 'apis' => array_values($registry)
@@ -159,7 +162,7 @@ try {
 
             echo json_encode([
                 'status' => 'success',
-                'demo' => Database::isMockMode(),
+                'demo' => Database::isDemoMode(),
                 'endpoint' => $endpointKey,
                 'curl' => $snippet
             ], JSON_UNESCAPED_SLASHES);
@@ -169,7 +172,7 @@ try {
             $health = $devManager->getApiHealth();
             echo json_encode([
                 'status' => 'success',
-                'demo' => Database::isMockMode(),
+                'demo' => Database::isDemoMode(),
                 'action' => 'health',
                 'data' => $health
             ], JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
@@ -188,11 +191,24 @@ try {
                 'direction' => $direction
             ];
             $events = $devManager->getWebhookEvents($filter);
+            $readStatus = $devManager->getWebhookReadStatus();
+            if (in_array($readStatus, ['unavailable', 'query_error'], true)) {
+                http_response_code(503);
+                echo json_encode([
+                    'status' => 'error',
+                    'action' => 'webhooks',
+                    'read_status' => $readStatus,
+                    'message' => $readStatus === 'query_error' ? 'Webhook ledger could not be read.' : 'Webhook ledger is unavailable.',
+                    'events' => [],
+                ], JSON_UNESCAPED_SLASHES);
+                exit;
+            }
 
             echo json_encode([
                 'status' => 'success',
-                'demo' => Database::isMockMode(),
+                'demo' => $readStatus === 'demo',
                 'action' => 'webhooks',
+                'read_status' => $readStatus,
                 'count' => count($events),
                 'events' => $events
             ], JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
@@ -217,7 +233,7 @@ try {
 
             echo json_encode([
                 'status' => 'success',
-                'demo' => Database::isMockMode(),
+                'demo' => Database::isDemoMode(),
                 'message' => "Webhook {$eventId} redelivery initiated.",
                 'data' => $res
             ], JSON_UNESCAPED_SLASHES);
@@ -257,11 +273,25 @@ try {
             if ($limit === null) $rejectDeveloperField('limit');
             $stats = $devManager->getQueueStats();
             $jobs = $devManager->getQueueJobs($queueStatus, $limit);
+            $readStatus = $devManager->getQueueReadStatus();
+            if (in_array($readStatus, ['unavailable', 'query_error'], true)) {
+                http_response_code(503);
+                echo json_encode([
+                    'status' => 'error',
+                    'action' => 'queue',
+                    'read_status' => $readStatus,
+                    'message' => $readStatus === 'query_error' ? 'Queue records could not be read.' : 'Queue records are unavailable.',
+                    'stats' => $stats,
+                    'jobs' => [],
+                ], JSON_UNESCAPED_SLASHES);
+                exit;
+            }
 
             echo json_encode([
                 'status' => 'success',
-                'demo' => Database::isMockMode(),
+                'demo' => $readStatus === 'demo',
                 'action' => 'queue',
+                'read_status' => $readStatus,
                 'stats' => $stats,
                 'jobs' => $jobs
             ], JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
@@ -310,7 +340,7 @@ try {
 
             echo json_encode([
                 'status' => 'success',
-                'demo' => Database::isMockMode(),
+                'demo' => Database::isDemoMode(),
                 'message' => "Job {$jobId} marked for immediate retry.",
                 'result' => $res
             ], JSON_UNESCAPED_SLASHES);

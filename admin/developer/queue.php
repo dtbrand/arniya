@@ -13,16 +13,15 @@ require_once $__dtg;
  * DT Brand's & Jai Hanuman Tex — Section 37
  */
 
-require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/DeveloperManager.php';
 
-use DTBrand\Database;
 use DTBrand\DeveloperManager;
 
 $dev = DeveloperManager::getInstance();
 $filterStatus = $_GET['status'] ?? 'all';
 $stats = $dev->getQueueStats();
 $jobs = $dev->getQueueJobs($filterStatus, 100);
+$queueReadStatus = $dev->getQueueReadStatus();
 
 $active_nav = 'developer';
 $active_subnav = 'queue';
@@ -48,7 +47,9 @@ $page_title = 'Queue & Background Jobs — DT Brand\'s Developer Studio';
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
-            <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;"><?php if (\DTBrand\Database::isMockMode()): ?>Demo mode: queue rows are sample records. <?php endif; ?>This page lists queue records. Job execution, retries, and worker status are unavailable because no queue processor is configured.</div>
+            <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">
+                <?php if ($queueReadStatus === 'demo'): ?>Demo mode: queue rows are sample records. <?php elseif ($queueReadStatus === 'unavailable'): ?>Queue records are unavailable because the database is not connected. <?php elseif ($queueReadStatus === 'query_error'): ?>Queue records could not be read from the database.<?php endif; ?> Job execution, retries, and worker status are unavailable because no queue processor is configured.
+            </div>
 
             <div class="dev-container">
                 <!-- Page Header -->
@@ -64,7 +65,7 @@ $page_title = 'Queue & Background Jobs — DT Brand\'s Developer Studio';
                                 <line x1="3" y1="18" x2="3.01" y2="18"></line>
                             </svg>
                             <span>Background Job Queue Studio</span>
-                            <span class="dev-badge-gold"><?= $stats['pending'] ?> Pending Jobs</span>
+                            <span class="dev-badge-gold"><?= $stats['pending'] === null ? 'Unavailable' : (int)$stats['pending'] ?> Pending Records</span>
                         </h1>
                         <p>Inventory of saved background-job records. Execution and retry handlers are unavailable, so records cannot be run from this console.</p>
                     </div>
@@ -82,7 +83,7 @@ $page_title = 'Queue & Background Jobs — DT Brand\'s Developer Studio';
                     <a href="/admin/developer/api-registry.php" class="dev-tab">API Registry</a>
                     <a href="/admin/developer/api-health.php" class="dev-tab">API Probe Availability</a>
                     <a href="/admin/developer/webhooks.php" class="dev-tab">Webhook Events</a>
-                    <a href="/admin/developer/queue.php" class="dev-tab active">Queue / Jobs (<?= $stats['total'] ?>)</a>
+                    <a href="/admin/developer/queue.php" class="dev-tab active">Queue / Jobs (<?= $stats['total'] === null ? 'Unavailable' : (int)$stats['total'] ?>)</a>
                     <a href="/admin/developer/routes.php" class="dev-tab">Route Map</a>
                     <a href="/admin/developer/migrations.php" class="dev-tab">Migrations</a>
                     <a href="/admin/developer/diagnostics.php" class="dev-tab">Diagnostics</a>
@@ -95,7 +96,7 @@ $page_title = 'Queue & Background Jobs — DT Brand\'s Developer Studio';
                             <span>Pending In Queue</span>
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D97706" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
                         </div>
-                        <div class="dev-kpi-value" style="color:#D97706;"><?= $stats['pending'] ?></div>
+                        <div class="dev-kpi-value" style="color:#D97706;"><?= $stats['pending'] === null ? 'Unavailable' : (int)$stats['pending'] ?></div>
                         <div class="dev-kpi-sub">Saved pending records</div>
                     </div>
                     <div class="dev-kpi-card">
@@ -103,7 +104,7 @@ $page_title = 'Queue & Background Jobs — DT Brand\'s Developer Studio';
                             <span>Completed Records</span>
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="2.2"><polyline points="20 6 9 17 4 12"></polyline></svg>
                         </div>
-                        <div class="dev-kpi-value" style="color:#15803D;"><?= $stats['completed'] ?></div>
+                        <div class="dev-kpi-value" style="color:#15803D;"><?= $stats['completed'] === null ? 'Unavailable' : (int)$stats['completed'] ?></div>
                         <div class="dev-kpi-sub">Saved status: completed</div>
                     </div>
                     <div class="dev-kpi-card">
@@ -111,7 +112,7 @@ $page_title = 'Queue & Background Jobs — DT Brand\'s Developer Studio';
                             <span>Failed Records</span>
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#DC2626" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg>
                         </div>
-                        <div class="dev-kpi-value" style="color:<?= $stats['failed'] > 0 ? '#DC2626' : '#15803D' ?>;"><?= $stats['failed'] ?></div>
+                        <div class="dev-kpi-value" style="color:<?= ($stats['failed'] ?? 0) > 0 ? '#DC2626' : '#15803D' ?>;"><?= $stats['failed'] === null ? 'Unavailable' : (int)$stats['failed'] ?></div>
                         <div class="dev-kpi-sub">Retry handler unavailable</div>
                     </div>
                     <div class="dev-kpi-card">
@@ -130,9 +131,9 @@ $page_title = 'Queue & Background Jobs — DT Brand\'s Developer Studio';
                         <div style="display:flex; gap:10px;">
                             <select name="status" class="dev-input" style="width:auto;" onchange="this.form.submit()">
                                 <option value="all" <?= $filterStatus === 'all' ? 'selected' : '' ?>>All Statuses</option>
-                                <option value="pending" <?= $filterStatus === 'pending' ? 'selected' : '' ?>>Pending (<?= $stats['pending'] ?>)</option>
-                                <option value="completed" <?= $filterStatus === 'completed' ? 'selected' : '' ?>>Completed (<?= $stats['completed'] ?>)</option>
-                                <option value="failed" <?= $filterStatus === 'failed' ? 'selected' : '' ?>>Failed (<?= $stats['failed'] ?>)</option>
+                                <option value="pending" <?= $filterStatus === 'pending' ? 'selected' : '' ?>>Pending (<?= $stats['pending'] === null ? 'Unavailable' : (int)$stats['pending'] ?>)</option>
+                                <option value="completed" <?= $filterStatus === 'completed' ? 'selected' : '' ?>>Completed (<?= $stats['completed'] === null ? 'Unavailable' : (int)$stats['completed'] ?>)</option>
+                                <option value="failed" <?= $filterStatus === 'failed' ? 'selected' : '' ?>>Failed (<?= $stats['failed'] === null ? 'Unavailable' : (int)$stats['failed'] ?>)</option>
                             </select>
                         </div>
                         <div style="font-size:0.8rem; color:#64748B;">
@@ -159,7 +160,7 @@ $page_title = 'Queue & Background Jobs — DT Brand\'s Developer Studio';
                             <tbody>
                                 <?php if (empty($jobs)): ?>
                                 <tr>
-                                    <td colspan="7" style="text-align:center; padding:30px; color:#64748B;">No queue jobs found matching the selected status.</td>
+                                    <td colspan="7" style="text-align:center; padding:30px; color:#64748B;"><?= in_array($queueReadStatus, ['unavailable', 'query_error'], true) ? 'Queue records are unavailable; an empty list is not confirmed.' : 'No queue jobs found matching the selected status.' ?></td>
                                 </tr>
                                 <?php else: ?>
                                     <?php foreach ($jobs as $job):

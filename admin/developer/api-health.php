@@ -46,7 +46,7 @@ $page_title = 'API Probe Availability — DT Brand\'s Developer Studio';
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
-            <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">Live HTTP probes are not implemented, so endpoint health, uptime, and latency are unavailable.<?php if (\DTBrand\Database::isMockMode()): ?> API registry and related records are sample data.<?php endif; ?></div>
+            <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">Live HTTP probes are not implemented, so endpoint health, uptime, and latency are unavailable.<?php if (\DTBrand\Database::isDemoMode()): ?> API registry and related records are sample data.<?php endif; ?></div>
 
             <div class="dev-container">
                 <!-- Page Header -->

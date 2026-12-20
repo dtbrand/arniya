@@ -24,6 +24,8 @@ $registry = $dev->getApiRegistry();
 $health = $dev->getApiHealth();
 $queueStats = $dev->getQueueStats();
 $webhooks = $dev->getWebhookEvents();
+$webhookReadStatus = $dev->getWebhookReadStatus();
+$webhookCount = in_array($webhookReadStatus, ['unavailable', 'query_error'], true) ? null : count($webhooks);
 $routes = $dev->getRouteMap();
 
 $active_nav = 'developer';
@@ -50,7 +52,7 @@ $page_title = 'Developer & API Console — DT Brand\'s';
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
-            <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">Live HTTP probes are not implemented, so endpoint health, uptime, and latency are unavailable.<?php if (\DTBrand\Database::isMockMode()): ?> API registry and related records are sample data.<?php endif; ?></div>
+            <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">Live HTTP probes are not implemented, so endpoint health, uptime, and latency are unavailable.<?php if (\DTBrand\Database::isDemoMode()): ?> API registry and related records are sample data.<?php elseif ($webhookReadStatus === 'unavailable'): ?> Webhook records are unavailable because the database is not connected.<?php elseif ($webhookReadStatus === 'query_error'): ?> Webhook records could not be read; no empty result is assumed.<?php endif; ?></div>
 
             <div class="dev-container">
                 <!-- Page Header -->
@@ -83,8 +85,8 @@ $page_title = 'Developer & API Console — DT Brand\'s';
                     <a href="/admin/developer/index.php" class="dev-tab active">Overview</a>
                     <a href="/admin/developer/api-registry.php" class="dev-tab">API Registry (<?= count($registry) ?>)</a>
                     <a href="/admin/developer/api-health.php" class="dev-tab">API Probe Availability</a>
-                    <a href="/admin/developer/webhooks.php" class="dev-tab">Webhook Events (<?= count($webhooks) ?>)</a>
-                    <a href="/admin/developer/queue.php" class="dev-tab">Queue / Jobs (<?= $queueStats['pending'] ?> pending)</a>
+                    <a href="/admin/developer/webhooks.php" class="dev-tab">Webhook Events (<?= $webhookCount === null ? 'Unavailable' : $webhookCount ?>)</a>
+                    <a href="/admin/developer/queue.php" class="dev-tab">Queue / Jobs (<?= $queueStats['pending'] === null ? 'Unavailable' : (int)$queueStats['pending'] ?> pending)</a>
                     <a href="/admin/developer/routes.php" class="dev-tab">Route Map (<?= count($routes) ?>)</a>
                     <a href="/admin/developer/migrations.php" class="dev-tab">Migrations</a>
                     <a href="/admin/developer/diagnostics.php" class="dev-tab">Diagnostics</a>
@@ -121,8 +123,8 @@ $page_title = 'Developer & API Console — DT Brand\'s';
                             <span>Background Queue</span>
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2.2"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>
                         </div>
-                        <div class="dev-kpi-value"><?= $queueStats['pending'] ?></div>
-                        <div class="dev-kpi-sub"><?= $queueStats['completed'] ?> processed, <?= $queueStats['failed'] ?> failed</div>
+                        <div class="dev-kpi-value"><?= $queueStats['pending'] === null ? 'Unavailable' : (int)$queueStats['pending'] ?></div>
+                        <div class="dev-kpi-sub"><?= $queueStats['completed'] === null ? 'Queue records unavailable' : (int)$queueStats['completed'] . ' completed, ' . (int)$queueStats['failed'] . ' failed' ?></div>
                     </div>
                 </div>
 
@@ -195,7 +197,14 @@ $page_title = 'Developer & API Console — DT Brand\'s';
                                 <tbody>
                                     <?php
                                     $recentWh = array_slice($webhooks, 0, 5);
-                                    foreach ($recentWh as $wh):
+                                    if (empty($recentWh)):
+                                    ?>
+                                    <tr>
+                                        <td colspan="4" style="text-align:center; padding:24px; color:#64748B;">
+                                            <?= $webhookCount === null ? 'Webhook records are unavailable; an empty list is not confirmed.' : 'No webhook records are available in this result.' ?>
+                                        </td>
+                                    </tr>
+                                    <?php else: foreach ($recentWh as $wh):
                                         $isDelivered = ($wh['status'] ?? '') === 'delivered';
                                     ?>
                                     <tr id="wh-row-<?= htmlspecialchars($wh['event_id']) ?>">
@@ -203,21 +212,11 @@ $page_title = 'Developer & API Console — DT Brand\'s';
                                             <div style="font-weight:700; color:#111827;"><?= htmlspecialchars($wh['event_type']) ?></div>
                                             <div style="font-size:0.72rem; color:#64748B;"><?= htmlspecialchars($wh['event_id']) ?></div>
                                         </td>
-                                        <td>
-                                            <span class="dev-status dev-status-info"><?= htmlspecialchars(strtoupper($wh['source_gateway'])) ?></span>
-                                        </td>
-                                        <td class="wh-status-cell">
-                                            <span class="dev-status <?= $isDelivered ? 'dev-status-success' : 'dev-status-danger' ?>">
-                                                <?= htmlspecialchars($wh['status']) ?>
-                                            </span>
-                                        </td>
-                                        <td>
-                                            <button class="dt-btn-pale" onclick="DevStudio.showPayloadModal(<?= htmlspecialchars(json_encode('Webhook ' . (string)$wh['event_id'], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode($wh['payload_json'], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE)) ?>)">
-                                                Inspect
-                                            </button>
-                                        </td>
+                                        <td><span class="dev-status dev-status-info"><?= htmlspecialchars(strtoupper($wh['source_gateway'])) ?></span></td>
+                                        <td class="wh-status-cell"><span class="dev-status <?= $isDelivered ? 'dev-status-success' : 'dev-status-danger' ?>"><?= htmlspecialchars($wh['status']) ?></span></td>
+                                        <td><button class="dt-btn-pale" onclick="DevStudio.showPayloadModal(<?= htmlspecialchars(json_encode('Webhook ' . (string)$wh['event_id'], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode($wh['payload_json'], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE)) ?>)">Inspect</button></td>
                                     </tr>
-                                    <?php endforeach; ?>
+                                    <?php endforeach; endif; ?>
                                 </tbody>
                             </table>
                         </div>
