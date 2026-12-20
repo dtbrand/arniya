@@ -746,3 +746,9 @@
 - The admin-security suite still asserted the former flat-file cache purge implementation. Recursive cache scanning now rejects links through iterator link checks and verifies file containment with a canonical path prefix, so that source-shape assertion failed despite the current purge protections.
 - Updated the legacy assertion to check the recursive implementation’s actual link and containment guards. The dedicated cache behavior tests confirm root and nested symlink rejection and nested-file handling.
 - Validation: Admin Security suite (1,292/1,292), API Security suite (369/369), SystemCachePurge PHPUnit suite (4/4, 16 assertions), comprehensive admin suite (181/181), page smoke check (168 pages, 0 fatals), and `git diff --check`.
+
+## 447. Reject stale and malformed homepage section toggles
+
+- The `toggle_section` API cast any submitted ID to an integer and used truthiness for visibility. It could report success when a stale ID matched no row, and malformed values could be silently converted into a visibility change.
+- The endpoint now validates bounded integer IDs and explicit boolean visibility values. It locks the saved row in a transaction on MySQL, returns 404 when the row is missing, checks write execution, and uses portable `CURRENT_TIMESTAMP` syntax.
+- Added isolated SQLite endpoint checks for a valid update, a stale ID, malformed ID, and invalid visibility value. Validation: API Security suite (370/370), PHPStan (477 files, 0 errors), changed-file PHP lint, and `git diff --check`.

@@ -4312,6 +4312,39 @@ run_test("Sec55.4f5b: Homepage layout preserves every section and requires publi
         && $publishDenied['status'] === 403;
 });
 
+run_test("Sec55.4f5b1: Homepage section toggle validates visibility and rejects stale IDs", function() {
+    $session = [
+        'admin_logged_in' => true,
+        'admin_user' => ['id' => 1, 'role' => 'super_admin'],
+        'csrf_token' => 'test-csrf'
+    ];
+    $schema = [
+        'CREATE TABLE homepage_sections (id INTEGER PRIMARY KEY, title TEXT, display_order INTEGER, is_active INTEGER, updated_at TEXT)',
+        "INSERT INTO homepage_sections VALUES (2,'Saved Section',1,0,NULL)"
+    ];
+    $missing = invoke_endpoint('api/content.php', $session, [], [
+        'action' => 'toggle_section', 'id' => 9, 'is_active' => 1, 'csrf_token' => 'test-csrf'
+    ], [], $schema, 'SELECT id,is_active FROM homepage_sections ORDER BY id');
+    $updated = invoke_endpoint('api/content.php', $session, [], [
+        'action' => 'toggle_section', 'id' => 2, 'is_active' => 1, 'csrf_token' => 'test-csrf'
+    ], [], $schema, 'SELECT id,is_active FROM homepage_sections ORDER BY id');
+    $invalidState = invoke_endpoint('api/content.php', $session, [], [
+        'action' => 'toggle_section', 'id' => 2, 'is_active' => 2, 'csrf_token' => 'test-csrf'
+    ], [], $schema, 'SELECT id,is_active FROM homepage_sections ORDER BY id');
+    $malformedId = invoke_endpoint('api/content.php', $session, [], [
+        'action' => 'toggle_section', 'id' => '2garbage', 'is_active' => 1, 'csrf_token' => 'test-csrf'
+    ], [], $schema);
+    return $missing['status'] === 404
+        && ($missing['json']['success'] ?? true) === false
+        && (int)($missing['inspect'][0]['is_active'] ?? -1) === 0
+        && $updated['status'] === 200
+        && ($updated['json']['is_active'] ?? null) === 1
+        && (int)($updated['inspect'][0]['is_active'] ?? 0) === 1
+        && $invalidState['status'] === 400
+        && (int)($invalidState['inspect'][0]['is_active'] ?? 0) === 0
+        && $malformedId['status'] === 400;
+});
+
 run_test("Sec55.4f6: Catalog staff cannot delete category records", function() {
     $session = [
         'admin_logged_in' => true,

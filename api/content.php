@@ -270,14 +270,41 @@ if ($method === 'POST' || $method === 'PUT' || $method === 'DELETE') {
                 exit;
 
             case 'toggle_section':
-                $sid = (int)($postData['id'] ?? 0);
-                if ($sid <= 0) {
+                $rawSectionId = $postData['id'] ?? 0;
+                if (!(is_int($rawSectionId) && $rawSectionId > 0 && $rawSectionId <= 2147483647)
+                    && !(is_string($rawSectionId) && preg_match('/^[1-9][0-9]{0,9}$/D', $rawSectionId))) {
                     http_response_code(400);
                     echo json_encode(['success' => false, 'message' => 'Valid section ID required.']);
                     exit;
                 }
-                $isActive = !empty($postData['is_active']) ? 1 : 0;
-                $pdo->prepare("UPDATE homepage_sections SET is_active = ?, updated_at = NOW() WHERE id = ?")->execute([$isActive, $sid]);
+                $sid = (int)$rawSectionId;
+                $rawIsActive = $postData['is_active'] ?? null;
+                if (!in_array($rawIsActive, [true, false, 0, 1, '0', '1'], true)) {
+                    http_response_code(400);
+                    echo json_encode(['success' => false, 'message' => 'Section visibility must be an explicit boolean value.']);
+                    exit;
+                }
+                $isActive = in_array($rawIsActive, [true, 1, '1'], true) ? 1 : 0;
+                $pdo->beginTransaction();
+                try {
+                    $lockSuffix = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+                    $sectionExists = $pdo->prepare('SELECT id FROM homepage_sections WHERE id = ? LIMIT 1' . $lockSuffix);
+                    $sectionExists->execute([$sid]);
+                    if ($sectionExists->fetchColumn() === false) {
+                        $pdo->rollBack();
+                        http_response_code(404);
+                        echo json_encode(['success' => false, 'message' => 'Homepage section not found. Reload the layout and try again.']);
+                        exit;
+                    }
+                    $updateSection = $pdo->prepare('UPDATE homepage_sections SET is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?');
+                    if (!$updateSection->execute([$isActive, $sid])) {
+                        throw new \RuntimeException('Homepage section update failed.');
+                    }
+                    $pdo->commit();
+                } catch (\Throwable $error) {
+                    if ($pdo->inTransaction()) $pdo->rollBack();
+                    throw $error;
+                }
                 echo json_encode(['success' => true, 'id' => $sid, 'is_active' => $isActive, 'message' => 'Homepage section updated live.']);
                 exit;
 
