@@ -267,7 +267,7 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                                         <code style="font-size:11.5px; background:#FAF5E8; padding:3px 7px; border-radius:4px; color:#8A681F; font-weight:700; border:1px solid #D4AF37; letter-spacing:0.5px;"><?= htmlspecialchars($tracking) ?></code>
                                     </td>
                                     <td>
-                                        <?php if ($orderId > 0): ?><a href="/admin/orders/view.php?id=<?= $orderId ?>" style="color:#111827; font-weight:700; text-decoration:none;">
+                                        <?php if ($orderId > 0): ?><a href="/admin/orders/view.php?id=<?= rawurlencode($orderNum) ?>" style="color:#111827; font-weight:700; text-decoration:none;">
                                             <?= htmlspecialchars($orderNum) ?>
                                         </a><?php else: ?><?= htmlspecialchars($orderNum) ?><?php endif; ?>
                                     </td>

@@ -887,9 +887,18 @@ try {
             try {
                 $columnNames = array_keys($fields);
                 $columnMarks = implode(',', array_fill(0, count($columnNames), '?'));
-                $exists = $pdo->prepare('SELECT id FROM orders WHERE order_number = ? OR id = ? LIMIT 1');
-                $exists->execute([$orderId, (int)$orderId]);
+                $exists = $pdo->prepare('SELECT id FROM orders WHERE order_number = ? LIMIT 1');
+                $exists->execute([$orderId]);
                 $orderDbId = (int)$exists->fetchColumn();
+                if ($orderDbId <= 0 && ctype_digit($orderId)) {
+                    $numericId = ltrim($orderId, '0');
+                    $numericId = $numericId === '' ? '0' : $numericId;
+                    if (strlen($numericId) <= 18) {
+                        $exists = $pdo->prepare('SELECT id FROM orders WHERE id = ? LIMIT 1');
+                        $exists->execute([(int)$numericId]);
+                        $orderDbId = (int)$exists->fetchColumn();
+                    }
+                }
                 if ($orderDbId <= 0) {
                     http_response_code(404);
                     echo json_encode(['success' => false, 'message' => 'Saved order not found.']);

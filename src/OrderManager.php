@@ -1287,6 +1287,59 @@ class OrderManager
         return self::tableHasColumn($pdo, 'orders', $column);
     }
 
+    /**
+     * Resolve an order reference without allowing a numeric business number to
+     * be shadowed by an unrelated database primary key. Tracking identifiers
+     * are considered after business references for admin lookups, and before
+     * them for carrier callbacks that supply an expected carrier.
+     */
+    private static function findOrderRowByIdentifier(
+        \PDO $pdo,
+        string $identifier,
+        bool $includeTracking = true,
+        bool $forUpdate = false,
+        bool $preferTracking = false
+    ): ?array {
+        $identifier = trim($identifier);
+        if ($identifier === '') return null;
+
+        $trackingFields = [];
+        if ($includeTracking && self::ordersHasColumn($pdo, 'tracking_number')) {
+            $trackingFields[] = 'tracking_number';
+        }
+        if ($includeTracking && self::ordersHasColumn($pdo, 'awb_number')) {
+            $trackingFields[] = 'awb_number';
+        }
+
+        $numericId = null;
+        if (ctype_digit($identifier)) {
+            $normalizedDigits = ltrim($identifier, '0');
+            $normalizedDigits = $normalizedDigits === '' ? '0' : $normalizedDigits;
+            $maxId = (string)PHP_INT_MAX;
+            if (strlen($normalizedDigits) < strlen($maxId)
+                || (strlen($normalizedDigits) === strlen($maxId) && strcmp($normalizedDigits, $maxId) <= 0)) {
+                $candidate = (int)$normalizedDigits;
+                if ($candidate > 0) $numericId = $candidate;
+            }
+        }
+
+        $fields = $preferTracking ? $trackingFields : [];
+        $fields[] = 'order_number';
+        if ($numericId !== null) $fields[] = 'id';
+        if (!$preferTracking) $fields = array_merge($fields, $trackingFields);
+
+        $lockClause = $forUpdate && $pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+        foreach (array_unique($fields) as $field) {
+            $value = $field === 'id' ? $numericId : $identifier;
+            $stmt = $pdo->prepare("SELECT * FROM orders WHERE {$field} = ? LIMIT 1{$lockClause}");
+            $stmt->execute([$value]);
+            $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+            if (is_array($row)) return $row;
+        }
+
+        return null;
+    }
+
     /** Only active catalog variants belong to a sellable full set. */
     private static function activeVariantFilter(\PDO $pdo): string
     {
@@ -1796,22 +1849,15 @@ class OrderManager
                     $db->beginTransaction();
                     $ownsTransaction = true;
                 }
-                // 1. Get current order state
-                $currentOrder = null;
-                $whereClauses = ["id = ?", "order_number = ?"];
-                $whereParams = [is_numeric($orderIdentifier) ? (int)$orderIdentifier : 0, (string)$orderIdentifier];
-                if (self::ordersHasColumn($db, 'tracking_number')) {
-                    $whereClauses[] = "tracking_number = ?";
-                    $whereParams[] = (string)$orderIdentifier;
-                }
-                if (self::ordersHasColumn($db, 'awb_number')) {
-                    $whereClauses[] = "awb_number = ?";
-                    $whereParams[] = (string)$orderIdentifier;
-                }
-                $statusLock = $db->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
-                $cStmt = $db->prepare("SELECT * FROM orders WHERE " . implode(' OR ', $whereClauses) . " LIMIT 1{$statusLock}");
-                $cStmt->execute($whereParams);
-                $currentOrder = $cStmt->fetch(\PDO::FETCH_ASSOC);
+                // 1. Resolve the exact business reference before any numeric
+                // database-ID fallback. Carrier callbacks prefer their AWB.
+                $currentOrder = self::findOrderRowByIdentifier(
+                    $db,
+                    (string)$orderIdentifier,
+                    true,
+                    true,
+                    $expectedCarrier !== null
+                );
 
                 if (!$currentOrder) {
                     if ($ownsTransaction && $db->inTransaction()) $db->rollBack();
@@ -1990,9 +2036,11 @@ class OrderManager
 
                 $setSql = implode(', ', $setCols);
                 $params[] = $orderDbId;
-                $params[] = $orderNumber;
 
-                $stmt = $db->prepare("UPDATE orders SET {$setSql} WHERE id = ? OR order_number = ?");
+                // The locked primary key is the authoritative row selector.
+                // An OR against order_number could mutate a second row when a
+                // numeric order reference happens to equal another row's ID.
+                $stmt = $db->prepare("UPDATE orders SET {$setSql} WHERE id = ?");
                 $res = $stmt->execute($params);
 
                 // 2. Log in order_status_history if table exists
@@ -2288,20 +2336,7 @@ class OrderManager
         $db = Database::getConnection();
         if ($db !== null && !Database::isMockMode()) {
             try {
-                $order = null;
-                $whereClauses = ["id = ?", "order_number = ?"];
-                $whereParams = [is_numeric($orderIdentifier) ? (int)$orderIdentifier : 0, (string)$orderIdentifier];
-                if (self::ordersHasColumn($db, 'tracking_number')) {
-                    $whereClauses[] = "tracking_number = ?";
-                    $whereParams[] = (string)$orderIdentifier;
-                }
-                if (self::ordersHasColumn($db, 'awb_number')) {
-                    $whereClauses[] = "awb_number = ?";
-                    $whereParams[] = (string)$orderIdentifier;
-                }
-                $stmt = $db->prepare("SELECT * FROM orders WHERE " . implode(' OR ', $whereClauses) . " LIMIT 1");
-                $stmt->execute($whereParams);
-                $order = $stmt->fetch(\PDO::FETCH_ASSOC);
+                $order = self::findOrderRowByIdentifier($db, (string)$orderIdentifier);
 
                 if ($order) {
                     self::$lastOrderDetailsReadStatus = 'available';
@@ -2391,19 +2426,9 @@ class OrderManager
                     $ownsTransaction = true;
                 }
 
-                // Serialize deletion against payment capture, which locks the same order row.
-                $lockClause = $db->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
-                $orderRow = null;
-                if (ctype_digit($orderId)) {
-                    $stmt = $db->prepare("SELECT * FROM orders WHERE id = ? LIMIT 1{$lockClause}");
-                    $stmt->execute([(int)$orderId]);
-                    $orderRow = $stmt->fetch(\PDO::FETCH_ASSOC);
-                }
-                if (!$orderRow) {
-                    $stmt = $db->prepare("SELECT * FROM orders WHERE order_number = ? LIMIT 1{$lockClause}");
-                    $stmt->execute([$orderId]);
-                    $orderRow = $stmt->fetch(\PDO::FETCH_ASSOC);
-                }
+                // Serialize deletion against payment capture and prefer the
+                // business order number before falling back to a numeric PK.
+                $orderRow = self::findOrderRowByIdentifier($db, $orderId, false, true);
 
                 if (!$orderRow) {
                     if ($ownsTransaction && $db->inTransaction()) $db->rollBack();

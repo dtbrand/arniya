@@ -90,7 +90,7 @@ $page_title = "Packing Slip " . $order['id'];
 <body style="background:#F1F5F9; padding:24px 0;">
 
 <div class="dt-doc-actions-bar" style="max-width:860px; margin:0 auto 16px auto; display:flex; justify-content:space-between; align-items:center;">
-    <a href="/admin/orders/view.php?id=<?php echo (int)($rawOrder['id'] ?? 0); ?>" class="dt-btn dt-btn-pale">
+    <a href="/admin/orders/view.php?id=<?php echo rawurlencode((string)$order['id']); ?>" class="dt-btn dt-btn-pale">
         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
         <span>Back to Order</span>
     </a>

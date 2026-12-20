@@ -18,32 +18,58 @@ use DTBrand\Database;
 use DTBrand\OrderManager;
 
 $rawOrderId = $_GET['id'] ?? null;
+$rawDbOrderId = $_GET['db_id'] ?? null;
 if ($rawOrderId !== null && !is_string($rawOrderId)) {
     http_response_code(400);
     header('Content-Type: text/plain; charset=utf-8');
     exit('Invalid order ID. Open an order from the list.');
 }
+$dbOrderId = '';
+if ($rawDbOrderId !== null) {
+    if (!is_string($rawDbOrderId) || !preg_match('/^[1-9][0-9]{0,17}$/D', $rawDbOrderId)) {
+        http_response_code(400);
+        header('Content-Type: text/plain; charset=utf-8');
+        exit('Invalid database order ID. Open an order from the list.');
+    }
+    $dbOrderId = $rawDbOrderId;
+}
 $order_id = is_string($rawOrderId) ? trim($rawOrderId) : '';
 $order = null;
 $dt_order_error = '';
 
-if ($order_id === '') {
+if ($order_id === '' && $dbOrderId === '') {
     $dt_order_error = 'No order was requested. Open an order from the list.';
 }
 
 $pdo = Database::getConnection();
-if ($order_id !== '' && ($pdo === null || Database::isMockMode())) {
+if (($order_id !== '' || $dbOrderId !== '') && ($pdo === null || Database::isMockMode())) {
     $dt_order_error = 'The database is not reachable, so this order cannot be loaded.';
 }
 
-if ($order_id !== '' && $dt_order_error === '') {
+if (($order_id !== '' || $dbOrderId !== '') && $dt_order_error === '') {
     try {
-        $stmt = $pdo->prepare("SELECT * FROM orders WHERE order_number = ? OR id = ? LIMIT 1");
-        $stmt->execute([$order_id, (int)$order_id]);
-        $dbOrder = $stmt->fetch(\PDO::FETCH_ASSOC);
+        if ($dbOrderId !== '') {
+            $stmt = $pdo->prepare('SELECT * FROM orders WHERE id = ? LIMIT 1');
+            $stmt->execute([(int)$dbOrderId]);
+            $dbOrder = $stmt->fetch(\PDO::FETCH_ASSOC);
+        } else {
+            $stmt = $pdo->prepare('SELECT * FROM orders WHERE order_number = ? LIMIT 1');
+            $stmt->execute([$order_id]);
+            $dbOrder = $stmt->fetch(\PDO::FETCH_ASSOC);
+            if (!$dbOrder && ctype_digit($order_id)) {
+                $numericId = ltrim($order_id, '0');
+                $numericId = $numericId === '' ? '0' : $numericId;
+                if (strlen($numericId) <= 18) {
+                    $stmt = $pdo->prepare('SELECT * FROM orders WHERE id = ? LIMIT 1');
+                    $stmt->execute([(int)$numericId]);
+                    $dbOrder = $stmt->fetch(\PDO::FETCH_ASSOC);
+                }
+            }
+        }
 
         if (!$dbOrder) {
-            $dt_order_error = 'Order "' . $order_id . '" does not exist.';
+            $requestedOrderIdentifier = $dbOrderId !== '' ? $dbOrderId : $order_id;
+            $dt_order_error = 'Order "' . $requestedOrderIdentifier . '" does not exist.';
         } else {
             // Real line items. This page used to read a non-existent
             // orders.items_json column, so $parsedItems was always empty and every
@@ -206,7 +232,7 @@ $viewOrderId = (int)($order['db_id'] ?? 0);
 $viewOrderReference = (string)($order['id'] ?? $viewOrderId);
 $viewOrderStatus = (string)($order['status'] ?? 'processing');
 $viewOrderStatusClass = preg_replace('/[^a-z0-9_-]/', '-', strtolower($viewOrderStatus));
-$page_title = "Order " . $viewOrderId;
+$page_title = "Order " . $viewOrderReference;
 $active_nav = "orders";
 $active_subnav = "";
 ?>
@@ -252,11 +278,11 @@ $active_subnav = "";
                     </div>
 
                     <div class="dt-orders-actions">
-                        <a href="/admin/orders/invoice.php?id=<?= $viewOrderId ?>" class="dt-btn dt-btn-pale">
+                        <a href="/admin/orders/invoice.php?id=<?= rawurlencode($viewOrderReference) ?>" class="dt-btn dt-btn-pale">
                             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg>
                             <span>Order Summary</span>
                         </a>
-                        <a href="/admin/orders/packing-slip.php?id=<?= $viewOrderId ?>" class="dt-btn dt-btn-pale">
+                        <a href="/admin/orders/packing-slip.php?id=<?= rawurlencode($viewOrderReference) ?>" class="dt-btn dt-btn-pale">
                             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
                             <span>Packing Slip</span>
                         </a>

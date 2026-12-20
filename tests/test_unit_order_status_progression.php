@@ -185,6 +185,25 @@ if (OrderManager::deleteOrder('ORDER-DELETE-PAYMENT')
     $failures[] = 'Orders with payment attempts or unreleased stock reservations must be preserved.';
 }
 
+// Numeric business order numbers must take precedence over unrelated numeric
+// database IDs in every order lookup and mutation path.
+$pdo->exec("INSERT INTO orders VALUES
+    (82, 'COLLISION-DB-82', 'processing', 'processing', 'pending', NULL, NULL, NULL, NULL, NULL),
+    (83, '82', 'processing', 'processing', 'paid', NULL, NULL, NULL, NULL, NULL)");
+$collisionDetails = OrderManager::getOrderDetails('82');
+if (($collisionDetails['id'] ?? 0) !== 83 || ($collisionDetails['order_number'] ?? '') !== '82') {
+    $failures[] = 'Order details must resolve a numeric business order number before a colliding database ID.';
+}
+if (OrderManager::deleteOrder('82')
+    || (int)$pdo->query('SELECT COUNT(*) FROM orders WHERE id = 82')->fetchColumn() !== 1) {
+    $failures[] = 'Deleting a paid numeric business order must not delete a different unpaid order with the same numeric database ID.';
+}
+if (!OrderManager::updateStatus('82', 'packed')
+    || $pdo->query('SELECT fulfillment_status FROM orders WHERE id = 83')->fetchColumn() !== 'packed'
+    || $pdo->query('SELECT fulfillment_status FROM orders WHERE id = 82')->fetchColumn() !== 'processing') {
+    $failures[] = 'Status updates must target the row matching a numeric business order number, not a colliding database ID.';
+}
+
 // The original production schema stores order state in order_status only.
 if (class_exists('Pdo\\Sqlite')) {
     $legacyPdo = new \Pdo\Sqlite('sqlite::memory:');

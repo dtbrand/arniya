@@ -23,15 +23,19 @@
         return String(order && order.payment_status != null ? order.payment_status : '').trim().toLowerCase() === 'paid';
     }
 
+    function getOrderReference(order) {
+        return String(order && (order.order_number || order.id) || '').trim();
+    }
+
     function findSavedOrder(orderId) {
         const targetId = String(orderId ?? '').trim();
         const currentOrder = window.currentOrder;
         if (currentOrder && typeof currentOrder === 'object'
-            && String(currentOrder.id ?? currentOrder.order_number ?? '') === targetId) {
+            && getOrderReference(currentOrder) === targetId) {
             return currentOrder;
         }
         const orders = (window.DT_ORDERS && Array.isArray(window.DT_ORDERS.orders)) ? window.DT_ORDERS.orders : [];
-        const listedOrder = orders.find(order => String(order.id ?? order.order_number ?? '') === targetId);
+        const listedOrder = orders.find(order => getOrderReference(order) === targetId);
         if (listedOrder) return listedOrder;
         return null;
     }
@@ -77,10 +81,11 @@
 
             const order = findSavedOrder(orderId);
             if (!order) { notifyMissingSavedOrder('This action'); return; }
+            const orderReference = getOrderReference(order);
 
             // Populate Drawer fields
             const setTxt = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
-            setTxt('drawerOrderId', order.id);
+            setTxt('drawerOrderId', orderReference);
             setTxt('drawerOrderDate', (order.date || '').replace(' 2026', ' 2026 •'));
             setTxt('drawerCustomerName', order.customer);
             setTxt('drawerCustomerPhone', order.phone);
@@ -119,16 +124,16 @@
 
             // Links
             const invLink = document.getElementById('drawerInvoiceLink');
-            if (invLink) invLink.href = '/admin/orders/invoice.php?id=' + encodeURIComponent(order.id);
+            if (invLink) invLink.href = '/admin/orders/invoice.php?id=' + encodeURIComponent(orderReference);
 
             const viewLink = document.getElementById('drawerViewFullLink');
-            if (viewLink) viewLink.href = '/admin/orders/view.php?id=' + encodeURIComponent(order.id);
+            if (viewLink) viewLink.href = '/admin/orders/view.php?id=' + encodeURIComponent(orderReference);
 
             const waLink = document.getElementById('drawerWhatsAppLink');
             if (waLink) {
                 const cleanPhone = (order.phone || '').replace(/\D/g, '');
                 if (cleanPhone) {
-                    waLink.href = 'https://wa.me/' + cleanPhone + '?text=' + encodeURIComponent('Hello ' + (order.customer || 'customer') + ', regarding your DT Brand\'s order #' + order.id + ':');
+                    waLink.href = 'https://wa.me/' + cleanPhone + '?text=' + encodeURIComponent('Hello ' + (order.customer || 'customer') + ', regarding your DT Brand\'s order #' + orderReference + ':');
                     waLink.removeAttribute('aria-disabled');
                     waLink.removeAttribute('tabindex');
                     waLink.style.pointerEvents = '';
@@ -146,7 +151,7 @@
             const updateBtn = document.getElementById('drawerUpdateStatusBtn');
             if (updateBtn) {
                 updateBtn.onclick = function() {
-                    if (window.DT_ORDER_STATUS) window.DT_ORDER_STATUS.openStatusModal(order.id, order.status);
+                    if (window.DT_ORDER_STATUS) window.DT_ORDER_STATUS.openStatusModal(orderReference, order.status);
                 };
             }
 

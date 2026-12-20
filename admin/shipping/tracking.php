@@ -344,7 +344,7 @@ $active_subnav = "tracking";
                                     ?>
                                     <tr id="row-order-<?= (int)$so['id'] ?>" data-awb="<?= htmlspecialchars($awb) ?>" data-order-id="<?= (int)$so['id'] ?>">
                                         <td>
-                                            <a href="/admin/orders/view.php?id=<?= (int)$so['id'] ?>" style="color:#8A681F; font-weight:800; text-decoration:none;">
+                                            <a href="/admin/orders/view.php?id=<?= rawurlencode((string)($so['order_number'] ?? '')) ?>" style="color:#8A681F; font-weight:800; text-decoration:none;">
                                                 #<?= htmlspecialchars($orderRef) ?>
                                             </a>
                                         </td>
@@ -476,7 +476,8 @@ function renderTelemetry(order) {
     if (extText) extText.textContent = 'Open external carrier page';
 
     var viewLink = document.getElementById('viewOrderDetailsLink');
-    if (viewLink && order.id) viewLink.href = '/admin/orders/view.php?id=' + encodeURIComponent(order.id);
+    var orderIdentifier = String(order.order_number || order.id || '');
+    if (viewLink && orderIdentifier) viewLink.href = '/admin/orders/view.php?id=' + encodeURIComponent(orderIdentifier);
     document.querySelectorAll('#dispatchesTable tbody tr').forEach(function(row) {
         row.classList.remove('dt-track-highlight-row');
     });

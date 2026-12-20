@@ -98,7 +98,7 @@ $ordersClientPayload = json_encode(
                             <button type="button" class="dt-expand-btn" onclick="window.DT_ORDER_VIEW.toggleRowDetails(<?= $orderRowId ?>, this)" title="Quick Expand Row" style="background:none; border:none; padding:0; cursor:pointer; color:#64748B; display:flex; align-items:center; transition:transform 0.15s ease;">
                                 <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg>
                             </button>
-                            <a href="/admin/orders/view.php?id=<?= $orderRowId ?>" class="dt-order-id-link"><?= htmlspecialchars($orderReference, ENT_QUOTES, 'UTF-8') ?></a>
+                            <a href="/admin/orders/view.php?id=<?= rawurlencode($orderReference) ?>" class="dt-order-id-link"><?= htmlspecialchars($orderReference, ENT_QUOTES, 'UTF-8') ?></a>
                         </div>
                     </td>
                     <td class="col-date" style="white-space:nowrap; font-size:11px; color:#64748B;">
@@ -189,8 +189,8 @@ $ordersClientPayload = json_encode(
                                 <div style="font-size:10px; color:#64748B;"><?= htmlspecialchars((string)$o['phone'], ENT_QUOTES, 'UTF-8') ?></div>
                             </div>
                             <div style="display:flex; gap:6px;">
-                                <a href="/admin/orders/view.php?id=<?= $orderRowId ?>" class="dt-btn dt-btn-pale" style="height:26px; font-size:10px; padding:0 8px;">Full Details</a>
-                                <a href="/admin/orders/invoice.php?id=<?= $orderRowId ?>" class="dt-btn dt-btn-emerald" style="height:26px; font-size:10px; padding:0 8px;">Tax Invoice</a>
+                                <a href="/admin/orders/view.php?id=<?= rawurlencode($orderReference) ?>" class="dt-btn dt-btn-pale" style="height:26px; font-size:10px; padding:0 8px;">Full Details</a>
+                                <a href="/admin/orders/invoice.php?id=<?= rawurlencode($orderReference) ?>" class="dt-btn dt-btn-emerald" style="height:26px; font-size:10px; padding:0 8px;">Tax Invoice</a>
                             </div>
                         </div>
                     </td>

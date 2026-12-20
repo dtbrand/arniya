@@ -119,7 +119,7 @@ if (!function_exists('dt_ord_pill')) {
                 $when   = !empty($o['created_at']) ? date('d M Y', strtotime($o['created_at'])) : '—';
             ?>
             <tr>
-                <td><a href="/admin/orders/view.php?id=<?php echo $oid; ?>" style="color:#8A681F; font-weight:800; text-decoration:none; font-family:monospace;">#<?php echo htmlspecialchars($onum); ?></a></td>
+                <td><a href="/admin/orders/view.php?id=<?php echo rawurlencode($onum); ?>" style="color:#8A681F; font-weight:800; text-decoration:none; font-family:monospace;">#<?php echo htmlspecialchars($onum); ?></a></td>
                 <td><?php echo htmlspecialchars($when); ?></td>
                 <td>
                     <strong><?php echo $items; ?> <?php echo $items === 1 ? 'Item' : 'Items'; ?></strong>
@@ -134,7 +134,7 @@ if (!function_exists('dt_ord_pill')) {
                 </td>
                 <td><span class="dt-status-pill <?php echo dt_ord_pill($fs); ?>" style="font-size:0.65rem; display:inline-flex; align-items:center; gap:4px;"><span style="display:inline-block; width:5px; height:5px; border-radius:50%; background:currentColor;"></span><?php echo htmlspecialchars(ucfirst($fs)); ?></span></td>
                 <td style="text-align:right;">
-                    <a href="/admin/orders/view.php?id=<?php echo $oid; ?>" class="dt-cust-act-btn" title="View Order Details">
+                    <a href="/admin/orders/view.php?id=<?php echo rawurlencode($onum); ?>" class="dt-cust-act-btn" title="View Order Details">
                         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
                     </a>
                 </td>

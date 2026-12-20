@@ -8,6 +8,7 @@
 
     // Use the admin fetch wrapper with CSRF token
     const dtAdminFetch = window.dtAdminFetch || fetch;
+    const orderReference = order => String(order && (order.order_number || order.id) || '');
 
     window.DT_ORDER_STATUS = {
         deleteInFlight: false,
@@ -20,10 +21,10 @@
             currentStatus = currentStatus || 'pending';
 
             const targetId = String(orderId);
-            const currentOrder = window.currentOrder && String(window.currentOrder.id ?? window.currentOrder.order_number ?? '') === targetId
+            const currentOrder = window.currentOrder && orderReference(window.currentOrder) === targetId
                 ? window.currentOrder : null;
             const orders = (window.DT_ORDERS && Array.isArray(window.DT_ORDERS.orders)) ? window.DT_ORDERS.orders : [];
-            const order = currentOrder || orders.find(o => String(o.id ?? o.order_number ?? '') === targetId) || {
+            const order = currentOrder || orders.find(o => orderReference(o) === targetId) || {
                 id: orderId,
                 status: currentStatus,
                 shipping: '',
@@ -31,7 +32,7 @@
             };
 
             const orderIdEl = document.getElementById('modalOrderIdText');
-            if (orderIdEl) orderIdEl.textContent = order.id;
+            if (orderIdEl) orderIdEl.textContent = orderReference(order);
 
             const st = order.status || currentStatus;
             const badgeEl = document.getElementById('modalCurrentStatusBadge');
@@ -147,9 +148,9 @@
                     if (label) label.textContent = newStatus.replace(/_/g, ' ');
                 });
 
-                const targetOrder = window.currentOrder && String(window.currentOrder.id ?? '') === orderId
+                const targetOrder = window.currentOrder && orderReference(window.currentOrder) === orderId
                     ? window.currentOrder
-                    : ((window.DT_ORDERS?.orders || []).find(order => String(order.id ?? order.order_number ?? '') === orderId));
+                    : ((window.DT_ORDERS?.orders || []).find(order => orderReference(order) === orderId));
                 if (targetOrder) {
                     targetOrder.status = newStatus;
                     targetOrder.shipping = carrier || targetOrder.shipping || '';

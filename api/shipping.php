@@ -848,9 +848,18 @@ try {
             exit;
         }
         try {
-            $stmt = $pdo->prepare('SELECT * FROM `orders` WHERE id = ? OR order_number = ? LIMIT 1');
-            $stmt->execute([is_numeric($orderId) ? (int)$orderId : 0, $orderId]);
+            $stmt = $pdo->prepare('SELECT * FROM `orders` WHERE order_number = ? LIMIT 1');
+            $stmt->execute([$orderId]);
             $orderData = $stmt->fetch(\PDO::FETCH_ASSOC);
+            if (!$orderData && ctype_digit($orderId)) {
+                $numericId = ltrim($orderId, '0');
+                $numericId = $numericId === '' ? '0' : $numericId;
+                if (strlen($numericId) <= 18) {
+                    $stmt = $pdo->prepare('SELECT * FROM `orders` WHERE id = ? LIMIT 1');
+                    $stmt->execute([(int)$numericId]);
+                    $orderData = $stmt->fetch(\PDO::FETCH_ASSOC);
+                }
+            }
         } catch (\Throwable $e) {
             error_log('Shipping address sheet order lookup failed: ' . $e->getMessage());
             http_response_code(503);

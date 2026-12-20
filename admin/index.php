@@ -1375,7 +1375,7 @@ $dashPayload = [
                                                             </svg>
                                                         </a>
                                                         <?php endif; ?>
-                                                        <a href="/admin/orders/view.php?id=<?= (int)($ord['id'] ?? 0) ?>" class="adm-ref-view-ord-btn dt-btn dt-btn-pale">View <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" style="margin-left:2px;" aria-hidden="true"><line x1="7" y1="17" x2="17" y2="7"></line><polyline points="7 7 17 7 17 17"></polyline></svg></a>
+                                                        <a href="/admin/orders/view.php?id=<?= rawurlencode($ordNum) ?>" class="adm-ref-view-ord-btn dt-btn dt-btn-pale">View <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" style="margin-left:2px;" aria-hidden="true"><line x1="7" y1="17" x2="17" y2="7"></line><polyline points="7 7 17 7 17 17"></polyline></svg></a>
                                                     </div>
                                                 </td>
                                             </tr>
@@ -2922,7 +2922,7 @@ Offer: {Verified Offer}</textarea>
                                         <td><?= htmlspecialchars($sCourier, ENT_QUOTES, 'UTF-8') ?></td>
                                         <td><?= htmlspecialchars($sDest, ENT_QUOTES, 'UTF-8') ?></td>
                                         <td><span class="adm-badge <?= ($sStatus === 'Delivered' ? 'success' : ($sStatus === 'Dispatched' || $sStatus === 'Shipped' ? 'info' : 'gold')) ?>"><?= htmlspecialchars($sStatus, ENT_QUOTES, 'UTF-8') ?></span></td>
-                                        <td><a href="/admin/orders/view.php?id=<?= (int)($shp['id'] ?? 0) ?>" class="adm-btn-secondary adm-btn-sm" style="text-decoration:none;">View Order</a></td>
+                                        <td><a href="/admin/orders/view.php?id=<?= rawurlencode((string)($shp['order_number'] ?? '')) ?>" class="adm-btn-secondary adm-btn-sm" style="text-decoration:none;">View Order</a></td>
                                     </tr>
                                     <?php endforeach; ?>
                                 <?php else: ?>
