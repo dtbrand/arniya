@@ -62,6 +62,7 @@ $developerHealthSource = (string)file_get_contents(__DIR__ . '/../admin/develope
 $developerRegistrySource = (string)file_get_contents(__DIR__ . '/../admin/developer/api-registry.php');
 $developerScriptSource = (string)file_get_contents(__DIR__ . '/../admin/developer/developer.js');
 $developerQueueSource = (string)file_get_contents(__DIR__ . '/../admin/developer/queue.php');
+$developerDiagnosticsSource = (string)file_get_contents(__DIR__ . '/../admin/developer/diagnostics.php');
 assertTest('Developer UI disables nonfunctional endpoint probe buttons and labels the API inventory accurately',
     str_contains($developerOverviewSource, 'Live endpoint probes and request telemetry are unavailable.')
         && str_contains($developerOverviewSource, 'Live request testing is unavailable.')
@@ -89,6 +90,17 @@ assertTest('Developer queue UI disables unavailable execution and retry controls
         && !str_contains($developerQueueSource, 'retryJob(')
         && !str_contains($developerScriptSource, 'runQueueJob')
         && !str_contains($developerScriptSource, 'runAllPendingJobs'));
+assertTest('Developer API key registry does not imply authentication or expose unsupported mutations',
+    str_contains($developerDiagnosticsSource, 'Developer API key authentication, creation, and revocation are unavailable.')
+        && str_contains($developerDiagnosticsSource, 'Listed records do not authorize API requests.')
+        && str_contains($developerDiagnosticsSource, 'Creation unavailable')
+        && str_contains($developerDiagnosticsSource, 'Revocation unavailable')
+        && str_contains($developerDiagnosticsSource, 'Registered only')
+        && !str_contains($developerDiagnosticsSource, 'API Key Successfully Created!')
+        && !str_contains($developerDiagnosticsSource, "DevStudio.post('api_key_create'")
+        && !str_contains($developerDiagnosticsSource, "DevStudio.post('api_key_revoke'")
+        && !str_contains($developerDiagnosticsSource, 'openCreateKeyModal(')
+        && !str_contains($developerDiagnosticsSource, 'executeRevokeKey('));
 
 // 5. Endpoint Live Ping
 $pingResult = $dev->pingEndpoint('/api/health.php', 'GET');

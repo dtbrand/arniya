@@ -794,3 +794,9 @@
 - The Developer overview and API Registry called the page an interactive playground/live tester, but its available actions only show endpoint specifications and copy cURL commands; it does not issue test requests.
 - Renamed the page affordances to API Registry and cURL Examples, and state that live request testing is unavailable. No network request behavior was added.
 - Validation: Developer admin suite, PHPStan, changed-file PHP lint, and `git diff --check`.
+
+## 455. Mark Developer API key records as non-authenticating
+
+- Diagnostics offered API key creation and revocation even though both service methods fail closed; the create modal also described a plaintext token as successfully generated. The API does not authenticate these registry records.
+- Removed the unreachable mutation dialogs and handlers, disabled create/revoke controls, labeled stored rows as registry-only state, and added a persistent notice that listed records do not authorize requests. Demo rows are identified as sample data.
+- Validation: Developer admin suite, API Security suite, PHPStan, changed-file PHP lint, and `git diff --check`.

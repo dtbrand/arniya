@@ -25,7 +25,7 @@ $apiKeys = $dev->getApiKeys();
 
 $active_nav = 'developer';
 $active_subnav = 'diagnostics';
-$page_title = 'System Diagnostics & API Keys — DT Brand\'s Developer Studio';
+$page_title = 'System Diagnostics & API Key Registry — DT Brand\'s Developer Studio';
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -34,7 +34,7 @@ $page_title = 'System Diagnostics & API Keys — DT Brand\'s Developer Studio';
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '') ?>">
     <title><?= htmlspecialchars($page_title) ?></title>
-    <meta name="description" content="DT Brand's Developer Diagnostics — runtime profiling, memory utilization, extension health, and API key management.">
+    <meta name="description" content="DT Brand's Developer Diagnostics — runtime profiling, memory utilization, extension health, and an API key registry. API key authentication and mutations are unavailable.">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -47,6 +47,9 @@ $page_title = 'System Diagnostics & API Keys — DT Brand\'s Developer Studio';
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">
+                <?php if (Database::isMockMode()): ?>Demo mode: displayed API key rows are sample records. <?php endif; ?>Developer API key authentication, creation, and revocation are unavailable. Listed records do not authorize API requests.
+            </div>
 
             <div class="dev-container">
                 <!-- Page Header -->
@@ -58,16 +61,10 @@ $page_title = 'System Diagnostics & API Keys — DT Brand\'s Developer Studio';
                                 <line x1="12" y1="16" x2="12" y2="12"></line>
                                 <line x1="12" y1="8" x2="12.01" y2="8"></line>
                             </svg>
-                            <span>Developer Diagnostics &amp; API Keys</span>
+                            <span>Developer Diagnostics &amp; API Key Registry</span>
                             <span class="dev-badge-gold">Zero Secret Leakage</span>
                         </h1>
-                        <p>Runtime details and configuration presence, plus service account API key governance. Database latency is shown only after a successful probe.</p>
-                    </div>
-                    <div style="display:flex; gap:10px;">
-                        <button class="dt-btn-gold" onclick="openCreateKeyModal()">
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-                            Generate API Key
-                        </button>
+                        <p>Runtime details and configuration presence, plus read-only API key registry records. Database latency is shown only after a successful probe.</p>
                     </div>
                 </div>
 
@@ -203,9 +200,9 @@ $page_title = 'System Diagnostics & API Keys — DT Brand\'s Developer Studio';
                     <div class="dev-card-header">
                         <h2>
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
-                            <span>Developer API Keys &amp; Service Tokens</span>
+                            <span>Developer API Key Registry</span>
                         </h2>
-                        <button class="dt-btn-pale" onclick="openCreateKeyModal()">+ Create New Key</button>
+                        <button type="button" class="dt-btn-pale" disabled aria-disabled="true" title="API key creation is not implemented.">Creation unavailable</button>
                     </div>
                     <div class="dev-table-wrapper">
                         <table class="dev-table">
@@ -213,17 +210,17 @@ $page_title = 'System Diagnostics & API Keys — DT Brand\'s Developer Studio';
                                 <tr>
                                     <th>Key Prefix</th>
                                     <th>Name</th>
-                                    <th>Role &amp; Scopes</th>
-                                    <th>Rate Limit</th>
-                                    <th>Last Used</th>
-                                    <th>Status</th>
+                                    <th>Stored Role &amp; Scopes</th>
+                                    <th>Stored Rate Limit</th>
+                                    <th>Recorded Last Use</th>
+                                    <th>Registry State</th>
                                     <th style="text-align:right;">Actions</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 <?php if (empty($apiKeys)): ?>
                                 <tr>
-                                    <td colspan="7" style="text-align:center; padding:30px; color:#64748B;">No developer API keys registered. Click '+ Create New Key' to generate one.</td>
+                                    <td colspan="7" style="text-align:center; padding:30px; color:#64748B;">No API key registry records were found.</td>
                                 </tr>
                                 <?php else: ?>
                                     <?php foreach ($apiKeys as $k):
@@ -247,17 +244,17 @@ $page_title = 'System Diagnostics & API Keys — DT Brand\'s Developer Studio';
                                             <span style="font-family:monospace; font-size:0.8rem;"><?= $k['rate_limit_rpm'] ?> req/min</span>
                                         </td>
                                         <td>
-                                            <span style="font-size:0.78rem; color:#64748B;"><?= htmlspecialchars($k['last_used_at'] ?? 'Never') ?></span>
+                                            <span style="font-size:0.78rem; color:#64748B;"><?= htmlspecialchars($k['last_used_at'] ?? 'Not recorded') ?></span>
                                         </td>
                                         <td>
-                                            <span class="dev-status <?= $active ? 'dev-status-success' : 'dev-status-danger' ?>">
-                                                <?= $active ? 'Active' : 'Revoked' ?>
+                                            <span class="dev-status <?= $active ? 'dev-status-info' : 'dev-status-danger' ?>">
+                                                <?= $active ? 'Registered only' : 'Marked revoked' ?>
                                             </span>
                                         </td>
                                         <td style="text-align:right;">
                                             <?php if ($active): ?>
-                                                <button class="dt-btn-pale" style="border-color:#DC2626; color:#DC2626; padding:4px 10px; font-size:0.75rem;" onclick="revokeKey(<?= (int)$k['id'] ?>, this)">
-                                                    Revoke
+                                                <button type="button" class="dt-btn-pale" style="border-color:#DC2626; color:#DC2626; padding:4px 10px; font-size:0.75rem;" disabled aria-disabled="true" title="API key revocation is not implemented.">
+                                                    Revocation unavailable
                                                 </button>
                                             <?php else: ?>
                                                 <span style="font-size:0.75rem; color:#64748B;">Revoked</span>
@@ -278,176 +275,7 @@ $page_title = 'System Diagnostics & API Keys — DT Brand\'s Developer Studio';
     </div>
 </div>
 
-<!-- Modal: Generate API Key -->
-<div class="dev-modal-overlay" id="createKeyModal">
-    <div class="dev-modal">
-        <div class="dev-modal-header">
-            <h3>Generate Developer API Key</h3>
-            <button class="dev-modal-close" onclick="closeCreateKeyModal()">&times;</button>
-        </div>
-        <div id="createKeyFormView">
-            <div style="margin-bottom:14px;">
-                <label style="display:block; font-size:0.8rem; font-weight:700; color:#1F2937; margin-bottom:6px;">Service Account / Integration Name</label>
-                <input type="text" id="newKeyName" class="dev-input" placeholder="e.g. Surat Warehouse POS / Mobile App Backend">
-            </div>
-            <div style="margin-bottom:14px;">
-                <label style="display:block; font-size:0.8rem; font-weight:700; color:#1F2937; margin-bottom:6px;">Role Tier</label>
-                <select id="newKeyRole" class="dev-input">
-                    <option value="read_only">Read-Only Integrator (Catalog &amp; Inventory)</option>
-                    <option value="orders_manager">Orders Manager (Create &amp; Track Orders)</option>
-                    <option value="full_access">Full Access API Key</option>
-                </select>
-            </div>
-            <div style="margin-bottom:14px;">
-                <label style="display:block; font-size:0.8rem; font-weight:700; color:#1F2937; margin-bottom:6px;">Rate Limit (RPM)</label>
-                <input type="number" id="newKeyRpm" class="dev-input" value="120" min="30" max="1200">
-            </div>
-            <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px;">
-                <button class="dt-btn-pale" onclick="closeCreateKeyModal()">Cancel</button>
-                <button class="dt-btn-gold" id="btnSubmitKey" onclick="submitCreateKey()">Generate Key</button>
-            </div>
-        </div>
 
-        <div id="createKeyResultView" style="display:none;">
-            <div style="background:#DCFCE7; border:1px solid #86EFAC; color:#15803D; padding:12px 16px; border-radius:8px; font-weight:700; font-size:0.85rem; margin-bottom:16px;">
-                API Key Successfully Created!
-            </div>
-            <p style="font-size:0.82rem; color:#1F2937; margin-bottom:8px;">
-                <strong>IMPORTANT:</strong> Copy and store this plaintext API key now. It will NEVER be displayed again in full.
-            </p>
-            <div class="dev-terminal" style="margin-bottom:16px;">
-                <pre id="newKeyPlaintext"></pre>
-            </div>
-            <div style="display:flex; justify-content:flex-end;">
-                <button class="dt-btn-gold" onclick="window.location.reload()">Done &bull; Reload Studio</button>
-            </div>
-        </div>
-    </div>
-</div>
 
-<!-- Revoke Confirmation Modal (Zero Raw Alert/Confirm) -->
-<div class="dev-modal-overlay" id="revokeKeyModal">
-    <div class="dev-modal-box" style="max-width:440px;">
-        <div class="dev-modal-header">
-            <h3>Revoke API Key</h3>
-            <button class="dev-modal-close" onclick="closeRevokeKeyModal()">&times;</button>
-        </div>
-        <div style="padding:16px 0;">
-            <p style="font-size:0.88rem; color:#374151; line-height:1.5; margin:0 0 16px;">
-                Are you sure you want to permanently revoke this API key? External systems and applications using it will lose access immediately.
-            </p>
-            <div style="display:flex; justify-content:flex-end; gap:10px;">
-                <button class="dt-btn-pale" onclick="closeRevokeKeyModal()">Cancel</button>
-                <button class="dt-btn-danger" id="btnConfirmRevoke" style="background:#DC2626; color:#fff; border:none; padding:8px 18px; border-radius:6px; font-weight:700; cursor:pointer;" onclick="executeRevokeKey()">Revoke Key</button>
-            </div>
-        </div>
-    </div>
-</div>
-
-<script src="/admin/developer/developer.js?v=<?= time() ?>"></script>
-<script>
-function openCreateKeyModal() {
-    document.getElementById('createKeyModal').classList.add('active');
-    document.getElementById('createKeyFormView').style.display = 'block';
-    document.getElementById('createKeyResultView').style.display = 'none';
-}
-
-function closeCreateKeyModal() {
-    document.getElementById('createKeyModal').classList.remove('active');
-}
-
-async function submitCreateKey() {
-    const name = document.getElementById('newKeyName').value.trim();
-    const role = document.getElementById('newKeyRole').value;
-    const rate_limit = document.getElementById('newKeyRpm').value;
-    const btn = document.getElementById('btnSubmitKey');
-
-    if (!name) {
-        DevStudio.toast('Please enter an integration name', 'error');
-        return;
-    }
-
-    btn.disabled = true;
-    btn.textContent = 'Generating...';
-
-    try {
-        const res = await DevStudio.post('api_key_create', { name, role, rate_limit });
-        if (res.status === 'success' && res.data) {
-            document.getElementById('createKeyFormView').style.display = 'none';
-            document.getElementById('createKeyResultView').style.display = 'block';
-            document.getElementById('newKeyPlaintext').textContent = res.data.plain_token;
-            DevStudio.toast('API Key generated successfully', 'success');
-        } else {
-            DevStudio.toast(res.message || 'Key generation failed', 'error');
-            btn.disabled = false;
-            btn.textContent = 'Generate Key';
-        }
-    } catch (e) {
-        DevStudio.toast('Network error during key generation', 'error');
-        btn.disabled = false;
-        btn.textContent = 'Generate Key';
-    }
-}
-
-let pendingRevokeId = null;
-let pendingRevokeBtn = null;
-
-function revokeKey(id, btn) {
-    pendingRevokeId = id;
-    pendingRevokeBtn = btn;
-    const modal = document.getElementById('revokeKeyModal');
-    if (modal) modal.classList.add('active');
-}
-
-function closeRevokeKeyModal() {
-    const modal = document.getElementById('revokeKeyModal');
-    if (modal) modal.classList.remove('active');
-    pendingRevokeId = null;
-    pendingRevokeBtn = null;
-    const modalBtn = document.getElementById('btnConfirmRevoke');
-    if (modalBtn) {
-        modalBtn.disabled = false;
-        modalBtn.textContent = 'Revoke Key';
-    }
-}
-
-async function executeRevokeKey() {
-    const id = pendingRevokeId;
-    const btn = pendingRevokeBtn;
-    const modalBtn = document.getElementById('btnConfirmRevoke');
-    if (!id) return;
-
-    if (modalBtn) {
-        modalBtn.disabled = true;
-        modalBtn.textContent = 'Revoking...';
-    }
-
-    try {
-        const res = await DevStudio.post('api_key_revoke', { id });
-        if (res.status === 'success') {
-            DevStudio.toast('API key revoked successfully', 'success');
-            const row = document.getElementById('key-row-' + id);
-            if (row) {
-                row.querySelector('.dev-status').className = 'dev-status dev-status-danger';
-                row.querySelector('.dev-status').textContent = 'Revoked';
-                if (btn) btn.style.display = 'none';
-            }
-            closeRevokeKeyModal();
-        } else {
-            DevStudio.toast(res.message || 'Revocation failed', 'error');
-            if (modalBtn) {
-                modalBtn.disabled = false;
-                modalBtn.textContent = 'Revoke Key';
-            }
-        }
-    } catch (e) {
-        DevStudio.toast('Network error revoking key', 'error');
-        if (modalBtn) {
-            modalBtn.disabled = false;
-            modalBtn.textContent = 'Revoke Key';
-        }
-    }
-}
-</script>
 </body>
 </html>
