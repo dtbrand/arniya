@@ -192,7 +192,7 @@ $variantWholesaleValueText = $variantWholesaleValue >= 100000
                 <div class="wp-tablenav-actions" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                     <select class="wp-select" id="variantBulkActionSelect" style="height:34px; font-size:12px; min-width:140px;">
                         <option value="">Bulk actions</option>
-                        <option value="sync">Refresh live stock</option>
+                        <option value="refresh">Reload variant data</option>
                         <option value="export">Export variant CSV</option>
                     </select>
                     <button type="button" class="wp-button" onclick="handleVariantBulkAction()" style="height:34px; font-size:12px; font-weight:700; padding:0 12px; background:#FAF5E8; border:1px solid #D4AF37; color:#8A681F;">Apply</button>
@@ -339,7 +339,7 @@ function toggleSelectAllVariants(master) {
 function handleVariantBulkAction() {
     const action = document.getElementById('variantBulkActionSelect')?.value;
     if (!action) return;
-    if (action === 'sync') {
+    if (action === 'refresh') {
         window.location.reload();
         return;
     }

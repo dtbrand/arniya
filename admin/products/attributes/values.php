@@ -227,18 +227,22 @@ function postTermAction(action, termName, hex) {
     params.append('id', <?= (int)$attr_id ?>);
     params.append('term_name', termName);
     params.append('hex', hex);
-    return window.dtAdminFetch('/api/attributes.php', { method: 'POST', body: params, credentials: 'same-origin' })
-        .then(r => r.json().then(data => ({ ok: r.ok, data })))
-        .then(({ ok, data }) => {
-            if (!ok || !data || data.success !== true) {
-                if (typeof window.showToast === 'function') window.showToast(data.message || 'Action failed');
-                return false;
+    return Promise.resolve()
+        .then(() => window.dtAdminFetch('/api/attributes.php', { method: 'POST', body: params, credentials: 'same-origin' }))
+        .then(async response => {
+            let data = null;
+            try { data = await response.json(); } catch (_) { /* Report malformed responses below. */ }
+            if (!response.ok || !data || data.success !== true) {
+                throw new Error(data?.message || 'The term action failed. No changes were confirmed.');
+            }
+            if (typeof window.showToast === 'function') {
+                window.showToast(action === 'remove_term' ? 'Attribute term removed successfully.' : 'Attribute term added successfully.', 'success');
             }
             window.location.reload();
             return true;
         })
-        .catch(() => {
-            if (typeof window.showToast === 'function') window.showToast('Could not reach the server');
+        .catch(error => {
+            if (typeof window.showToast === 'function') window.showToast(error?.message || 'Could not reach the server. No changes were confirmed.', 'error');
             return false;
         });
 }
@@ -259,17 +263,19 @@ function removeTerm(name, hex) {
         postTermAction('remove_term', name, hex);
     };
 
-    if (window.DTProducts && typeof window.DTProducts.confirmModal === 'function') {
-        window.DTProducts.confirmModal(
-            'Remove Term',
-            'Remove term "' + name + '" from this attribute?',
-            doRemove,
-            'Remove Term',
-            true
-        );
-    } else {
-        doRemove();
+    if (!window.DTProducts || typeof window.DTProducts.confirmModal !== 'function') {
+        if (typeof window.showToast === 'function') {
+            window.showToast('Secure confirmation is unavailable. Reload the page before trying this action.', 'error');
+        }
+        return;
     }
+    window.DTProducts.confirmModal(
+        'Remove Term',
+        'Remove term "' + name + '" from this attribute?',
+        doRemove,
+        'Remove Term',
+        true
+    );
 }
 </script>
 <script src="/admin/assets/js/admin.js?v=<?php echo time(); ?>"></script>

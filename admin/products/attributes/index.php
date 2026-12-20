@@ -31,6 +31,7 @@ $active_subnav = "attributes";
 
 $attributes_list = [];
 $totalTerms = 0;
+$attributesLoadError = false;
 
 $pdoAttr = Database::getConnection();
 if ($pdoAttr !== null && !Database::isMockMode()) {
@@ -71,7 +72,11 @@ if ($pdoAttr !== null && !Database::isMockMode()) {
         }
     } catch (\Throwable $e) {
         $attributes_list = [];
+        $attributesLoadError = true;
+        error_log('[ADMIN ATTRIBUTES] Attribute records could not be loaded: ' . $e->getMessage());
     }
+} else {
+    $attributesLoadError = true;
 }
 
 $totalProducts = count(ProductCatalog::getAll(true));
@@ -252,7 +257,9 @@ $totalProducts = count(ProductCatalog::getAll(true));
                         </tr>
                     </thead>
                     <tbody id="attributesTableBody">
-                        <?php if (empty($attributes_list)): ?>
+                        <?php if ($attributesLoadError): ?>
+                            <tr><td colspan="6" role="alert" style="padding:24px; text-align:center; color:#991B1B; background:#FEF2F2;">Attributes could not be loaded from the database. No changes were made. Check the database connection and reload this page.</td></tr>
+                        <?php elseif (empty($attributes_list)): ?>
                             <tr><td colspan="6" style="padding:24px; text-align:center; color:#64748B;">No attributes defined yet. Click <strong>Add Attribute</strong> to create the first taxonomy (e.g. Color Variations, Fabric &amp; Material).</td></tr>
                         <?php else: ?>
                             <?php foreach ($attributes_list as $attr): ?>
@@ -390,6 +397,32 @@ $totalProducts = count(ProductCatalog::getAll(true));
 </div>
 
 <script>
+function showAttributeError(message) {
+    if (typeof window.showToast === 'function') window.showToast(message, 'error');
+}
+
+function postAttributeAction(params, fallbackMessage) {
+    return Promise.resolve()
+        .then(() => window.dtAdminFetch('/api/attributes.php', { method: 'POST', body: params, credentials: 'same-origin' }))
+        .then(async response => {
+            let data = null;
+            try { data = await response.json(); } catch (_) { /* Report malformed responses below. */ }
+            if (!response.ok || !data || data.success !== true) {
+                throw new Error(data?.message || fallbackMessage);
+            }
+            return data;
+        });
+}
+
+function confirmAttributeDestructiveAction(title, message, onConfirm, buttonLabel) {
+    if (!window.DTProducts || typeof window.DTProducts.confirmModal !== 'function') {
+        showAttributeError('Secure confirmation is unavailable. Reload the page before trying this action.');
+        return false;
+    }
+    window.DTProducts.confirmModal(title, message, onConfirm, buttonLabel, true);
+    return true;
+}
+
 function searchAttributes(q) {
     const term = (q || '').toLowerCase().trim();
     document.querySelectorAll('#attributesTableBody tr').forEach(r => {
@@ -426,17 +459,13 @@ function submitNewAttribute() {
     params.append('type', type);
     params.append('values', JSON.stringify(termsArr.map(t => ({ name: t, hex: null }))));
 
-    window.dtAdminFetch('/api/attributes.php', { method: 'POST', body: params, credentials: 'same-origin' })
-        .then(r => r.json().then(data => ({ ok: r.ok, data })))
-        .then(({ ok, data }) => {
-            if (!ok || !data || data.success !== true) {
-                if (typeof window.showToast === 'function') window.showToast(data?.message || 'Could not save attribute', 'error');
-                return;
-            }
+    postAttributeAction(params, 'Could not save attribute')
+        .then(() => {
+            if (typeof window.showToast === 'function') window.showToast('Attribute saved successfully.', 'success');
             window.location.reload();
         })
-        .catch(() => {
-            if (typeof window.showToast === 'function') window.showToast('Could not reach the server');
+        .catch(error => {
+            showAttributeError(error?.message || 'Could not reach the server. The attribute was not saved.');
         });
 }
 
@@ -445,30 +474,20 @@ function deleteAttrRow(id) {
         const params = new URLSearchParams();
         params.append('action', 'delete');
         params.append('id', id);
-        window.dtAdminFetch('/api/attributes.php', { method: 'POST', body: params, credentials: 'same-origin' })
-            .then(r => r.json().then(data => ({ ok: r.ok, data })))
-            .then(({ ok, data }) => {
-                if (!ok || !data || data.success !== true) {
-                    if (typeof window.showToast === 'function') window.showToast(data.message || 'Delete failed', 'error');
-                    return;
-                }
+        postAttributeAction(params, 'Delete failed. The attribute was not deleted.')
+            .then(() => {
                 if (typeof window.showToast === 'function') window.showToast('Attribute deleted successfully.', 'success');
                 setTimeout(() => window.location.reload(), 400);
             })
-            .catch(() => window.location.reload());
+            .catch(error => showAttributeError(error?.message || 'Could not reach the server. The attribute was not deleted.'));
     };
 
-    if (window.DTProducts && typeof window.DTProducts.confirmModal === 'function') {
-        window.DTProducts.confirmModal(
-            'Delete Attribute',
-            'Permanently delete this attribute and its saved terms?',
-            doDel,
-            'Delete Permanently',
-            true
-        );
-    } else {
-        doDel();
-    }
+    confirmAttributeDestructiveAction(
+        'Delete Attribute',
+        'Permanently delete this attribute and its saved terms?',
+        doDel,
+        'Delete Permanently'
+    );
 }
 
 function openEditAttrModal(id, name, slug, type) {
@@ -505,16 +524,12 @@ function saveEditedAttribute() {
     params.append('name', name);
     params.append('slug', slug);
     params.append('type', type);
-    window.dtAdminFetch('/api/attributes.php', { method: 'POST', body: params, credentials: 'same-origin' })
-        .then(r => r.json().then(data => ({ ok: r.ok, data })))
-        .then(({ ok, data }) => {
-            if (!ok || !data || data.success !== true) {
-                if (typeof window.showToast === 'function') window.showToast(data?.message || 'Update failed', 'error');
-                return;
-            }
+    postAttributeAction(params, 'Update failed. The attribute was not changed.')
+        .then(() => {
+            if (typeof window.showToast === 'function') window.showToast('Attribute updated successfully.', 'success');
             window.location.reload();
         })
-        .catch(() => window.location.reload());
+        .catch(error => showAttributeError(error?.message || 'Could not reach the server. The attribute was not changed.'));
 }
 
 function toggleSelectAllAttrs(master) {
@@ -535,32 +550,34 @@ function handleAttrBulkAction() {
                 const params = new URLSearchParams();
                 params.append('action', 'delete');
                 params.append('id', id);
-                return window.dtAdminFetch('/api/attributes.php', { method: 'POST', body: params, credentials: 'same-origin' })
-                    .then(response => response.json().then(data => ({ ok: response.ok && data?.success === true, data })))
-                    .catch(() => ({ ok: false, data: null }));
+                return postAttributeAction(params, 'Delete failed.').then(
+                    () => ({ ok: true }),
+                    error => ({ ok: false, message: error?.message || 'Request failed.' })
+                );
             });
             Promise.all(requests).then(results => {
-                const failed = results.filter(result => !result.ok).length;
-                if (failed > 0 && typeof window.showToast === 'function') {
-                    window.showToast(`${failed} of ${ids.length} attribute(s) could not be deleted.`, 'error');
-                    window.setTimeout(() => window.location.reload(), 900);
+                const succeeded = results.filter(result => result.ok).length;
+                const failures = results.filter(result => !result.ok);
+                const failed = failures.length;
+                if (failed > 0) {
+                    const firstReason = failures[0].message;
+                    if (typeof window.showToast === 'function') {
+                        window.showToast(`${succeeded} deleted; ${failed} failed. ${firstReason}`, 'error');
+                    }
+                    if (succeeded > 0) window.setTimeout(() => window.location.reload(), 1600);
                     return;
                 }
+                if (typeof window.showToast === 'function') window.showToast(`${succeeded} attribute(s) deleted.`, 'success');
                 window.location.reload();
             });
         };
 
-        if (window.DTProducts && typeof window.DTProducts.confirmModal === 'function') {
-            window.DTProducts.confirmModal(
-                'Bulk Delete Attributes',
-                `Delete ${ids.length} attribute(s) permanently?`,
-                doBulkDel,
-                'Delete Permanently',
-                true
-            );
-            return;
-        }
-        doBulkDel();
+        confirmAttributeDestructiveAction(
+            'Bulk Delete Attributes',
+            `Delete ${ids.length} attribute(s) permanently?`,
+            doBulkDel,
+            'Delete Permanently'
+        );
     }
 }
 </script>
