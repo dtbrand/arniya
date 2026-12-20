@@ -728,3 +728,9 @@
 - Share-template and social-channel update methods returned success when the requested ID did not exist. Empty updates could also claim success without confirming the row.
 - Both database paths now confirm the target record before accepting an update or no-op. Missing IDs fail in database and mock mode. Share-template timestamps now use portable `CURRENT_TIMESTAMP` syntax.
 - Added existing-row and stale-ID regressions with an isolated SQLite fixture. Validation: Marketing Section 29 suite (166/166), full PHPUnit (285 tests / 1,753 assertions), PHPStan (0 errors at 512 MB), changed-file PHP lint, and `git diff --check`.
+
+## 444. Verify homepage section IDs before update success
+
+- `updateHomepageSection()` returned success after an SQL update matched no row, including when the caller submitted an empty update. The mock path already checked its saved ID, so database and mock behavior differed.
+- Database updates now check for the section before accepting a mutation or no-op. The update timestamp uses `CURRENT_TIMESTAMP` for database portability.
+- Extended the isolated SQLite regression to cover existing and missing homepage section IDs. Validation: Marketing Section 29 suite (166/166), full PHPUnit (285 tests / 1,753 assertions), PHPStan (0 errors at 512 MB), changed-file PHP lint, and `git diff --check`.

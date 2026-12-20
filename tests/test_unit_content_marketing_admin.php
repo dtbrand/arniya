@@ -901,11 +901,13 @@ assertTest(str_contains($couponUsagePage, 'COUNT(*) AS total_redemptions') && st
 
 $deleteFixture = new \PDO('sqlite::memory:');
 $deleteFixture->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
-foreach (['curated_collections', 'announcements', 'share_templates', 'social_channels'] as $deleteTable) {
+foreach (['curated_collections', 'announcements', 'share_templates', 'social_channels', 'homepage_sections'] as $deleteTable) {
     if ($deleteTable === 'share_templates') {
         $deleteFixture->exec('CREATE TABLE `share_templates` (id INTEGER PRIMARY KEY, title TEXT, channel TEXT, template_body TEXT, updated_at TEXT)');
     } elseif ($deleteTable === 'social_channels') {
         $deleteFixture->exec('CREATE TABLE `social_channels` (id INTEGER PRIMARY KEY, display_name TEXT, handle TEXT, account_url TEXT, is_active INTEGER, sort_order INTEGER, updated_at TEXT)');
+    } elseif ($deleteTable === 'homepage_sections') {
+        $deleteFixture->exec('CREATE TABLE `homepage_sections` (id INTEGER PRIMARY KEY, title TEXT, subtitle TEXT, display_order INTEGER, is_active INTEGER, updated_at TEXT)');
     } else {
         $deleteFixture->exec("CREATE TABLE `{$deleteTable}` (id INTEGER PRIMARY KEY)");
     }
@@ -915,10 +917,12 @@ Database::setPdo($deleteFixture, false);
 $existingUpdateResults = [
     ContentManager::updateShareTemplate(1, ['title' => 'Existing template']),
     ContentManager::updateSocialChannel(1, ['title' => 'Existing channel']),
+    ContentManager::updateHomepageSection(1, ['title' => 'Existing section']),
 ];
 $missingUpdateResults = [
     ContentManager::updateShareTemplate(2, ['title' => 'Missing template']),
     ContentManager::updateSocialChannel(2, ['title' => 'Missing channel']),
+    ContentManager::updateHomepageSection(2, ['title' => 'Missing section']),
 ];
 $deleteOperations = [
     static fn(): bool => ContentManager::deleteCuratedCollection(1),
@@ -928,7 +932,7 @@ $deleteOperations = [
 ];
 $firstDeleteResults = array_map(static fn(callable $delete): bool => $delete(), $deleteOperations);
 $staleDeleteResults = array_map(static fn(callable $delete): bool => $delete(), $deleteOperations);
-assertTest(!in_array(false, $existingUpdateResults, true) && !in_array(true, $missingUpdateResults, true), 'Database-backed share-template and social-channel updates distinguish existing and stale IDs');
+assertTest(!in_array(false, $existingUpdateResults, true) && !in_array(true, $missingUpdateResults, true), 'Database-backed homepage, share-template, and social-channel updates distinguish existing and stale IDs');
 assertTest(!in_array(false, $firstDeleteResults, true) && !in_array(true, $staleDeleteResults, true), 'Database-backed content deletion succeeds once and reports stale IDs as missing');
 
 echo "\n=======================================================\n";

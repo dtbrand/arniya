@@ -384,6 +384,7 @@ class ContentManager
 
     public static function updateHomepageSection(int $id, array $data): bool
     {
+        if ($id <= 0) return false;
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
             if (!self::demoContentAllowed()) return false;
@@ -397,6 +398,10 @@ class ContentManager
         }
 
         try {
+            $exists = $db->prepare('SELECT 1 FROM `homepage_sections` WHERE `id` = :id LIMIT 1');
+            $exists->execute([':id' => $id]);
+            if ($exists->fetchColumn() === false) return false;
+
             $fields = [];
             $params = [':id' => $id];
             if (isset($data['title'])) { $fields[] = "`title` = :t"; $params[':t'] = $data['title']; }
@@ -405,7 +410,7 @@ class ContentManager
             if (isset($data['is_active'])) { $fields[] = "`is_active` = :act"; $params[':act'] = (int)$data['is_active']; }
 
             if (empty($fields)) return true;
-            $sql = "UPDATE `homepage_sections` SET " . implode(", ", $fields) . ", `updated_at` = NOW() WHERE `id` = :id";
+            $sql = "UPDATE `homepage_sections` SET " . implode(", ", $fields) . ", `updated_at` = CURRENT_TIMESTAMP WHERE `id` = :id";
             $stmt = $db->prepare($sql);
             return $stmt->execute($params);
         } catch (\Throwable $e) {
