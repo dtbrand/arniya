@@ -824,3 +824,9 @@
 - The queue page passed raw `$_GET['status']` into a string-typed service method, so array-shaped query input could cause a TypeError. Webhook page filters also reached database code without scalar and allowlist checks.
 - Queue status now accepts only the five supported values. Webhook status and direction use explicit allowlists, and gateway values must match the API's bounded slug format. Invalid or array-shaped values safely fall back to `all` before reads.
 - Validation: Developer admin suite (69/69), PHPStan (0 errors), changed-file PHP lint, and `git diff --check` passed.
+
+## 460. Report actual Developer Console migration ledger state
+
+- The Developer Console used a file-only migration status with zero verified records, while its row normalization defaulted migrations to executed and supplied the fabricated timestamp `Canonical Live`. The page also hardcoded an up-to-date claim, a database engine/version, the current time for missing execution dates, and an MD5 placeholder as a checksum. This could make unapplied migrations appear deployed.
+- Developer migration status now comes from `SystemManager::getMigrationGovernance()`. Applied, pending, and orphaned counts are reported only after a successful database ledger read; demo, missing, or failed reads keep statuses and totals unknown. The migration API exposes the ledger read state, and the page labels checked-in file SHA-256 separately from recorded execution history. The misleading system-page button label was corrected to match the linked read-only governance page.
+- Added SQLite manager and API regressions for an applied migration, pending files, and a ledger query failure. Validation: Developer admin suite (74/74), API Security suite (371/371), comprehensive admin suite (181/181), full PHPUnit (285 tests / 1,757 assertions), PHPStan (478 files, 0 errors), changed-file PHP lint, and `git diff --check` passed.

@@ -581,7 +581,7 @@ class SystemManager
                     'identifier' => $fname,
                     'path' => $file,
                     'size_bytes' => $size,
-                    'checksum' => substr($sha, 0, 16),
+                    'checksum' => $sha !== false ? $sha : null,
                     'executed' => null,
                     'status' => 'unknown'
                 ];

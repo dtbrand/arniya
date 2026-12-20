@@ -13,20 +13,27 @@ require_once $__dtg;
  * DT Brand's & Jai Hanuman Tex — Section 37
  */
 
-require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/DeveloperManager.php';
-require_once __DIR__ . '/../../src/SystemManager.php';
 
-use DTBrand\Database;
 use DTBrand\DeveloperManager;
-use DTBrand\SystemManager;
 
 $dev = DeveloperManager::getInstance();
 $migStatus = $dev->getMigrationStatus();
 $migrations = $dev->getMigrations();
 
+$ledgerReadStatus = (string)($migStatus['read_status'] ?? 'unknown');
+$ledgerAvailable = ($migStatus['available'] ?? false) === true;
 $totalMigrations = (int)($migStatus['total_canonical'] ?? count($migrations));
-$appliedCount = (int)($migStatus['verified_count'] ?? count(array_filter($migrations, fn($m) => in_array($m['status'] ?? '', ['applied', 'verified'], true))));
+$appliedCount = $ledgerAvailable && is_numeric($migStatus['applied_count'] ?? null) ? (int)$migStatus['applied_count'] : null;
+$pendingCount = $ledgerAvailable && is_numeric($migStatus['pending_count'] ?? null) ? (int)$migStatus['pending_count'] : null;
+$orphanedCount = $ledgerAvailable && is_numeric($migStatus['orphaned_count'] ?? null) ? (int)$migStatus['orphaned_count'] : null;
+$ledgerStatusLabel = match ($ledgerReadStatus) {
+    'database' => 'Database ledger read',
+    'demo' => 'Demo mode',
+    'query_error' => 'Ledger read failed',
+    'unavailable' => 'Ledger unavailable',
+    default => 'Status unknown',
+};
 
 $active_nav = 'developer';
 $active_subnav = 'migrations';
@@ -39,7 +46,7 @@ $page_title = 'Schema Migration Status — DT Brand\'s Developer Studio';
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '') ?>">
     <title><?= htmlspecialchars($page_title) ?></title>
-    <meta name="description" content="DT Brand's Database Migration Status — schema versions, applied migrations, checksums, and execution history.">
+    <meta name="description" content="DT Brand's Database Migration Status — checked-in migration files, file checksums, and database ledger state.">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -52,6 +59,13 @@ $page_title = 'Schema Migration Status — DT Brand\'s Developer Studio';
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php if (!$ledgerAvailable): ?>
+            <div role="alert" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D97706;border-radius:10px;background:#FFFBEB;color:#92400E;font-weight:600;">
+                <?php if ($ledgerReadStatus === 'demo'): ?>Demo mode: migration files are listed, but database application status is unknown.
+                <?php elseif ($ledgerReadStatus === 'query_error'): ?>The database migration ledger could not be read. Applied and pending totals are unavailable.
+                <?php else: ?>The database migration ledger is unavailable. Applied and pending totals are unavailable.<?php endif; ?>
+            </div>
+            <?php endif; ?>
 
             <div class="dev-container">
                 <!-- Page Header -->
@@ -64,14 +78,14 @@ $page_title = 'Schema Migration Status — DT Brand\'s Developer Studio';
                                 <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path>
                             </svg>
                             <span>Schema Version &amp; Migration Ledger</span>
-                            <span class="dev-badge-gold">Schema V2</span>
+                            <span class="dev-badge-gold"><?= htmlspecialchars($ledgerStatusLabel) ?></span>
                         </h1>
-                        <p>Cryptographic ledger of canonical database migration files, execution timestamps, and schema version consistency.</p>
+                        <p>Read-only comparison of checked-in SQL migration files with recorded database history. File SHA-256 values are shown; this page does not run migrations.</p>
                     </div>
                     <div style="display:flex; gap:10px;">
                         <a href="/admin/system/migrations.php" class="dt-btn-gold">
                             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 2v4"></path><path d="M12 18v4"></path><path d="M4.93 4.93l2.83 2.83"></path><path d="M16.24 16.24l2.83 2.83"></path></svg>
-                            Run Migrations Studio
+                            System Migration Governance
                         </a>
                     </div>
                 </div>
@@ -103,24 +117,24 @@ $page_title = 'Schema Migration Status — DT Brand\'s Developer Studio';
                             <span>Applied Migrations</span>
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="2.2"><polyline points="20 6 9 17 4 12"></polyline></svg>
                         </div>
-                        <div class="dev-kpi-value" style="color:#15803D;"><?= $appliedCount ?></div>
-                        <div class="dev-kpi-sub">100% Up to Date</div>
+                        <div class="dev-kpi-value" style="color:#15803D;"><?= $appliedCount === null ? 'Unavailable' : $appliedCount ?></div>
+                        <div class="dev-kpi-sub"><?= $ledgerAvailable ? 'Recorded in the database ledger' : 'Database ledger status is unavailable' ?></div>
                     </div>
                     <div class="dev-kpi-card">
                         <div class="dev-kpi-label">
-                            <span>Database Engine</span>
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+                            <span>Pending Migrations</span>
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D97706" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><path d="M12 8v4"></path><path d="M12 16h.01"></path></svg>
                         </div>
-                        <div class="dev-kpi-value" style="font-size:1.3rem;">InnoDB</div>
-                        <div class="dev-kpi-sub">utf8mb4_unicode_ci &bull; ACID Safe</div>
+                        <div class="dev-kpi-value" style="color:#D97706;"><?= $pendingCount === null ? 'Unavailable' : $pendingCount ?></div>
+                        <div class="dev-kpi-sub">Checked-in files absent from the ledger</div>
                     </div>
                     <div class="dev-kpi-card">
                         <div class="dev-kpi-label">
-                            <span>Latest Version</span>
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D97706" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+                            <span>Orphaned Ledger Rows</span>
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#DC2626" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg>
                         </div>
-                        <div class="dev-kpi-value" style="font-size:1.25rem;">2026_09_12_13</div>
-                        <div class="dev-kpi-sub">Section 37 Developer Tables</div>
+                        <div class="dev-kpi-value" style="color:#DC2626;"><?= $orphanedCount === null ? 'Unavailable' : $orphanedCount ?></div>
+                        <div class="dev-kpi-sub">Database rows without a matching SQL file</div>
                     </div>
                 </div>
 
@@ -129,7 +143,7 @@ $page_title = 'Schema Migration Status — DT Brand\'s Developer Studio';
                     <div class="dev-card-header">
                         <h2>
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg>
-                            <span>Canonical SQL Migrations Ledger</span>
+                            <span>Migration File &amp; Ledger Comparison</span>
                         </h2>
                     </div>
                     <div class="dev-table-wrapper">
@@ -140,13 +154,23 @@ $page_title = 'Schema Migration Status — DT Brand\'s Developer Studio';
                                     <th>Migration File</th>
                                     <th>Description</th>
                                     <th>Status</th>
-                                    <th>Checksum</th>
+                                    <th>File SHA-256</th>
                                     <th>Execution Date</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                <?php foreach ($migrations as $idx => $m):
-                                    $isApplied = in_array($m['status'] ?? '', ['applied', 'verified'], true);
+                                <?php if ($migrations === []): ?>
+                                <tr><td colspan="6" style="text-align:center;padding:28px;color:#64748B;">No migration files are available in this workspace.</td></tr>
+                                <?php else: foreach ($migrations as $idx => $m):
+                                    $migrationState = (string)($m['status'] ?? 'unknown');
+                                    $statusClass = match ($migrationState) {
+                                        'applied' => 'dev-status-success',
+                                        'pending' => 'dev-status-warning',
+                                        'orphaned' => 'dev-status-danger',
+                                        default => 'dev-status-info',
+                                    };
+                                    $checksum = trim((string)($m['checksum'] ?? ''));
+                                    $executedAt = trim((string)($m['executed_at'] ?? ''));
                                 ?>
                                 <tr>
                                     <td><?= (int)$idx + 1 ?></td>
@@ -159,22 +183,26 @@ $page_title = 'Schema Migration Status — DT Brand\'s Developer Studio';
                                         </span>
                                     </td>
                                     <td>
-                                        <span class="dev-status <?= $isApplied ? 'dev-status-success' : 'dev-status-warning' ?>">
-                                            <?= htmlspecialchars((string)($m['status'] ?? 'pending')) ?>
+                                        <span class="dev-status <?= $statusClass ?>">
+                                            <?= htmlspecialchars($migrationState) ?>
                                         </span>
                                     </td>
                                     <td>
-                                        <span style="font-family:monospace; font-size:0.75rem; color:#64748B;">
-                                            <?= htmlspecialchars(substr((string)($m['checksum'] ?? md5((string)($m['file'] ?? ''))), 0, 12)) ?>...
-                                        </span>
+                                        <?php if ($checksum === ''): ?>
+                                            <span style="font-family:monospace; font-size:0.75rem; color:#64748B;">Unavailable</span>
+                                        <?php else: ?>
+                                            <code title="<?= htmlspecialchars($checksum) ?>" style="font-size:0.75rem; color:#64748B;">
+                                                <?= htmlspecialchars(substr($checksum, 0, 12) . '…') ?>
+                                            </code>
+                                        <?php endif; ?>
                                     </td>
                                     <td>
                                         <span style="font-size:0.78rem; color:#64748B;">
-                                            <?= htmlspecialchars((string)($m['executed_at'] ?? date('Y-m-d H:i:s'))) ?>
+                                            <?= htmlspecialchars($executedAt !== '' ? $executedAt : '—') ?>
                                         </span>
                                     </td>
                                 </tr>
-                                <?php endforeach; ?>
+                                <?php endforeach; endif; ?>
                             </tbody>
                         </table>
                     </div>

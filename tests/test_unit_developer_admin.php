@@ -63,6 +63,7 @@ $developerRegistrySource = (string)file_get_contents(__DIR__ . '/../admin/develo
 $developerScriptSource = (string)file_get_contents(__DIR__ . '/../admin/developer/developer.js');
 $developerQueueSource = (string)file_get_contents(__DIR__ . '/../admin/developer/queue.php');
 $developerWebhooksSource = (string)file_get_contents(__DIR__ . '/../admin/developer/webhooks.php');
+$developerMigrationsSource = (string)file_get_contents(__DIR__ . '/../admin/developer/migrations.php');
 $developerManagerSource = (string)file_get_contents(__DIR__ . '/../src/DeveloperManager.php');
 $developerDiagnosticsSource = (string)file_get_contents(__DIR__ . '/../admin/developer/diagnostics.php');
 assertTest('Developer UI disables nonfunctional endpoint probe buttons and labels the API inventory accurately',
@@ -104,6 +105,16 @@ assertTest('Developer queue and webhook pages normalize malformed GET filters be
         && str_contains($developerWebhooksSource, "['all', 'received', 'processing', 'processed', 'pending', 'delivered', 'failed']")
         && str_contains($developerWebhooksSource, 'is_string($rawFilterGateway)')
         && str_contains($developerWebhooksSource, 'is_string($rawFilterDirection)'));
+assertTest('Developer migration page uses database read state instead of fixed live-schema claims',
+    str_contains($developerMigrationsSource, "\$migStatus['read_status']")
+        && str_contains($developerMigrationsSource, "\$migStatus['applied_count']")
+        && str_contains($developerMigrationsSource, "\$migStatus['pending_count']")
+        && str_contains($developerMigrationsSource, 'Applied and pending totals are unavailable.')
+        && !str_contains($developerMigrationsSource, '100% Up to Date')
+        && !str_contains($developerMigrationsSource, 'InnoDB')
+        && !str_contains($developerMigrationsSource, '2026_09_12_13')
+        && !str_contains($developerMigrationsSource, 'md5(')
+        && !str_contains($developerManagerSource, 'Canonical Live'));
 assertTest('Developer webhook and queue records distinguish sample data from database outages',
     str_contains($developerWebhooksSource, "['unavailable', 'query_error']")
         && str_contains($developerWebhooksSource, 'No empty result is assumed.')
@@ -257,6 +268,46 @@ if (in_array('sqlite', PDO::getAvailableDrivers(), true)) {
             && $completeQueueStats['total'] === 1001
             && $completeQueueStats['pending'] === 501
             && $completeQueueStats['completed'] === 500);
+    $canonicalMigrationFiles = glob(__DIR__ . '/../database/migrations/*.sql') ?: [];
+    sort($canonicalMigrationFiles, SORT_STRING);
+    if ($canonicalMigrationFiles === []) {
+        assertTest('Developer migration ledger fixture has a canonical SQL file', false);
+    } else {
+        $brokenRegistryPdo->exec('CREATE TABLE _migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, migration TEXT NOT NULL, description TEXT NULL, applied_at TEXT NULL, execution_time_ms INTEGER NULL)');
+        $migrationInsert = $brokenRegistryPdo->prepare('INSERT INTO _migrations (migration, description, applied_at, execution_time_ms) VALUES (:migration, :description, :applied_at, :execution_time_ms)');
+        $firstMigrationName = basename($canonicalMigrationFiles[0]);
+        $migrationInsert->execute([
+            ':migration' => $firstMigrationName,
+            ':description' => 'Test applied migration',
+            ':applied_at' => '2026-12-20 12:00:00',
+            ':execution_time_ms' => 17,
+        ]);
+        $migrationStatus = $brokenRegistryDev->getMigrationStatus();
+        $normalizedMigrations = $brokenRegistryDev->getMigrations();
+        $firstMigrationRecord = array_values(array_filter($normalizedMigrations, static fn(array $migration): bool => $migration['file'] === $firstMigrationName))[0] ?? [];
+        assertTest('Developer migration manager derives applied totals from the database ledger',
+            $migrationStatus['read_status'] === 'database'
+                && $migrationStatus['available'] === true
+                && $migrationStatus['applied_count'] === 1
+                && ($firstMigrationRecord['status'] ?? '') === 'applied'
+                && ($firstMigrationRecord['executed'] ?? false) === true
+                && ($firstMigrationRecord['executed_at'] ?? '') === '2026-12-20 12:00:00'
+                && ($firstMigrationRecord['path'] ?? '') === 'database/migrations/' . $firstMigrationName
+                && strlen((string)($firstMigrationRecord['checksum'] ?? '')) === 64);
+        $brokenRegistryPdo->exec('DROP TABLE _migrations');
+        $unavailableMigrationStatus = $brokenRegistryDev->getMigrationStatus();
+        $unknownMigrations = $brokenRegistryDev->getMigrations();
+        assertTest('Developer migration manager keeps statuses unknown after a ledger query failure',
+            $unavailableMigrationStatus['read_status'] === 'query_error'
+                && $unavailableMigrationStatus['applied_count'] === null
+                && $unavailableMigrationStatus['pending_count'] === null
+                && !empty($unknownMigrations)
+                && ($unknownMigrations[0]['status'] ?? '') === 'unknown'
+                && array_key_exists('executed', $unknownMigrations[0])
+                && $unknownMigrations[0]['executed'] === null
+                && array_key_exists('executed_at', $unknownMigrations[0])
+                && $unknownMigrations[0]['executed_at'] === null);
+    }
     $brokenRegistryPdo->exec('DROP TABLE developer_api_keys');
     $queryErrorKeyRead = $brokenRegistryDev->getApiKeyRegistryRead();
     $brokenRegistryPdo->exec('DROP TABLE webhook_events');
@@ -333,6 +384,21 @@ assertTest('Developer queue API identifies an empty database queue as a successf
         && ($apiQueueReadResponse['read_status'] ?? '') === 'database'
         && ($apiQueueReadResponse['jobs'] ?? null) === []
         && ($apiQueueReadResponse['stats']['pending'] ?? null) === 0);
+$apiMigrationReadResponse = $invokeDeveloperApi(['action' => 'migrations']);
+assertTest('Developer migration API reports a confirmed database ledger and pending files',
+    ($apiMigrationReadResponse['status'] ?? '') === 'success'
+        && ($apiMigrationReadResponse['available'] ?? false) === true
+        && ($apiMigrationReadResponse['read_status'] ?? '') === 'database'
+        && ($apiMigrationReadResponse['data']['summary']['pending_count'] ?? null) > 0
+        && count($apiMigrationReadResponse['data']['migrations'] ?? []) > 0);
+$apiMigrationReadErrorResponse = $invokeDeveloperApi(['action' => 'migrations', '_simulate_read_error' => 'migrations']);
+assertTest('Developer migration API preserves ledger query failures and unknown row states',
+    ($apiMigrationReadErrorResponse['status'] ?? '') === 'success'
+        && ($apiMigrationReadErrorResponse['available'] ?? true) === false
+        && ($apiMigrationReadErrorResponse['read_status'] ?? '') === 'query_error'
+        && array_key_exists('pending_count', $apiMigrationReadErrorResponse['data']['summary'] ?? [])
+        && $apiMigrationReadErrorResponse['data']['summary']['pending_count'] === null
+        && ($apiMigrationReadErrorResponse['data']['migrations'][0]['status'] ?? '') === 'unknown');
 $apiWebhookReadErrorResponse = $invokeDeveloperApi(['action' => 'webhooks', '_simulate_read_error' => 'webhook_events']);
 assertTest('Developer webhook API reports a failed ledger query instead of successful empty results',
     ($apiWebhookReadErrorResponse['status'] ?? '') === 'error'

@@ -25,6 +25,7 @@ $user = $pdo->prepare("INSERT INTO users (id, name, role, status) VALUES (1, 'De
 $user->execute();
 $session = $pdo->prepare("INSERT INTO admin_sessions (session_id, user_id, user_name, role, ip_address, user_agent, device_type, status, last_activity, created_at) VALUES (?, 1, 'Developer API Test Admin', 'super_admin', '127.0.0.1', 'DT Developer API unit harness', 'test', 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)");
 $session->execute([session_id()]);
+$pdo->exec("CREATE TABLE _migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, migration TEXT NOT NULL, description TEXT NULL, applied_at TEXT NULL, execution_time_ms INTEGER NULL)");
 DTBrand\Database::setPdo($pdo, false);
 require_once __DIR__ . '/../src/DeveloperManager.php';
 DTBrand\DeveloperManager::resetInstance();
@@ -41,8 +42,11 @@ $simulateReadError = $decodedPayload['_simulate_read_error'] ?? null;
 if (in_array($simulateReadError, ['webhook_events', 'queue_jobs'], true)) {
     $pdo->exec('DROP TABLE `' . $simulateReadError . '`');
     unset($decodedPayload['_simulate_read_error']);
+} elseif ($simulateReadError === 'migrations') {
+    $pdo->exec('DROP TABLE `_migrations`');
+    unset($decodedPayload['_simulate_read_error']);
 }
-$isReadAction = is_array($decodedPayload) && in_array(($decodedPayload['action'] ?? null), ['api_keys', 'telemetry', 'webhooks', 'queue'], true);
+$isReadAction = is_array($decodedPayload) && in_array(($decodedPayload['action'] ?? null), ['api_keys', 'telemetry', 'webhooks', 'queue', 'migrations'], true);
 $_SERVER['REQUEST_METHOD'] = $isReadAction ? 'GET' : 'POST';
 $_POST = $isReadAction ? [] : (is_array($decodedPayload) ? $decodedPayload : []);
 $_GET = $isReadAction && is_array($decodedPayload) ? $decodedPayload : [];

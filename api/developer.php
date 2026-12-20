@@ -363,6 +363,8 @@ try {
             echo json_encode([
                 'status' => 'success',
                 'action' => 'migrations',
+                'available' => $status['available'],
+                'read_status' => $status['read_status'],
                 'data' => [
                     'summary' => $status,
                     'migrations' => $migrationsList

@@ -1217,7 +1217,18 @@ class DeveloperManager
     public function getMigrationStatus(): array
     {
         require_once __DIR__ . '/SystemManager.php';
-        return SystemManager::getInstance($this->pdo)->getMigrationStatus();
+        $governance = SystemManager::getInstance($this->pdo)->getMigrationGovernance();
+        $readStatus = $governance['read_status'] ?? 'unavailable';
+        return [
+            'available' => (bool)($governance['available'] ?? false),
+            'read_status' => $readStatus,
+            'total_canonical' => (int)($governance['canonical_count'] ?? 0),
+            'applied_count' => $governance['applied_count'] ?? null,
+            'pending_count' => $governance['pending_count'] ?? null,
+            'orphaned_count' => $governance['orphaned_count'] ?? null,
+            'state' => $readStatus,
+            'migrations' => $governance['migrations'] ?? [],
+        ];
     }
 
     /**
@@ -1227,20 +1238,34 @@ class DeveloperManager
     public function getMigrations(): array
     {
         require_once __DIR__ . '/SystemManager.php';
-        $status = SystemManager::getInstance($this->pdo)->getMigrationStatus();
-        $raw = $status['migrations'] ?? [];
+        $systemManager = SystemManager::getInstance($this->pdo);
+        $canonicalStatus = $systemManager->getMigrationStatus();
+        $governance = $systemManager->getMigrationGovernance();
+        $canonicalByName = [];
+        foreach (($canonicalStatus['migrations'] ?? []) as $canonical) {
+            $name = (string)($canonical['identifier'] ?? '');
+            if ($name !== '') $canonicalByName[$name] = $canonical;
+        }
+
+        $ledgerAvailable = ($governance['read_status'] ?? '') === 'database';
+        $raw = $governance['migrations'] ?? [];
         $normalized = [];
         foreach ($raw as $idx => $m) {
+            $file = basename(str_replace('\\', '/', (string)($m['migration'] ?? '')));
+            $canonical = $canonicalByName[$file] ?? [];
+            $migrationStatus = (string)($m['status'] ?? ($ledgerAvailable ? 'pending' : 'unknown'));
             $normalized[] = [
                 'index' => $idx + 1,
-                'file' => $m['identifier'] ?? $m['file'] ?? basename($m['path'] ?? 'migration.sql'),
-                'path' => $m['path'] ?? '',
-                'size_bytes' => $m['size_bytes'] ?? 0,
-                'checksum' => $m['checksum'] ?? '',
-                'status' => $m['status'] ?? ($m['executed'] ?? false ? 'applied' : 'pending'),
-                'executed' => $m['executed'] ?? true,
-                'description' => $m['description'] ?? 'Canonical schema migration',
-                'executed_at' => $m['executed_at'] ?? 'Canonical Live'
+                'file' => $file,
+                'path' => isset($canonical['path']) ? 'database/migrations/' . $file : '',
+                'size_bytes' => $canonical['size_bytes'] ?? null,
+                'checksum' => $canonical['checksum'] ?? null,
+                'status' => $migrationStatus,
+                'executed' => $ledgerAvailable ? $migrationStatus === 'applied' : null,
+                'description' => $m['description'] ?? 'Checked-in migration file; status depends on the database ledger.',
+                'executed_at' => $m['applied_at'] ?? null,
+                'execution_time_ms' => $m['execution_time_ms'] ?? null,
+                'read_status' => $governance['read_status'] ?? 'unavailable',
             ];
         }
         return $normalized;
