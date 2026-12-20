@@ -37,7 +37,7 @@ $page_title = 'Developer & API Console — DT Brand\'s';
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '') ?>">
     <title><?= htmlspecialchars($page_title) ?></title>
-    <meta name="description" content="DT Brand's Developer & API Studio — API registry, health latency monitor, webhooks, queue, route map, and diagnostics.">
+    <meta name="description" content="DT Brand's Developer & API Studio — API registry, probe availability inventory, webhooks, queue, route map, and diagnostics.">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -64,7 +64,7 @@ $page_title = 'Developer & API Console — DT Brand\'s';
                             <span>Developer &amp; API Admin Suite</span>
                             <span class="dev-badge-gold">Production V2 &bull; Section 37</span>
                         </h1>
-                        <p>Real-time API telemetry, endpoint catalog, webhook ledger, queue processing, route integrity, and diagnostics.</p>
+                        <p>API endpoint catalog, webhook ledger, queue inventory, route integrity, and diagnostics. Live endpoint probes and request telemetry are unavailable.</p>
                     </div>
                     <div style="display:flex; gap:10px; flex-wrap:wrap;">
                         <a href="/admin/developer/api-registry.php" class="dt-btn-pale">
@@ -73,7 +73,7 @@ $page_title = 'Developer & API Console — DT Brand\'s';
                         </a>
                         <a href="/admin/developer/api-health.php" class="dt-btn-gold">
                             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
-                            Live Health Check
+                            API Probe Availability
                         </a>
                     </div>
                 </div>
@@ -82,7 +82,7 @@ $page_title = 'Developer & API Console — DT Brand\'s';
                 <div class="dev-subnav">
                     <a href="/admin/developer/index.php" class="dev-tab active">Overview</a>
                     <a href="/admin/developer/api-registry.php" class="dev-tab">API Registry (<?= count($registry) ?>)</a>
-                    <a href="/admin/developer/api-health.php" class="dev-tab">API Health &amp; Latency</a>
+                    <a href="/admin/developer/api-health.php" class="dev-tab">API Probe Availability</a>
                     <a href="/admin/developer/webhooks.php" class="dev-tab">Webhook Events (<?= count($webhooks) ?>)</a>
                     <a href="/admin/developer/queue.php" class="dev-tab">Queue / Jobs (<?= $queueStats['pending'] ?> pending)</a>
                     <a href="/admin/developer/routes.php" class="dev-tab">Route Map (<?= count($routes) ?>)</a>
@@ -102,11 +102,11 @@ $page_title = 'Developer & API Console — DT Brand\'s';
                     </div>
                     <div class="dev-kpi-card">
                         <div class="dev-kpi-label">
-                            <span>API Health Score</span>
+                            <span>Live Probe Health</span>
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="2.2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"></path></svg>
                         </div>
                         <div class="dev-kpi-value" style="color:#15803D;"><?= $health['health_score'] === null ? 'Unavailable' : (int)$health['health_score'] . '%' ?></div>
-                        <div class="dev-kpi-sub">Uptime: <?= htmlspecialchars((string)($health['uptime_percent_formatted'] ?? 'Unavailable')) ?></div>
+                        <div class="dev-kpi-sub">Endpoint uptime history: Unavailable</div>
                     </div>
                     <div class="dev-kpi-card">
                         <div class="dev-kpi-label">
@@ -126,14 +126,14 @@ $page_title = 'Developer & API Console — DT Brand\'s';
                     </div>
                 </div>
 
-                <!-- Two-Column Grid: Quick Ping & Webhooks Overview -->
+                <!-- Two-Column Grid: Probe Availability & Webhooks Overview -->
                 <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(420px, 1fr)); gap:24px; margin-bottom:24px;">
-                    <!-- Core Endpoints Quick Ping -->
+                    <!-- Core Endpoint Probe Availability -->
                     <div class="dev-card" style="margin-bottom:0;">
                         <div class="dev-card-header">
                             <h2>
                                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
-                                <span>Core Endpoint Status</span>
+                                <span>Core Endpoint Probe Availability</span>
                             </h2>
                             <a href="/admin/developer/api-health.php" class="dt-btn-pale" style="font-size:0.75rem;">Full Matrix</a>
                         </div>
@@ -143,15 +143,14 @@ $page_title = 'Developer & API Console — DT Brand\'s';
                                     <tr>
                                         <th>Endpoint</th>
                                         <th>Method</th>
-                                        <th>Ping Latency</th>
-                                        <th>Action</th>
+                                        <th>Live Status</th>
+                                        <th>Probe</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     <?php
                                     $quickList = array_slice($health['endpoints'], 0, 5);
-                                    foreach ($quickList as $idx => $ep):
-                                        $targetId = 'quick-ping-' . $idx;
+                                    foreach ($quickList as $ep):
                                     ?>
                                     <tr>
                                         <td>
@@ -159,12 +158,12 @@ $page_title = 'Developer & API Console — DT Brand\'s';
                                             <div class="dev-endpoint-code" style="margin-top:4px;"><?= htmlspecialchars($ep['endpoint']) ?></div>
                                         </td>
                                         <td><span class="dev-method dev-method-<?= strtolower($ep['method']) ?>"><?= htmlspecialchars($ep['method']) ?></span></td>
-                                        <td id="<?= $targetId ?>">
+                                        <td>
                                             <span class="dev-status dev-status-warning">Unavailable</span>
                                         </td>
                                         <td>
-                                            <button class="dt-btn-pale" onclick="DevStudio.pingEndpoint(<?php echo htmlspecialchars(json_encode((string)($ep['endpoint']), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($ep['method']), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($targetId), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">
-                                                Ping
+                                            <button type="button" class="dt-btn-pale" disabled aria-disabled="true" title="Live HTTP probes are not implemented.">
+                                                Probe unavailable
                                             </button>
                                         </td>
                                     </tr>
@@ -245,9 +244,9 @@ $page_title = 'Developer & API Console — DT Brand\'s';
                         <a href="/admin/developer/api-health.php" style="text-decoration:none; color:inherit; border:1px solid #E2E8F0; border-radius:10px; padding:18px; background:#F8FAFC; transition:all 0.2s;" onmouseover="this.style.borderColor='#D4AF37'; this.style.background='#FAF5E8';" onmouseout="this.style.borderColor='#E2E8F0'; this.style.background='#F8FAFC';">
                             <div style="display:flex; align-items:center; gap:10px; font-weight:700; color:#111827; font-size:1rem; margin-bottom:6px;">
                                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"></path></svg>
-                                <span>API Health &amp; Latency</span>
+                                <span>API Probe Availability</span>
                             </div>
-                            <p style="margin:0; font-size:0.8rem; color:#64748B;">Multi-point endpoint ping matrix, real-time response latency bars, and uptime metrics.</p>
+                            <p style="margin:0; font-size:0.8rem; color:#64748B;">Endpoint inventory and current probe availability. Live status, measured latency, and uptime history are unavailable.</p>
                         </a>
 
                         <a href="/admin/developer/webhooks.php" style="text-decoration:none; color:inherit; border:1px solid #E2E8F0; border-radius:10px; padding:18px; background:#F8FAFC; transition:all 0.2s;" onmouseover="this.style.borderColor='#D4AF37'; this.style.background='#FAF5E8';" onmouseout="this.style.borderColor='#E2E8F0'; this.style.background='#F8FAFC';">

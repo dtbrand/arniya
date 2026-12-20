@@ -776,3 +776,9 @@
 - Added an explicit eight-template allowlist for the existing hero, category, featured product, deals, collection, recommended product, review, and video blocks. The public homepage now reads saved visibility, order, title, and subtitle values; unknown keys/types remain non-executable and are marked as having no storefront template in admin. The marketing section form only offers supported templates, and section create/edit values are bounded before persistence.
 - Added an idempotent migration that registers the existing public templates without overwriting saved rows. The CMS layout controls now operate on rendered templates, the direct marketing page enforces create/edit/publish roles on POST, and the API rejects visibility toggles for unrendered rows. The migration was not applied to production in this workspace.
 - Validation: Marketing Section 29 suite (172/172), API Security suite (371/371), migration runner safety (49/49), PHPStan (478 files, 0 errors), changed-file PHP lint, and `git diff --check`.
+
+## 452. Disable Developer Console controls for unavailable HTTP probes
+
+- The Developer overview, API registry, and API availability matrix exposed clickable Ping controls, but `DeveloperManager::pingEndpoint()` deliberately makes no HTTP request and returns unavailable. The overview also called the page a live health check and described request telemetry as real time even though no telemetry writer is connected.
+- Replaced the three active probe actions with disabled, labeled unavailable controls; removed the dead client-side ping helper; renamed the page and registry state labels to separate inventory from live health. The safe API action continues to return unavailable rather than simulated results.
+- Validation: Developer admin suite (49/49), API Security suite (371/371), PHPStan (0 errors), changed-file PHP lint, JavaScript syntax check, Prettier, and `git diff --check`.

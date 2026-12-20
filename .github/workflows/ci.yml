@@ -42,6 +42,9 @@ jobs:
       - name: Run API Security Regression Suite
         run: php tests/test_unit_api_security_headers_uploads.php
 
+      - name: Run Developer & API Admin Regression Suite
+        run: php tests/test_unit_developer_admin.php
+
       - name: Run Admin Session Registry Regression Suite
         run: php tests/test_unit_admin_session_revocation.php
 

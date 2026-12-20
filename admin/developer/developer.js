@@ -49,22 +49,24 @@
     async function devGet(action, params = {}) {
         const query = new URLSearchParams({ action, ...params }).toString();
         const res = await fetch(`/api/developer.php?${query}`, {
-            headers: { 'Accept': 'application/json' }
+            headers: { Accept: 'application/json' },
         });
         return await res.json();
     }
 
     async function devPost(action, data = {}) {
-        const csrfToken = window.DT_ADMIN_CSRF_TOKEN || 
-            document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || 
-            document.querySelector('input[name="csrf_token"]')?.value || '';
+        const csrfToken =
+            window.DT_ADMIN_CSRF_TOKEN ||
+            document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') ||
+            document.querySelector('input[name="csrf_token"]')?.value ||
+            '';
         const formData = new FormData();
         formData.append('action', action);
         formData.append('csrf_token', csrfToken);
 
         for (const [k, v] of Object.entries(data)) {
             if (Array.isArray(v)) {
-                v.forEach(item => formData.append(`${k}[]`, item));
+                v.forEach((item) => formData.append(`${k}[]`, item));
             } else {
                 formData.append(k, v);
             }
@@ -75,43 +77,10 @@
             body: formData,
             headers: {
                 'X-CSRF-Token': csrfToken,
-                'Accept': 'application/json'
-            }
+                Accept: 'application/json',
+            },
         });
         return await res.json();
-    }
-
-    // Report whether the live endpoint probe is available.
-    async function pingEndpoint(endpoint, method = 'GET', targetId = null) {
-        const badge = targetId ? document.getElementById(targetId) : null;
-        if (badge) {
-            badge.innerHTML = '<span class="dev-status dev-status-warning">Pinging...</span>';
-        }
-
-        try {
-            const res = await devPost('api_ping', { endpoint, method });
-            if (res.status === 'success' && res.ping) {
-                const p = res.ping;
-                const isFast = p.latency_ms < 120;
-                const statusClass = p.status_code >= 200 && p.status_code < 400 ? 'dev-status-success' : 'dev-status-danger';
-                if (badge) {
-                    badge.innerHTML = `
-                        <span class="dev-status ${statusClass}">${p.status_code} OK</span>
-                        <span style="font-weight:700; font-size:0.8rem; margin-left:6px; color:${isFast ? '#15803D' : '#D97706'};">
-                            ${p.latency_ms}ms
-                        </span>
-                    `;
-                }
-                devToast(`${endpoint} responded in ${p.latency_ms}ms (${p.status_code})`, 'success');
-            } else {
-                const unavailable = res.ping && res.ping.status === 'unavailable';
-                if (badge) badge.innerHTML = `<span class="dev-status dev-status-warning">${unavailable ? 'Probe unavailable' : 'Request error'}</span>`;
-                devToast(unavailable ? 'Live endpoint probes are not implemented' : 'Probe failed: ' + (res.message || 'Unknown'), unavailable ? 'warning' : 'error');
-            }
-        } catch (err) {
-            if (badge) badge.innerHTML = '<span class="dev-status dev-status-warning">Probe unavailable</span>';
-            devToast('Could not check probe availability', 'warning');
-        }
     }
 
     // Copy cURL snippet
@@ -238,7 +207,7 @@
         input.addEventListener('input', function () {
             const term = this.value.toLowerCase().trim();
             const rows = table.querySelectorAll('tbody tr');
-            rows.forEach(r => {
+            rows.forEach((r) => {
                 const text = r.textContent.toLowerCase();
                 r.style.display = text.includes(term) ? '' : 'none';
             });
@@ -250,11 +219,10 @@
         toast: devToast,
         get: devGet,
         post: devPost,
-        pingEndpoint,
         copyCurl,
         showPayloadModal,
         runQueueJob,
         runAllPendingJobs,
-        setupFilter
+        setupFilter,
     };
 })();

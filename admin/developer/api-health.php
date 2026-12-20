@@ -9,7 +9,7 @@ if (!is_file($__dtg)) {
 require_once $__dtg;
 
 /**
- * admin/developer/api-health.php — API Health & Latency Matrix
+ * admin/developer/api-health.php — API Probe Availability Inventory
  * DT Brand's & Jai Hanuman Tex — Section 37
  */
 
@@ -24,7 +24,7 @@ $health = $dev->getApiHealth();
 
 $active_nav = 'developer';
 $active_subnav = 'health';
-$page_title = 'API Health & Latency Monitor — DT Brand\'s Developer Studio';
+$page_title = 'API Probe Availability — DT Brand\'s Developer Studio';
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -64,7 +64,7 @@ $page_title = 'API Health & Latency Monitor — DT Brand\'s Developer Studio';
                     <div style="display:flex; gap:10px;">
                         <button class="dt-btn-gold" onclick="window.location.reload();">
                             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
-                            Refresh Availability
+                            Reload Endpoint Inventory
                         </button>
                     </div>
                 </div>
@@ -73,7 +73,7 @@ $page_title = 'API Health & Latency Monitor — DT Brand\'s Developer Studio';
                 <div class="dev-subnav">
                     <a href="/admin/developer/index.php" class="dev-tab">Overview</a>
                     <a href="/admin/developer/api-registry.php" class="dev-tab">API Registry</a>
-                    <a href="/admin/developer/api-health.php" class="dev-tab active">API Health &amp; Latency</a>
+                    <a href="/admin/developer/api-health.php" class="dev-tab active">API Probe Availability</a>
                     <a href="/admin/developer/webhooks.php" class="dev-tab">Webhook Events</a>
                     <a href="/admin/developer/queue.php" class="dev-tab">Queue / Jobs</a>
                     <a href="/admin/developer/routes.php" class="dev-tab">Route Map</a>
@@ -136,20 +136,15 @@ $page_title = 'API Health & Latency Monitor — DT Brand\'s Developer Studio';
                                     <th>Service &amp; Endpoint</th>
                                     <th>Method</th>
                                     <th>Tier</th>
-                                    <th>HTTP Status</th>
-                                    <th>Response Latency</th>
-                                    <th>Health Grade</th>
+                                    <th>Probe Status</th>
+                                    <th>Measured Latency</th>
+                                    <th>Probe Result</th>
                                     <th style="text-align:right;">Quick Action</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 <?php
                                 foreach ($health['endpoints'] as $idx => $ep):
-                                    $cellId = 'hp-cell-' . $idx;
-                                    $lat = $ep['latency_ms'];
-                                    $latPercent = min(100, max(10, (int)($lat / 3)));
-                                    $latClass = $lat < 120 ? 'dev-latency-fast' : ($lat < 300 ? 'dev-latency-moderate' : 'dev-latency-slow');
-                                    $latColor = $lat < 120 ? '#15803D' : ($lat < 300 ? '#D97706' : '#DC2626');
                                     $isCrit = $ep['critical'] ?? false;
                                 ?>
                                 <tr>
@@ -177,9 +172,9 @@ $page_title = 'API Health & Latency Monitor — DT Brand\'s Developer Studio';
                                         <span class="dev-status dev-status-warning"><?= ucfirst($ep['health_status']) ?></span>
                                     </td>
                                     <td style="text-align:right;">
-                                        <button class="dt-btn-pale" onclick="testHealthRow(<?= $idx ?>, <?php echo htmlspecialchars(json_encode((string)($ep['endpoint']), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($ep['method']), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">
+                                        <button type="button" class="dt-btn-pale" disabled aria-disabled="true" title="Live HTTP probes are not implemented.">
                                             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
-                                            Check Probe Availability
+                                            Probe unavailable
                                         </button>
                                     </td>
                                 </tr>
@@ -196,47 +191,5 @@ $page_title = 'API Health & Latency Monitor — DT Brand\'s Developer Studio';
     </div>
 </div>
 
-<script src="/admin/developer/developer.js?v=<?= time() ?>"></script>
-<script>
-async function testHealthRow(idx, endpoint, method) {
-    const latCell = document.getElementById('latency-cell-' + idx);
-    const codeCell = document.getElementById('status-code-' + idx);
-    const gradeCell = document.getElementById('grade-cell-' + idx);
-
-    if (codeCell) codeCell.innerHTML = '<span class="dev-status dev-status-warning">Testing...</span>';
-
-    try {
-        const res = await DevStudio.post('api_ping', { endpoint, method });
-        if (res.status === 'success' && res.ping) {
-            const p = res.ping;
-            const lat = p.latency_ms;
-            const latPercent = Math.min(100, Math.max(10, Math.round(lat / 3)));
-            const latClass = lat < 120 ? 'dev-latency-fast' : (lat < 300 ? 'dev-latency-moderate' : 'dev-latency-slow');
-            const latColor = lat < 120 ? '#15803D' : (lat < 300 ? '#D97706' : '#DC2626');
-
-            if (codeCell) codeCell.innerHTML = `<span class="dev-status dev-status-success">${p.status_code} OK</span>`;
-            if (latCell) {
-                latCell.innerHTML = `
-                    <div class="dev-latency-bar-wrap">
-                        <div class="dev-latency-bar ${latClass}" style="width: ${latPercent}%;"></div>
-                    </div>
-                    <span style="font-weight:700; color:${latColor}; font-size:0.84rem;">${lat}ms</span>
-                `;
-            }
-            if (gradeCell) {
-                gradeCell.innerHTML = `<span class="dev-status dev-status-success">${lat < 120 ? 'Healthy' : (lat < 300 ? 'Moderate' : 'Degraded')}</span>`;
-            }
-            DevStudio.toast(`Tested ${endpoint}: ${lat}ms (${p.status_code})`, 'success');
-        } else {
-            const unavailable = res.ping && res.ping.status === 'unavailable';
-            if (codeCell) codeCell.innerHTML = `<span class="dev-status dev-status-warning">${unavailable ? 'Probe unavailable' : 'Request error'}</span>`;
-            DevStudio.toast(unavailable ? 'Endpoint probes are not implemented' : 'Probe request failed', unavailable ? 'warning' : 'error');
-        }
-    } catch (e) {
-        if (codeCell) codeCell.innerHTML = '<span class="dev-status dev-status-warning">Probe unavailable</span>';
-        DevStudio.toast('Could not check probe availability', 'warning');
-    }
-}
-</script>
 </body>
 </html>

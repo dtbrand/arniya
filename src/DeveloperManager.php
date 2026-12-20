@@ -8,7 +8,7 @@ namespace DTBrand;
  * DT Brand's & Jai Hanuman Tex
  *
  * Section 37: Developer / API Admin Implementation
- * API Registry, API Health & Latency Monitor, Webhook Events & Deliveries,
+ * API Registry, Probe Availability Inventory, Webhook Events & Deliveries,
  * Background Queue Jobs Studio, Route Map & Completeness Inspector,
  * Schema Migration Ledger, and Zero-Secret System Diagnostics & Profiler.
  *
@@ -1012,9 +1012,9 @@ class DeveloperManager
             ['route' => '/admin/system/feature-flags.php', 'method' => 'GET|POST', 'module' => 'System', 'auth' => 'Super Admin', 'view' => 'admin/system/feature-flags.php', 'desc' => 'Feature Flags Console'],
             ['route' => '/admin/system/backups.php', 'method' => 'GET|POST', 'module' => 'System', 'auth' => 'Super Admin', 'view' => 'admin/system/backups.php', 'desc' => 'Database Snapshots & Restore'],
             // Section 37: Developer Admin
-            ['route' => '/admin/developer/index.php', 'method' => 'GET', 'module' => 'Developer', 'auth' => 'Super Admin', 'view' => 'admin/developer/index.php', 'desc' => 'Developer Console & Telemetry Hub'],
+            ['route' => '/admin/developer/index.php', 'method' => 'GET', 'module' => 'Developer', 'auth' => 'Super Admin', 'view' => 'admin/developer/index.php', 'desc' => 'Developer Console & API Inventory'],
             ['route' => '/admin/developer/api-registry.php', 'method' => 'GET', 'module' => 'Developer', 'auth' => 'Super Admin', 'view' => 'admin/developer/api-registry.php', 'desc' => 'API Catalog & Playground'],
-            ['route' => '/admin/developer/api-health.php', 'method' => 'GET', 'module' => 'Developer', 'auth' => 'Super Admin', 'view' => 'admin/developer/api-health.php', 'desc' => 'Live API Health & Latency Matrix'],
+            ['route' => '/admin/developer/api-health.php', 'method' => 'GET', 'module' => 'Developer', 'auth' => 'Super Admin', 'view' => 'admin/developer/api-health.php', 'desc' => 'API Endpoint Probe Availability Inventory'],
             ['route' => '/admin/developer/webhooks.php', 'method' => 'GET|POST', 'module' => 'Developer', 'auth' => 'Super Admin', 'view' => 'admin/developer/webhooks.php', 'desc' => 'Inbound & Outbound Webhook Ledger'],
             ['route' => '/admin/developer/queue.php', 'method' => 'GET|POST', 'module' => 'Developer', 'auth' => 'Super Admin', 'view' => 'admin/developer/queue.php', 'desc' => 'Background Jobs Queue Studio'],
             ['route' => '/admin/developer/routes.php', 'method' => 'GET', 'module' => 'Developer', 'auth' => 'Super Admin', 'view' => 'admin/developer/routes.php', 'desc' => 'System Route Map & Completeness'],

@@ -84,7 +84,7 @@ $page_title = 'Webhook Events & Deliveries — DT Brand\'s Developer Studio';
                 <div class="dev-subnav">
                     <a href="/admin/developer/index.php" class="dev-tab">Overview</a>
                     <a href="/admin/developer/api-registry.php" class="dev-tab">API Registry</a>
-                    <a href="/admin/developer/api-health.php" class="dev-tab">API Health &amp; Latency</a>
+                    <a href="/admin/developer/api-health.php" class="dev-tab">API Probe Availability</a>
                     <a href="/admin/developer/webhooks.php" class="dev-tab active">Webhook Events (<?= $totalCount ?>)</a>
                     <a href="/admin/developer/queue.php" class="dev-tab">Queue / Jobs</a>
                     <a href="/admin/developer/routes.php" class="dev-tab">Route Map</a>

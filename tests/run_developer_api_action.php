@@ -23,6 +23,8 @@ $pdo->exec("CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL, role
 $pdo->exec("CREATE TABLE admin_sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT UNIQUE, user_id INTEGER NOT NULL, user_name TEXT, role TEXT NOT NULL, ip_address TEXT, user_agent TEXT, device_type TEXT, status TEXT NOT NULL, last_activity TEXT, created_at TEXT)");
 $user = $pdo->prepare("INSERT INTO users (id, name, role, status) VALUES (1, 'Developer API Test Admin', 'super_admin', 'active')");
 $user->execute();
+$session = $pdo->prepare("INSERT INTO admin_sessions (session_id, user_id, user_name, role, ip_address, user_agent, device_type, status, last_activity, created_at) VALUES (?, 1, 'Developer API Test Admin', 'super_admin', '127.0.0.1', 'DT Developer API unit harness', 'test', 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)");
+$session->execute([session_id()]);
 DTBrand\Database::setPdo($pdo, false);
 
 $_SERVER['REQUEST_METHOD'] = 'POST';

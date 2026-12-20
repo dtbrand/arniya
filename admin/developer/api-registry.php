@@ -59,12 +59,12 @@ $page_title = 'API Registry & Catalog — DT Brand\'s Developer Studio';
                             <span>API Registry &amp; Interactive Playground</span>
                             <span class="dev-badge-gold"><?= count($registry) ?> Endpoints Documented</span>
                         </h1>
-                        <p>Centralized specification for all REST API endpoints, parameter schemas, authorization guards, and live testing.</p>
+                        <p>Centralized specification for REST API endpoints, parameter schemas, authorization guards, and copyable cURL examples.</p>
                     </div>
                     <div style="display:flex; gap:10px;">
                         <a href="/admin/developer/api-health.php" class="dt-btn-gold">
                             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
-                            Latency Monitor
+                            Probe Availability
                         </a>
                     </div>
                 </div>
@@ -73,7 +73,7 @@ $page_title = 'API Registry & Catalog — DT Brand\'s Developer Studio';
                 <div class="dev-subnav">
                     <a href="/admin/developer/index.php" class="dev-tab">Overview</a>
                     <a href="/admin/developer/api-registry.php" class="dev-tab active">API Registry (<?= count($registry) ?>)</a>
-                    <a href="/admin/developer/api-health.php" class="dev-tab">API Health &amp; Latency</a>
+                    <a href="/admin/developer/api-health.php" class="dev-tab">API Probe Availability</a>
                     <a href="/admin/developer/webhooks.php" class="dev-tab">Webhook Events</a>
                     <a href="/admin/developer/queue.php" class="dev-tab">Queue / Jobs</a>
                     <a href="/admin/developer/routes.php" class="dev-tab">Route Map</a>
@@ -110,7 +110,7 @@ $page_title = 'API Registry & Catalog — DT Brand\'s Developer Studio';
                                     <th>Category</th>
                                     <th>Auth Required</th>
                                     <th>Rate Limit</th>
-                                    <th>Status</th>
+                                    <th>Registry State</th>
                                     <th style="text-align:right;">Actions</th>
                                 </tr>
                             </thead>
@@ -119,9 +119,7 @@ $page_title = 'API Registry & Catalog — DT Brand\'s Developer Studio';
                                 $i = 0;
                                 foreach ($registry as $key => $api):
                                     $i++;
-                                    $targetId = 'reg-ping-' . $i;
                                     $methods = $api['methods'] ?? ['GET'];
-                                    $primaryMethod = $methods[0];
                                 ?>
                                 <tr>
                                     <td>
@@ -152,8 +150,8 @@ $page_title = 'API Registry & Catalog — DT Brand\'s Developer Studio';
                                             <?= htmlspecialchars($api['rate_limit']) ?>
                                         </span>
                                     </td>
-                                    <td id="<?= $targetId ?>">
-                                        <span class="dev-status dev-status-success"><?= htmlspecialchars($api['status']) ?></span>
+                                    <td>
+                                        <span class="dev-status dev-status-info"><?= htmlspecialchars($api['status']) ?></span>
                                     </td>
                                     <td style="text-align:right;">
                                         <div style="display:inline-flex; gap:6px;">
@@ -161,9 +159,9 @@ $page_title = 'API Registry & Catalog — DT Brand\'s Developer Studio';
                                                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
                                                 cURL
                                             </button>
-                                            <button class="dt-btn-pale" title="Ping Endpoint" onclick="DevStudio.pingEndpoint(<?php echo htmlspecialchars(json_encode((string)($api['endpoint']), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($primaryMethod), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($targetId), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">
+                                            <button type="button" class="dt-btn-pale" disabled aria-disabled="true" title="Live HTTP probes are not implemented.">
                                                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
-                                                Ping
+                                                Probe unavailable
                                             </button>
                                             <button class="dt-btn-pale" title="View Schema &amp; Params" onclick="DevStudio.showPayloadModal(<?= htmlspecialchars(json_encode((string)$api['name'] . ' Specification', JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode($api, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE)) ?>)">
                                                 Spec

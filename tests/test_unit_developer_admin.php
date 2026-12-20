@@ -57,6 +57,25 @@ $health = $dev->getApiHealth();
 assertTest('API Health does not invent an unperformed probe score', $health['health_score'] === null && $health['status'] === 'unavailable');
 assertTest('API Health does not invent latency', $health['avg_latency_ms'] === null);
 assertTest('API Health returns endpoints matrix', !empty($health['endpoints']) && count($health['endpoints']) >= 5);
+$developerOverviewSource = (string)file_get_contents(__DIR__ . '/../admin/developer/index.php');
+$developerHealthSource = (string)file_get_contents(__DIR__ . '/../admin/developer/api-health.php');
+$developerRegistrySource = (string)file_get_contents(__DIR__ . '/../admin/developer/api-registry.php');
+$developerScriptSource = (string)file_get_contents(__DIR__ . '/../admin/developer/developer.js');
+assertTest('Developer UI disables nonfunctional endpoint probe buttons and labels the API inventory accurately',
+    str_contains($developerOverviewSource, 'Live endpoint probes and request telemetry are unavailable.')
+        && str_contains($developerOverviewSource, 'disabled aria-disabled="true"')
+        && str_contains($developerOverviewSource, 'Endpoint inventory and current probe availability.')
+        && !str_contains($developerOverviewSource, 'real-time response latency bars')
+        && !str_contains($developerOverviewSource, 'DevStudio.pingEndpoint(')
+        && str_contains($developerHealthSource, 'API Probe Availability')
+        && str_contains($developerHealthSource, 'Measured Latency')
+        && str_contains($developerHealthSource, 'Reload Endpoint Inventory')
+        && str_contains($developerHealthSource, 'disabled aria-disabled="true"')
+        && !str_contains($developerHealthSource, 'testHealthRow(')
+        && str_contains($developerRegistrySource, 'Registry State')
+        && str_contains($developerRegistrySource, 'disabled aria-disabled="true"')
+        && !str_contains($developerRegistrySource, 'DevStudio.pingEndpoint(')
+        && !str_contains($developerScriptSource, 'pingEndpoint'));
 
 // 5. Endpoint Live Ping
 $pingResult = $dev->pingEndpoint('/api/health.php', 'GET');
