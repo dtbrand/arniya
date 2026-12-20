@@ -135,69 +135,6 @@
         modal.classList.add('active');
     }
 
-    // Run Queue Job
-    async function runQueueJob(jobId, btnElem) {
-        if (btnElem) {
-            btnElem.disabled = true;
-            btnElem.textContent = 'Processing...';
-        }
-
-        try {
-            const res = await devPost('queue_run', { job_id: jobId });
-            if (res.status === 'success') {
-                devToast(`Job ${jobId} executed successfully!`, 'success');
-                const row = document.getElementById(`job-row-${jobId}`);
-                if (row) {
-                    const statusCell = row.querySelector('.job-status-cell');
-                    if (statusCell) {
-                        statusCell.innerHTML = '<span class="dev-status dev-status-success">completed</span>';
-                    }
-                }
-                if (btnElem) btnElem.textContent = 'Done';
-            } else {
-                devToast(res.message || 'Job run failed', 'error');
-                if (btnElem) {
-                    btnElem.disabled = false;
-                    btnElem.textContent = 'Run Now';
-                }
-            }
-        } catch (e) {
-            devToast('Network error running job', 'error');
-            if (btnElem) {
-                btnElem.disabled = false;
-                btnElem.textContent = 'Run Now';
-            }
-        }
-    }
-
-    // Run All Pending Queue Jobs
-    async function runAllPendingJobs(btnElem) {
-        if (btnElem) {
-            btnElem.disabled = true;
-            btnElem.textContent = 'Running Queue...';
-        }
-
-        try {
-            const res = await devPost('queue_run', {});
-            if (res.status === 'success') {
-                devToast(res.message, 'success');
-                setTimeout(() => window.location.reload(), 800);
-            } else {
-                devToast(res.message || 'Execution error', 'error');
-                if (btnElem) {
-                    btnElem.disabled = false;
-                    btnElem.textContent = 'Run Pending Jobs';
-                }
-            }
-        } catch (e) {
-            devToast('Network error processing queue', 'error');
-            if (btnElem) {
-                btnElem.disabled = false;
-                btnElem.textContent = 'Run Pending Jobs';
-            }
-        }
-    }
-
     // Client-side search filter
     function setupFilter(inputId, tableId) {
         const input = document.getElementById(inputId);
@@ -221,8 +158,6 @@
         post: devPost,
         copyCurl,
         showPayloadModal,
-        runQueueJob,
-        runAllPendingJobs,
         setupFilter,
     };
 })();

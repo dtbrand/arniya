@@ -61,6 +61,7 @@ $developerOverviewSource = (string)file_get_contents(__DIR__ . '/../admin/develo
 $developerHealthSource = (string)file_get_contents(__DIR__ . '/../admin/developer/api-health.php');
 $developerRegistrySource = (string)file_get_contents(__DIR__ . '/../admin/developer/api-registry.php');
 $developerScriptSource = (string)file_get_contents(__DIR__ . '/../admin/developer/developer.js');
+$developerQueueSource = (string)file_get_contents(__DIR__ . '/../admin/developer/queue.php');
 assertTest('Developer UI disables nonfunctional endpoint probe buttons and labels the API inventory accurately',
     str_contains($developerOverviewSource, 'Live endpoint probes and request telemetry are unavailable.')
         && str_contains($developerOverviewSource, 'disabled aria-disabled="true"')
@@ -76,6 +77,14 @@ assertTest('Developer UI disables nonfunctional endpoint probe buttons and label
         && str_contains($developerRegistrySource, 'disabled aria-disabled="true"')
         && !str_contains($developerRegistrySource, 'DevStudio.pingEndpoint(')
         && !str_contains($developerScriptSource, 'pingEndpoint'));
+assertTest('Developer queue UI disables unavailable execution and retry controls without implying success',
+    str_contains($developerQueueSource, 'Job execution, retries, and worker status are unavailable')
+        && str_contains($developerQueueSource, 'disabled aria-disabled="true"')
+        && !str_contains($developerQueueSource, 'DevStudio.runAllPendingJobs(')
+        && !str_contains($developerQueueSource, 'DevStudio.runQueueJob(')
+        && !str_contains($developerQueueSource, 'retryJob(')
+        && !str_contains($developerScriptSource, 'runQueueJob')
+        && !str_contains($developerScriptSource, 'runAllPendingJobs'));
 
 // 5. Endpoint Live Ping
 $pingResult = $dev->pingEndpoint('/api/health.php', 'GET');

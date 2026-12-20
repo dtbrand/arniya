@@ -782,3 +782,9 @@
 - The Developer overview, API registry, and API availability matrix exposed clickable Ping controls, but `DeveloperManager::pingEndpoint()` deliberately makes no HTTP request and returns unavailable. The overview also called the page a live health check and described request telemetry as real time even though no telemetry writer is connected.
 - Replaced the three active probe actions with disabled, labeled unavailable controls; removed the dead client-side ping helper; renamed the page and registry state labels to separate inventory from live health. The safe API action continues to return unavailable rather than simulated results.
 - Validation: Developer admin suite (49/49), API Security suite (371/371), PHPStan (0 errors), changed-file PHP lint, JavaScript syntax check, Prettier, and `git diff --check`.
+
+## 453. Disable Developer Console queue actions until a processor exists
+
+- The queue page exposed Run All, Run Now, and Retry controls even though `DeveloperManager` returns unavailable for every execution and retry request. Queue records could be listed, but no processor or retry handler was configured.
+- Disabled the execution and retry controls, removed the unused client handlers, and clarified that counts describe saved records rather than operational readiness or worker activity. The API continues to fail closed and records no simulated job result.
+- Validation: Developer admin suite, API Security suite, PHPStan, changed-file PHP lint, JavaScript syntax/format checks, and `git diff --check`.

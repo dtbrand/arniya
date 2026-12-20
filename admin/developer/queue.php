@@ -35,7 +35,7 @@ $page_title = 'Queue & Background Jobs — DT Brand\'s Developer Studio';
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '') ?>">
     <title><?= htmlspecialchars($page_title) ?></title>
-    <meta name="description" content="DT Brand's Background Jobs Studio — queue depth, worker status, retry failed jobs, and manual dispatch.">
+    <meta name="description" content="DT Brand's Background Jobs Studio — saved queue record inventory and execution availability.">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -48,7 +48,7 @@ $page_title = 'Queue & Background Jobs — DT Brand\'s Developer Studio';
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
-            <?php if (\DTBrand\Database::isMockMode()): ?><div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;">Demo mode: API health, queue, and webhook rows are sample records. HTTP probes, job execution, webhook delivery, and API key management are unavailable.</div><?php endif; ?>
+            <div role="status" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;font-weight:600;"><?php if (\DTBrand\Database::isMockMode()): ?>Demo mode: queue rows are sample records. <?php endif; ?>This page lists queue records. Job execution, retries, and worker status are unavailable because no queue processor is configured.</div>
 
             <div class="dev-container">
                 <!-- Page Header -->
@@ -66,12 +66,12 @@ $page_title = 'Queue & Background Jobs — DT Brand\'s Developer Studio';
                             <span>Background Job Queue Studio</span>
                             <span class="dev-badge-gold"><?= $stats['pending'] ?> Pending Jobs</span>
                         </h1>
-                        <p>Asynchronous queue execution engine for WhatsApp dispatches, order notifications, inventory reconciliations, and report builds.</p>
+                        <p>Inventory of saved background-job records. Execution and retry handlers are unavailable, so records cannot be run from this console.</p>
                     </div>
                     <div style="display:flex; gap:10px;">
-                        <button class="dt-btn-gold" onclick="DevStudio.runAllPendingJobs(this)">
+                        <button type="button" class="dt-btn-gold" disabled aria-disabled="true" title="Queue execution is unavailable because no processor is configured.">
                             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
-                            Run All Pending Jobs
+                            Execution unavailable
                         </button>
                     </div>
                 </div>
@@ -96,23 +96,23 @@ $page_title = 'Queue & Background Jobs — DT Brand\'s Developer Studio';
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D97706" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
                         </div>
                         <div class="dev-kpi-value" style="color:#D97706;"><?= $stats['pending'] ?></div>
-                        <div class="dev-kpi-sub">Ready for immediate execution</div>
+                        <div class="dev-kpi-sub">Saved pending records</div>
                     </div>
                     <div class="dev-kpi-card">
                         <div class="dev-kpi-label">
-                            <span>Successfully Completed</span>
+                            <span>Completed Records</span>
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="2.2"><polyline points="20 6 9 17 4 12"></polyline></svg>
                         </div>
                         <div class="dev-kpi-value" style="color:#15803D;"><?= $stats['completed'] ?></div>
-                        <div class="dev-kpi-sub">Processed with zero errors</div>
+                        <div class="dev-kpi-sub">Saved status: completed</div>
                     </div>
                     <div class="dev-kpi-card">
                         <div class="dev-kpi-label">
-                            <span>Failed / Dead Letter</span>
+                            <span>Failed Records</span>
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#DC2626" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg>
                         </div>
                         <div class="dev-kpi-value" style="color:<?= $stats['failed'] > 0 ? '#DC2626' : '#15803D' ?>;"><?= $stats['failed'] ?></div>
-                        <div class="dev-kpi-sub">Eligible for manual retry</div>
+                        <div class="dev-kpi-sub">Retry handler unavailable</div>
                     </div>
                     <div class="dev-kpi-card">
                         <div class="dev-kpi-label">
@@ -202,12 +202,12 @@ $page_title = 'Queue & Background Jobs — DT Brand\'s Developer Studio';
                                                     Payload
                                                 </button>
                                                 <?php if ($st === 'pending'): ?>
-                                                    <button class="dt-btn-gold" style="padding:4px 10px; font-size:0.75rem;" onclick="DevStudio.runQueueJob(<?php echo htmlspecialchars(json_encode((string)($job['job_id'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, this)">
-                                                        Run Now
+                                                    <button type="button" class="dt-btn-gold" style="padding:4px 10px; font-size:0.75rem;" disabled aria-disabled="true" title="Queue execution is unavailable because no processor is configured.">
+                                                        Execution unavailable
                                                     </button>
                                                 <?php elseif ($st === 'failed'): ?>
-                                                    <button class="dt-btn-pale" style="padding:4px 10px; font-size:0.75rem; border-color:#DC2626; color:#DC2626;" onclick="retryJob(<?php echo htmlspecialchars(json_encode((string)($job['job_id'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, this)">
-                                                        Retry
+                                                    <button type="button" class="dt-btn-pale" style="padding:4px 10px; font-size:0.75rem; border-color:#DC2626; color:#DC2626;" disabled aria-disabled="true" title="Queue retry is unavailable because no retry handler is configured.">
+                                                        Retry unavailable
                                                     </button>
                                                 <?php endif; ?>
                                             </div>
@@ -228,37 +228,5 @@ $page_title = 'Queue & Background Jobs — DT Brand\'s Developer Studio';
 </div>
 
 <script src="/admin/developer/developer.js?v=<?= time() ?>"></script>
-<script>
-async function retryJob(jobId, btn) {
-    if (btn) {
-        btn.disabled = true;
-        btn.textContent = 'Retrying...';
-    }
-    try {
-        const res = await DevStudio.post('queue_retry', { job_id: jobId });
-        if (res.status === 'success') {
-            DevStudio.toast(`Job ${jobId} marked for immediate retry!`, 'success');
-            const row = document.getElementById('job-row-' + jobId);
-            if (row) {
-                const cell = row.querySelector('.job-status-cell');
-                if (cell) cell.innerHTML = '<span class="dev-status dev-status-warning">pending</span>';
-            }
-            if (btn) btn.textContent = 'Queued';
-        } else {
-            DevStudio.toast(res.message || 'Retry failed', 'error');
-            if (btn) {
-                btn.disabled = false;
-                btn.textContent = 'Retry';
-            }
-        }
-    } catch (e) {
-        DevStudio.toast('Network error retrying job', 'error');
-        if (btn) {
-            btn.disabled = false;
-            btn.textContent = 'Retry';
-        }
-    }
-}
-</script>
 </body>
 </html>
