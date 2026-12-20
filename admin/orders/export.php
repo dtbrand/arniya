@@ -23,7 +23,11 @@ $export_orders = [];
 $requestedOrderIds = [];
 $orderReadStatus = 'unavailable';
 if (isset($_GET['ids'])) {
-    $rawOrderIds = explode(',', (string)$_GET['ids']);
+    if (!is_string($_GET['ids'])) {
+        http_response_code(400);
+        exit('Select between 1 and 5,000 valid orders to export.');
+    }
+    $rawOrderIds = explode(',', $_GET['ids']);
     $validOrderIds = count($rawOrderIds) > 0 && count($rawOrderIds) <= 5000;
     foreach ($rawOrderIds as $rawOrderId) {
         if (!preg_match('/^\d+$/', trim($rawOrderId)) || (int)$rawOrderId <= 0) {
@@ -143,7 +147,13 @@ if (isset($_GET['download']) && $_GET['download'] === '1') {
         header('Content-Type: text/plain; charset=utf-8');
         exit('Order export is unavailable because the complete order dataset could not be read.');
     }
-    $format = isset($_GET['format']) ? strtolower(trim($_GET['format'])) : 'csv';
+    $rawFormat = $_GET['format'] ?? 'csv';
+    if (!is_string($rawFormat)) {
+        http_response_code(400);
+        header('Content-Type: text/plain; charset=utf-8');
+        exit('Unsupported order export format. Use CSV, Excel, or XML.');
+    }
+    $format = strtolower(trim($rawFormat));
     if (!in_array($format, ['csv', 'excel', 'xls', 'xml'], true)) {
         http_response_code(400);
         header('Content-Type: text/plain; charset=utf-8');

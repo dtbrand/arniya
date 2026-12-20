@@ -920,3 +920,9 @@
 - Customer Export Studio disclosed failed order-history reads, but the separate default-address query silently converted failures into blank pincodes. The Pincode option remained selectable, and direct CSV downloads always included that unverified column while the audit record claimed a fixed 20-field export.
 - Added an explicit address read state and visible notice. The Pincode checkbox is disabled when address storage is unavailable, bulk field toggles leave disabled fields unchecked, and direct CSV output omits Pincode while recording its actual field count. Type selectors now reject malformed/non-allowlisted values; malformed preset scopes safely fall back to All Customers. Updated the customer suite to use the shared SQLite compatibility helper and remove the PHP 8.5 deprecation.
 - Validation: Customer Management suite (92/92), full PHPUnit (289 tests / 1,769 assertions), PHPStan (480 files / 0 errors), changed-file PHP lint, and `git diff --check` passed.
+
+## 476. Reject malformed order export query arrays cleanly
+
+- Order CSV selection and direct format downloads cast query values without first requiring scalar strings. Requests such as `ids[]=42` could emit an array-to-string warning, and `format[]=csv` could raise a PHP type error instead of returning the export endpoint's controlled client error.
+- Order export now rejects non-string IDs and formats with HTTP 400 before parsing or invoking string functions. Updated an Admin Security regression that still expected the previous inventory export's inline count check after the shared verified-catalog reader replaced it.
+- Validation: Admin Security suite (1,295/1,295), full PHPUnit (289 tests / 1,769 assertions), comprehensive admin suite (181/181), PHPStan (480 files / 0 errors), changed-file PHP lint, and `git diff --check` passed.
