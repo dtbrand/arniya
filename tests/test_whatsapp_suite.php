@@ -135,6 +135,23 @@ assertWaTest(
         && str_contains($waApiSource, 'The template was not deleted because its audit record could not be persisted.')
 );
 assertWaTest(
+    'WhatsApp preview starts from saved local content and discloses local status and unverified Meta approval',
+    str_contains($waTemplatesAdminSource, 'initialWhatsAppTemplate && initialWhatsAppTemplate.value')
+        && str_contains($waTemplatesAdminSource, 'Active')
+        && str_contains($waTemplatesAdminSource, 'Inactive')
+        && str_contains($waTemplatesAdminSource, 'Meta unverified')
+        && str_contains($waTemplatesAdminSource, 'No saved WhatsApp templates')
+        && !str_contains($waTemplatesAdminSource, 'Priya Sharma')
+        && !str_contains($waTemplatesAdminSource, '98201 12345')
+        && !str_contains($waTemplatesAdminSource, 'DT-88921')
+);
+assertWaTest(
+    'WhatsApp preview does not submit recipient details while dispatch is unavailable',
+    !str_contains($waTemplatesAdminSource, 'handleSendTestMessage')
+        && !str_contains($waTemplatesAdminSource, "params.append('action', 'send_message')")
+        && str_contains($waTemplatesAdminSource, 'Preview only. Customer and order placeholders stay visible')
+);
+assertWaTest(
     'WhatsApp template saves require persistent audit and return only the stored Meta reference',
     str_contains($waApiSource, "'require_persistent' => true")
         && str_contains($waApiSource, '$auditFailed ?')
@@ -201,7 +218,7 @@ assertWaTest("API test_ping explains that no provider request was performed", st
 // Test Action: get_templates
 $tplRes = callWaApi(['action' => 'get_templates']);
 assertWaTest("API get_templates returns success", ($tplRes['success'] ?? false) === true);
-assertWaTest("API get_templates returns pre-approved templates", count($tplRes['templates'] ?? []) >= 3);
+assertWaTest("API get_templates returns saved local template records", count($tplRes['templates'] ?? []) >= 3);
 
 // Test Action: leads_list
 $leadsRes = callWaApi(['action' => 'leads_list']);

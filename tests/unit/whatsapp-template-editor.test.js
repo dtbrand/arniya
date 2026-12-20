@@ -4,11 +4,16 @@ import vm from 'node:vm';
 import test from 'node:test';
 
 const pageSource = fs.readFileSync(new URL('../../admin/whatsapp/templates.php', import.meta.url), 'utf8');
+const whatsappSource = fs.readFileSync(new URL('../../admin/whatsapp/whatsapp.js', import.meta.url), 'utf8');
 const inlineScript = pageSource.match(/<script>\s*([\s\S]*?)<\/script>/)?.[1];
 assert.ok(inlineScript, 'WhatsApp template editor script must be present in the admin page.');
 
-function createEditorHarness(saveResult = { success: true, message: 'Template saved.' }) {
+function createEditorHarness(saveResult = { success: true, message: 'Template saved.' }, previewAvailable = true) {
     const fields = {
+        waTplSelect: { value: previewAvailable ? 'wa_dispatch' : '' },
+        waName: { value: '' },
+        waContent: { value: '' },
+        mockWaBody: { textContent: '' },
         waTemplateSaveForm: { reset() {}, scrollIntoView() {} },
         waSavedTemplateKey: { value: '' },
         waSavedTemplateTitle: { value: '', focus() {} },
@@ -58,6 +63,7 @@ function createEditorHarness(saveResult = { success: true, message: 'Template sa
     };
     const requests = [];
     const toasts = [];
+    const appliedTemplates = [];
     let reloadCount = 0;
     const context = {
         URLSearchParams,
@@ -87,7 +93,9 @@ function createEditorHarness(saveResult = { success: true, message: 'Template sa
             },
         },
         DTWhatsApp: {
-            applyTemplate() {},
+            applyTemplate(...args) {
+                appliedTemplates.push(args);
+            },
             showToast(message, type) {
                 toasts.push({ message, type });
             },
@@ -98,8 +106,72 @@ function createEditorHarness(saveResult = { success: true, message: 'Template sa
         },
     };
     vm.runInNewContext(inlineScript, context);
-    return { context, editButton, deleteButton, fields, requests, toasts, getReloadCount: () => reloadCount };
+    return {
+        context,
+        editButton,
+        deleteButton,
+        fields,
+        requests,
+        toasts,
+        appliedTemplates,
+        getReloadCount: () => reloadCount,
+    };
 }
+
+test('the saved template preview initializes from the selected local record and handles an empty list', () => {
+    const populated = createEditorHarness();
+    assert.deepEqual(populated.appliedTemplates, [['waTplSelect', 'waContent', 'waName', 'mockWaBody']]);
+
+    const empty = createEditorHarness({ success: true }, false);
+    assert.deepEqual(empty.appliedTemplates, []);
+    assert.equal(empty.fields.mockWaBody.textContent, 'No saved template is available for preview.');
+});
+
+test('local template previews preserve unknown customer and order values without invented order data', () => {
+    const option = {
+        getAttribute(name) {
+            return name === 'data-content'
+                ? 'Hello {{customer_name}} from {{merchant_name}}. Order {{order_no}} total ₹{{amount}}.'
+                : '';
+        },
+    };
+    const fields = {
+        waTplSelect: { value: 'wa_dispatch', options: [option], selectedIndex: 0 },
+        waName: { value: '' },
+        waContent: { value: '' },
+        mockWaBody: { textContent: '' },
+    };
+    const context = {
+        document: {
+            getElementById(id) {
+                return fields[id] ?? null;
+            },
+            addEventListener() {},
+        },
+        window: {},
+    };
+    vm.runInNewContext(whatsappSource, context);
+    context.window.DTWhatsApp.applyTemplate('waTplSelect', 'waContent', 'waName', 'mockWaBody');
+
+    assert.equal(
+        fields.waContent.value,
+        "Hello {{customer_name}} from DT Brand's & Jai Hanuman Tex. Order {{order_no}} total ₹{{amount}}."
+    );
+    assert.equal(fields.mockWaBody.textContent, fields.waContent.value);
+
+    fields.waName.value = 'Anita';
+    context.window.DTWhatsApp.applyTemplate('waTplSelect', 'waContent', 'waName', 'mockWaBody');
+    assert.equal(
+        fields.waContent.value,
+        "Hello Anita from DT Brand's & Jai Hanuman Tex. Order {{order_no}} total ₹{{amount}}."
+    );
+});
+
+test('template preview contains no fixed recipient, phone, or sample order and has no dispatch submit handler', () => {
+    assert.doesNotMatch(pageSource, /Priya Sharma|98201 12345|DT-88921|DL8891234|waTo/);
+    assert.doesNotMatch(pageSource, /handleSendTestMessage|onsubmit="handleSendTestMessage/);
+    assert.match(pageSource, /Preview only\. Customer and order placeholders stay visible/);
+});
 
 test('editing a saved template loads its safe fields and preserves inactive state', () => {
     const { editButton, fields } = createEditorHarness();

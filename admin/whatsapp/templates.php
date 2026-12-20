@@ -174,41 +174,40 @@ $canDeleteTemplates = $canDeleteTemplates && $templateReadStatus === 'database';
                         <span class="adm-badge gold" style="font-size:11px;">Preview only</span>
                     </div>
 
-                    <form onsubmit="handleSendTestMessage(event)">
+                    <div class="wa-preview-composer">
                         <div class="adm-form-group" style="margin-bottom:12px;">
-                            <label class="adm-form-label" style="display:block; font-size:12px; font-weight:700; color:#334155; margin-bottom:4px;">Select saved template</label>
-                            <select id="waTplSelect" class="wa-select" style="width:100%; height:38px; border:1px solid #CBD5E1; border-radius:6px; font-size:13px; padding:0 10px; box-sizing:border-box;" onchange="DTWhatsApp.applyTemplate('waTplSelect', 'waContent', 'waName', 'mockWaBody')">
+                            <label for="waTplSelect" class="adm-form-label" style="display:block; font-size:12px; font-weight:700; color:#334155; margin-bottom:4px;">Select a saved template to preview</label>
+                            <select id="waTplSelect" class="wa-select" style="width:100%; height:38px; border:1px solid #CBD5E1; border-radius:6px; font-size:13px; padding:0 10px; box-sizing:border-box;" onchange="DTWhatsApp.applyTemplate('waTplSelect', 'waContent', 'waName', 'mockWaBody')" <?= $waTemplates === [] ? 'disabled aria-disabled="true"' : '' ?>>
+                                <?php if ($waTemplates === []): ?>
+                                    <option value="" selected disabled><?= $templateReadStatus === 'database' ? 'No saved WhatsApp templates' : 'Saved WhatsApp templates unavailable' ?></option>
+                                <?php else: ?>
                                 <?php foreach ($waTemplates as $t): ?>
-                                    <option value="<?= htmlspecialchars($t['template_key']) ?>" data-meta="<?= htmlspecialchars($t['meta_template_id'] ?: '') ?>" data-content="<?= htmlspecialchars($t['content']) ?>">
-                                        <?= htmlspecialchars($t['title']) ?> (<?= htmlspecialchars($t['meta_template_id'] ?: 'HSM') ?>)
+                                    <option value="<?= htmlspecialchars((string)($t['template_key'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" data-meta="<?= htmlspecialchars((string)($t['meta_template_id'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" data-content="<?= htmlspecialchars((string)($t['content'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
+                                        <?= htmlspecialchars((string)($t['title'] ?? 'Untitled template'), ENT_QUOTES, 'UTF-8') ?> — <?= (int)($t['is_active'] ?? 0) === 1 ? 'Active' : 'Inactive' ?> locally; Meta unverified
                                     </option>
                                 <?php endforeach; ?>
+                                <?php endif; ?>
                             </select>
+                            <p id="waTemplatePreviewHelp" style="margin:5px 0 0;color:#64748B;font-size:11px;">Preview only. Customer and order placeholders stay visible until real context is connected; no message is sent.</p>
                         </div>
 
-                        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px;">
-                            <div>
-                                <label class="adm-form-label" style="display:block; font-size:12px; font-weight:700; color:#334155; margin-bottom:4px;">Customer WhatsApp Number *</label>
-                                <input type="text" id="waTo" class="wa-input" value="+91 98201 12345" required style="width:100%; height:38px; border:1px solid #CBD5E1; border-radius:6px; padding:0 10px; font-size:13px; box-sizing:border-box;">
-                            </div>
-                            <div>
-                                <label class="adm-form-label" style="display:block; font-size:12px; font-weight:700; color:#334155; margin-bottom:4px;">Recipient Name</label>
-                                <input type="text" id="waName" class="wa-input" value="Priya Sharma (Surat Boutique)" style="width:100%; height:38px; border:1px solid #CBD5E1; border-radius:6px; padding:0 10px; font-size:13px; box-sizing:border-box;" oninput="DTWhatsApp.applyTemplate('waTplSelect', 'waContent', 'waName', 'mockWaBody')">
-                            </div>
+                        <div class="adm-form-group" style="margin-bottom:12px;">
+                            <label for="waName" class="adm-form-label" style="display:block; font-size:12px; font-weight:700; color:#334155; margin-bottom:4px;">Customer name for preview (optional)</label>
+                            <input type="text" id="waName" class="wa-input" autocomplete="off" placeholder="Enter a name to preview" <?= $waTemplates === [] ? 'disabled aria-disabled="true"' : '' ?> style="width:100%; height:38px; border:1px solid #CBD5E1; border-radius:6px; padding:0 10px; font-size:13px; box-sizing:border-box;" oninput="DTWhatsApp.applyTemplate('waTplSelect', 'waContent', 'waName', 'mockWaBody')">
                         </div>
 
                         <div class="adm-form-group" style="margin-bottom:14px;">
-                            <label class="adm-form-label" style="display:block; font-size:12px; font-weight:700; color:#334155; margin-bottom:4px;">Rendered WhatsApp Content (Synchronized)</label>
-                            <textarea id="waContent" class="wa-textarea" rows="4" required style="width:100%; border:1px solid #CBD5E1; border-radius:6px; padding:8px 10px; font-size:12.5px; box-sizing:border-box; resize:none;" oninput="DTWhatsApp.syncMockup('waContent', 'mockWaBody')">Namaste Priya Sharma! 🙏 Your order #DT-88921 for 2 handloom items (Total: ₹4,890) has been placed successfully with DT Brand's. Our master weavers are packaging your order.</textarea>
+                            <label for="waContent" class="adm-form-label" style="display:block; font-size:12px; font-weight:700; color:#334155; margin-bottom:4px;">Template content preview</label>
+                            <textarea id="waContent" class="wa-textarea" rows="4" readonly aria-describedby="waTemplatePreviewHelp" style="width:100%; border:1px solid #CBD5E1; border-radius:6px; padding:8px 10px; font-size:12.5px; box-sizing:border-box; resize:vertical;" oninput="DTWhatsApp.syncMockup('waContent', 'mockWaBody')"></textarea>
                         </div>
 
                         <div style="display:flex; justify-content:flex-end;">
-                            <button type="submit" id="btnDispatchWa" class="wa-btn-emerald" style="height:38px;" disabled title="Meta Cloud API dispatch is not configured">
+                            <button type="button" id="btnDispatchWa" class="wa-btn-emerald" style="height:38px;" disabled title="Meta Cloud API dispatch is not configured">
                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
                                 <span>Dispatch unavailable</span>
                             </button>
                         </div>
-                    </form>
+                    </div>
                 </div>
 
                 <!-- Phone Chat Frame Mockup -->
@@ -224,7 +223,7 @@ $canDeleteTemplates = $canDeleteTemplates && $templateReadStatus === 'database';
                         </div>
                         <div class="wa-phone-body">
                             <div class="wa-chat-bubble wa-bubble-sent">
-                                <div id="mockWaBody">Namaste Priya Sharma! 🙏 Your order #DT-88921 for 2 handloom items (Total: ₹4,890) has been placed successfully with DT Brand's. Our master weavers are packaging your order.</div>
+                                <div id="mockWaBody"><?= $waTemplates !== [] ? 'Loading the saved template preview…' : 'No saved template is available for preview.' ?></div>
                                 <div class="wa-bubble-time">
                                     <span>Just now</span>
                                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2.4"><path d="M18 6L7 17l-5-5"></path><path d="M22 10l-7.5 7.5L13 16"></path></svg>
@@ -424,6 +423,14 @@ document.querySelectorAll('[data-wa-delete-template]').forEach(button => {
     button.addEventListener('click', () => window.deleteWhatsAppTemplate(button));
 });
 
+const initialWhatsAppTemplate = document.getElementById('waTplSelect');
+if (initialWhatsAppTemplate && initialWhatsAppTemplate.value) {
+    DTWhatsApp.applyTemplate('waTplSelect', 'waContent', 'waName', 'mockWaBody');
+} else {
+    const previewBody = document.getElementById('mockWaBody');
+    if (previewBody) previewBody.textContent = 'No saved template is available for preview.';
+}
+
 window.deleteWhatsAppTemplate = function deleteWhatsAppTemplate(button) {
     const templateId = button && button.dataset ? button.dataset.waDeleteTemplate : '';
     if (!/^[1-9][0-9]{0,9}$/.test(templateId || '') || Number(templateId) > 2147483647) return;
@@ -498,49 +505,6 @@ window.handleSaveWhatsAppTemplate = function handleSaveWhatsAppTemplate(event) {
     });
 };
 
-function handleSendTestMessage(e) {
-    e.preventDefault();
-    const to = document.getElementById('waTo').value.trim();
-    const name = document.getElementById('waName').value.trim();
-    const cont = document.getElementById('waContent').value.trim();
-    const btn = document.getElementById('btnDispatchWa');
-
-    if (btn) {
-        btn.disabled = true;
-        btn.textContent = 'Dispatching via Cloud API…';
-    }
-
-    const params = new URLSearchParams();
-    params.append('action', 'send_message');
-    params.append('phone', to);
-    params.append('name', name);
-    params.append('message', cont);
-
-    window.dtAdminFetch('/api/whatsapp.php', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: params.toString()
-    })
-    .then(r => r.json())
-    .then(d => {
-        if (btn) {
-            btn.disabled = false;
-            btn.innerHTML = `<span>Dispatch unavailable</span>`;
-        }
-        if (d.success) {
-            DTWhatsApp.showToast('Message dispatch response received.', 'info');
-        } else {
-            DTWhatsApp.showToast(d.error || 'Failed to dispatch', 'error');
-        }
-    })
-    .catch(() => {
-        if (btn) {
-            btn.disabled = false;
-            btn.innerHTML = `<span>Dispatch unavailable</span>`;
-        }
-        DTWhatsApp.showToast('Message was not sent. The server could not be reached.', 'error');
-    });
-}
 </script>
 </body>
 </html>

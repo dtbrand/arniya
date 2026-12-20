@@ -85,11 +85,11 @@
             const input = document.getElementById(inputElementId);
             const target = document.getElementById(targetMockupId);
             if (input && target) {
-                target.textContent = input.value || 'Namaste! Type your message...';
+                target.textContent = input.value || 'Preview content will appear here.';
             }
         },
 
-        // ── Apply Pre-Approved Meta Template to Inputs ──
+        // ── Apply a Saved Local Template to the Preview ──
         applyTemplate: function(selectId, contentId, nameId, mockupId) {
             const sel = document.getElementById(selectId);
             if (!sel) return;
@@ -97,18 +97,11 @@
             if (!opt) return;
 
             const content = opt.getAttribute('data-content') || '';
-            const custName = (nameId && document.getElementById(nameId)) ? (document.getElementById(nameId).value || 'Valued Partner') : 'Valued Partner';
+            const custName = (nameId && document.getElementById(nameId)) ? document.getElementById(nameId).value.trim() : '';
 
             const rendered = content
-                .replace(/\{\{customer_name\}\}/g, custName)
-                .replace(/\{\{merchant_name\}\}/g, custName)
-                .replace(/\{\{order_no\}\}/g, 'DT-88921')
-                .replace(/\{\{amount\}\}/g, '4,890')
-                .replace(/\{\{item_count\}\}/g, '2')
-                .replace(/\{\{bale_qty\}\}/g, '25')
-                .replace(/\{\{courier\}\}/g, 'Delhivery Express')
-                .replace(/\{\{tracking_no\}\}/g, 'DL8891234')
-                .replace(/\{\{tracking_url\}\}/g, 'https://jaihanumantex.in/track');
+                .replace(/\{\{customer_name\}\}/g, custName || '{{customer_name}}')
+                .replace(/\{\{merchant_name\}\}/g, "DT Brand's & Jai Hanuman Tex");
 
             const contentElem = document.getElementById(contentId);
             if (contentElem) {
