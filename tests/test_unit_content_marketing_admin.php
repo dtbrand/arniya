@@ -297,7 +297,8 @@ assertTest(count($layout) === 2
     && HomepageSectionLayout::attributes($layout, 'unsafe_markup') === '',
     'Homepage renderer accepts only allowlisted keys with matching public template types');
 $homepageIndexSource = (string)file_get_contents(__DIR__ . '/../index.php');
-$homepageRenderWiring = str_contains($homepageIndexSource, 'ContentManager::getHomepageSections(false)')
+$homepageRenderWiring = str_contains($homepageIndexSource, 'use DTBrand\\HomepageSectionLayout;')
+    && str_contains($homepageIndexSource, 'ContentManager::getHomepageSections(false)')
     && str_contains($homepageIndexSource, 'data-homepage-layout-key')
     && str_contains($homepageIndexSource, 'homepage-section-slot');
 foreach (array_keys(HomepageSectionLayout::definitions()) as $homepageRenderKey) {

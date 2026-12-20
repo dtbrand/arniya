@@ -20,6 +20,7 @@ require_once __DIR__ . '/src/HomepageSectionLayout.php';
 require_once __DIR__ . '/src/BannerRenderer.php';
 
 use DTBrand\ProductCatalog;
+use DTBrand\HomepageSectionLayout;
 use DTBrand\Database;
 use DTBrand\Auth;
 use DTBrand\ContentManager;
