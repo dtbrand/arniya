@@ -235,7 +235,14 @@ if ($method === 'GET') {
 
         // ── Backup list ───────────────────────────────────
         case 'backup_list':
-            echo json_encode(['success' => true, 'available' => $sm->isDatabaseAvailable(), 'backups' => $sm->getBackupHistory()]);
+            $backupReadResult = $sm->getBackupHistoryReadResult();
+            echo json_encode([
+                'success' => true,
+                'available' => $backupReadResult['status'] === 'ok',
+                'read_status' => $backupReadResult['status'],
+                'database_available' => $sm->isDatabaseAvailable(),
+                'backups' => $backupReadResult['backups'],
+            ]);
             break;
 
         default:

@@ -19,9 +19,16 @@ $sm      = SystemManager::getInstance();
 $csrf    = $_SESSION['csrf_token'] ?? bin2hex(random_bytes(16));
 $_SESSION['csrf_token'] = $csrf;
 
-$backups = $sm->getBackupHistory();
-$backupDir = dirname(__DIR__, 2) . '/backups';
-$backupStoreAvailable = is_dir($backupDir) && is_readable($backupDir);
+$backupReadResult = $sm->getBackupHistoryReadResult();
+$backups = $backupReadResult['backups'];
+$backupStoreStatus = $backupReadResult['status'];
+$backupStoreAvailable = $backupStoreStatus === 'ok';
+$backupStoreMessage = match ($backupStoreStatus) {
+    'unsafe_path' => 'Backup directory is a symlink and was blocked for safety.',
+    'unreadable' => 'Backup directory exists but cannot be read by the application.',
+    'unavailable' => 'Backup directory is missing or unavailable.',
+    default => 'Backup directory is available.',
+};
 
 $totalSize = array_sum(array_column($backups, 'size_bytes'));
 if (!function_exists('fmtBytes')) {
@@ -81,7 +88,7 @@ $page_title    = 'Database Backups — DT Brand\'s';
                     <div class="sys-health-icon pass"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg></div>
                     <div class="sys-health-label">Total Backups</div>
                     <div class="sys-health-value"><?= $backupStoreAvailable ? count($backups) : 'N/A' ?></div>
-                    <div class="sys-health-meta"><?= $backupStoreAvailable ? 'Files currently indexed' : 'Backup directory unavailable' ?></div>
+                    <div class="sys-health-meta"><?= htmlspecialchars($backupStoreAvailable ? 'Files currently indexed' : $backupStoreMessage, ENT_QUOTES, 'UTF-8') ?></div>
                 </div>
                 <div class="sys-health-card <?= !empty($backups) ? 'pass' : 'warn' ?>">
                     <div class="sys-health-icon <?= !empty($backups) ? 'pass' : 'warn' ?>">
@@ -129,7 +136,7 @@ $page_title    = 'Database Backups — DT Brand\'s';
                         </thead>
                         <tbody>
                         <?php if (empty($backups)): ?>
-                            <tr><td colspan="7" style="padding:24px;text-align:center;color:#64748B;font-size:13px;"><?= $backupStoreAvailable ? 'No backups found. Run a backup when the database is available.' : 'Backup archive path is unavailable or unreadable.' ?></td></tr>
+                            <tr><td colspan="7" style="padding:24px;text-align:center;color:#64748B;font-size:13px;"><?= $backupStoreAvailable ? 'No backups found. Run a backup when the database is available.' : htmlspecialchars($backupStoreMessage, ENT_QUOTES, 'UTF-8') ?></td></tr>
                         <?php else: ?>
                         <?php foreach ($backups as $bk): ?>
                             <tr>

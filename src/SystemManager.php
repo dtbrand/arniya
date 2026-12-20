@@ -2797,6 +2797,32 @@ HTML;
     }
 
     /**
+     * Read backup history without treating an unsafe or unavailable archive
+     * directory as an empty, healthy backup store.
+     *
+     * @return array{status:string,backups:array<int,array<string,mixed>>}
+     */
+    public function getBackupHistoryReadResult(): array
+    {
+        $dir = dirname(__DIR__) . '/backups';
+        $status = $this->getBackupDirectoryReadStatus($dir);
+
+        return [
+            'status' => $status,
+            'backups' => $status === 'ok' ? $this->getBackupHistory() : [],
+        ];
+    }
+
+    /** @return 'ok'|'unsafe_path'|'unavailable'|'unreadable' */
+    private function getBackupDirectoryReadStatus(string $dir): string
+    {
+        if (is_link($dir)) return 'unsafe_path';
+        if (!is_dir($dir)) return 'unavailable';
+        if (!is_readable($dir)) return 'unreadable';
+        return 'ok';
+    }
+
+    /**
      * Toggle site maintenance mode
      */
     public function setMaintenanceMode(bool $enable, ?int $adminId = null): bool
