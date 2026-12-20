@@ -950,3 +950,9 @@
 - The account ledger still grouped historical orders by exact customer name when neither customer ID nor phone was recorded. Exact names are not unique identifiers and could combine separate businesses' balances.
 - The ledger now uses the saved customer ID when present, exact saved phone when available, and otherwise only the explicitly selected order. Added a regression that rejects customer-name history queries.
 - Validation: Admin Security suite (1,298/1,298), full PHPUnit (289 tests / 1,769 assertions), comprehensive admin suite (181/181), PHPStan (0 errors), changed-file PHP lint, and `git diff --check` passed.
+
+## 481. Preserve combined search and return-type filters
+
+- The RMA screen applied search and return-type filters independently. Each handler reset row visibility without considering the other active filter, so using both controls could display rows outside the selected type or erase valid search results.
+- Added shared filter state and a single row-visibility pass so type and text filters compose regardless of interaction order. Invalid type values fall back to All Types, and malformed search values clear safely. Added executable regression tests for filter composition and malformed inputs.
+- Validation: JavaScript unit tests (34/34), customer RMA suite (11/11), Admin Security suite (1,298/1,298), API Security suite (382/382), comprehensive admin suite (181/181), changed-page PHP lint, ESLint, and `git diff --check` passed.

@@ -39,6 +39,19 @@
     }
 
     let activeRmaId = null;
+    let currentSearchQuery = '';
+    let currentTypeFilter = 'all';
+
+    function applyReturnFilters() {
+        const rows = document.querySelectorAll('#rmaTableBody tr');
+        rows.forEach(row => {
+            const rowType = row.dataset.type || '';
+            const rowText = (row.textContent || '').toLowerCase();
+            const matchesType = currentTypeFilter === 'all' || rowType === currentTypeFilter;
+            const matchesSearch = !currentSearchQuery || rowText.includes(currentSearchQuery);
+            row.style.display = matchesType && matchesSearch ? '' : 'none';
+        });
+    }
 
     window.DT_RETURNS = {
         viewRmaDetails: function(returnId) {
@@ -200,24 +213,14 @@ DT Brand's & Jai Hanuman Tex`;
         },
 
         handleSearch: function(query) {
-            const q = query.trim().toLowerCase();
-            const rows = document.querySelectorAll('#rmaTableBody tr');
-            rows.forEach(row => {
-                const text = row.textContent.toLowerCase();
-                row.style.display = text.includes(q) ? '' : 'none';
-            });
+            currentSearchQuery = typeof query === 'string' ? query.trim().toLowerCase() : '';
+            applyReturnFilters();
         },
 
         filterByType: function(type) {
-            const rows = document.querySelectorAll('#rmaTableBody tr');
-            rows.forEach(row => {
-                const rowType = row.dataset.type;
-                if (type === 'all' || rowType === type) {
-                    row.style.display = '';
-                } else {
-                    row.style.display = 'none';
-                }
-            });
+            const allowedTypes = ['all', 'refund', 'replacement', 'store_credit'];
+            currentTypeFilter = typeof type === 'string' && allowedTypes.includes(type) ? type : 'all';
+            applyReturnFilters();
         },
 
         toggleColumnMenu: function(event) {
