@@ -302,8 +302,8 @@ it('Shipping methods page clearly presents read-only carrier configuration while
 
 $reviewApiSource = (string)file_get_contents(__DIR__ . '/../api/reviews.php');
 it('Review API validates CSRF for admin writes and public review submissions', substr_count($reviewApiSource, 'dt_api_require_csrf(') === 4 && str_contains($reviewApiSource, 'Customer Review Submission'));
-foreach (['index.php', 'pending.php', 'approved.php', 'rejected.php'] as $reviewPage) {
-    $reviewPageSource = (string)file_get_contents(__DIR__ . '/../admin/reviews/' . $reviewPage);
+foreach (['../admin/reviews/index.php', '../admin/reviews/pending.php', '../admin/reviews/approved.php', '../admin/reviews/rejected.php', '../admin/products/reviews/index.php', '../admin/products/reviews/pending.php'] as $reviewPage) {
+    $reviewPageSource = (string)file_get_contents(__DIR__ . '/' . $reviewPage);
     it("Review page {$reviewPage} uses the CSRF fetch helper for writes", str_contains($reviewPageSource, "window.dtAdminFetch('/api/reviews.php',") && !str_contains($reviewPageSource, "fetch('/api/reviews.php',"));
 }
 

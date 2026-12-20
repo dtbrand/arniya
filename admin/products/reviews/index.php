@@ -30,18 +30,23 @@ $active_subnav = "reviews";
 $reviews_list = [];
 $counts = ['all' => 0, 'approved' => 0, 'pending' => 0, 'rejected' => 0];
 $avgRating = null;
+$reviewReadStatus = 'unavailable';
 
 $pdoRev = Database::getConnection();
 if ($pdoRev !== null && !Database::isMockMode()) {
     try {
-        $reviews_list = Database::query(
+        $reviewsStmt = $pdoRev->prepare(
             'SELECT r.*, p.title AS product_title, p.sku AS product_sku
              FROM reviews r
              LEFT JOIN products p ON r.product_id = p.id
              ORDER BY r.id DESC
              LIMIT 200'
         );
-        $row = Database::fetchOne(
+        if (!($reviewsStmt instanceof \PDOStatement) || !$reviewsStmt->execute()) {
+            throw new \RuntimeException('Review list could not be read.');
+        }
+        $reviews_list = $reviewsStmt->fetchAll(\PDO::FETCH_ASSOC);
+        $countsStmt = $pdoRev->prepare(
             "SELECT
                 COUNT(*) AS total,
                 SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) AS approved,
@@ -50,21 +55,29 @@ if ($pdoRev !== null && !Database::isMockMode()) {
                 AVG(CASE WHEN status = 'approved' THEN rating END) AS avg_rating
              FROM reviews"
         );
-        if ($row) {
-            $counts['all'] = (int)($row['total'] ?? 0);
-            $counts['approved'] = (int)($row['approved'] ?? 0);
-            $counts['pending'] = (int)($row['pending'] ?? 0);
-            $counts['rejected'] = (int)($row['rejected'] ?? 0);
-            $avgRating = $row['avg_rating'] !== null ? round((float)$row['avg_rating'], 2) : null;
+        if (!($countsStmt instanceof \PDOStatement) || !$countsStmt->execute()) {
+            throw new \RuntimeException('Review counts could not be read.');
         }
+        $row = $countsStmt->fetch(\PDO::FETCH_ASSOC);
+        if (!is_array($row)) throw new \RuntimeException('Review counts could not be read.');
+        $counts['all'] = (int)($row['total'] ?? 0);
+        $counts['approved'] = (int)($row['approved'] ?? 0);
+        $counts['pending'] = (int)($row['pending'] ?? 0);
+        $counts['rejected'] = (int)($row['rejected'] ?? 0);
+        $avgRating = $row['avg_rating'] !== null ? round((float)$row['avg_rating'], 2) : null;
+        $reviewReadStatus = 'database';
     } catch (\Throwable $e) {
         $reviews_list = [];
+        $reviewReadStatus = 'query_error';
     }
 }
+$reviewReadAvailable = $reviewReadStatus === 'database';
 
 $avgText = $avgRating !== null ? number_format($avgRating, 2) . ' / 5.0' : '—';
-$statusFilter = trim((string)($_GET['status'] ?? ''));
-if ($statusFilter !== '' && in_array(strtolower($statusFilter), ['approved', 'pending', 'rejected'], true)) {
+$rawStatusFilter = $_GET['status'] ?? '';
+$statusFilter = is_string($rawStatusFilter) ? trim($rawStatusFilter) : '';
+if (!in_array(strtolower($statusFilter), ['', 'approved', 'pending', 'rejected'], true)) $statusFilter = '';
+if ($statusFilter !== '') {
     $reviews_list = array_values(array_filter($reviews_list, static function (array $r) use ($statusFilter): bool {
         return strtolower((string)($r['status'] ?? '')) === strtolower($statusFilter);
     }));
@@ -128,7 +141,7 @@ if ($statusFilter !== '' && in_array(strtolower($statusFilter), ['approved', 'pe
                 <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
                     <h1 class="wp-heading-inline" style="font-size:22px; font-weight:800; color:#181512; margin:0;">Product Reviews &amp; Ratings</h1>
                     <span class="adm-badge gold" style="font-weight:700; font-size:11px; padding:3px 8px; display:inline-flex; align-items:center; gap:4px;"><svg width="11" height="11" viewBox="0 0 24 24" fill="#D4AF37" stroke="#8A681F" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><span><?php echo htmlspecialchars($avgText); ?> Average</span></span>
-                    <span class="adm-badge" style="background:#FAF5E8; border:1px solid #D4AF37; color:#8A681F; font-weight:700; font-size:11px;"><?php echo (int)$counts['approved']; ?> Approved</span>
+                    <span class="adm-badge" style="background:#FAF5E8; border:1px solid #D4AF37; color:#8A681F; font-weight:700; font-size:11px;"><?php echo $reviewReadAvailable ? (int)$counts['approved'] . ' Approved' : 'N/A'; ?></span>
                 </div>
 
                 <div style="display:flex; align-items:center; gap:8px;">
@@ -136,12 +149,18 @@ if ($statusFilter !== '' && in_array(strtolower($statusFilter), ['approved', 'pe
                         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
                         <span>Back to Products</span>
                     </a>
-                    <button type="button" class="dt-btn dt-btn-gold" onclick="openAddReviewModal()" style="padding:0 14px; height:32px; font-size:12.5px; font-weight:800; display:inline-flex; align-items:center; gap:6px;">
+                    <button type="button" class="dt-btn dt-btn-gold" onclick="openAddReviewModal()" <?= $reviewReadAvailable ? '' : 'disabled aria-disabled="true" title="Review database is unavailable"' ?> style="padding:0 14px; height:32px; font-size:12.5px; font-weight:800; display:inline-flex; align-items:center; gap:6px;">
                         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.8"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
                         <span>Add Manual Review</span>
                     </button>
                 </div>
             </div>
+
+            <?php if (!$reviewReadAvailable): ?>
+            <div role="alert" class="adm-alert" style="margin:0 0 14px;padding:12px 16px;border:1px solid #FECACA;border-radius:10px;background:#FEF2F2;color:#991B1B;font-weight:600;">
+                <?= $reviewReadStatus === 'query_error' ? 'Review records could not be read. Counts and the empty state are unavailable; refresh after storage is repaired.' : 'Review storage is unavailable. Counts and the review list have not been confirmed.' ?>
+            </div>
+            <?php endif; ?>
 
             <!-- 2. KPI Metrics Ribbon — live counts -->
             <div class="dt-kpi-ribbon">
@@ -160,7 +179,7 @@ if ($statusFilter !== '' && in_array(strtolower($statusFilter), ['approved', 'pe
                     </div>
                     <div>
                         <div style="font-size:11px; color:#646970; font-weight:600;">APPROVED &amp; LIVE</div>
-                        <div style="font-size:17px; font-weight:800; color:#15803D;"><?php echo (int)$counts['approved']; ?> Reviews</div>
+                        <div style="font-size:17px; font-weight:800; color:#15803D;"><?php echo $reviewReadAvailable ? (int)$counts['approved'] . ' Reviews' : 'N/A'; ?></div>
                     </div>
                 </div>
                 <div class="dt-kpi-card">
@@ -169,7 +188,7 @@ if ($statusFilter !== '' && in_array(strtolower($statusFilter), ['approved', 'pe
                     </div>
                     <div>
                         <div style="font-size:11px; color:#646970; font-weight:600;">PENDING MODERATION</div>
-                        <div style="font-size:17px; font-weight:800; color:#B45309;"><?php echo (int)$counts['pending']; ?> Waiting</div>
+                        <div style="font-size:17px; font-weight:800; color:#B45309;"><?php echo $reviewReadAvailable ? (int)$counts['pending'] . ' Waiting' : 'N/A'; ?></div>
                     </div>
                 </div>
                 <div class="dt-kpi-card">
@@ -178,17 +197,17 @@ if ($statusFilter !== '' && in_array(strtolower($statusFilter), ['approved', 'pe
                     </div>
                     <div>
                         <div style="font-size:11px; color:#646970; font-weight:600;">REJECTED</div>
-                        <div style="font-size:17px; font-weight:800; color:#B91C1C;"><?php echo (int)$counts['rejected']; ?></div>
+                        <div style="font-size:17px; font-weight:800; color:#B91C1C;"><?php echo $reviewReadAvailable ? (int)$counts['rejected'] : 'N/A'; ?></div>
                     </div>
                 </div>
             </div>
 
             <!-- 3. Status filter tabs -->
             <ul class="wp-subsubsub" style="margin-bottom:12px;">
-                <li><a href="/admin/products/reviews/" class="<?php echo $statusFilter === '' ? 'current' : ''; ?>">All <span class="count">(<?php echo (int)$counts['all']; ?>)</span></a> <span class="sep">|</span></li>
-                <li><a href="/admin/products/reviews/?status=approved" class="<?php echo strtolower($statusFilter) === 'approved' ? 'current' : ''; ?>">Approved <span class="count">(<?php echo (int)$counts['approved']; ?>)</span></a> <span class="sep">|</span></li>
-                <li><a href="/admin/products/reviews/?status=pending" class="<?php echo strtolower($statusFilter) === 'pending' ? 'current' : ''; ?>">Pending <span class="count">(<?php echo (int)$counts['pending']; ?>)</span></a> <span class="sep">|</span></li>
-                <li><a href="/admin/products/reviews/?status=rejected" class="<?php echo strtolower($statusFilter) === 'rejected' ? 'current' : ''; ?>">Rejected <span class="count">(<?php echo (int)$counts['rejected']; ?>)</span></a></li>
+                <li><a href="/admin/products/reviews/" class="<?php echo $statusFilter === '' ? 'current' : ''; ?>">All <span class="count">(<?php echo $reviewReadAvailable ? (int)$counts['all'] : 'N/A'; ?>)</span></a> <span class="sep">|</span></li>
+                <li><a href="/admin/products/reviews/?status=approved" class="<?php echo strtolower($statusFilter) === 'approved' ? 'current' : ''; ?>">Approved <span class="count">(<?php echo $reviewReadAvailable ? (int)$counts['approved'] : 'N/A'; ?>)</span></a> <span class="sep">|</span></li>
+                <li><a href="/admin/products/reviews/?status=pending" class="<?php echo strtolower($statusFilter) === 'pending' ? 'current' : ''; ?>">Pending <span class="count">(<?php echo $reviewReadAvailable ? (int)$counts['pending'] : 'N/A'; ?>)</span></a> <span class="sep">|</span></li>
+                <li><a href="/admin/products/reviews/?status=rejected" class="<?php echo strtolower($statusFilter) === 'rejected' ? 'current' : ''; ?>">Rejected <span class="count">(<?php echo $reviewReadAvailable ? (int)$counts['rejected'] : 'N/A'; ?>)</span></a></li>
             </ul>
 
             <!-- 4. Bulk actions toolbar -->
@@ -200,7 +219,7 @@ if ($statusFilter !== '' && in_array(strtolower($statusFilter), ['approved', 'pe
                         <option value="reject">Reject Selected</option>
                         <option value="delete">Delete Selected</option>
                     </select>
-                    <button type="button" class="dt-btn dt-btn-pale" onclick="handleBulkReviewAction()" style="height:34px; font-size:12px; font-weight:700; padding:0 12px;">Apply</button>
+                    <button type="button" class="dt-btn dt-btn-pale" id="bulkReviewApply" onclick="handleBulkReviewAction()" <?= $reviewReadAvailable ? '' : 'disabled aria-disabled="true" title="Review database is unavailable"' ?> style="height:34px; font-size:12px; font-weight:700; padding:0 12px;">Apply</button>
                 </div>
                 <div class="wp-search-box" style="display:flex; align-items:center; gap:6px;">
                     <input type="text" id="reviewSearchInput" class="wp-search-input" placeholder="Search customer, review text..." style="height:34px; padding-left:12px; width:220px; font-size:12px; border:1px solid #c3c4c7; border-radius:4px; outline:none;" oninput="searchReviews(this.value)">
@@ -224,7 +243,7 @@ if ($statusFilter !== '' && in_array(strtolower($statusFilter), ['approved', 'pe
                     </thead>
                     <tbody id="reviewsTableBody">
                     <?php if (empty($reviews_list)): ?>
-                        <tr><td colspan="7" style="padding:24px; text-align:center; color:#64748B;">No reviews<?php echo $statusFilter !== '' ? ' with status "' . htmlspecialchars($statusFilter) . '"' : ''; ?> yet. Customer reviews submitted on the product page land here for moderation.</td></tr>
+                        <tr><td colspan="7" style="padding:24px; text-align:center; color:#64748B;"><?= !$reviewReadAvailable ? 'Review data is unavailable; an empty list cannot be confirmed.' : 'No reviews' . ($statusFilter !== '' ? ' with status "' . htmlspecialchars($statusFilter) . '"' : '') . ' yet. Customer reviews submitted on the product page land here for moderation.' ?></td></tr>
                     <?php else: ?>
                         <?php foreach ($reviews_list as $rev): ?>
                         <?php
@@ -270,24 +289,24 @@ if ($statusFilter !== '' && in_array(strtolower($statusFilter), ['approved', 'pe
                             </td>
                             <td style="padding:12px 10px; vertical-align:top;">
                                 <?php if ($status === 'approved'): ?>
-                                <span class="adm-badge" style="background:#DCFCE7; color:#15803D; font-weight:700; font-size:11px; padding:3px 8px; border-radius:12px;">Approved</span>
+                                <span class="adm-badge" data-review-status-badge style="background:#DCFCE7; color:#15803D; font-weight:700; font-size:11px; padding:3px 8px; border-radius:12px;">Approved</span>
                                 <?php elseif ($status === 'pending'): ?>
-                                <span class="adm-badge" style="background:#FEF3C7; color:#B45309; font-weight:700; font-size:11px; padding:3px 8px; border-radius:12px;">Pending</span>
+                                <span class="adm-badge" data-review-status-badge style="background:#FEF3C7; color:#B45309; font-weight:700; font-size:11px; padding:3px 8px; border-radius:12px;">Pending</span>
                                 <?php else: ?>
-                                <span class="adm-badge" style="background:#FEE2E2; color:#B91C1C; font-weight:700; font-size:11px; padding:3px 8px; border-radius:12px;">Rejected</span>
+                                <span class="adm-badge" data-review-status-badge style="background:#FEE2E2; color:#B91C1C; font-weight:700; font-size:11px; padding:3px 8px; border-radius:12px;">Rejected</span>
                                 <?php endif; ?>
                             </td>
                             <td style="padding:12px 12px; vertical-align:top; text-align:right;">
                                 <div style="display:flex; flex-direction:column; gap:5px; align-items:flex-end;">
                                     <?php if ($status !== 'approved'): ?>
-                                    <button type="button" class="dt-action-pill" style="background:#DCFCE7; border-color:#86EFAC; color:#15803D;" onclick="moderateReview(<?= (int)$rid ?>, 'approve')">
+                                    <button type="button" class="dt-action-pill" data-review-action="approve" style="background:#DCFCE7; border-color:#86EFAC; color:#15803D;" onclick="moderateReview(<?= (int)$rid ?>, 'approve', this)">
                                         <span>Approve</span>
                                     </button>
                                     <?php endif; ?>
                                     <button type="button" class="dt-action-pill" style="background:#EFF6FF; border-color:#93C5FD; color:#1D4ED8;" onclick="openReplyModal(<?= (int)$rid ?>, <?= htmlspecialchars(json_encode((string)(string)($rev['customer_name'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>)">
                                         <span>Reply</span>
                                     </button>
-                                    <button type="button" class="dt-action-pill" style="background:#FEF2F2; border-color:#FECACA; color:#DC2626;" onclick="moderateReview(<?= (int)$rid ?>, 'delete')">
+                                    <button type="button" class="dt-action-pill" style="background:#FEF2F2; border-color:#FECACA; color:#DC2626;" onclick="moderateReview(<?= (int)$rid ?>, 'delete', this)">
                                         <span>Trash</span>
                                     </button>
                                 </div>
@@ -387,6 +406,8 @@ if ($statusFilter !== '' && in_array(strtolower($statusFilter), ['approved', 'pe
 </div>
 
 <script>
+const reviewStatusFilter = <?= json_encode(strtolower($statusFilter), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>;
+
 function searchReviews(q) {
     const term = (q || '').toLowerCase().trim();
     document.querySelectorAll('#reviewsTableBody tr').forEach(r => {
@@ -398,26 +419,48 @@ function toggleSelectAllReviews(master) {
     document.querySelectorAll('.review-row-check').forEach(c => { c.checked = master.checked; });
 }
 
-function moderateReview(id, action) {
-    const doAction = function() {
+async function requestReviewApi(body, json = false) {
+    const options = { method: 'POST', body };
+    if (json) options.headers = { 'Content-Type': 'application/json' };
+    const response = await window.dtAdminFetch('/api/reviews.php', options);
+    let data;
+    try {
+        data = await response.json();
+    } catch {
+        throw new Error('The server returned an unreadable review response.');
+    }
+    return { response, data };
+}
+
+async function sendReviewAction(body) {
+    const { response, data } = await requestReviewApi(body);
+    if (!response.ok || !data || data.success !== true) {
+        throw new Error(data?.message || 'The review action was not confirmed.');
+    }
+    return data;
+}
+
+function reviewActionError(error, fallback) {
+    if (typeof window.showToast === 'function') window.showToast(error?.message || fallback, 'error');
+}
+
+function moderateReview(id, action, button = null) {
+    const doAction = async function() {
+        if (button) button.disabled = true;
         const params = new URLSearchParams();
         params.append('action', action);
         params.append('id', id);
-        fetch('/api/reviews.php', { method: 'POST', body: params, credentials: 'same-origin' })
-            .then(r => r.json())
-            .then(data => {
-                if (data && data.success === false) {
-                    if (typeof window.showToast === 'function') window.showToast(data.message || 'Action failed', 'error');
-                    return;
-                }
-                const row = document.getElementById('review-row-' + id);
-                if (row) row.remove();
-                if (typeof window.showToast === 'function') window.showToast('Review ' + action + 'd successfully', 'success');
-                setTimeout(() => window.location.reload(), 400);
-            })
-            .catch(() => {
-                if (typeof window.showToast === 'function') window.showToast('Could not reach the server', 'error');
-            });
+        try {
+            const data = await sendReviewAction(params);
+            const row = document.getElementById('review-row-' + id);
+            if (row) row.remove();
+            if (typeof window.showToast === 'function') window.showToast(data.message || 'Review updated.', 'success');
+            setTimeout(() => window.location.reload(), 500);
+        } catch (error) {
+            reviewActionError(error, 'Review action could not be confirmed.');
+        } finally {
+            if (button) button.disabled = false;
+        }
     };
 
     if (action === 'delete') {
@@ -431,44 +474,106 @@ function moderateReview(id, action) {
             );
             return;
         }
+        reviewActionError(new Error('Delete confirmation is unavailable. The review was not deleted.'), 'Delete confirmation is unavailable.');
+        return;
     }
     doAction();
 }
 
-function handleBulkReviewAction() {
+async function handleBulkReviewAction() {
     const action = document.getElementById('bulkReviewActionSelect')?.value;
-    if (!action) return;
+    if (!['approve', 'reject', 'delete'].includes(action)) {
+        if (typeof window.showToast === 'function') window.showToast('Choose a supported review action.', 'warning');
+        return;
+    }
     const ids = Array.from(document.querySelectorAll('.review-row-check:checked')).map(c => c.value);
     if (ids.length === 0) {
         if (typeof window.showToast === 'function') window.showToast('Select at least one review', 'warning');
         return;
     }
 
-    const doBulk = function() {
-        let done = 0;
-        ids.forEach(id => {
-            const params = new URLSearchParams();
-            params.append('action', action === 'unapprove' ? 'reject' : action);
-            params.append('id', id);
-            fetch('/api/reviews.php', { method: 'POST', body: params, credentials: 'same-origin' })
-                .then(() => { if (++done === ids.length) window.location.reload(); })
-                .catch(() => { if (++done === ids.length) window.location.reload(); });
-        });
-    };
+    if (ids.length > 100) {
+        if (typeof window.showToast === 'function') window.showToast('Select no more than 100 reviews per batch.', 'warning');
+        return;
+    }
 
     if (action === 'delete') {
         if (window.DTProducts && typeof window.DTProducts.confirmModal === 'function') {
             window.DTProducts.confirmModal(
                 'Bulk Delete Reviews',
                 'Delete ' + ids.length + ' reviews permanently?',
-                doBulk,
+                () => runBulkReviewAction(action, ids),
                 'Delete Permanently',
                 true
             );
             return;
         }
+        reviewActionError(new Error('Delete confirmation is unavailable. No reviews were deleted.'), 'Delete confirmation is unavailable.');
+        return;
     }
-    doBulk();
+    await runBulkReviewAction(action, ids);
+}
+
+async function runBulkReviewAction(action, ids) {
+    const applyButton = document.getElementById('bulkReviewApply');
+    if (applyButton) applyButton.disabled = true;
+    try {
+        if (action === 'delete') {
+            const results = await Promise.all(ids.map(async id => {
+                const params = new URLSearchParams();
+                params.append('action', 'delete');
+                params.append('id', id);
+                try {
+                    await sendReviewAction(params);
+                    return { id, success: true };
+                } catch (error) {
+                    return { id, success: false, message: error?.message || 'Delete failed.' };
+                }
+            }));
+            const deleted = results.filter(result => result.success);
+            deleted.forEach(result => document.getElementById('review-row-' + result.id)?.remove());
+            if (deleted.length === ids.length) {
+                if (typeof window.showToast === 'function') window.showToast('Deleted ' + deleted.length + ' review(s).', 'success');
+                setTimeout(() => window.location.reload(), 500);
+            } else if (typeof window.showToast === 'function') {
+                window.showToast('Deleted ' + deleted.length + ' of ' + ids.length + ' reviews. Failed rows remain selected and visible.', 'error');
+            }
+            return;
+        }
+
+        const batchAction = action === 'approve' ? 'batch_approve' : 'batch_reject';
+        const { response, data } = await requestReviewApi(JSON.stringify({ action: batchAction, ids }), true);
+        if (!response.ok || !data || !Array.isArray(data.updated_ids) || !Array.isArray(data.failed_ids)) {
+            throw new Error(data?.message || 'The review batch action could not be confirmed.');
+        }
+        const nextStatus = action === 'approve' ? 'approved' : 'rejected';
+        data.updated_ids.forEach(rawId => {
+            const id = String(rawId);
+            const row = document.getElementById('review-row-' + id);
+            if (!row) return;
+            row.dataset.status = nextStatus;
+            const badge = row.querySelector('[data-review-status-badge]');
+            if (badge) {
+                badge.textContent = nextStatus === 'approved' ? 'Approved' : 'Rejected';
+                badge.style.background = nextStatus === 'approved' ? '#DCFCE7' : '#FEE2E2';
+                badge.style.color = nextStatus === 'approved' ? '#15803D' : '#B91C1C';
+            }
+            const checkbox = row.querySelector('.review-row-check');
+            if (checkbox) checkbox.checked = false;
+            if (nextStatus === 'approved') row.querySelector('[data-review-action="approve"]')?.remove();
+            if (reviewStatusFilter && reviewStatusFilter !== nextStatus) row.remove();
+        });
+        if (data.success === true && data.failed_ids.length === 0) {
+            if (typeof window.showToast === 'function') window.showToast(data.message || 'Review batch completed.', 'success');
+            setTimeout(() => window.location.reload(), 500);
+        } else if (typeof window.showToast === 'function') {
+            window.showToast(data.message || ('Updated ' + data.updated_ids.length + ' reviews; ' + data.failed_ids.length + ' failed.'), 'error');
+        }
+    } catch (error) {
+        reviewActionError(error, 'Review batch action failed.');
+    } finally {
+        if (applyButton) applyButton.disabled = false;
+    }
 }
 
 function openAddReviewModal() {
@@ -481,7 +586,7 @@ function closeAddReviewModal() {
     if (m) m.style.display = 'none';
 }
 
-function submitNewReview() {
+async function submitNewReview() {
     const name = document.getElementById('revCustName').value.trim();
     const productId = parseInt(document.getElementById('revProductId').value, 10);
     const text = document.getElementById('revComment').value.trim();
@@ -496,10 +601,14 @@ function submitNewReview() {
     params.append('review_title', document.getElementById('revHeadline').value.trim());
     params.append('review_text', text);
     params.append('verified_buyer', document.getElementById('revVerified').value);
-    fetch('/api/reviews.php', { method: 'POST', body: params, credentials: 'same-origin' })
-        .then(r => r.json())
-        .then(() => { window.location.reload(); })
-        .catch(() => window.location.reload());
+    try {
+        const data = await sendReviewAction(params);
+        if (typeof window.showToast === 'function') window.showToast(data.message || 'Review saved.', 'success');
+        closeAddReviewModal();
+        setTimeout(() => window.location.reload(), 500);
+    } catch (error) {
+        reviewActionError(error, 'The review was not saved.');
+    }
 }
 
 function openReplyModal(id, cust) {
@@ -514,7 +623,7 @@ function closeReplyModal() {
     if (m) m.style.display = 'none';
 }
 
-function submitReply() {
+async function submitReply() {
     const id = document.getElementById('replyReviewId').value;
     const reply = document.getElementById('replyContent').value.trim();
     if (!reply) {
@@ -525,10 +634,14 @@ function submitReply() {
     params.append('action', 'reply');
     params.append('id', id);
     params.append('reply', reply);
-    fetch('/api/reviews.php', { method: 'POST', body: params, credentials: 'same-origin' })
-        .then(r => r.json())
-        .then(() => window.location.reload())
-        .catch(() => window.location.reload());
+    try {
+        const data = await sendReviewAction(params);
+        if (typeof window.showToast === 'function') window.showToast(data.message || 'Store reply published.', 'success');
+        closeReplyModal();
+        setTimeout(() => window.location.reload(), 500);
+    } catch (error) {
+        reviewActionError(error, 'The store reply was not saved.');
+    }
 }
 </script>
 <script src="/admin/assets/js/admin.js?v=<?php echo time(); ?>"></script>

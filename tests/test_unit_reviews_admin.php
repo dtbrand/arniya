@@ -34,6 +34,7 @@ class ReviewsAdminUnitTest
         $this->testModerationStateTransitions();
         $this->testStoreReplyPublishing();
         $this->testBatchModeration();
+        $this->testProductReviewRouteContracts();
         $this->testAuditTrailLogging();
         $this->testReviewOwnershipSafeguards();
         $this->testDualRelativeAdminguardOnAdminPages();
@@ -225,7 +226,7 @@ class ReviewsAdminUnitTest
 
     private function testAuditTrailLogging(): void
     {
-        echo "\n10. Testing Moderation Audit Trail Logging...\n";
+        echo "\n11. Testing Moderation Audit Trail Logging...\n";
         $logs = ReviewManager::getAuditLogs(20);
         $this->assert(!empty($logs), "Audit logs are retrieved");
         $firstLog = $logs[0];
@@ -234,9 +235,34 @@ class ReviewsAdminUnitTest
         $this->assert(isset($firstLog['created_at']), "Audit log contains created_at timestamp");
     }
 
+    private function testProductReviewRouteContracts(): void
+    {
+        echo "\n10. Testing Product Review Route Error and CSRF Contracts...\n";
+        $indexPage = (string)file_get_contents(__DIR__ . '/../admin/products/reviews/index.php');
+        $pendingPage = (string)file_get_contents(__DIR__ . '/../admin/products/reviews/pending.php');
+
+        $this->assert(str_contains($indexPage, 'window.dtAdminFetch(\'/api/reviews.php\'')
+            && str_contains($pendingPage, 'window.dtAdminFetch(\'/api/reviews.php\'')
+            && !str_contains($indexPage, "fetch('/api/reviews.php'")
+            && !str_contains($pendingPage, "fetch('/api/reviews.php'"), 'Both product review routes attach the shared CSRF header for mutations');
+        $this->assert(str_contains($indexPage, 'data.success !== true')
+            && str_contains($pendingPage, 'data.success !== true')
+            && str_contains($indexPage, 'if (!response.ok')
+            && str_contains($pendingPage, '!response.ok'), 'Both review routes require a successful HTTP and JSON response before updating the UI');
+        $this->assert(str_contains($indexPage, '$reviewReadStatus = \'query_error\'')
+            && str_contains($indexPage, '$reviewReadAvailable')
+            && str_contains($indexPage, 'Review data is unavailable')
+            && str_contains($pendingPage, '$pendingReadStatus = \'query_error\'')
+            && str_contains($pendingPage, 'queue cannot be confirmed empty'), 'Review storage failures remain distinct from a confirmed empty queue');
+        $this->assert(str_contains($indexPage, 'submitNewReview()')
+            && str_contains($indexPage, 'The review was not saved.')
+            && str_contains($indexPage, 'The store reply was not saved.')
+            && str_contains($indexPage, 'Delete confirmation is unavailable. The review was not deleted.'), 'Failed review submissions preserve form state and destructive actions fail closed');
+    }
+
     private function testReviewOwnershipSafeguards(): void
     {
-        echo "\n11. Testing Review Ownership & Submission Safeguards...\n";
+        echo "\n12. Testing Review Ownership & Submission Safeguards...\n";
         // Public submission must be forced to pending and cannot inject verified_buyer=1
         $publicSubmission = [
             'product_id' => 1,
@@ -266,7 +292,7 @@ class ReviewsAdminUnitTest
 
     private function testDualRelativeAdminguardOnAdminPages(): void
     {
-        echo "\n12. Testing Dual Relative Adminguard Fallback on Admin Pages...\n";
+        echo "\n13. Testing Dual Relative Adminguard Fallback on Admin Pages...\n";
         $pages = [
             __DIR__ . '/../admin/reviews/index.php',
             __DIR__ . '/../admin/reviews/pending.php',
@@ -287,7 +313,7 @@ class ReviewsAdminUnitTest
 
     private function testRealVectorSvgStandardNoEmojis(): void
     {
-        echo "\n13. Testing 100% Real Vector SVG Standard & Zero Emojis...\n";
+        echo "\n14. Testing 100% Real Vector SVG Standard & Zero Emojis...\n";
         $pages = [
             __DIR__ . '/../admin/reviews/index.php',
             __DIR__ . '/../admin/reviews/pending.php',
@@ -312,7 +338,7 @@ class ReviewsAdminUnitTest
 
     private function testRupeeCurrencyMandateNoDollarSigns(): void
     {
-        echo "\n14. Testing Indian Rupee Standard (Zero Dollar Signs)...\n";
+        echo "\n15. Testing Indian Rupee Standard (Zero Dollar Signs)...\n";
         $pages = [
             __DIR__ . '/../admin/reviews/index.php',
             __DIR__ . '/../admin/reviews/pending.php',
@@ -332,7 +358,7 @@ class ReviewsAdminUnitTest
 
     private function testReviewExportCountAndAvailability(): void
     {
-        echo "\n15. Testing Review Export Count and Availability...\n";
+        echo "\n16. Testing Review Export Count and Availability...\n";
         $pdo = new \PDO('sqlite::memory:');
         $pdo->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
         $pdo->exec("CREATE TABLE products (id INTEGER PRIMARY KEY, title TEXT, sku TEXT, customer_price REAL, retail_price REAL);
