@@ -18,9 +18,21 @@ require_once __DIR__ . '/../../src/DeveloperManager.php';
 use DTBrand\DeveloperManager;
 
 $dev = DeveloperManager::getInstance();
-$filterStatus = $_GET['status'] ?? 'all';
-$filterGateway = $_GET['gateway'] ?? 'all';
-$filterDirection = $_GET['direction'] ?? 'all';
+$rawFilterStatus = $_GET['status'] ?? 'all';
+$rawFilterGateway = $_GET['gateway'] ?? 'all';
+$rawFilterDirection = $_GET['direction'] ?? 'all';
+$filterStatus = is_string($rawFilterStatus)
+    && in_array($rawFilterStatus, ['all', 'received', 'processing', 'processed', 'pending', 'delivered', 'failed'], true)
+    ? $rawFilterStatus
+    : 'all';
+$filterGateway = is_string($rawFilterGateway)
+    && preg_match('/^(?:all|[a-zA-Z0-9_-]{1,50})$/D', $rawFilterGateway) === 1
+    ? $rawFilterGateway
+    : 'all';
+$filterDirection = is_string($rawFilterDirection)
+    && in_array($rawFilterDirection, ['all', 'inbound', 'outbound'], true)
+    ? $rawFilterDirection
+    : 'all';
 
 $webhooks = $dev->getWebhookEvents([
     'status' => $filterStatus,

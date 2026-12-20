@@ -818,3 +818,9 @@
 - The webhook HMAC tool offered a Custom provider with the standard raw-body hex digest and `X-Signature` header, but the API gateway allowlist rejected `custom` with HTTP 400.
 - Added `custom` to the API allowlist and covered both its expected signature/header and continued rejection of unknown gateway values through unit and API-security tests.
 - Validation: Developer admin suite (68/68), API Security suite (371/371), PHPStan (0 errors), changed-file PHP lint, and `git diff --check` passed.
+
+## 459. Validate Developer Console page filters before database access
+
+- The queue page passed raw `$_GET['status']` into a string-typed service method, so array-shaped query input could cause a TypeError. Webhook page filters also reached database code without scalar and allowlist checks.
+- Queue status now accepts only the five supported values. Webhook status and direction use explicit allowlists, and gateway values must match the API's bounded slug format. Invalid or array-shaped values safely fall back to `all` before reads.
+- Validation: Developer admin suite (69/69), PHPStan (0 errors), changed-file PHP lint, and `git diff --check` passed.

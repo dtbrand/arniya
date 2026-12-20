@@ -96,6 +96,14 @@ assertTest('Developer queue UI disables unavailable execution and retry controls
         && str_contains($developerQueueSource, 'getQueueReadStatus()')
         && str_contains($developerQueueSource, "['unavailable', 'query_error']")
         && !str_contains($developerQueueSource, 'Database::isMockMode()'));
+assertTest('Developer queue and webhook pages normalize malformed GET filters before reading records',
+    str_contains($developerQueueSource, '$rawFilterStatus = $_GET[\'status\'] ?? \'all\';')
+        && str_contains($developerQueueSource, 'is_string($rawFilterStatus)')
+        && str_contains($developerQueueSource, "['all', 'pending', 'running', 'completed', 'failed']")
+        && str_contains($developerWebhooksSource, 'is_string($rawFilterStatus)')
+        && str_contains($developerWebhooksSource, "['all', 'received', 'processing', 'processed', 'pending', 'delivered', 'failed']")
+        && str_contains($developerWebhooksSource, 'is_string($rawFilterGateway)')
+        && str_contains($developerWebhooksSource, 'is_string($rawFilterDirection)'));
 assertTest('Developer webhook and queue records distinguish sample data from database outages',
     str_contains($developerWebhooksSource, "['unavailable', 'query_error']")
         && str_contains($developerWebhooksSource, 'No empty result is assumed.')

@@ -18,7 +18,11 @@ require_once __DIR__ . '/../../src/DeveloperManager.php';
 use DTBrand\DeveloperManager;
 
 $dev = DeveloperManager::getInstance();
-$filterStatus = $_GET['status'] ?? 'all';
+$rawFilterStatus = $_GET['status'] ?? 'all';
+$filterStatus = is_string($rawFilterStatus)
+    && in_array($rawFilterStatus, ['all', 'pending', 'running', 'completed', 'failed'], true)
+    ? $rawFilterStatus
+    : 'all';
 $stats = $dev->getQueueStats();
 $jobs = $dev->getQueueJobs($filterStatus, 100);
 $queueReadStatus = $dev->getQueueReadStatus();
