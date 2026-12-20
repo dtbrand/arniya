@@ -764,3 +764,9 @@
 - The homepage section toggle accepted numeric string IDs with up to ten digits but applied the database integer limit only to native integer inputs. A string above the supported ID range could therefore pass validation.
 - Numeric strings now pass through integer validation and the same 2,147,483,647 upper bound as native integers. Added an oversized-string regression alongside the banner mutation checks.
 - Validation: API Security suite (371/371), PHPStan (477 files, 0 errors), changed-file PHP lint, and `git diff --check`.
+
+## 450. Homepage layout controls are not connected to the public renderer
+
+- The admin CMS reads `homepage_sections` and saves section order and visibility through `api/content.php`. The public `index.php` renders fixed hero, category, product, collection, review, and video sections but never reads `homepage_sections`; changing the saved layout therefore does not change what customers see. The older section keys and types also do not define a reliable one-to-one mapping to every current public block.
+- The mismatch is documented for a follow-up renderer change. A safe implementation needs an explicit allowlist from saved section keys to existing storefront blocks, including supported visibility and order behavior; arbitrary `section_type` or custom HTML must not become executable storefront content. No public content or section rows were changed during this audit.
+- Validation: source trace across `admin/cms/homepage.php`, `api/content.php`, `src/ContentManager.php`, `index.php`, and the marketing migration. This is a confirmed wiring gap, not a runtime outage.
