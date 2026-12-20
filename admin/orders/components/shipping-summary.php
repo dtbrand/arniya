@@ -42,10 +42,10 @@ $estimated_delivery = trim((string)($order['estimated_delivery'] ?? '')) ?: 'Not
             <strong style="color:#15803D;"><?php echo htmlspecialchars($estimated_delivery, ENT_QUOTES, 'UTF-8'); ?></strong>
         </div>
         <div style="display:flex; gap:6px; margin-top:4px;">
-            <a href="/admin/orders/shipping-label.php?id=<?php echo rawurlencode((string)($order['db_id'] ?? $order['id'] ?? '')); ?>" class="dt-btn dt-btn-pale" style="flex:1; height:28px; font-size:11px;">
+            <a href="/admin/orders/shipping-label.php?id=<?php echo rawurlencode((string)($order['id'] ?? '')); ?>" class="dt-btn dt-btn-pale" style="flex:1; height:28px; font-size:11px;">
                 <span>Print Address Sheet</span>
             </a>
-            <a href="/admin/orders/packing-slip.php?id=<?php echo rawurlencode((string)($order['db_id'] ?? $order['id'] ?? '')); ?>" class="dt-btn dt-btn-pale" style="flex:1; height:28px; font-size:11px;">
+            <a href="/admin/orders/packing-slip.php?id=<?php echo rawurlencode((string)($order['id'] ?? '')); ?>" class="dt-btn dt-btn-pale" style="flex:1; height:28px; font-size:11px;">
                 <span>Packing Slip</span>
             </a>
         </div>

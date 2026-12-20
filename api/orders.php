@@ -705,15 +705,20 @@ try {
                 }
                 $lockClause = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
                 $savedOrder = null;
+                $find = $pdo->prepare("SELECT id, order_number, notes FROM orders WHERE order_number = ? LIMIT 1{$lockClause}");
+                $find->execute([$orderId]);
+                $savedOrder = $find->fetch(PDO::FETCH_ASSOC) ?: null;
                 if (ctype_digit($orderId)) {
-                    $find = $pdo->prepare("SELECT id, order_number, notes FROM orders WHERE id = ? LIMIT 1{$lockClause}");
-                    $find->execute([(int)$orderId]);
-                    $savedOrder = $find->fetch(PDO::FETCH_ASSOC) ?: null;
-                }
-                if (!$savedOrder) {
-                    $find = $pdo->prepare("SELECT id, order_number, notes FROM orders WHERE order_number = ? LIMIT 1{$lockClause}");
-                    $find->execute([$orderId]);
-                    $savedOrder = $find->fetch(PDO::FETCH_ASSOC) ?: null;
+                    $numericId = ltrim($orderId, '0');
+                    $numericId = $numericId === '' ? '0' : $numericId;
+                    $maxId = (string)PHP_INT_MAX;
+                    $withinIdRange = strlen($numericId) < strlen($maxId)
+                        || (strlen($numericId) === strlen($maxId) && strcmp($numericId, $maxId) <= 0);
+                    if (!$savedOrder && $withinIdRange && (int)$numericId > 0) {
+                        $find = $pdo->prepare("SELECT id, order_number, notes FROM orders WHERE id = ? LIMIT 1{$lockClause}");
+                        $find->execute([(int)$numericId]);
+                        $savedOrder = $find->fetch(PDO::FETCH_ASSOC) ?: null;
+                    }
                 }
                 if (!$savedOrder) {
                     if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();

@@ -350,6 +350,20 @@ if (!str_contains($ordersApi, "dt_api_require_admin('delete an order')")
 }
 $noteUi = (string)file_get_contents(__DIR__ . '/../admin/orders/components/order-notes.php');
 $noteJs = (string)file_get_contents(__DIR__ . '/../admin/orders/assets/js/order-view.js');
+$noteBlockStart = strpos($ordersApi, "if (\$action === 'save_notes' || \$action === 'add_note')");
+$noteBlockEnd = $noteBlockStart === false ? false : strpos($ordersApi, '// Update Order Shipping Address', $noteBlockStart);
+$noteResolver = $noteBlockStart !== false && $noteBlockEnd !== false
+    ? substr($ordersApi, $noteBlockStart, $noteBlockEnd - $noteBlockStart)
+    : '';
+$shippingSummary = (string)file_get_contents(__DIR__ . '/../admin/orders/components/shipping-summary.php');
+if ($noteResolver === ''
+    || strpos($noteResolver, 'WHERE order_number = ?') === false
+    || strpos($noteResolver, 'WHERE id = ?') === false
+    || strpos($noteResolver, 'WHERE order_number = ?') > strpos($noteResolver, 'WHERE id = ?')
+    || !str_contains($shippingSummary, "rawurlencode((string)(\$order['id'] ?? ''))")
+    || str_contains($shippingSummary, "\$order['db_id'] ?? \$order['id']")) {
+    $failures[] = 'Order notes and shipment documents must resolve the saved business order number before database-ID fallback.';
+}
 if (!str_contains($ordersApi, 'count($notesRaw) > 100')
     || !str_contains($ordersApi, "FOR UPDATE")
     || !str_contains($ordersApi, "'_system_flags' => \$systemMarkers")
