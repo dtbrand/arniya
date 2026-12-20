@@ -62,7 +62,7 @@ if ($active_subnav === 'best-sellers') {
 } elseif ($active_subnav === 'new-arrivals') {
     $rows = $allProducts;
     usort($rows, static function ($a, $b) { return (int)$b['id'] <=> (int)$a['id']; });
-    $collectionNote = 'Newest first, in the order products were added to the catalogue.';
+    $collectionNote = 'Newest first, in the order products were added to the catalogue. This list is calculated from creation dates.';
 } else {
     $rows = array_values(array_filter($allProducts, static function ($p) {
         return !empty($p['is_featured']);
@@ -304,9 +304,7 @@ sort($curCategories);
                 <div class="wp-tablenav-actions" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                     <select class="wp-select" id="curatedBulkActionSelect" style="height:34px; font-size:12px; min-width:140px;">
                         <option value="">Bulk actions</option>
-                        <option value="featured">Keep in List</option>
                         <option value="export">Export Wholesale CSV</option>
-                        <option value="remove">Remove Selected</option>
                     </select>
                     <button type="button" class="wp-button" onclick="handleCuratedBulkAction()" style="height:34px; font-size:12px; font-weight:700; padding:0 12px; background:#FAF5E8; border:1px solid #D4AF37; color:#8A681F;">Apply</button>
 
@@ -576,40 +574,13 @@ function handleCuratedBulkAction() {
         if (typeof window.showToast === 'function') window.showToast('Select at least one product');
         return;
     }
-    if (action === 'remove') {
-        const doRemoval = function() {
-            let done = 0;
-            selected.forEach(id => {
-                const params = new URLSearchParams();
-                params.append('action', 'quick_edit');
-                params.append('id', id);
-                params.append('is_featured', '0');
-                window.dtAdminFetch('/api/products.php', { method: 'POST', body: params, credentials: 'same-origin' })
-                    .then(() => { if (++done === selected.length) window.location.reload(); })
-                    .catch(() => { if (++done === selected.length) window.location.reload(); });
-            });
-        };
-
-        if (window.DTProducts && typeof window.DTProducts.confirmModal === 'function') {
-            window.DTProducts.confirmModal({
-                title: 'Remove from Curated List',
-                message: `Are you sure you want to remove ${selected.length} product(s) from this curated list?`,
-                confirmText: 'Remove Products',
-                confirmClass: 'dt-btn-crimson',
-                onConfirm: doRemoval
-            });
-        } else {
-            doRemoval();
-        }
-        return;
-    }
     if (action === 'export') {
         const ids = Array.from(document.querySelectorAll('.curated-row-check:checked')).map(c => Number(c.value)).filter(id => Number.isInteger(id) && id > 0);
         if (!ids.length) { if (typeof window.showToast === 'function') window.showToast('Select at least one product to export.'); return; }
         window.dtDownloadCsv('/api/products/export.php?scope=selected&ids=' + encodeURIComponent(ids.join(',')), 'dtbrand-new-arrivals.csv');
         return;
     }
-    if (typeof window.showToast === 'function') window.showToast('Selected products are already in this list.');
+    if (typeof window.showToast === 'function') window.showToast('Choose Export Wholesale CSV. This list is calculated from product creation dates and cannot be manually edited.', 'warning');
 }
 
 /* A local window.shareProductWhatsApp stub stood here. It only raised a toast

@@ -848,6 +848,24 @@ class ProductCatalogTest extends TestCase
         $this->assertSame(0, (int)$pdo->query('SELECT is_featured FROM products WHERE id = 1')->fetchColumn());
     }
 
+    public function testBulkBrandEditAcceptsOnlyExistingActiveBrandIds(): void
+    {
+        $pdo = $this->createSqliteCatalog();
+        $this->seedCatalog($pdo);
+        $pdo->exec('ALTER TABLE products ADD COLUMN brand_id INTEGER DEFAULT NULL');
+        $pdo->exec("CREATE TABLE product_brands (id INTEGER PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active')");
+        $pdo->exec("INSERT INTO product_brands (id, name, status) VALUES (7, 'Arniya House', 'active'), (8, 'Archived House', 'inactive')");
+        Database::setPdo($pdo, false);
+
+        $updated = ProductCatalog::bulkUpdate([1, 2], ['brand_id' => '7']);
+        $this->assertSame(2, $updated);
+        $this->assertSame(7, (int)$pdo->query('SELECT brand_id FROM products WHERE id = 1')->fetchColumn());
+        $this->assertSame(7, (int)$pdo->query('SELECT brand_id FROM products WHERE id = 2')->fetchColumn());
+        $this->assertSame(0, ProductCatalog::bulkUpdate([1], ['brand_id' => '8']), 'Inactive brands must not be assigned in bulk edits.');
+        $this->assertSame(0, ProductCatalog::bulkUpdate([1], ['brand_id' => ['7']]), 'Array-shaped brand IDs must fail without coercion.');
+        $this->assertSame(7, (int)$pdo->query('SELECT brand_id FROM products WHERE id = 1')->fetchColumn());
+    }
+
     public function testBulkProductsApiRejectsAbsoluteStockBeforeCallingCatalogWriter(): void
     {
         $source = (string)file_get_contents(dirname(__DIR__, 2) . '/api/products.php');

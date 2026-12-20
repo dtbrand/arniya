@@ -28,7 +28,7 @@ $requestedBrandName = is_string($_GET['brand'] ?? null) ? trim((string)$_GET['br
 $pdo = Database::getConnection();
 if ($pdo !== null && !Database::isMockMode()) {
     try {
-        $brandsList = Database::query("SELECT id, name, slug FROM product_brands WHERE status = 'active' OR id = ? ORDER BY name ASC", [$requestedBrandId]);
+        $brandsList = Database::query("SELECT id, name, slug, status FROM product_brands WHERE status = 'active' OR id = ? ORDER BY name ASC", [$requestedBrandId]);
     } catch (\Throwable $e) {}
 }
 if ($requestedBrandId <= 0 && $requestedBrandName !== '') {
@@ -743,9 +743,10 @@ $active_subnav = "";
                 <label style="font-size:11.5px; font-weight:700; color:#181512; display:block; margin-bottom:4px;">Brand</label>
                 <select id="bulkEditBrand" class="wp-select" style="width:100%; height:32px; font-size:12px; padding:0 8px; border:1px solid #c3c4c7; border-radius:4px;">
                     <option value="">— Keep Current Brand —</option>
-                    <option value="DT Signature">DT Signature</option>
-                    <option value="Arniya Heritage">Arniya Heritage</option>
-                    <option value="DT Couture">DT Couture</option>
+                    <?php foreach ($brandsList as $brandOption): ?>
+                        <?php if (($brandOption['status'] ?? '') !== 'active') continue; ?>
+                        <option value="<?= (int)($brandOption['id'] ?? 0) ?>"><?= htmlspecialchars((string)($brandOption['name'] ?? ''), ENT_QUOTES, 'UTF-8') ?></option>
+                    <?php endforeach; ?>
                 </select>
             </div>
 
@@ -753,9 +754,9 @@ $active_subnav = "";
                 <label style="font-size:11.5px; font-weight:700; color:#181512; display:block; margin-bottom:4px;">Stock Status</label>
                 <select id="bulkEditStock" class="wp-select" style="width:100%; height:32px; font-size:12px; padding:0 8px; border:1px solid #c3c4c7; border-radius:4px;">
                     <option value="">— Keep Current Stock —</option>
-                    <option value="In stock">In stock</option>
-                    <option value="Low stock">Low stock</option>
-                    <option value="Out of stock">Out of stock</option>
+                    <option value="in_stock">In stock</option>
+                    <option value="low_stock">Low stock</option>
+                    <option value="out_of_stock">Out of stock</option>
                 </select>
             </div>
 
@@ -1289,6 +1290,7 @@ function saveBulkEdit() {
     params.append('action', 'bulk_update');
     params.append('ids', ids.join(','));
     if (newCat) params.append('category', newCat);
+    if (newBrand) params.append('brand_id', newBrand);
     if (newStock) params.append('stock_status', newStock);
     if (newPrice) {
         const numericPrice = parseFloat(newPrice.replace(/[^0-9.]/g, '')) || 0;
@@ -1299,21 +1301,28 @@ if (typeof window.showToast === 'function') {
             window.showToast('Saving changes to live database...');
         }
 
-        window.dtAdminFetch('/api/products.php', {
+    window.dtAdminFetch('/api/products.php', {
             method: 'POST',
             body: params.toString()
         })
-    .then(res => res.json())
-    .then(data => {
+    .then(async response => {
+        const data = await response.json().catch(() => null);
+        if (!response.ok || !data || data.success !== true) {
+            throw new Error(data?.message || 'The selected product changes were not saved.');
+        }
+        const affected = Number(data.affected_count);
+        if (!Number.isInteger(affected) || affected !== ids.length) {
+            if (typeof window.showToast === 'function') window.showToast(`Saved ${Number.isInteger(affected) ? affected : 0} of ${ids.length} products. Refresh the list to reconcile the saved rows.`, 'error');
+            return;
+        }
         closeBulkEditModal();
         if (typeof window.showToast === 'function') {
-            window.showToast(`Bulk updated ${ids.length} products in live database!`);
+            window.showToast(data.message || `Bulk updated ${affected} products.`, 'success');
         }
-        setTimeout(() => window.location.reload(), 400);
+        setTimeout(() => window.location.reload(), 500);
     })
     .catch(err => {
-        closeBulkEditModal();
-        setTimeout(() => window.location.reload(), 400);
+        if (typeof window.showToast === 'function') window.showToast(err.message || 'Bulk update failed. Your selection is still available.', 'error');
     });
 }
 
@@ -1327,9 +1336,9 @@ if (typeof window.showToast === 'function') {
             method: 'POST',
             body: 'action=duplicate&id=' + encodeURIComponent(prodId)
         })
-    .then(res => res.json())
-    .then(data => {
-        if (data.success) {
+    .then(async res => {
+        const data = await res.json().catch(() => null);
+        if (res.ok && data?.success === true) {
             if (typeof window.showToast === 'function') {
                 window.showToast('Product duplicated successfully in live database!');
             }
@@ -1338,7 +1347,7 @@ if (typeof window.showToast === 'function') {
             }, 400);
         } else {
             if (typeof window.showToast === 'function') {
-                window.showToast('Error duplicating: ' + (data.message || 'Unknown error'), 'error');
+                window.showToast('Error duplicating: ' + (data?.message || 'The server did not confirm the duplicate.'), 'error');
             } else {
                 console.error('Error duplicating: ' + (data.message || 'Unknown error'));
             }
@@ -1367,8 +1376,9 @@ function trashProductRow(rowId, productName) {
         method: 'POST',
         body: 'action=delete&id=' + encodeURIComponent(prodId)
     })
-    .then(res => res.json())
-    .then(data => {
+    .then(async res => {
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data || data.success !== true) throw new Error(data?.message || 'The product was not deleted.');
         if (row) {
             row.style.transition = 'all 0.25s ease';
             row.style.opacity = '0';
@@ -1382,7 +1392,7 @@ function trashProductRow(rowId, productName) {
         }
     })
     .catch(err => {
-        if (row) row.remove();
+        if (typeof window.showToast === 'function') window.showToast(err.message || 'Product deletion failed. The row remains visible.', 'error');
     });
 }
 

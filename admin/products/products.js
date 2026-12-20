@@ -128,9 +128,12 @@
                         method: 'POST',
                         body: 'action=delete&id=' + encodeURIComponent(prodId)
                     })
-                    .then(res => res.json())
-                    .then(data => {
-                        if (data.success) {
+                    .then(async res => {
+                        const data = await res.json().catch(() => null);
+                        if (!res.ok || !data || data.success !== true) {
+                            throw new Error(data?.message || 'The product was not deleted.');
+                        }
+                        if (data.success === true) {
                             if (row) {
                                 row.style.transition = 'all 0.3s ease';
                                 row.style.opacity = '0';
@@ -145,14 +148,11 @@
                                 setTimeout(() => card.remove(), 300);
                             }
                             DTProducts.showToast(`"${productName}" permanently deleted from catalog.`, 'success');
-                        } else {
-                            DTProducts.showToast(data.message || 'Failed to delete product.', 'error');
                         }
                     })
                     .catch(err => {
                         console.error('Delete error:', err);
-                        if (row) row.remove();
-                        DTProducts.showToast('Product removed locally.', 'info');
+                        DTProducts.showToast(err.message || 'Product deletion failed. The product remains in the catalog.', 'error');
                     });
                 },
                 'Delete Permanently',
@@ -169,18 +169,19 @@
                 method: 'POST',
                 body: 'action=duplicate&id=' + encodeURIComponent(prodId)
             })
-            .then(res => res.json())
-            .then(data => {
-                if (data.success) {
+            .then(async res => {
+                const data = await res.json().catch(() => null);
+                if (!res.ok || !data || data.success !== true) {
+                    throw new Error(data?.message || 'The product was not duplicated.');
+                }
+                if (data.success === true) {
                     DTProducts.showToast('Product cloned successfully! Reloading...', 'success');
                     setTimeout(() => window.location.reload(), 450);
-                } else {
-                    DTProducts.showToast('Error duplicating: ' + (data.message || 'Unknown error'), 'error');
                 }
             })
             .catch(err => {
                 console.error(err);
-                DTProducts.showToast('Network error while duplicating product', 'error');
+                DTProducts.showToast(err.message || 'Network error while duplicating product.', 'error');
             });
         },
 
@@ -201,23 +202,29 @@
                         method: 'POST',
                         body: 'action=bulk_delete&ids=' + encodeURIComponent(ids.join(','))
                     })
-                    .then(res => res.json())
-                    .then(data => {
-                        if (data.success) {
+                    .then(async res => {
+                        const data = await res.json().catch(() => null);
+                        if (!res.ok || !data || data.success !== true) {
+                            throw new Error(data?.message || 'Bulk delete was not confirmed.');
+                        }
+                        const affected = Number(data.affected_count);
+                        if (!Number.isInteger(affected) || affected !== ids.length) {
+                            DTProducts.showToast(`Deleted ${Number.isInteger(affected) ? affected : 0} of ${ids.length} products. Refreshing to reconcile the list.`, 'error');
+                            setTimeout(() => window.location.reload(), 800);
+                            return;
+                        }
+                        if (data.success === true) {
                             DTProducts.showToast(data.message || `Deleted ${ids.length} products.`, 'success');
                             if (typeof onDone === 'function') {
                                 onDone();
                             } else {
                                 setTimeout(() => window.location.reload(), 450);
                             }
-                        } else {
-                            DTProducts.showToast(data.message || 'Bulk delete failed.', 'error');
                         }
                     })
                     .catch(err => {
                         console.error('Bulk delete error:', err);
-                        DTProducts.showToast('Network error on bulk delete.', 'error');
-                        setTimeout(() => window.location.reload(), 450);
+                        DTProducts.showToast(err.message || 'Bulk delete failed. Selected products remain visible.', 'error');
                     });
                 },
                 `Delete ${ids.length} Products`,

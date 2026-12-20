@@ -303,11 +303,10 @@ sort($curCategories);
                 <div class="wp-tablenav-actions" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                     <select class="wp-select" id="curatedBulkActionSelect" style="height:34px; font-size:12px; min-width:140px;">
                         <option value="">Bulk actions</option>
-                        <option value="featured">Keep in List</option>
                         <option value="export">Export Wholesale CSV</option>
                         <option value="remove">Remove Selected</option>
                     </select>
-                    <button type="button" class="wp-button" onclick="handleCuratedBulkAction()" style="height:34px; font-size:12px; font-weight:700; padding:0 12px; background:#FAF5E8; border:1px solid #D4AF37; color:#8A681F;">Apply</button>
+                    <button type="button" class="wp-button" id="curatedBulkApply" onclick="handleCuratedBulkAction()" style="height:34px; font-size:12px; font-weight:700; padding:0 12px; background:#FAF5E8; border:1px solid #D4AF37; color:#8A681F;">Apply</button>
 
                     <select class="wp-select" id="categoryFilter" onchange="filterCuratedByCategory(this.value)" style="height:34px; font-size:12px; min-width:150px;">
                         <option value="">All Categories</option>
@@ -567,7 +566,7 @@ function toggleSelectAllCurated(master) {
     checks.forEach(c => c.checked = master.checked);
 }
 
-function handleCuratedBulkAction() {
+async function handleCuratedBulkAction() {
     const action = document.getElementById('curatedBulkActionSelect')?.value;
     if (!action) return;
     const selected = Array.from(document.querySelectorAll('.curated-row-check:checked')).map(c => c.value);
@@ -576,17 +575,31 @@ function handleCuratedBulkAction() {
         return;
     }
     if (action === 'remove') {
-        const doRemove = function() {
-            let done = 0;
-            selected.forEach(id => {
-                const params = new URLSearchParams();
-                params.append('action', 'quick_edit');
-                params.append('id', id);
-                params.append('is_featured', '0');
-                window.dtAdminFetch('/api/products.php', { method: 'POST', body: params, credentials: 'same-origin' })
-                    .then(() => { if (++done === selected.length) window.location.reload(); })
-                    .catch(() => { if (++done === selected.length) window.location.reload(); });
-            });
+        const applyButton = document.getElementById('curatedBulkApply');
+        const doRemove = async function() {
+            if (applyButton) applyButton.disabled = true;
+            const params = new URLSearchParams();
+            params.append('action', 'bulk_update');
+            params.append('ids', selected.join(','));
+            params.append('is_featured', '0');
+            try {
+                const response = await window.dtAdminFetch('/api/products.php', { method: 'POST', body: params, credentials: 'same-origin' });
+                const data = await response.json().catch(() => null);
+                if (!response.ok || !data || data.success !== true) {
+                    throw new Error(data?.message || 'Featured products were not updated.');
+                }
+                const affected = Number(data.affected_count);
+                if (affected !== selected.length) {
+                    if (typeof window.showToast === 'function') window.showToast(`Removed ${Number.isInteger(affected) ? affected : 0} of ${selected.length} products. Refresh to reconcile the list.`, 'error');
+                    return;
+                }
+                if (typeof window.showToast === 'function') window.showToast(data.message || `Removed ${affected} product(s) from Featured.`, 'success');
+                setTimeout(() => window.location.reload(), 500);
+            } catch (error) {
+                if (typeof window.showToast === 'function') window.showToast(error.message || 'Featured products were not updated.', 'error');
+            } finally {
+                if (applyButton) applyButton.disabled = false;
+            }
         };
 
         if (window.DTProducts && typeof window.DTProducts.confirmModal === 'function') {
@@ -597,9 +610,9 @@ function handleCuratedBulkAction() {
                 'Remove from List',
                 true
             );
-            return;
+        } else if (typeof window.showToast === 'function') {
+            window.showToast('Delete confirmation is unavailable. No products were changed.', 'error');
         }
-        doRemove();
         return;
     }
     if (action === 'export') {

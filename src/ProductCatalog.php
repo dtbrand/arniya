@@ -3321,6 +3321,21 @@ class ProductCatalog
                     $params[] = mb_substr($subCat['name'], 0, 100);
                 }
             }
+            if (array_key_exists('brand_id', $data)) {
+                $rawBrandId = $data['brand_id'];
+                if (!is_int($rawBrandId) && !(is_string($rawBrandId) && preg_match('/^(?:0|[1-9][0-9]{0,9})$/D', $rawBrandId))) {
+                    return 0;
+                }
+                if (!self::tableHasColumn($pdo, 'products', 'brand_id')) return 0;
+                $brandId = (int)$rawBrandId;
+                if ($brandId > 0) {
+                    $brandStmt = $pdo->prepare("SELECT id FROM product_brands WHERE id = ? AND status = 'active' LIMIT 1");
+                    $brandStmt->execute([$brandId]);
+                    if (!$brandStmt->fetchColumn()) return 0;
+                }
+                $fields[] = 'brand_id = ?';
+                $params[] = $brandId > 0 ? $brandId : null;
+            }
             foreach (['is_featured', 'is_bestseller'] as $col) {
                 if (isset($data[$col])) {
                     $fields[] = $col . ' = ?';

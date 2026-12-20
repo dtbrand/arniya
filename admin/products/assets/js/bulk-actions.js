@@ -42,9 +42,15 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(payload)
             })
-        .then(r => r.json())
+        .then(async response => {
+            const data = await response.json().catch(() => null);
+            if (!response.ok || !data || data.success !== true) {
+                throw new Error(data?.message || 'The bulk action was not confirmed.');
+            }
+            return data;
+        })
         .then(res => {
-            if (res.success && Number.isInteger(res.affected_count) && res.affected_count > 0) {
+            if (Number.isInteger(res.affected_count) && res.affected_count === ids.length) {
                 if (typeof window.showToast === 'function') {
                     window.showToast(`Successfully executed "${action}" on ${res.affected_count} products!`);
                 }
@@ -68,6 +74,11 @@
                 if (master) master.checked = false;
                 const bulkStrip = document.getElementById('dtBulkActionStrip');
                 if (bulkStrip) bulkStrip.classList.remove('open');
+            } else if (Number.isInteger(res.affected_count) && res.affected_count > 0) {
+                if (typeof window.showToast === 'function') {
+                    window.showToast(`Updated ${res.affected_count} of ${ids.length} products. Refreshing to reconcile the list.`, 'error');
+                }
+                setTimeout(() => window.location.reload(), 800);
             } else {
                 if (typeof window.showToast === 'function') {
                     window.showToast('Action failed: ' + ((res && res.message) || 'The server did not confirm the selected products.'), 'error');

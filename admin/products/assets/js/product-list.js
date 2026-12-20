@@ -44,26 +44,32 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ action: 'delete', id: parseInt(id) })
             })
-            .then(r => r.json())
-            .then(res => {
-                if (res.success) {
-                    if (typeof window.showToast === 'function') {
-                        window.showToast(`"${prodName}" removed from catalog!`);
-                    }
-                    const row = document.getElementById(`row-prod-${id}`);
-                    if (row) {
-                        row.style.transition = 'all 0.3s ease';
-                        row.style.opacity = '0';
-                        row.style.transform = 'scale(0.95)';
-                        setTimeout(() => row.remove(), 300);
-                    }
-                } else {
-                    if (typeof window.showToast === 'function') {
-                        window.showToast(res.message || 'Error deleting product', 'error');
-                    }
+            .then(async r => {
+                const data = await r.json().catch(() => null);
+                if (!r.ok || !data || data.success !== true) {
+                    throw new Error(data?.message || 'The product was not deleted.');
+                }
+                return data;
+            })
+            .then(() => {
+                if (typeof window.showToast === 'function') {
+                    window.showToast(`"${prodName}" removed from catalog.`, 'success');
+                }
+                const row = document.getElementById(`row-prod-${id}`);
+                if (row) {
+                    row.style.transition = 'all 0.3s ease';
+                    row.style.opacity = '0';
+                    row.style.transform = 'scale(0.95)';
+                    setTimeout(() => row.remove(), 300);
                 }
             })
-            .catch(err => console.error('Delete error:', err));
+            .catch(err => {
+                if (typeof window.showToast === 'function') {
+                    window.showToast(err.message || 'Product deletion failed.', 'error');
+                } else {
+                    console.error('Delete error:', err);
+                }
+            });
         };
 
         if (window.DTProducts && typeof window.DTProducts.confirmModal === 'function') {
@@ -75,7 +81,9 @@
                 true
             );
         } else {
-            doDelete();
+            if (typeof window.showToast === 'function') {
+                window.showToast('Delete confirmation is unavailable. The product was not deleted.', 'error');
+            }
         }
     };
 
@@ -86,7 +94,13 @@
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ action: 'duplicate', id: parseInt(id) })
         })
-        .then(r => r.json())
+        .then(async r => {
+            const data = await r.json().catch(() => null);
+            if (!r.ok || !data || data.success !== true) {
+                throw new Error(data?.message || 'The product was not duplicated.');
+            }
+            return data;
+        })
         .then(res => {
             if (res.success) {
                 if (typeof window.showToast === 'function') {
@@ -101,11 +115,11 @@
                 }
             }
         })
-        .catch(() => {
+        .catch(error => {
             if (typeof window.showToast === 'function') {
-                window.showToast('Network error duplicating product.', 'error');
+                window.showToast(error.message || 'Network error duplicating product.', 'error');
             } else {
-                console.error('Network error duplicating product.');
+                console.error('Product duplication failed:', error);
             }
         });
     };
