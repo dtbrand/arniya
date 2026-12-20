@@ -23,6 +23,7 @@ $active_nav = "whatsapp";
 $activeTab = isset($_GET['tab']) && $_GET['tab'] === 'gateway' ? 'gateway' : 'templates';
 $current_subnav = $activeTab === 'gateway' ? 'gateway' : 'templates';
 $canManageTemplates = \DTBrand\AdminSecurityManager::checkCurrentPermission('notifications', 'edit');
+$canDeleteTemplates = \DTBrand\AdminSecurityManager::checkCurrentPermission('notifications', 'delete');
 
 NotificationManager::initMockDataIfNeeded();
 $waTemplates = NotificationManager::getTemplates(['channel' => 'whatsapp']);
@@ -33,6 +34,7 @@ $isDemoData = $templateReadStatus === 'demo' || $logReadStatus === 'demo';
 $storageReadError = in_array('query_error', [$templateReadStatus, $logReadStatus], true);
 $storageUnavailable = in_array('unavailable', [$templateReadStatus, $logReadStatus], true);
 $canSaveTemplates = $canManageTemplates && $templateReadStatus === 'database';
+$canDeleteTemplates = $canDeleteTemplates && $templateReadStatus === 'database';
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -280,6 +282,9 @@ $canSaveTemplates = $canManageTemplates && $templateReadStatus === 'database';
                                 <?php if ($canSaveTemplates): ?>
                                     <button type="button" class="wa-btn-pale" data-wa-edit-template data-template-key="<?= htmlspecialchars((string)($tpl['template_key'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" data-template-title="<?= htmlspecialchars((string)($tpl['title'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" data-template-category="<?= htmlspecialchars((string)($tpl['category'] ?? 'Marketing'), ENT_QUOTES, 'UTF-8') ?>" data-template-meta-id="<?= htmlspecialchars((string)($tpl['meta_template_id'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" data-template-content="<?= htmlspecialchars((string)($tpl['content'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" data-template-active="<?= (int)($tpl['is_active'] ?? 1) === 1 ? '1' : '0' ?>" style="padding:3px 8px; font-size:11px;">Edit</button>
                                 <?php endif; ?>
+                                <?php if ($canDeleteTemplates && (int)($tpl['id'] ?? 0) > 0): ?>
+                                    <button type="button" class="wa-btn-pale" data-wa-delete-template="<?= (int)$tpl['id'] ?>" style="padding:3px 8px; font-size:11px;">Delete</button>
+                                <?php endif; ?>
                             </div>
                         </div>
                     </div>
@@ -414,6 +419,41 @@ window.editWhatsAppTemplate = function editWhatsAppTemplate(button) {
 document.querySelectorAll('[data-wa-edit-template]').forEach(button => {
     button.addEventListener('click', () => window.editWhatsAppTemplate(button));
 });
+
+document.querySelectorAll('[data-wa-delete-template]').forEach(button => {
+    button.addEventListener('click', () => window.deleteWhatsAppTemplate(button));
+});
+
+window.deleteWhatsAppTemplate = function deleteWhatsAppTemplate(button) {
+    const templateId = button && button.dataset ? button.dataset.waDeleteTemplate : '';
+    if (!/^[1-9][0-9]{0,9}$/.test(templateId || '') || Number(templateId) > 2147483647) return;
+
+    DTWhatsApp.confirmAction(
+        'Delete WhatsApp template?',
+        'This permanently removes the saved local template. Meta approval is not changed.',
+        () => {
+            button.disabled = true;
+            const params = new URLSearchParams();
+            params.append('action', 'delete_template');
+            params.append('id', templateId);
+            window.dtAdminFetch('/api/whatsapp.php', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: params.toString()
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (!data.success) throw new Error(data.message || 'Template could not be deleted.');
+                DTWhatsApp.showToast('WhatsApp template deleted.', 'success');
+                setTimeout(() => window.location.reload(), 500);
+            })
+            .catch(error => {
+                button.disabled = false;
+                DTWhatsApp.showToast(error.message || 'Template could not be deleted.', 'error');
+            });
+        }
+    );
+};
 
 window.handleSaveWhatsAppTemplate = function handleSaveWhatsAppTemplate(event) {
     event.preventDefault();

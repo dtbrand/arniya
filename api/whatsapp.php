@@ -52,7 +52,7 @@ try {
         'leads_list' => ['GET'], 'get_leads' => ['GET'],
         'test_ping' => ['GET'], 'ping' => ['GET'],
         'send_notification' => ['POST'], 'send_message' => ['POST'],
-        'broadcast' => ['POST'], 'save_template' => ['POST'],
+        'broadcast' => ['POST'], 'save_template' => ['POST'], 'delete_template' => ['POST'],
         'update_lead_status' => ['POST']
     ];
     if (isset($actionMethods[$action]) && !in_array($method, $actionMethods[$action], true)) {
@@ -73,6 +73,8 @@ try {
             dt_api_require_admin('view customer contacts for WhatsApp outreach', 'customers');
         } elseif ($action === 'update_lead_status') {
             dt_api_require_admin('edit customer lead status', 'customers');
+        } elseif ($action === 'delete_template') {
+            dt_api_require_admin('delete WhatsApp template', 'notifications');
         } else {
             dt_api_require_admin('manage WhatsApp messaging');
         }
@@ -226,7 +228,105 @@ try {
         exit;
     }
 
-    // ── 5. SAVE / UPDATE TEMPLATE ──
+    // ── 5. DELETE TEMPLATE ──
+    if ($action === 'delete_template') {
+        $rawTemplateId = $data['id'] ?? null;
+        if ((!is_int($rawTemplateId) && !is_string($rawTemplateId))
+            || (is_string($rawTemplateId) && (strlen($rawTemplateId) > 10 || preg_match('/^[0-9]+$/D', $rawTemplateId) !== 1))
+            || (int)$rawTemplateId <= 0 || (int)$rawTemplateId > 2147483647) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_template_id', 'message' => 'A valid WhatsApp template ID is required.']);
+            exit;
+        }
+        $templateId = (int)$rawTemplateId;
+        $pdo = Database::getConnection();
+        $templateDatabaseState = Database::getConnectionStatus();
+        if ($pdo === null || $templateDatabaseState !== 'connected' || Database::isMockMode()) {
+            http_response_code(503);
+            echo json_encode([
+                'success' => false,
+                'error' => 'whatsapp_templates_unavailable',
+                'message' => 'The template was not deleted because persistent template storage is unavailable.'
+            ]);
+            exit;
+        }
+
+        $auditManager = AuditManager::getInstance();
+        $auditFailed = false;
+        try {
+            $pdo->beginTransaction();
+            $lockSuffix = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+            $templateStmt = $pdo->prepare("SELECT id, template_key, channel, title, category, content, is_active, meta_template_id FROM notification_templates WHERE id = ? AND channel = 'whatsapp' LIMIT 1" . $lockSuffix);
+            if (!$templateStmt || !$templateStmt->execute([$templateId])) {
+                throw new RuntimeException('WhatsApp template could not be read before deletion.');
+            }
+            $oldTemplate = $templateStmt->fetch(PDO::FETCH_ASSOC) ?: null;
+            if (!is_array($oldTemplate)) {
+                $pdo->rollBack();
+                http_response_code(404);
+                echo json_encode(['success' => false, 'error' => 'template_not_found', 'message' => 'The WhatsApp template was not found.']);
+                exit;
+            }
+
+            $deleteStmt = $pdo->prepare("DELETE FROM notification_templates WHERE id = ? AND channel = 'whatsapp'");
+            if (!$deleteStmt || !$deleteStmt->execute([$templateId]) || $deleteStmt->rowCount() !== 1) {
+                throw new RuntimeException('WhatsApp template could not be deleted.');
+            }
+
+            $templateAuditSummary = [
+                'template_key' => (string)($oldTemplate['template_key'] ?? ''),
+                'channel' => 'whatsapp',
+                'title' => (string)($oldTemplate['title'] ?? ''),
+                'category' => (string)($oldTemplate['category'] ?? ''),
+                'is_active' => (int)($oldTemplate['is_active'] ?? 0),
+                'meta_template_id' => ($oldTemplate['meta_template_id'] ?? null) ?: null,
+                'content_sha256' => hash('sha256', (string)($oldTemplate['content'] ?? '')),
+            ];
+            try {
+                $auditId = $auditManager->log([
+                    'category' => 'whatsapp',
+                    'action' => 'delete_template',
+                    'entity_type' => 'whatsapp_template',
+                    'entity_id' => (string)$oldTemplate['template_key'],
+                    'old_values' => $templateAuditSummary,
+                    'new_values' => null,
+                    'details' => 'Deleted WhatsApp template ' . (string)$oldTemplate['template_key'],
+                    'status' => 'success',
+                    'require_persistent' => true,
+                ]);
+            } catch (Throwable $auditError) {
+                $auditFailed = true;
+                throw $auditError;
+            }
+            if ($auditId <= 0) {
+                $auditFailed = true;
+                throw new RuntimeException('The required WhatsApp template deletion audit record was not persisted.');
+            }
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            error_log('WhatsApp template deletion and audit failed: ' . $e->getMessage());
+            http_response_code($auditFailed ? 503 : 500);
+            echo json_encode([
+                'success' => false,
+                'error' => $auditFailed ? 'template_audit_unavailable' : 'template_delete_failed',
+                'message' => $auditFailed
+                    ? 'The template was not deleted because its audit record could not be persisted.'
+                    : 'WhatsApp template could not be deleted or confirmed.'
+            ]);
+            exit;
+        }
+
+        echo json_encode([
+            'success' => true,
+            'demo' => false,
+            'message' => 'WhatsApp template deleted.',
+            'template_key' => (string)$oldTemplate['template_key']
+        ]);
+        exit;
+    }
+
+    // ── 6. SAVE / UPDATE TEMPLATE ──
     if ($action === 'save_template') {
         $pdo = Database::getConnection();
         $templateDatabaseState = Database::getConnectionStatus();
@@ -380,7 +480,7 @@ try {
         exit;
     }
 
-    // ── 6. LEADS & INQUIRIES LIST ──
+    // ── 7. LEADS & INQUIRIES LIST ──
     if ($action === 'leads_list' || $action === 'get_leads') {
         $leads = [];
         $leadListLimit = 100;
@@ -539,7 +639,7 @@ try {
     }
 
     http_response_code(400);
-    echo json_encode(['success' => false, 'error' => 'Invalid whatsapp action. Valid actions: get_info, generate_link, send_notification, send_message, broadcast, get_audience, get_templates, save_template, test_ping, leads_list, update_lead_status']);
+    echo json_encode(['success' => false, 'error' => 'Invalid whatsapp action. Valid actions: get_info, generate_link, send_notification, send_message, broadcast, get_audience, get_templates, save_template, delete_template, test_ping, leads_list, update_lead_status']);
     exit;
 
 } catch (\Throwable $e) {

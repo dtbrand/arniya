@@ -332,19 +332,25 @@ run_test("Sec55.3b: WhatsApp CRM API enforces CSRF on admin writes", function() 
 run_test("Sec55.3b1: WhatsApp writes reject GET and require POST plus CSRF", function() {
     $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin'], 'csrf_token' => 'test-csrf'];
     $getTemplateSave = invoke_endpoint('api/whatsapp.php', $session, ['action' => 'save_template', 'title' => 'Injected'], []);
+    $getTemplateDelete = invoke_endpoint('api/whatsapp.php', $session, ['action' => 'delete_template', 'id' => '1'], []);
     $getLeadUpdate = invoke_endpoint('api/whatsapp.php', $session, ['action' => 'update_lead_status', 'lead_id' => '2', 'status' => 'suspended'], []);
     $malformedAction = invoke_endpoint('api/whatsapp.php', null, ['action' => ['save_template']], []);
     $postTemplateWithoutCsrf = invoke_endpoint('api/whatsapp.php', $session, [], ['action' => 'save_template', 'title' => 'No CSRF', 'content' => 'Test']);
+    $postTemplateDeleteWithoutCsrf = invoke_endpoint('api/whatsapp.php', $session, [], ['action' => 'delete_template', 'id' => '1']);
     $postLeadWithoutCsrf = invoke_endpoint('api/whatsapp.php', $session, [], ['action' => 'update_lead_status', 'lead_id' => '2', 'status' => 'suspended']);
     $read = invoke_endpoint('api/whatsapp.php', null, ['action' => 'get_info']);
     return $getTemplateSave['status'] === 405
         && ($getTemplateSave['json']['error'] ?? '') === 'method_not_allowed'
+        && $getTemplateDelete['status'] === 405
+        && ($getTemplateDelete['json']['error'] ?? '') === 'method_not_allowed'
         && $getLeadUpdate['status'] === 405
         && ($getLeadUpdate['json']['error'] ?? '') === 'method_not_allowed'
         && $malformedAction['status'] === 400
         && ($malformedAction['json']['error'] ?? '') === 'invalid_action'
         && $postTemplateWithoutCsrf['status'] === 403
         && ($postTemplateWithoutCsrf['json']['error'] ?? '') === 'csrf_invalid'
+        && $postTemplateDeleteWithoutCsrf['status'] === 403
+        && ($postTemplateDeleteWithoutCsrf['json']['error'] ?? '') === 'csrf_invalid'
         && $postLeadWithoutCsrf['status'] === 403
         && ($postLeadWithoutCsrf['json']['error'] ?? '') === 'csrf_invalid'
         && $read['status'] === 200
@@ -744,6 +750,83 @@ run_test("Sec55.3f3: WhatsApp template save requires the notifications edit gran
     $res = invoke_endpoint('api/whatsapp.php', $session, [], [
         'action' => 'save_template', 'csrf_token' => $csrf, 'title' => 'Dispatch notice',
         'content' => 'Order dispatched.'
+    ]);
+    return $res['status'] === 403 && ($res['json']['error'] ?? '') === 'forbidden';
+});
+
+run_test("Sec55.3f4: WhatsApp template deletion validates IDs and deletes only the WhatsApp channel with a durable audit", function() {
+    $csrf = 'wa-template-delete-csrf';
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin'], 'csrf_token' => $csrf];
+    $base = ['action' => 'delete_template', 'csrf_token' => $csrf];
+    $arrayId = invoke_endpoint('api/whatsapp.php', $session, [], array_merge($base, ['id' => ['7']]));
+    $zeroId = invoke_endpoint('api/whatsapp.php', $session, [], array_merge($base, ['id' => '0']));
+    $oversizedId = invoke_endpoint('api/whatsapp.php', $session, [], array_merge($base, ['id' => '2147483648']));
+    $templateSchema = "CREATE TABLE notification_templates (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, template_key TEXT NOT NULL UNIQUE, channel TEXT NOT NULL,
+        title TEXT NOT NULL, subject TEXT NULL, category TEXT NOT NULL, content TEXT NOT NULL,
+        variables_json TEXT NOT NULL, is_active INTEGER NOT NULL, meta_template_id TEXT NULL,
+        dlt_template_id TEXT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    )";
+    $auditSchema = "CREATE TABLE audit_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, correlation_id TEXT NULL, user_id INTEGER NULL,
+        user_name TEXT DEFAULT 'system', actor_role TEXT DEFAULT 'admin', action TEXT NOT NULL,
+        entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, old_values TEXT NULL, new_values TEXT NULL,
+        status TEXT NOT NULL DEFAULT 'success', details TEXT NULL, ip_address TEXT NULL,
+        user_agent TEXT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    )";
+    $seedTemplates = "INSERT INTO notification_templates (id, template_key, channel, title, category, content, variables_json, is_active, created_at, updated_at) VALUES
+        (7, 'wa_delete_test', 'whatsapp', 'Dispatch notice', 'Utility', 'Private body must not be copied into the audit.', '[]', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+        (8, 'email_keep_test', 'email', 'Email notice', 'Utility', 'Email body remains intact.', '[]', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)";
+    $inspect = "SELECT (SELECT COUNT(*) FROM notification_templates WHERE id = 7) AS deleted_count,
+        (SELECT COUNT(*) FROM notification_templates WHERE id = 8) AS other_channel_count,
+        (SELECT COUNT(*) FROM audit_logs WHERE action = 'delete_template' AND entity_id = 'wa_delete_test') AS audit_count,
+        (SELECT old_values FROM audit_logs WHERE action = 'delete_template' AND entity_id = 'wa_delete_test' LIMIT 1) AS audit_values";
+    $deleted = invoke_endpoint('api/whatsapp.php', $session, [], array_merge($base, ['id' => '7']), [], [$templateSchema, $auditSchema, $seedTemplates], $inspect);
+    $row = $deleted['inspect'][0] ?? [];
+    $auditValues = (string)($row['audit_values'] ?? '');
+    return $arrayId['status'] === 400 && ($arrayId['json']['error'] ?? '') === 'invalid_template_id'
+        && $zeroId['status'] === 400 && ($zeroId['json']['error'] ?? '') === 'invalid_template_id'
+        && $oversizedId['status'] === 400 && ($oversizedId['json']['error'] ?? '') === 'invalid_template_id'
+        && $deleted['status'] === 200 && ($deleted['json']['success'] ?? false) === true
+        && ($deleted['json']['template_key'] ?? '') === 'wa_delete_test'
+        && (int)($row['deleted_count'] ?? -1) === 0 && (int)($row['other_channel_count'] ?? -1) === 1
+        && (int)($row['audit_count'] ?? -1) === 1
+        && str_contains($auditValues, hash('sha256', 'Private body must not be copied into the audit.'))
+        && !str_contains($auditValues, 'Private body must not be copied into the audit.');
+});
+
+run_test("Sec55.3f5: WhatsApp template deletion returns 404 for stale IDs and rolls back when audit fails", function() {
+    $csrf = 'wa-template-delete-csrf';
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin'], 'csrf_token' => $csrf];
+    $templateSchema = "CREATE TABLE notification_templates (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, template_key TEXT NOT NULL UNIQUE, channel TEXT NOT NULL,
+        title TEXT NOT NULL, subject TEXT NULL, category TEXT NOT NULL, content TEXT NOT NULL,
+        variables_json TEXT NOT NULL, is_active INTEGER NOT NULL, meta_template_id TEXT NULL,
+        dlt_template_id TEXT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    )";
+    $auditSchema = "CREATE TABLE audit_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, correlation_id TEXT NULL, user_id INTEGER NULL,
+        user_name TEXT DEFAULT 'system', actor_role TEXT DEFAULT 'admin', action TEXT NOT NULL,
+        entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, old_values TEXT NULL, new_values TEXT NULL,
+        status TEXT NOT NULL DEFAULT 'success', details TEXT NULL, ip_address TEXT NULL,
+        user_agent TEXT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    )";
+    $seed = "INSERT INTO notification_templates (id, template_key, channel, title, category, content, variables_json, is_active, created_at, updated_at) VALUES (9, 'wa_delete_rollback', 'whatsapp', 'Dispatch notice', 'Utility', 'Keep this row if audit fails.', '[]', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)";
+    $rejectAudit = "CREATE TRIGGER reject_whatsapp_template_delete_audit BEFORE INSERT ON audit_logs WHEN NEW.action = 'delete_template' BEGIN SELECT RAISE(FAIL, 'audit unavailable'); END";
+    $inspect = "SELECT COUNT(*) AS template_count FROM notification_templates WHERE id = 9";
+    $stale = invoke_endpoint('api/whatsapp.php', $session, [], ['action' => 'delete_template', 'csrf_token' => $csrf, 'id' => '99'], [], [$templateSchema, $auditSchema], $inspect);
+    $auditFailure = invoke_endpoint('api/whatsapp.php', $session, [], ['action' => 'delete_template', 'csrf_token' => $csrf, 'id' => '9'], [], [$templateSchema, $auditSchema, $seed, $rejectAudit], $inspect);
+    return $stale['status'] === 404 && ($stale['json']['error'] ?? '') === 'template_not_found'
+        && (int)($stale['inspect'][0]['template_count'] ?? -1) === 0
+        && $auditFailure['status'] === 503 && ($auditFailure['json']['error'] ?? '') === 'template_audit_unavailable'
+        && (int)($auditFailure['inspect'][0]['template_count'] ?? -1) === 1;
+});
+
+run_test("Sec55.3f6: WhatsApp template deletion requires the notifications delete grant", function() {
+    $csrf = 'wa-template-delete-csrf';
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 5, 'role' => 'support_staff'], 'csrf_token' => $csrf];
+    $res = invoke_endpoint('api/whatsapp.php', $session, [], [
+        'action' => 'delete_template', 'csrf_token' => $csrf, 'id' => '1'
     ]);
     return $res['status'] === 403 && ($res['json']['error'] ?? '') === 'forbidden';
 });

@@ -111,15 +111,28 @@ assertWaTest(
 );
 $waApiSource = file_get_contents(__DIR__ . '/../api/whatsapp.php');
 assertWaTest(
-    'WhatsApp template editor is permission-gated and wired to create, edit, and save actions',
+    'WhatsApp template editor gates create/edit/delete controls and wires persistent actions',
     str_contains($waTemplatesAdminSource, "checkCurrentPermission('notifications', 'edit')")
         && str_contains($waTemplatesAdminSource, '$canManageTemplates && $templateReadStatus === \'database\'')
+        && str_contains($waTemplatesAdminSource, "checkCurrentPermission('notifications', 'delete')")
+        && str_contains($waTemplatesAdminSource, '$canDeleteTemplates && $templateReadStatus === \'database\'')
         && str_contains($waTemplatesAdminSource, 'id="waTemplateSaveForm"')
         && str_contains($waTemplatesAdminSource, 'data-wa-edit-template')
+        && str_contains($waTemplatesAdminSource, 'data-wa-delete-template')
+        && str_contains($waTemplatesAdminSource, "params.append('action', 'delete_template')")
         && str_contains($waTemplatesAdminSource, 'id="waSavedTemplateStatus"')
         && str_contains($waTemplatesAdminSource, "params.append('action', 'save_template')")
         && str_contains($waTemplatesAdminSource, "params.append('is_active'")
         && str_contains($waTemplatesAdminSource, "window.dtAdminFetch('/api/whatsapp.php'")
+);
+assertWaTest(
+    'WhatsApp template deletion is channel-scoped and durably audited before success',
+    str_contains($waApiSource, "'delete_template' => ['POST']")
+        && str_contains($waApiSource, "dt_api_require_admin('delete WhatsApp template', 'notifications')")
+        && str_contains($waApiSource, "DELETE FROM notification_templates WHERE id = ? AND channel = 'whatsapp'")
+        && str_contains($waApiSource, "'action' => 'delete_template'")
+        && str_contains($waApiSource, "'content_sha256' => hash('sha256'")
+        && str_contains($waApiSource, 'The template was not deleted because its audit record could not be persisted.')
 );
 assertWaTest(
     'WhatsApp template saves require persistent audit and return only the stored Meta reference',

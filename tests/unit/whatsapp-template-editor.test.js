@@ -48,7 +48,16 @@ function createEditorHarness(saveResult = { success: true, message: 'Template sa
             this.onClick = listener;
         },
     };
+    const deleteButton = {
+        dataset: { waDeleteTemplate: '17' },
+        disabled: false,
+        addEventListener(event, listener) {
+            assert.equal(event, 'click');
+            this.onClick = listener;
+        },
+    };
     const requests = [];
+    const toasts = [];
     let reloadCount = 0;
     const context = {
         URLSearchParams,
@@ -61,8 +70,9 @@ function createEditorHarness(saveResult = { success: true, message: 'Template sa
                 return fields[id] ?? null;
             },
             querySelectorAll(selector) {
-                assert.equal(selector, '[data-wa-edit-template]');
-                return [editButton];
+                if (selector === '[data-wa-edit-template]') return [editButton];
+                if (selector === '[data-wa-delete-template]') return [deleteButton];
+                assert.fail(`Unexpected selector: ${selector}`);
             },
         },
         window: {
@@ -78,11 +88,17 @@ function createEditorHarness(saveResult = { success: true, message: 'Template sa
         },
         DTWhatsApp: {
             applyTemplate() {},
-            showToast() {},
+            showToast(message, type) {
+                toasts.push({ message, type });
+            },
+            confirmAction(title, message, onConfirm) {
+                this.confirmation = { title, message };
+                onConfirm();
+            },
         },
     };
     vm.runInNewContext(inlineScript, context);
-    return { context, editButton, fields, requests, getReloadCount: () => reloadCount };
+    return { context, editButton, deleteButton, fields, requests, toasts, getReloadCount: () => reloadCount };
 }
 
 test('editing a saved template loads its safe fields and preserves inactive state', () => {
@@ -138,4 +154,37 @@ test('a rejected save stays on the editor and shows an accessible error', async 
     assert.equal(fields.waTemplateSaveStatus.attributes.role, 'alert');
     assert.equal(getReloadCount(), 0);
     assert.equal(fields.waTemplateSaveButton.disabled, false);
+});
+
+test('deleting a saved template uses the styled confirmation and reloads after success', async () => {
+    const { context, deleteButton, requests, toasts, getReloadCount } = createEditorHarness();
+
+    deleteButton.onClick();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(context.DTWhatsApp.confirmation.title, 'Delete WhatsApp template?');
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].url, '/api/whatsapp.php');
+    assert.equal(requests[0].options.method, 'POST');
+    const body = new URLSearchParams(requests[0].options.body);
+    assert.equal(body.get('action'), 'delete_template');
+    assert.equal(body.get('id'), '17');
+    assert.equal(deleteButton.disabled, true);
+    assert.equal(toasts[0].type, 'success');
+    assert.equal(getReloadCount(), 1);
+});
+
+test('a rejected delete keeps the template visible and restores the action', async () => {
+    const { deleteButton, toasts, getReloadCount } = createEditorHarness({
+        success: false,
+        message: 'Audit storage is unavailable.',
+    });
+
+    deleteButton.onClick();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(deleteButton.disabled, false);
+    assert.equal(toasts[0].message, 'Audit storage is unavailable.');
+    assert.equal(toasts[0].type, 'error');
+    assert.equal(getReloadCount(), 0);
 });
