@@ -938,3 +938,9 @@
 - The full-page customer ledger silently fell back to the latest order when its requested order was absent or invalid. Its account-history query used customer ID, phone, and name as OR conditions, which could mix distinct accounts. If history reading failed, it displayed one order as a complete ledger. The customer summary also used example phone, GSTIN, tier, and credit-limit values instead of saved profile data.
 - The ledger now requires an explicitly selected existing order, matches account history by customer ID or one exact fallback identity, and returns HTTP 503 instead of generating a partial statement when history cannot be confirmed. Customer contact, GSTIN, tier, credit limit, and fallback address come from saved customer/order records and show “Not recorded” when absent. Escaped the dynamic document title and removed the now-unreachable empty-ledger branch.
 - Validation: Admin Security suite (1,297/1,297), full PHPUnit (289 tests / 1,769 assertions), comprehensive admin suite (181/181), PHPStan (0 errors), changed-file PHP lint, and `git diff --check` passed.
+
+## 479. Route order-detail ledger actions to the complete server report
+
+- The order-detail page intercepted “View Ledger” and opened a client-side modal that calculated lifetime totals from orders already present in the browser. The detail page does not load the full order list, so the modal could display empty or incomplete account totals beside the complete server ledger.
+- The “View Ledger” link now opens the validated server-backed ledger directly, and the unused modal is no longer rendered on the order-detail page. Printing and spreadsheet export remain available from the complete report.
+- Validation: Admin Security suite (1,298/1,298), ledger JavaScript suite (2/2), full PHPUnit (289 tests / 1,769 assertions), comprehensive admin suite (181/181), PHPStan (0 errors), changed-file PHP lint, and `git diff --check` passed.
