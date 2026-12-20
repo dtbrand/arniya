@@ -734,13 +734,14 @@ class ContentManager
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
             if (!self::demoContentAllowed()) return false;
+            if (!isset(self::$mockCollections[$id])) return false;
             unset(self::$mockCollections[$id]);
             return true;
         }
 
         try {
             $stmt = $db->prepare("DELETE FROM `curated_collections` WHERE `id` = :id");
-            return $stmt->execute([':id' => $id]);
+            return $stmt->execute([':id' => $id]) && $stmt->rowCount() === 1;
         } catch (\Throwable $e) {
             return false;
         }
@@ -1016,13 +1017,14 @@ class ContentManager
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
             if (!self::demoContentAllowed()) return false;
+            if (!isset(self::$mockAnnouncements[$id])) return false;
             unset(self::$mockAnnouncements[$id]);
             return true;
         }
 
         try {
             $stmt = $db->prepare("DELETE FROM `announcements` WHERE `id` = :id");
-            return $stmt->execute([':id' => $id]);
+            return $stmt->execute([':id' => $id]) && $stmt->rowCount() === 1;
         } catch (\Throwable $e) {
             return false;
         }
@@ -1269,13 +1271,14 @@ class ContentManager
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
             if (!self::demoContentAllowed()) return false;
+            if (!isset(self::$mockTemplates[$id])) return false;
             unset(self::$mockTemplates[$id]);
             return true;
         }
 
         try {
             $stmt = $db->prepare("DELETE FROM `share_templates` WHERE `id` = :id");
-            return $stmt->execute([':id' => $id]);
+            return $stmt->execute([':id' => $id]) && $stmt->rowCount() === 1;
         } catch (\Throwable $e) {
             return false;
         }
@@ -1465,13 +1468,14 @@ class ContentManager
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
             if (!self::demoContentAllowed()) return false;
+            if (!isset(self::$mockSocial[$id])) return false;
             unset(self::$mockSocial[$id]);
             return true;
         }
 
         try {
             $stmt = $db->prepare("DELETE FROM `social_channels` WHERE `id` = :id");
-            return $stmt->execute([':id' => $id]);
+            return $stmt->execute([':id' => $id]) && $stmt->rowCount() === 1;
         } catch (\Throwable $e) {
             return false;
         }

@@ -716,3 +716,9 @@
 - The “Live Storefront Top-Bar Simulator” used the first active announcement even when that record targeted the cart drawer or checkout. The table also said “Active Marquee List” while showing inactive rows.
 - The preview now selects only active top-bar announcements and gives a placement-specific empty message. The table label now accurately covers both active and inactive records.
 - Added a Marketing regression for placement selection and the table label. Validation: Marketing Section 29 suite (158/158), full PHPUnit (285 tests / 1,753 assertions), changed-file PHP lint, and `git diff --check`.
+
+## 442. Report stale Marketing content deletes as failures
+
+- Curated collections, announcements, share templates, and social channels reported deletion success when the requested row did not exist. SQL `execute()` can succeed while deleting zero rows, and mock deletion also returned true after repeated deletes.
+- Each delete path now checks that exactly one saved row existed and was removed. Mock mode checks that the requested ID is present before removal.
+- Added repeated-delete regressions for all four resources and an isolated SQLite fixture covering the database branches. Validation: Marketing Section 29 suite (163/163), full PHPUnit (285 tests / 1,753 assertions), PHPStan (0 errors at 512 MB), changed-file PHP lint, and `git diff --check`.

@@ -346,6 +346,7 @@ assertTest($partialCollectionUpdate && ($preservedCollection['title'] ?? '') ===
 
 $delColOk = ContentManager::deleteCuratedCollection($newColId);
 assertTest($delColOk, "ContentManager::deleteCuratedCollection deletes collection");
+assertTest(!ContentManager::deleteCuratedCollection($newColId), 'ContentManager::deleteCuratedCollection reports stale IDs as not found');
 
 
 // ── TEST GROUP 4: Product Curation & Pinned Reels ──
@@ -393,6 +394,7 @@ assertTest($updAnnOk && ($updatedAnnouncement['message'] ?? '') === 'Loom Mainte
 
 $delAnnOk = ContentManager::deleteAnnouncement($newAnnId);
 assertTest($delAnnOk, "ContentManager::deleteAnnouncement deletes announcement");
+assertTest(!ContentManager::deleteAnnouncement($newAnnId), 'ContentManager::deleteAnnouncement reports stale IDs as not found');
 
 
 // ── TEST GROUP 6: SEO & OpenGraph Studio ──
@@ -427,6 +429,14 @@ $rendered = ContentManager::renderShareTemplate("Product: {product_title} | Pric
     'reseller_price' => '2450'
 ]);
 assertTest($rendered === "Product: Pure Paithani | Price: Rs 2450", "ContentManager::renderShareTemplate interpolates variables correctly");
+$testTemplateId = ContentManager::createShareTemplate([
+    'template_key' => 'test_stale_delete',
+    'channel' => 'whatsapp',
+    'title' => 'Stale Delete Regression',
+    'content_body' => 'Fixture content'
+]);
+$templateDeleteSucceeded = $testTemplateId > 0 && ContentManager::deleteShareTemplate($testTemplateId);
+assertTest($templateDeleteSucceeded && !ContentManager::deleteShareTemplate($testTemplateId), 'Share-template deletion reports stale IDs as not found');
 
 
 // ── TEST GROUP 8: Social Channels & Concierge ──
@@ -460,7 +470,8 @@ $activeChannelIds = array_map(static fn($channel) => (int)($channel['id'] ?? 0),
 assertTest($testChannelUpdated && ($inactiveChannel['status'] ?? '') === 'inactive'
     && !in_array($testChannelId, $activeChannelIds, true),
     'Social-channel status update removes the channel from active results');
-ContentManager::deleteSocialChannel($testChannelId);
+$socialDeleteSucceeded = $testChannelId > 0 && ContentManager::deleteSocialChannel($testChannelId);
+assertTest($socialDeleteSucceeded && !ContentManager::deleteSocialChannel($testChannelId), 'Social-channel deletion reports stale IDs as not found');
 
 $previousSocialPdo = Database::getConnection();
 $previousSocialMock = Database::isMockMode();
@@ -885,6 +896,23 @@ assertTest(str_contains($seoAdminSource, "\$metaTitle = trim((string)(\$seo['met
 $couponUsagePage = (string)file_get_contents(__DIR__ . '/../admin/marketing/usage.php');
 assertTest(str_contains($couponUsagePage, 'window.dtDownloadCsv(') && !str_contains($couponUsagePage, 'href="/admin/marketing/usage.php?export=csv'), 'Coupon usage CSV uses the shared downloader to show server errors in the page');
 assertTest(str_contains($couponUsagePage, 'COUNT(*) AS total_redemptions') && str_contains($couponUsagePage, 'COALESCE(SUM(discount_amount), 0) AS total_savings') && str_contains($couponUsagePage, 'Showing the latest') && str_contains($couponUsagePage, 'Total Recorded Discounts'), 'Coupon usage totals aggregate the full ledger while the table declares its latest-100 scope');
+
+$deleteFixture = new \PDO('sqlite::memory:');
+$deleteFixture->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
+foreach (['curated_collections', 'announcements', 'share_templates', 'social_channels'] as $deleteTable) {
+    $deleteFixture->exec("CREATE TABLE `{$deleteTable}` (id INTEGER PRIMARY KEY)");
+    $deleteFixture->exec("INSERT INTO `{$deleteTable}` (id) VALUES (1)");
+}
+Database::setPdo($deleteFixture, false);
+$deleteOperations = [
+    static fn(): bool => ContentManager::deleteCuratedCollection(1),
+    static fn(): bool => ContentManager::deleteAnnouncement(1),
+    static fn(): bool => ContentManager::deleteShareTemplate(1),
+    static fn(): bool => ContentManager::deleteSocialChannel(1),
+];
+$firstDeleteResults = array_map(static fn(callable $delete): bool => $delete(), $deleteOperations);
+$staleDeleteResults = array_map(static fn(callable $delete): bool => $delete(), $deleteOperations);
+assertTest(!in_array(false, $firstDeleteResults, true) && !in_array(true, $staleDeleteResults, true), 'Database-backed content deletion succeeds once and reports stale IDs as missing');
 
 echo "\n=======================================================\n";
 echo "  SECTION 29 TEST RESULTS: {$passedTests} / {$totalTests} PASSED\n";
