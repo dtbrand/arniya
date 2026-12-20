@@ -6,6 +6,7 @@
 require_once __DIR__ . '/../src/Database.php';
 require_once __DIR__ . '/../src/ProductCatalog.php';
 require_once __DIR__ . '/../src/InventoryManager.php';
+require_once __DIR__ . '/../admin/inventory/components/catalog-read.php';
 
 use DTBrand\Database;
 use DTBrand\ProductCatalog;
@@ -309,6 +310,23 @@ assert_test(
         && str_contains($lowStockPage, '&variant_id='),
     "Admin inventory controls expose variant stock, preserve low-stock selection, and avoid product-only quick edits"
 );
+$catalogReader = (string)file_get_contents(__DIR__ . '/../admin/inventory/components/catalog-read.php');
+assert_test(
+    str_contains($catalogReader, "SELECT COUNT(*) FROM products")
+        && str_contains($catalogReader, 'The product list was incomplete.')
+        && str_contains($catalogReader, 'The variant list was incomplete.')
+        && str_contains($inventoryOverview, 'dt_inventory_read_catalog()')
+        && str_contains($lowStockPage, 'dt_inventory_read_catalog()')
+        && str_contains($stockInPage, 'dt_inventory_read_catalog()')
+        && str_contains($stockOutPage, 'dt_inventory_read_catalog()')
+        && str_contains($adjustmentPage, 'dt_inventory_read_catalog()')
+        && str_contains($inventoryExportPage, 'dt_inventory_read_catalog()')
+        && str_contains($inventoryExportPage, 'complete product and variant lists can be read')
+        && str_contains($stockInPage, '<?= $inventoryWritable ? \'\' : \'disabled\' ?>')
+        && str_contains($stockOutPage, '<?= $inventoryWritable ? \'\' : \'disabled\' ?>')
+        && str_contains($adjustmentPage, '<?= $inventoryWritable ? \'\' : \'disabled\' ?>'),
+    "Inventory pages validate complete product and variant reads and disable stock forms when live data is unavailable"
+);
 assert_test(
     str_contains(file_get_contents(__DIR__ . '/../admin/inventory/assets/variant-stock-picker.js'), 'assignedVariantStock')
         && str_contains(file_get_contents(__DIR__ . '/../admin/inventory/assets/variant-stock-picker.js'), 'Product-level / unassigned stock (current:')
@@ -378,6 +396,38 @@ assert_test(
         && str_contains($inventoryLedgerPage, 'window.dtDownloadCsv('),
     "Inventory export buttons surface server errors through the shared CSV handler"
 );
+
+$catalogReadDb = new \PDO('sqlite::memory:');
+$catalogReadDb->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
+$catalogReadDb->exec("CREATE TABLE products (id INTEGER PRIMARY KEY, title TEXT, sku TEXT, stock_qty INTEGER DEFAULT 0, status TEXT DEFAULT 'in_stock');
+    CREATE TABLE product_media (id INTEGER PRIMARY KEY, product_id INTEGER, image_url TEXT, is_primary INTEGER DEFAULT 0, sort_order INTEGER DEFAULT 0);
+    CREATE TABLE product_variants (id INTEGER PRIMARY KEY, product_id INTEGER, color_name TEXT, size_name TEXT, sku TEXT, stock_qty INTEGER DEFAULT 0, status TEXT DEFAULT 'active');
+    CREATE TABLE reviews (id INTEGER PRIMARY KEY, product_id INTEGER, rating INTEGER, status TEXT);
+    INSERT INTO products (id, title, sku, stock_qty) VALUES (1, 'Inventory Test Saree', 'INV-TEST-1', 3);
+    INSERT INTO product_variants (id, product_id, color_name, size_name, sku, stock_qty) VALUES (1, 1, 'Ruby', 'Free Size', 'INV-TEST-1-RUBY', 3);");
+Database::setPdo($catalogReadDb, false);
+ProductCatalog::invalidateCache();
+$verifiedCatalog = dt_inventory_read_catalog();
+assert_test(($verifiedCatalog['available'] ?? false) && count($verifiedCatalog['products'] ?? []) === 1,
+    "Inventory catalog reader accepts a complete live product and variant read");
+$catalogReadDb->exec('DROP TABLE product_variants');
+ProductCatalog::invalidateCache();
+$partialCatalog = dt_inventory_read_catalog();
+assert_test(!($partialCatalog['available'] ?? true) && ($partialCatalog['products'] ?? []) === [],
+    "Inventory catalog reader rejects a product list when variant storage cannot be verified");
+$catalogReadDb->exec("CREATE TABLE product_variants (id INTEGER PRIMARY KEY, product_id INTEGER, color_name TEXT, size_name TEXT, sku TEXT, stock_qty INTEGER DEFAULT 0);
+    INSERT INTO product_variants (id, product_id, color_name, size_name, sku, stock_qty) VALUES (2, 1, 'Navy', 'Free Size', 'INV-TEST-1-NAVY', 0);");
+ProductCatalog::invalidateCache();
+$legacyCatalog = dt_inventory_read_catalog();
+assert_test(($legacyCatalog['available'] ?? false) && count($legacyCatalog['products'][0]['variants'] ?? []) === 1,
+    "Inventory catalog reader supports legacy variant schemas without a status column");
+$catalogReadDb->exec('DROP TABLE product_variants');
+ProductCatalog::invalidateCache();
+Database::reset();
+ProductCatalog::invalidateCache();
+$unavailableCatalog = dt_inventory_read_catalog();
+assert_test(!($unavailableCatalog['available'] ?? true) && ($unavailableCatalog['products'] ?? []) === [],
+    "Inventory catalog reader does not present sample rows as live stock when storage is unavailable");
 
 // Test 5: Check movement type determination logic
 $reasonInward = 'Consignment received at Surat Central';

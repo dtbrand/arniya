@@ -15,6 +15,7 @@ require_once $__dtg;
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/ProductCatalog.php';
 require_once __DIR__ . '/../../src/InventoryManager.php';
+require_once __DIR__ . '/components/catalog-read.php';
 
 use DTBrand\Database;
 use DTBrand\ProductCatalog;
@@ -97,32 +98,13 @@ if ($exportType === 'ledger') {
 
 // 2. Direct CSV Download for Current Wholesale Price Exposure Estimate
 if (isset($_GET['download']) && $_GET['download'] === '1') {
-    $pdo = Database::getConnection();
-    if ($pdo === null || Database::isMockMode()) {
+    $catalog = dt_inventory_read_catalog();
+    if (!$catalog['available']) {
         http_response_code(503);
         header('Content-Type: text/plain; charset=utf-8');
-        exit('Wholesale-price estimate export is unavailable until live product data can be read.');
+        exit('Wholesale-price estimate export is unavailable until the complete product and variant lists can be read. No file was generated.');
     }
-    try {
-        $productCount = (int)$pdo->query('SELECT COUNT(*) FROM products')->fetchColumn();
-    } catch (\Throwable $e) {
-        http_response_code(503);
-        header('Content-Type: text/plain; charset=utf-8');
-        exit('Wholesale-price estimate export is unavailable until live product data can be read.');
-    }
-    try {
-        $allProds = ProductCatalog::getAll(true);
-    } catch (\Throwable $e) {
-        error_log('Inventory stock export product read failed: ' . $e->getMessage());
-        http_response_code(503);
-        header('Content-Type: text/plain; charset=utf-8');
-        exit('Wholesale-price estimate export is unavailable until the complete product list can be read.');
-    }
-    if (count($allProds) !== $productCount) {
-        http_response_code(503);
-        header('Content-Type: text/plain; charset=utf-8');
-        exit('Wholesale-price estimate export is unavailable because the complete product list could not be read. No file was generated.');
-    }
+    $allProds = $catalog['products'];
     $filename = "DT_Brands_Wholesale_Price_Estimate_" . date('Y-m-d') . ".csv";
 
     header('Content-Type: text/csv; charset=utf-8');
@@ -173,14 +155,13 @@ if (isset($_GET['download']) && $_GET['download'] === '1') {
 
 $page_title = "Inventory Stock & Wholesale Price Estimate Exporter";
 $active_nav = "inventory";
-$metricsAvailable = Database::getConnection() !== null && !Database::isMockMode();
+$catalog = dt_inventory_read_catalog();
+$metricsAvailable = $catalog['available'];
 $metrics = ['total_skus' => null, 'total_stock_units' => null, 'valuation_formatted' => null];
 if ($metricsAvailable) {
     try {
-        $pdo = Database::getConnection();
-        $expectedProductCount = (int)$pdo->query('SELECT COUNT(*) FROM products')->fetchColumn();
         $metrics = InventoryManager::getSummaryMetrics();
-        if ((int)$metrics['total_skus'] !== $expectedProductCount) throw new RuntimeException('Product count mismatch.');
+        if ((int)$metrics['total_skus'] !== count($catalog['products'])) throw new RuntimeException('Product count mismatch.');
     } catch (\Throwable $e) {
         error_log('Inventory export studio metrics failed: ' . $e->getMessage());
         $metricsAvailable = false;

@@ -13,12 +13,11 @@ require_once $__dtg;
  */
 require_once __DIR__ . '/../../src/ProductCatalog.php';
 require_once __DIR__ . '/../../src/Database.php';
+require_once __DIR__ . '/components/catalog-read.php';
 
-use DTBrand\ProductCatalog;
-use DTBrand\Database;
-
-$inventoryAvailable = Database::getConnection() !== null && !Database::isMockMode();
-$allProds = $inventoryAvailable ? ProductCatalog::getAll(true) : [];
+$inventoryCatalog = dt_inventory_read_catalog();
+$inventoryAvailable = $inventoryCatalog['available'];
+$allProds = $inventoryCatalog['products'];
 $totalSkus = count($allProds);
 
 $totalStockUnits = 0;

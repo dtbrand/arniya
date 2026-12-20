@@ -13,16 +13,15 @@ require_once $__dtg;
  */
 require_once __DIR__ . '/../../src/ProductCatalog.php';
 require_once __DIR__ . '/../../src/Database.php';
-
-use DTBrand\ProductCatalog;
-use DTBrand\Database;
+require_once __DIR__ . '/components/catalog-read.php';
 
 $page_title = "Low Stock Watchlist";
 $active_nav = "inventory";
 $active_subnav = "low-stock";
 
-$inventoryAvailable = Database::getConnection() !== null && !Database::isMockMode();
-$allProducts = $inventoryAvailable ? ProductCatalog::getAll(true) : [];
+$inventoryCatalog = dt_inventory_read_catalog();
+$inventoryAvailable = $inventoryCatalog['available'];
+$allProducts = $inventoryCatalog['products'];
 $lowStockItems = [];
 foreach ($allProducts as $p) {
     $variants = array_values(array_filter((array)($p['variants'] ?? []), static function ($variant) {

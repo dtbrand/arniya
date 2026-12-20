@@ -14,14 +14,15 @@ require_once $__dtg;
 require_once __DIR__ . '/../../src/ProductCatalog.php';
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/components/variant-data.php';
-
-use DTBrand\ProductCatalog;
-use DTBrand\Database;
+require_once __DIR__ . '/components/catalog-read.php';
 
 $page_title = "Stock Outward & Dispatch Log";
 $active_nav = "inventory";
 $active_subnav = "stock-out";
-$products = ProductCatalog::getAll(true);
+$inventoryCatalog = dt_inventory_read_catalog();
+$inventoryAvailable = $inventoryCatalog['available'];
+$products = $inventoryCatalog['products'];
+$inventoryWritable = $inventoryAvailable && $products !== [];
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -71,6 +72,12 @@ $products = ProductCatalog::getAll(true);
             <!-- Submodule Navigation -->
             <?php include_once __DIR__ . '/components/nav.php'; ?>
 
+            <?php if (!$inventoryAvailable): ?>
+                <div role="alert" style="margin:0 0 16px;padding:12px 16px;border:1px solid #FECACA;border-radius:10px;background:#FEF2F2;color:#991B1B;font-weight:600;">Live product stock could not be fully verified. Stock dispatch is disabled until the database returns a complete product list.</div>
+            <?php elseif ($products === []): ?>
+                <div role="status" style="margin:0 0 16px;padding:12px 16px;border:1px solid #CBD5E1;border-radius:10px;background:#F8FAFC;color:#334155;font-weight:600;">No products are saved yet, so stock cannot be dispatched.</div>
+            <?php endif; ?>
+
             <!-- Outward Dispatch Form Card -->
             <div class="adm-card" style="max-width:800px; margin-bottom:18px;">
                 <div class="adm-card-head" style="display:flex; justify-content:space-between; align-items:center;">
@@ -81,12 +88,14 @@ $products = ProductCatalog::getAll(true);
                     <div class="dt-stock-grid">
                         <div class="adm-form-group">
                             <label class="adm-form-label" style="font-weight:700; font-size:0.75rem; color:#181512; margin-bottom:4px; display:block;">Select Saree SKU / Product *</label>
-                            <select id="outwardProductSelect" class="adm-form-select" required style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; font-weight:600; padding:0 10px;">
-                                <?php foreach ($products as $p): ?>
+                            <select id="outwardProductSelect" class="adm-form-select" required <?= $inventoryWritable ? '' : 'disabled' ?> style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; font-weight:600; padding:0 10px;">
+                                <?php if (!$inventoryAvailable): ?><option value="">Live product data unavailable</option>
+                                <?php elseif ($products === []): ?><option value="">No saved products</option>
+                                <?php else: foreach ($products as $p): ?>
                                     <option value="<?= (int)$p['id'] ?>" data-product-stock="<?= max(0, (int)($p['stock_qty'] ?? 0)) ?>" data-sku="<?= htmlspecialchars((string)($p['sku'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" data-title="<?= htmlspecialchars((string)($p['title'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" data-variants="<?= dt_inventory_variants_attribute($p['variants'] ?? []) ?>">
                                         <?= htmlspecialchars((string)($p['sku'] ?? 'SKU'), ENT_QUOTES, 'UTF-8') ?> — <?= htmlspecialchars((string)($p['title'] ?? 'Product'), ENT_QUOTES, 'UTF-8') ?> (Avail: <?= (int)($p['stock_qty'] ?? 0) ?>)
                                     </option>
-                                <?php endforeach; ?>
+                                <?php endforeach; endif; ?>
                             </select>
                         </div>
                         <div class="adm-form-group">
@@ -106,7 +115,7 @@ $products = ProductCatalog::getAll(true);
                     
                     <div style="margin-top:20px; display:flex; justify-content:flex-end; gap:10px;">
                         <a href="/admin/inventory/" class="dt-btn dt-btn-pale" style="text-decoration:none;">Cancel</a>
-                        <button type="submit" class="dt-btn dt-btn-danger" style="display:inline-flex; align-items:center; gap:6px;">
+                        <button type="submit" class="dt-btn dt-btn-danger" <?= $inventoryWritable ? '' : 'disabled' ?> style="display:inline-flex; align-items:center; gap:6px;">
                             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.8"><polyline points="20 6 9 17 4 12"></polyline></svg>
                             <span>- Confirm Stock Outward</span>
                         </button>
