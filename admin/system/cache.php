@@ -17,6 +17,8 @@ use DTBrand\SystemManager;
 
 $sm         = SystemManager::getInstance();
 $cacheStats = $sm->getCacheStats();
+$fileCacheStats = is_array($cacheStats['file_cache'] ?? null) ? $cacheStats['file_cache'] : [];
+$fileCacheAvailable = !empty($fileCacheStats['available']);
 $csrf       = $_SESSION['csrf_token'] ?? bin2hex(random_bytes(16));
 $_SESSION['csrf_token'] = $csrf;
 
@@ -98,6 +100,14 @@ $opcMemPct   = $opcMemTotal > 0 ? round(($opcMemUsed / $opcMemTotal) * 100) : 0;
                     <div class="sys-health-value"><?= $opcEnabled ? $opcMemUsed . ' MB' : 'N/A' ?></div>
                     <div class="sys-health-meta"><?= $opcEnabled ? $opcMemPct . '% of ' . $opcMemTotal . ' MB used' : 'OPcache is not enabled' ?></div>
                 </div>
+                <div class="sys-health-card <?= $fileCacheAvailable ? 'pass' : 'unknown' ?>">
+                    <div class="sys-health-icon <?= $fileCacheAvailable ? 'pass' : 'unknown' ?>">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                    </div>
+                    <div class="sys-health-label">Application File Cache</div>
+                    <div class="sys-health-value"><?= $fileCacheAvailable ? number_format((int)$fileCacheStats['count']) . ' files' : 'Unavailable' ?></div>
+                    <div class="sys-health-meta"><?= $fileCacheAvailable ? number_format((float)$fileCacheStats['size_kb'], 1) . ' KB across nested cache files' : 'Cache could not be inspected completely' ?></div>
+                </div>
                 <div class="sys-health-card pass">
                     <div class="sys-health-icon pass">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
@@ -137,7 +147,7 @@ $opcMemPct   = $opcMemTotal > 0 ? round(($opcMemUsed / $opcMemTotal) * 100) : 0;
                     <?php
                     $actions = [
                         ['type'=>'opcache',    'label'=>'OPcache Bytecode Cache',     'desc'=>'Resets the PHP bytecode cache. PHP will recompile all scripts on next request.', 'icon'=>'<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',  'safe'=>true],
-                        ['type'=>'app',        'label'=>'Application Cache',           'desc'=>'Clears all cached product/order/customer data stored in the temp directory.', 'icon'=>'<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',  'safe'=>true],
+                        ['type'=>'app',        'label'=>'Application Cache',           'desc'=>'Removes every regular file under the application cache directory, including nested files.', 'icon'=>'<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',  'safe'=>true],
                         ['type'=>'sessions',   'label'=>'Expired PHP Sessions',        'desc'=>'Removes all expired session files from the session storage directory.', 'icon'=>'<rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>', 'safe'=>true],
                         ['type'=>'all',        'label'=>'Full Cache Flush (All)',       'desc'=>'Clears OPcache + application cache + expired sessions simultaneously.', 'icon'=>'<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',  'safe'=>true],
                     ];

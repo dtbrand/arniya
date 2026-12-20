@@ -698,21 +698,24 @@ class SystemManager
         }
 
         $cacheDir = dirname(__DIR__) . '/cache';
-        $fileCacheCount = 0;
-        $fileCacheSize = 0;
-        if (is_dir($cacheDir)) {
-            $files = glob($cacheDir . '/*') ?: [];
-            $fileCacheCount = count($files);
-            foreach ($files as $f) {
-                if (is_file($f)) $fileCacheSize += filesize($f);
-            }
+        if (!file_exists($cacheDir) && !is_link($cacheDir)) {
+            $cacheInventory = ['success' => true, 'files' => [], 'size_bytes' => 0, 'message' => ''];
+        } elseif (is_link($cacheDir) || !is_dir($cacheDir) || !is_readable($cacheDir)) {
+            $cacheInventory = ['success' => false, 'files' => [], 'size_bytes' => 0, 'message' => 'Cache path is not a readable regular directory.'];
+        } else {
+            $realCacheDir = realpath($cacheDir);
+            $expectedParent = realpath(dirname($cacheDir));
+            $cacheInventory = $realCacheDir !== false && $expectedParent !== false && dirname($realCacheDir) === $expectedParent
+                ? $this->inspectApplicationCache($realCacheDir)
+                : ['success' => false, 'files' => [], 'size_bytes' => 0, 'message' => 'Cache directory is outside the application root.'];
         }
 
         return [
             'opcache' => $opcache,
             'file_cache' => [
-                'count' => $fileCacheCount,
-                'size_kb' => round($fileCacheSize / 1024, 1)
+                'available' => $cacheInventory['success'],
+                'count' => $cacheInventory['success'] ? count($cacheInventory['files']) : null,
+                'size_kb' => $cacheInventory['success'] ? round($cacheInventory['size_bytes'] / 1024, 1) : null
             ],
             'asset_version' => (string)filemtime(__FILE__)
         ];
@@ -755,28 +758,9 @@ class SystemManager
     public function flushApplicationCache(?int $adminId = null): array
     {
         $cacheDir = dirname(__DIR__) . '/cache';
-        $deleted = 0;
-        if (is_link($cacheDir)) return ['success' => false, 'deleted_files' => 0, 'message' => 'Cache directory must not be a symbolic link.'];
-        if (!file_exists($cacheDir)) return ['success' => true, 'deleted_files' => 0, 'message' => 'Application cache directory is absent; no files needed removal.'];
-        if (!is_dir($cacheDir)) return ['success' => false, 'deleted_files' => 0, 'message' => 'Cache path is not a directory.'];
-
-        $expectedParent = realpath(dirname($cacheDir));
-        $realCacheDir = realpath($cacheDir);
-        if ($expectedParent === false || $realCacheDir === false || dirname($realCacheDir) !== $expectedParent) {
-            return ['success' => false, 'deleted_files' => 0, 'message' => 'Cache directory is outside the application root.'];
-        }
-        if (!is_writable($realCacheDir)) return ['success' => false, 'deleted_files' => 0, 'message' => 'Cache directory is not writable.'];
-
-        foreach (glob($realCacheDir . DIRECTORY_SEPARATOR . '*') ?: [] as $f) {
-            if (is_link($f)) return ['success' => false, 'deleted_files' => $deleted, 'message' => 'Cache contains a symbolic link; no linked paths were purged.'];
-            if (is_file($f)) {
-                $realFile = realpath($f);
-                if ($realFile === false || dirname($realFile) !== $realCacheDir || !@unlink($realFile)) {
-                    return ['success' => false, 'deleted_files' => $deleted, 'message' => 'Some cache files could not be removed safely.'];
-                }
-                $deleted++;
-            }
-        }
+        $purgeResult = $this->purgeApplicationCacheDirectory($cacheDir);
+        if (empty($purgeResult['success'])) return $purgeResult;
+        $deleted = (int)$purgeResult['deleted_files'];
 
         AuditManager::getInstance()->log(
             'system',
@@ -795,6 +779,71 @@ class SystemManager
             'deleted_files' => $deleted,
             'message' => "Flushed {$deleted} cached application files."
         ];
+    }
+
+    /** Inspect regular cache files recursively without following or accepting symlinks. */
+    private function inspectApplicationCache(string $realCacheDir): array
+    {
+        $files = [];
+        $sizeBytes = 0;
+        $pathPrefix = rtrim($realCacheDir, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
+        try {
+            $iterator = new \RecursiveIteratorIterator(
+                new \RecursiveDirectoryIterator($realCacheDir, \FilesystemIterator::SKIP_DOTS),
+                \RecursiveIteratorIterator::SELF_FIRST
+            );
+            foreach ($iterator as $entry) {
+                $path = $entry->getPathname();
+                if ($entry->isLink() || is_link($path)) {
+                    return ['success' => false, 'files' => [], 'size_bytes' => 0, 'message' => 'Cache contains a symbolic link; no linked paths were purged.'];
+                }
+                if (!$entry->isFile()) continue;
+                $realFile = realpath($path);
+                if ($realFile === false || !str_starts_with($realFile, $pathPrefix)) {
+                    return ['success' => false, 'files' => [], 'size_bytes' => 0, 'message' => 'Cache file is outside the expected cache directory.'];
+                }
+                $fileSize = $entry->getSize();
+                if (!is_int($fileSize) || $fileSize < 0) {
+                    return ['success' => false, 'files' => [], 'size_bytes' => 0, 'message' => 'Cache file size could not be read completely.'];
+                }
+                $files[] = $realFile;
+                $sizeBytes += $fileSize;
+            }
+        } catch (\Throwable $e) {
+            return ['success' => false, 'files' => [], 'size_bytes' => 0, 'message' => 'Cache directory could not be scanned completely.'];
+        }
+
+        return ['success' => true, 'files' => $files, 'size_bytes' => $sizeBytes, 'message' => ''];
+    }
+
+    /** Purge every regular file below one cache directory after a complete safe scan. */
+    private function purgeApplicationCacheDirectory(string $cacheDir): array
+    {
+        if (is_link($cacheDir)) return ['success' => false, 'deleted_files' => 0, 'message' => 'Cache directory must not be a symbolic link.'];
+        if (!file_exists($cacheDir)) return ['success' => true, 'deleted_files' => 0, 'message' => 'Application cache directory is absent; no files needed removal.'];
+        if (!is_dir($cacheDir)) return ['success' => false, 'deleted_files' => 0, 'message' => 'Cache path is not a directory.'];
+
+        $expectedParent = realpath(dirname($cacheDir));
+        $realCacheDir = realpath($cacheDir);
+        if ($expectedParent === false || $realCacheDir === false || dirname($realCacheDir) !== $expectedParent) {
+            return ['success' => false, 'deleted_files' => 0, 'message' => 'Cache directory is outside the application root.'];
+        }
+        if (!is_writable($realCacheDir)) return ['success' => false, 'deleted_files' => 0, 'message' => 'Cache directory is not writable.'];
+
+        $inventory = $this->inspectApplicationCache($realCacheDir);
+        if (empty($inventory['success'])) {
+            return ['success' => false, 'deleted_files' => 0, 'message' => $inventory['message']];
+        }
+
+        $deleted = 0;
+        foreach ($inventory['files'] as $realFile) {
+            if (is_link($realFile) || realpath($realFile) !== $realFile || !@unlink($realFile)) {
+                return ['success' => false, 'deleted_files' => $deleted, 'message' => 'Some cache files could not be removed safely.'];
+            }
+            $deleted++;
+        }
+
+        return ['success' => true, 'deleted_files' => $deleted, 'message' => "Flushed {$deleted} cached application files."];
     }
 
     // =========================================================================
