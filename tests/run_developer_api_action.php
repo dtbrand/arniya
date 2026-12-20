@@ -42,7 +42,7 @@ if (in_array($simulateReadError, ['webhook_events', 'queue_jobs'], true)) {
     $pdo->exec('DROP TABLE `' . $simulateReadError . '`');
     unset($decodedPayload['_simulate_read_error']);
 }
-$isReadAction = is_array($decodedPayload) && in_array(($decodedPayload['action'] ?? null), ['api_keys', 'webhooks', 'queue'], true);
+$isReadAction = is_array($decodedPayload) && in_array(($decodedPayload['action'] ?? null), ['api_keys', 'telemetry', 'webhooks', 'queue'], true);
 $_SERVER['REQUEST_METHOD'] = $isReadAction ? 'GET' : 'POST';
 $_POST = $isReadAction ? [] : (is_array($decodedPayload) ? $decodedPayload : []);
 $_GET = $isReadAction && is_array($decodedPayload) ? $decodedPayload : [];

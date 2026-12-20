@@ -871,7 +871,7 @@ class DeveloperManager
         return ['success' => false, 'event_id' => $eventId, 'status' => 'unavailable', 'message' => 'Webhook delivery execution is not implemented. No event was retried.'];
     }
     /**
-     * Simulate an HMAC-SHA256 signature verification for testing webhooks
+     * Calculate a local HMAC-SHA256 signature value; this does not verify a received webhook.
      */
     public function testHmacSignature(string $gateway, string $payload, string $secret, string $timestamp = ''): array
     {

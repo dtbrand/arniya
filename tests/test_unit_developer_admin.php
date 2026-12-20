@@ -63,6 +63,7 @@ $developerRegistrySource = (string)file_get_contents(__DIR__ . '/../admin/develo
 $developerScriptSource = (string)file_get_contents(__DIR__ . '/../admin/developer/developer.js');
 $developerQueueSource = (string)file_get_contents(__DIR__ . '/../admin/developer/queue.php');
 $developerWebhooksSource = (string)file_get_contents(__DIR__ . '/../admin/developer/webhooks.php');
+$developerManagerSource = (string)file_get_contents(__DIR__ . '/../src/DeveloperManager.php');
 $developerDiagnosticsSource = (string)file_get_contents(__DIR__ . '/../admin/developer/diagnostics.php');
 assertTest('Developer UI disables nonfunctional endpoint probe buttons and labels the API inventory accurately',
     str_contains($developerOverviewSource, 'Live endpoint probes and request telemetry are unavailable.')
@@ -106,6 +107,10 @@ assertTest('Developer webhook and queue records distinguish sample data from dat
         && !str_contains($developerRegistrySource, 'live test runner')
         && !str_contains($developerRegistrySource, '99.98%')
         && !str_contains($developerRegistrySource, 'live endpoint ping'));
+assertTest('HMAC tool is labeled as a local calculation rather than webhook verification',
+    str_contains($developerWebhooksSource, 'Local calculation only; no provider request')
+        && str_contains($developerWebhooksSource, 'no signature verification')
+        && str_contains($developerManagerSource, 'this does not verify a received webhook.'));
 assertTest('Developer API key registry does not imply authentication or expose unsupported mutations',
     str_contains($developerDiagnosticsSource, 'Developer API key authentication, creation, and revocation are unavailable.')
         && str_contains($developerDiagnosticsSource, 'Listed records do not authorize API requests.')
@@ -277,6 +282,13 @@ assertTest('Developer API key listing includes a database read state',
         && ($apiKeysReadResponse['read_status'] ?? '') === 'database'
         && is_array($apiKeysReadResponse['keys'] ?? null)
         && $apiKeysReadResponse['keys'] === []);
+$apiTelemetryResponse = $invokeDeveloperApi(['action' => 'telemetry']);
+assertTest('Developer telemetry distinguishes unavailable lifetime total from bounded recent webhook rows',
+    ($apiTelemetryResponse['status'] ?? '') === 'success'
+        && array_key_exists('total_webhooks', $apiTelemetryResponse['data'] ?? [])
+        && $apiTelemetryResponse['data']['total_webhooks'] === null
+        && ($apiTelemetryResponse['data']['recent_webhooks_returned'] ?? null) === 0
+        && ($apiTelemetryResponse['data']['webhooks_read_status'] ?? '') === 'database');
 $apiWebhooksReadResponse = $invokeDeveloperApi(['action' => 'webhooks']);
 assertTest('Developer webhook API identifies an empty database ledger as a successful database read',
     ($apiWebhooksReadResponse['status'] ?? '') === 'success'
