@@ -69,6 +69,7 @@ function createInboxHarness() {
                 has_more: true,
                 conversations: [
                     {
+                        id: 101,
                         sender_wa_id: '919100000001',
                         sender_name: 'Alice',
                         message_text: 'Recent message',
@@ -77,6 +78,7 @@ function createInboxHarness() {
                         provider_timestamp: '2026-12-20 10:00:00',
                     },
                 ],
+                cursor: { before_at: '2026-12-20 10:00:00', before_id: '101' },
             },
         ],
         [
@@ -87,6 +89,7 @@ function createInboxHarness() {
                 has_more: false,
                 conversations: [
                     {
+                        id: 202,
                         sender_wa_id: '919100000002',
                         sender_name: 'Older buyer',
                         message_text: 'Older message',
@@ -95,6 +98,7 @@ function createInboxHarness() {
                         provider_timestamp: '2026-12-19 10:00:00',
                     },
                 ],
+                cursor: { before_at: '2026-12-19 10:00:00', before_id: '202' },
             },
         ],
     ]);
@@ -117,8 +121,9 @@ function createInboxHarness() {
         fetch: async (url, options) => {
             const parsed = new URL(url, 'https://example.test');
             requests.push({ url: parsed, options });
-            const offset = parsed.searchParams.get('offset') || '0';
-            const response = responses.get(offset);
+            const response = parsed.searchParams.has('before_id')
+                ? responses.get('1')
+                : responses.get(parsed.searchParams.get('offset') || '0');
             return { ok: true, json: async () => response };
         },
     };
@@ -145,7 +150,8 @@ test('conversation search stays open to older pages and reports its loaded scope
     await new Promise((resolve) => setImmediate(resolve));
 
     assert.equal(requests.length, 2);
-    assert.equal(requests[1].url.searchParams.get('offset'), '1');
+    assert.equal(requests[1].url.searchParams.get('before_id'), '101');
+    assert.equal(requests[1].url.searchParams.get('before_at'), '2026-12-20 10:00:00');
     assert.equal(nodes.waInboxConversationCount.textContent, '1 match in 2 loaded of 2 conversations');
     assert.equal(nodes.waInboxConversationList.children.length, 1);
     assert.equal(nodes.waInboxConversationList.children[0].dataset.sender, '919100000002');

@@ -579,6 +579,26 @@ run_test("Sec55.3d1: WhatsApp inbox is admin-gated, bounded, and serves stored t
     $unauthorized = invoke_endpoint('api/whatsapp/inbox.php', null, ['view' => 'conversations'], [], [], $setup);
     $conversations = invoke_endpoint('api/whatsapp/inbox.php', $session, ['view' => 'conversations', 'limit' => '1'], [], [], $setup);
     $secondConversationPage = invoke_endpoint('api/whatsapp/inbox.php', $session, ['view' => 'conversations', 'limit' => '1', 'offset' => '1'], [], [], $setup);
+    $cursor = $conversations['json']['cursor'] ?? [];
+    $stableCursorPage = invoke_endpoint('api/whatsapp/inbox.php', $session, [
+        'view' => 'conversations',
+        'limit' => '1',
+        'before_at' => $cursor['before_at'] ?? '',
+        'before_id' => $cursor['before_id'] ?? '',
+    ], [], [], array_merge($setup, [
+        "INSERT INTO whatsapp_inbound_messages (message_id,sender_wa_id,sender_name,message_type,message_text,provider_timestamp) VALUES ('wamid.inbox-new','919100000003','Newest Customer','text','Arrived during paging','2025-01-01 10:03:00')",
+        "INSERT INTO whatsapp_inbound_messages (message_id,sender_wa_id,sender_name,message_type,message_text,provider_timestamp) VALUES ('wamid.inbox-old','919100000004','Older Customer','text','Older than the next page','2025-01-01 08:00:00')",
+    ]));
+    $stableCursorLastPage = invoke_endpoint('api/whatsapp/inbox.php', $session, [
+        'view' => 'conversations',
+        'limit' => '1',
+        'before_at' => $stableCursorPage['json']['cursor']['before_at'] ?? '',
+        'before_id' => $stableCursorPage['json']['cursor']['before_id'] ?? '',
+    ], [], [], array_merge($setup, [
+        "INSERT INTO whatsapp_inbound_messages (message_id,sender_wa_id,sender_name,message_type,message_text,provider_timestamp) VALUES ('wamid.inbox-new','919100000003','Newest Customer','text','Arrived during paging','2025-01-01 10:03:00')",
+        "INSERT INTO whatsapp_inbound_messages (message_id,sender_wa_id,sender_name,message_type,message_text,provider_timestamp) VALUES ('wamid.inbox-old','919100000004','Older Customer','text','Older than the next page','2025-01-01 08:00:00')",
+    ]));
+    $invalidCursor = invoke_endpoint('api/whatsapp/inbox.php', $session, ['view' => 'conversations', 'before_at' => 'not-a-timestamp', 'before_id' => '4'], [], [], $setup);
     $thread = invoke_endpoint('api/whatsapp/inbox.php', $session, ['view' => 'messages', 'sender' => '919100000001', 'limit' => '2'], [], [], $setup);
     $older = invoke_endpoint('api/whatsapp/inbox.php', $session, ['view' => 'messages', 'sender' => '919100000001', 'before_id' => '2'], [], [], $setup);
     $badSender = invoke_endpoint('api/whatsapp/inbox.php', $session, ['view' => 'messages', 'sender' => ['919100000001']], [], [], $setup);
@@ -589,9 +609,19 @@ run_test("Sec55.3d1: WhatsApp inbox is admin-gated, bounded, and serves stored t
         && ($conversations['json']['total'] ?? 0) === 2
         && count($conversations['json']['conversations'] ?? []) === 1
         && ($conversations['json']['has_more'] ?? false) === true
+        && ($cursor['before_id'] ?? '') === (string)($conversations['json']['conversations'][0]['id'] ?? '')
         && ($conversations['json']['conversations'][0]['sender_wa_id'] ?? '') === '919100000002'
         && ($secondConversationPage['json']['conversations'][0]['message_text'] ?? '') === 'Later provider message'
         && ($secondConversationPage['json']['conversations'][0]['message_count'] ?? 0) === 3
+        && $stableCursorPage['status'] === 200
+        && ($stableCursorPage['json']['conversations'][0]['sender_wa_id'] ?? '') === '919100000001'
+        && ($stableCursorPage['json']['conversations'][0]['message_text'] ?? '') === 'Later provider message'
+        && ($stableCursorPage['json']['has_more'] ?? false) === true
+        && $stableCursorLastPage['status'] === 200
+        && ($stableCursorLastPage['json']['conversations'][0]['sender_wa_id'] ?? '') === '919100000004'
+        && ($stableCursorLastPage['json']['has_more'] ?? true) === false
+        && $invalidCursor['status'] === 400
+        && ($invalidCursor['json']['error'] ?? '') === 'invalid_conversation_cursor'
         && ($thread['json']['messages'][0]['message_id'] ?? '') === 'wamid.inbox-2'
         && ($thread['json']['messages'][1]['message_id'] ?? '') === 'wamid.inbox-1'
         && ($thread['json']['has_more'] ?? false) === true

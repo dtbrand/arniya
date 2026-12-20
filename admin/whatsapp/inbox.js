@@ -7,6 +7,7 @@
     const state = {
         conversations: [],
         totalConversations: 0,
+        conversationCursor: null,
         selectedSender: '',
         thread: [],
         hasMoreConversations: false,
@@ -154,16 +155,23 @@
             nodes.count.textContent = 'Loading conversations…';
         }
         try {
-            const data = await request({
-                view: 'conversations',
-                limit: '100',
-                offset: append ? String(state.conversations.length) : '0',
-            });
+            const params = { view: 'conversations', limit: '100' };
+            if (append && state.conversationCursor) {
+                params.before_at = state.conversationCursor.before_at;
+                params.before_id = state.conversationCursor.before_id;
+            } else {
+                params.offset = append ? String(state.conversations.length) : '0';
+            }
+            const data = await request(params);
             const incoming = Array.isArray(data.conversations) ? data.conversations : [];
             state.conversations = append ? state.conversations.concat(incoming) : incoming;
             state.totalConversations =
                 Number.isSafeInteger(data.total) && data.total >= 0 ? data.total : state.conversations.length;
             state.hasMoreConversations = data.has_more === true;
+            state.conversationCursor =
+                data.cursor && typeof data.cursor.before_at === 'string' && typeof data.cursor.before_id === 'string'
+                    ? data.cursor
+                    : null;
             renderConversations();
         } catch (error) {
             setAlert(error.message || 'WhatsApp inbox is unavailable.');

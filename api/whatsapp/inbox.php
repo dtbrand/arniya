@@ -46,7 +46,28 @@ try {
             exit;
         }
         $offset = min(100000, (int)$rawOffset);
+        $rawBeforeAt = $_GET['before_at'] ?? '';
+        $rawBeforeId = $_GET['before_id'] ?? '';
+        $hasCursor = $rawBeforeAt !== '' || $rawBeforeId !== '';
+        $beforeId = false;
+        if ($hasCursor) {
+            $cursorDate = is_string($rawBeforeAt) ? \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $rawBeforeAt) : false;
+            $dateErrors = \DateTimeImmutable::getLastErrors();
+            $validDate = $cursorDate instanceof \DateTimeImmutable
+                && ($dateErrors === false || ((int)$dateErrors['warning_count'] === 0 && (int)$dateErrors['error_count'] === 0));
+            $beforeId = (is_string($rawBeforeId) || is_int($rawBeforeId)) && preg_match('/^[1-9][0-9]{0,18}$/D', (string)$rawBeforeId)
+                ? filter_var((string)$rawBeforeId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])
+                : false;
+            if (!$validDate || $beforeId === false) {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'error' => 'invalid_conversation_cursor']);
+                exit;
+            }
+        }
         $total = (int)$pdo->query('SELECT COUNT(DISTINCT sender_wa_id) FROM whatsapp_inbound_messages')->fetchColumn();
+        $cursorWhere = $hasCursor ? 'WHERE (counts.latest_at < ? OR (counts.latest_at = ? AND latest.id < ?))' : '';
+        $fetchLimit = $hasCursor ? $limit + 1 : $limit;
+        $sqlOffset = $hasCursor ? 0 : $offset;
         $stmt = $pdo->prepare("SELECT latest.id, latest.sender_wa_id, latest.sender_name,
                     latest.message_type, latest.message_text, latest.provider_timestamp, latest.received_at,
                     counts.message_count
@@ -61,16 +82,27 @@ try {
                         WHERE tie_break.sender_wa_id = latest.sender_wa_id
                           AND COALESCE(tie_break.provider_timestamp, tie_break.received_at) = counts.latest_at
                     )
-                ORDER BY counts.latest_at DESC, latest.id DESC LIMIT {$limit} OFFSET {$offset}");
-        $stmt->execute();
+                {$cursorWhere}
+                ORDER BY counts.latest_at DESC, latest.id DESC LIMIT {$fetchLimit} OFFSET {$sqlOffset}");
+        if ($hasCursor) $stmt->execute([$rawBeforeAt, $rawBeforeAt, $beforeId]);
+        else $stmt->execute();
         $conversations = $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        $hasMore = $hasCursor
+            ? count($conversations) > $limit
+            : $offset + count($conversations) < $total;
+        if ($hasCursor && $hasMore) $conversations = array_slice($conversations, 0, $limit);
+        $lastConversation = $conversations === [] ? null : $conversations[count($conversations) - 1];
         echo json_encode([
             'success' => true,
             'view' => 'conversations',
             'total' => $total,
             'offset' => $offset,
             'limit' => $limit,
-            'has_more' => $offset + count($conversations) < $total,
+            'has_more' => $hasMore,
+            'cursor' => $lastConversation === null ? null : [
+                'before_at' => (string)($lastConversation['provider_timestamp'] ?? $lastConversation['received_at']),
+                'before_id' => (string)$lastConversation['id'],
+            ],
             'conversations' => $conversations,
         ]);
         exit;
