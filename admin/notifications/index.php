@@ -450,9 +450,11 @@ function handleQuickDispatch(e) {
         { customer_name: name, order_no: 'DT-88990', amount: '12,450' },
         { recipient_name: name },
         btn
-    ).then(() => {
-        closeQuickTestModal();
-        setTimeout(() => window.location.reload(), 1000);
+    ).then(result => {
+        window.DTNotifications.afterSuccessfulDispatch(result, () => {
+            closeQuickTestModal();
+            setTimeout(() => window.location.reload(), 1000);
+        });
     });
 }
 function viewLogPayload(log) {

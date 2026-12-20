@@ -261,8 +261,10 @@ function handleSendPush(e) {
         {},
         { subject: title, recipient_name: 'Audience: ' + aud, provider: 'fcm_push' },
         btn
-    ).then(() => {
-        setTimeout(() => window.location.reload(), 900);
+    ).then(result => {
+        window.DTNotifications.afterSuccessfulDispatch(result, () => {
+            setTimeout(() => window.location.reload(), 900);
+        });
     });
 }
 </script>

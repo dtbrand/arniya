@@ -64,6 +64,12 @@
             });
         },
 
+        afterSuccessfulDispatch: function(result, callback) {
+            if (!result || result.success !== true) return false;
+            if (typeof callback === 'function') callback(result);
+            return true;
+        },
+
         // Retry single failed message
         retryMessage: function(logId, btnElement) {
             const self = this;

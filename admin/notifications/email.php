@@ -305,8 +305,10 @@ function handleSendTestEmail(e) {
         { customer_name: name, order_no: 'DT-88915', amount: '45,000' },
         { subject: subj, recipient_name: name },
         btn
-    ).then(() => {
-        setTimeout(() => window.location.reload(), 900);
+    ).then(result => {
+        window.DTNotifications.afterSuccessfulDispatch(result, () => {
+            setTimeout(() => window.location.reload(), 900);
+        });
     });
 }
 </script>

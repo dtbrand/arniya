@@ -288,8 +288,10 @@ function handleSendTestWa(e) {
         { customer_name: name, order_no: 'DT-88921', amount: '4,890' },
         { recipient_name: name },
         btn
-    ).then(() => {
-        setTimeout(() => window.location.reload(), 900);
+    ).then(result => {
+        window.DTNotifications.afterSuccessfulDispatch(result, () => {
+            setTimeout(() => window.location.reload(), 900);
+        });
     });
 }
 </script>

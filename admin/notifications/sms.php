@@ -274,8 +274,10 @@ function handleSendTestSms(e) {
         { customer_name: name, order_no: 'DT-88902', amount: '2,400' },
         { recipient_name: name },
         btn
-    ).then(() => {
-        setTimeout(() => window.location.reload(), 900);
+    ).then(result => {
+        window.DTNotifications.afterSuccessfulDispatch(result, () => {
+            setTimeout(() => window.location.reload(), 900);
+        });
     });
 }
 </script>

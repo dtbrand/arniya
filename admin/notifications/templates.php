@@ -495,8 +495,10 @@ function handleExecuteTestSend(e) {
     };
 
     window.DTNotifications.sendTest(ch, rec, key, vars, { recipient_name: vars.customer_name }, btn)
-    .then(() => {
-        closeTestSendModal();
+    .then(result => {
+        window.DTNotifications.afterSuccessfulDispatch(result, () => {
+            closeTestSendModal();
+        });
     });
 }
 </script>
