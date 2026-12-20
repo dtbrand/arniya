@@ -21,6 +21,7 @@ $sm         = SystemManager::getInstance();
 $migrationState = $sm->getMigrationGovernance();
 $migrations = $migrationState['migrations'];
 $ledgerAvailable = $migrationState['available'];
+$ledgerReadStatus = $migrationState['read_status'] ?? ($ledgerAvailable ? 'database' : 'unavailable');
 
 $active_nav    = 'system';
 $active_subnav = 'migrations';
@@ -57,7 +58,7 @@ $orphaned = (int)($migrationState['orphaned_count'] ?? 0);
                     <p class="adm-page-subtitle" style="margin:4px 0 0;color:#64748B;font-size:.82rem;">Read-only comparison of checked-in SQL migration files with the database ledger. This page does not run SQL or certify rollback readiness.</p>
                 </div>
                 <div style="display:flex;gap:8px;">
-                    <span class="sys-health-badge <?= $ledgerAvailable ? 'pass' : 'warn' ?>" style="font-size:.72rem;"><?= $ledgerAvailable ? $applied . ' Applied' : 'Ledger unavailable' ?></span>
+                    <span class="sys-health-badge <?= $ledgerAvailable ? 'pass' : 'warn' ?>" style="font-size:.72rem;"><?= $ledgerAvailable ? $applied . ' Applied' : match ($ledgerReadStatus) { 'query_error' => 'Ledger read failed', 'demo' => 'Demo data', default => 'Ledger unavailable' } ?></span>
                     <?php if ($ledgerAvailable && $pending > 0): ?>
                     <span class="sys-health-badge warn" style="font-size:.72rem;"><?= $pending ?> Pending</span>
                     <?php endif; ?>
@@ -76,7 +77,7 @@ $orphaned = (int)($migrationState['orphaned_count'] ?? 0);
                 <div class="sys-card-head">
                     <h3 class="sys-card-title">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-                        Migration Files & Ledger (<?= count($migrations) ?> records)
+                        Migration Review (<?= count($migrations) ?> items)
                     </h3>
                 </div>
                 <div class="sys-table-wrap">
@@ -116,7 +117,13 @@ $orphaned = (int)($migrationState['orphaned_count'] ?? 0);
                             </tr>
                         <?php endforeach; ?>
                         <?php if (empty($migrations)): ?>
-                            <tr><td colspan="6" style="padding:24px;text-align:center;color:#64748B;font-size:13px;"><?= $ledgerAvailable ? 'No checked-in migration files or ledger records were found.' : 'Migration state is unknown: the _migrations ledger could not be read.' ?></td></tr>
+                            <tr><td colspan="6" style="padding:24px;text-align:center;color:#64748B;font-size:13px;">
+                                <?php if ($ledgerReadStatus === 'database'): ?>No checked-in migration files or ledger records were found.
+                                <?php elseif ($ledgerReadStatus === 'query_error'): ?>Migration state is unknown: the _migrations ledger query failed.
+                                <?php elseif ($ledgerReadStatus === 'demo'): ?>Migration state is unavailable in demo mode; ledger state is not read from demo data.
+                                <?php else: ?>Migration state is unknown because the database is unavailable.
+                                <?php endif; ?>
+                            </td></tr>
                         <?php endif; ?>
                         </tbody>
                     </table>

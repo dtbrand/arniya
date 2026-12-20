@@ -603,13 +603,15 @@ class SystemManager
         }
 
         if (!$this->databaseAvailable()) {
-            return ['available' => false, 'canonical_count' => count($canonical), 'applied_count' => null, 'pending_count' => null, 'orphaned_count' => null, 'migrations' => array_values($canonical)];
+            $readStatus = Database::isDemoMode() ? 'demo' : 'unavailable';
+            return ['available' => false, 'read_status' => $readStatus, 'canonical_count' => count($canonical), 'applied_count' => null, 'pending_count' => null, 'orphaned_count' => null, 'migrations' => array_values($canonical)];
         }
 
         try {
             $rows = $this->pdo->query('SELECT * FROM `_migrations`')->fetchAll(\PDO::FETCH_ASSOC);
         } catch (\Throwable $e) {
-            return ['available' => false, 'canonical_count' => count($canonical), 'applied_count' => null, 'pending_count' => null, 'orphaned_count' => null, 'migrations' => array_values($canonical)];
+            error_log('SystemManager migration governance read failed: ' . $e->getMessage());
+            return ['available' => false, 'read_status' => 'query_error', 'canonical_count' => count($canonical), 'applied_count' => null, 'pending_count' => null, 'orphaned_count' => null, 'migrations' => array_values($canonical)];
         }
 
         $appliedRecords = [];
@@ -644,6 +646,7 @@ class SystemManager
         usort($migrations, static fn($a, $b) => strcmp((string)$a['migration'], (string)$b['migration']));
         return [
             'available' => true,
+            'read_status' => 'database',
             'canonical_count' => count($canonical),
             'applied_count' => $appliedCount,
             'pending_count' => $pendingCount,
@@ -1079,38 +1082,49 @@ class SystemManager
     // =========================================================================
 
     /**
-     * List all scheduled jobs and their execution states
+     * Read scheduled jobs with a state that distinguishes an empty registry from failure.
+     * @return array{status:'database'|'query_error'|'demo'|'unavailable',jobs:array<int,array<string,mixed>>}
+     */
+    public function getCronJobsReadResult(): array
+    {
+        if (!$this->databaseAvailable()) {
+            return ['status' => Database::isDemoMode() ? 'demo' : 'unavailable', 'jobs' => []];
+        }
+
+        try {
+            $stmt = $this->pdo->query('SELECT * FROM `cron_jobs` ORDER BY `id` ASC');
+            $jobs = [];
+            while ($row = $stmt->fetch(\PDO::FETCH_ASSOC)) {
+                $jobs[] = [
+                    'id' => (int)$row['id'],
+                    'job_code' => $row['job_code'],
+                    'has_handler' => self::cronJobHasHandler((string)$row['job_code']),
+                    'name' => $row['name'],
+                    'description' => $row['description'],
+                    'schedule' => $row['schedule'],
+                    'is_active' => (bool)$row['is_active'],
+                    'last_run_at' => $row['last_run_at'],
+                    'next_run_at' => $row['next_run_at'],
+                    'last_status' => $row['last_status'],
+                    'last_error' => $row['last_error'],
+                    'last_duration_ms' => (int)$row['last_duration_ms'],
+                    'total_runs' => (int)$row['total_runs']
+                ];
+            }
+            return ['status' => 'database', 'jobs' => $jobs];
+        } catch (\Throwable $e) {
+            error_log('SystemManager cron registry read failed: ' . $e->getMessage());
+            return ['status' => 'query_error', 'jobs' => []];
+        }
+    }
+
+    /**
+     * List all scheduled jobs and their execution states for legacy callers.
      * @return array<int,array<string,mixed>>
      */
     public function getCronJobs(): array
     {
-        $jobs = [];
-
-        if (!$this->databaseAvailable()) return [];
-        if ($this->databaseAvailable()) {
-            try {
-                $stmt = $this->pdo->query('SELECT * FROM `cron_jobs` ORDER BY `id` ASC');
-                while ($row = $stmt->fetch(\PDO::FETCH_ASSOC)) {
-                    $jobs[] = [
-                        'id' => (int)$row['id'],
-                        'job_code' => $row['job_code'],
-                        'has_handler' => self::cronJobHasHandler((string)$row['job_code']),
-                        'name' => $row['name'],
-                        'description' => $row['description'],
-                        'schedule' => $row['schedule'],
-                        'is_active' => (bool)$row['is_active'],
-                        'last_run_at' => $row['last_run_at'],
-                        'next_run_at' => $row['next_run_at'],
-                        'last_status' => $row['last_status'],
-                        'last_error' => $row['last_error'],
-                        'last_duration_ms' => (int)$row['last_duration_ms'],
-                        'total_runs' => (int)$row['total_runs']
-                    ];
-                }
-            } catch (\Throwable $e) {}
-        }
-
-        return $jobs;
+        return $this->getCronJobsReadResult()['jobs'];
     }
 
     /**
@@ -2435,9 +2449,11 @@ HTML;
         ];
 
         // 7. Queue & Crons
-        $cronJobs = $this->getCronJobs();
+        $cronReadResult = $this->getCronJobsReadResult();
+        $cronJobs = $cronReadResult['jobs'];
+        $cronReadStatus = $cronReadResult['status'];
         $activeCrons = count(array_filter($cronJobs, fn($j) => !empty($j['is_active'])));
-        $cronKnown = $this->databaseAvailable();
+        $cronKnown = $cronReadStatus === 'database';
         $failedCrons = count(array_filter($cronJobs, fn($j) => !empty($j['has_handler'])
             && in_array($j['last_status'] ?? '', ['error', 'failed'], true)));
         $unsupportedCrons = count(array_filter($cronJobs, fn($j) => !empty($j['is_active']) && empty($j['has_handler'])));
@@ -2446,14 +2462,21 @@ HTML;
             'name' => 'queue',
             'status' => !$cronKnown || empty($cronJobs) ? 'unknown' : 'warn',
             'description' => 'Background job queues & cron scheduler',
-            'value' => !$cronKnown ? 'Registry unavailable' : (empty($cronJobs) ? 'No registered jobs' : "{$activeCrons} active schedules; {$implementedCrons} handlers, {$unsupportedCrons} without handlers; CLI runner available"),
+            'value' => match ($cronReadStatus) {
+                'database' => empty($cronJobs) ? 'No registered jobs' : "{$activeCrons} active schedules; {$implementedCrons} handlers, {$unsupportedCrons} without handlers; CLI runner available",
+                'query_error' => 'Registry query failed',
+                'demo' => 'Registry unavailable in demo mode',
+                default => 'Registry unavailable',
+            },
             'threshold' => 'Hosting cron invokes the runner; due handlers complete without errors',
             'latency' => null,
             'error' => $failedCrons > 0
                 ? "{$failedCrons} implemented job(s) have a failed last status. Check runner invocation and job output."
-                : ($unsupportedCrons > 0
+                : (!$cronKnown
+                    ? ($cronReadStatus === 'query_error' ? 'The cron registry query failed; saved schedule state is unknown.' : null)
+                    : ($unsupportedCrons > 0
                     ? "{$unsupportedCrons} active scheduled job(s) have no handler. Hosting cron invocation and successful execution have not been verified here."
-                    : (!empty($cronJobs) ? 'A local CLI runner exists; hosting cron invocation and successful execution have not been verified here.' : null))
+                    : (!empty($cronJobs) ? 'A local CLI runner exists; hosting cron invocation and successful execution have not been verified here.' : null)))
         ];
 
         // 8. Web Server
@@ -2608,30 +2631,41 @@ HTML;
     }
 
     /**
-     * Get migration history records for admin governance
+     * Read migration history while preserving whether an empty list was confirmed.
+     * @return array{status:'database'|'query_error'|'demo'|'unavailable',migrations:array<int,array<string,mixed>>}
+     */
+    public function getMigrationHistoryReadResult(): array
+    {
+        if (!$this->databaseAvailable()) {
+            return ['status' => Database::isDemoMode() ? 'demo' : 'unavailable', 'migrations' => []];
+        }
+
+        try {
+            $rows = $this->pdo->query('SELECT * FROM `_migrations` ORDER BY `id` ASC')->fetchAll(\PDO::FETCH_ASSOC);
+            $migrations = [];
+            foreach ($rows as $row) {
+                $migrations[] = [
+                    'migration' => $row['migration'] ?? $row['filename'] ?? 'Migration #' . ($row['id'] ?? count($migrations) + 1),
+                    'description' => $row['description'] ?? 'Executed schema migration',
+                    'applied_at' => $row['applied_at'] ?? $row['created_at'] ?? null,
+                    'execution_time_ms' => isset($row['execution_time_ms']) ? (int)$row['execution_time_ms'] : null,
+                    'status' => 'applied'
+                ];
+            }
+            return ['status' => 'database', 'migrations' => $migrations];
+        } catch (\Throwable $e) {
+            error_log('SystemManager migration history read failed: ' . $e->getMessage());
+            return ['status' => 'query_error', 'migrations' => []];
+        }
+    }
+
+    /**
+     * Get migration history records for legacy callers.
      * @return array<int,array<string,mixed>>
      */
     public function getMigrationHistory(): array
     {
-        $migList = [];
-        if ($this->pdo !== null && !Database::isMockMode()) {
-            try {
-                $rows = $this->pdo->query('SELECT * FROM `_migrations` ORDER BY `id` ASC')->fetchAll(\PDO::FETCH_ASSOC);
-                if (!empty($rows)) {
-                    $migList = [];
-                    foreach ($rows as $r) {
-                        $migList[] = [
-                            'migration' => $r['migration'] ?? $r['filename'] ?? 'Migration #' . $r['id'],
-                            'description' => $r['description'] ?? 'Executed schema migration',
-                            'applied_at' => $r['applied_at'] ?? $r['created_at'] ?? null,
-                            'execution_time_ms' => isset($r['execution_time_ms']) ? (int)$r['execution_time_ms'] : null,
-                            'status' => 'applied'
-                        ];
-                    }
-                }
-            } catch (\Throwable $e) {}
-        }
-        return $migList;
+        return $this->getMigrationHistoryReadResult()['migrations'];
     }
 
     /**

@@ -40,8 +40,11 @@ if ($sm->isDatabaseAvailable() && !Database::isMockMode()) {
     } catch (\Throwable $e) { $tablesCount = null; }
 }
 
-$migrations = $sm->getMigrationHistory();
-$runCount   = count(array_filter($migrations, fn($m) => $m['status'] === 'applied'));
+$migrationReadResult = $sm->getMigrationHistoryReadResult();
+$migrationReadStatus = $migrationReadResult['status'];
+$runCount = $migrationReadStatus === 'database'
+    ? count(array_filter($migrationReadResult['migrations'], fn($m) => $m['status'] === 'applied'))
+    : null;
 $opcacheStatus = function_exists('opcache_get_status') ? @opcache_get_status(false) : false;
 $opcacheEnabled = is_array($opcacheStatus) && !empty($opcacheStatus['opcache_enabled']);
 
@@ -141,7 +144,7 @@ $overallLabel = match($overall) {
                 $modules = [
                     ['url'=>'/admin/system/settings.php',     'label'=>'System Settings',    'icon'=>'<circle cx="12" cy="12" r="3"/><path d="M19.07 4.93a10 10 0 1 1-14.14 0"/>',                                          'badge'=>'',           'color'=>'#8A681F'],
                     ['url'=>'/admin/system/environment.php',  'label'=>'Environment',         'icon'=>'<rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/>',                 'badge'=>'',           'color'=>'#1D4ED8'],
-                    ['url'=>'/admin/system/migrations.php',   'label'=>'DB Migrations',       'icon'=>'<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>', 'badge'=>$runCount.' Applied', 'color'=>'#15803D'],
+                    ['url'=>'/admin/system/migrations.php',   'label'=>'DB Migrations',       'icon'=>'<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>', 'badge'=>$runCount !== null ? $runCount.' Applied' : match ($migrationReadStatus) { 'query_error' => 'Ledger read failed', 'demo' => 'Demo data', default => 'Ledger unavailable' }, 'color'=>'#15803D'],
                     ['url'=>'/admin/system/cache.php',        'label'=>'Cache Manager',       'icon'=>'<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',                               'badge'=>'',           'color'=>'#7C3AED'],
                     ['url'=>'/admin/system/storage.php',      'label'=>'Storage & Uploads',   'icon'=>'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>', 'badge'=>'', 'color'=>'#B45309'],
                     ['url'=>'/admin/system/logs.php',         'label'=>'System Logs',         'icon'=>'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>',                    'badge'=>'',           'color'=>'#DC2626'],
@@ -183,7 +186,7 @@ $overallLabel = match($overall) {
                             ['label'=>'PHP Version',       'value'=>'PHP '.$phpVer,                            'ok'=>true],
                             ['label'=>'Memory Usage',      'value'=>$memUsage.' / '.$peakMem.' MB (peak)',     'ok'=>(float)$memUsage < 128],
                             ['label'=>'DB Tables',         'value'=>$tablesCount === null ? 'Not available' : $tablesCount.' tables', 'status'=>$tablesCount === null ? 'unknown' : ($tablesCount > 0 ? 'pass' : 'warn')],
-                            ['label'=>'Migrations',        'value'=>!$sm->isDatabaseAvailable() ? 'Not available' : $runCount.' applied', 'status'=>$sm->isDatabaseAvailable() ? 'pass' : 'unknown'],
+                            ['label'=>'Migrations',        'value'=>$runCount !== null ? $runCount.' applied' : match ($migrationReadStatus) { 'query_error' => 'Ledger read failed', 'demo' => 'Demo data', default => 'Not available' }, 'status'=>$migrationReadStatus === 'database' ? 'pass' : 'unknown'],
                             ['label'=>'OPcache',           'value'=>$opcacheEnabled ? 'Active' : (function_exists('opcache_get_status') && is_array($opcacheStatus) ? 'Inactive' : 'Not available'), 'status'=>$opcacheEnabled ? 'pass' : 'unknown'],
                             ['label'=>'Server Software',   'value'=>substr($_SERVER['SERVER_SOFTWARE'] ?? 'Unknown', 0, 28), 'status'=>isset($_SERVER['SERVER_SOFTWARE']) ? 'pass' : 'unknown'],
                             ['label'=>'Timezone',          'value'=>date_default_timezone_get(),               'status'=>'pass'],

@@ -656,3 +656,16 @@
 - The System feature-flag page converted a failed SELECT into an empty array and showed zero enabled/disabled flags, making a schema or query failure look like a confirmed empty registry. The service now returns an explicit `database`, `query_error`, `demo`, or `unavailable` read status while keeping the legacy list method available.
 - The admin page shows registry counts only after a successful read and has distinct empty, query-failure, demo, and unavailable messages. The JSON API includes the same `read_status`, so clients can tell a successful empty result from a failed read.
 - Added service tests for confirmed empty, populated, and failed reads, plus an endpoint regression for a malformed registry schema. Validation: feature-flag tests (3/3, 12 assertions), API/security suite (365/365), full PHPUnit (266 tests / 1,667 assertions), comprehensive suite (388/388), PHPStan (0 errors), PHP lint, and `git diff --check`. No production registry rows were changed.
+
+## 432. Expose cron-registry read failures across System views
+
+- The cron service returned an empty list on SQL failure. The scheduler page then showed zero registered/enabled jobs, while the System health panel could report “No registered jobs.” Added a structured cron read result and made the page, API, and queue health pillar carry its `database`, `query_error`, `demo`, or `unavailable` state.
+- Counts now appear only after a confirmed registry read. Empty, failed, demo, and unavailable states have separate copy; the System API includes `read_status` for cron-list responses.
+- Added SQLite service tests for empty, populated, malformed, and failed registries, plus an API regression against a mismatched schema. Validation: cron read tests (3/3, 15 assertions), API/security suite (366/366), cron-lock safety, full PHPUnit (269 tests / 1,682 assertions), comprehensive suite (388/388), PHPStan (0 errors), PHP lint, and `git diff --check`. No cron jobs were changed or executed in production.
+
+## 433. Preserve migration-ledger read state across the System suite
+
+- The legacy migration history reader converted `_migrations` query errors into an empty list. The migration API and System dashboard could therefore show zero applied migrations when the ledger query had actually failed. Added a structured history read result with `database`, `query_error`, `demo`, and `unavailable` states while keeping the list-only method for existing callers.
+- The migration API now returns `read_status`. The System dashboard only displays migration counts after a successful ledger read, and both the dashboard and migration governance page distinguish query failure, demo mode, database outage, and a confirmed ledger result. Migration governance remains read-only.
+- Added SQLite regressions for empty, malformed, and populated ledgers, migration governance state, and the API response for a mismatched ledger schema.
+- Validation: System read-state tests (9/9, 44 assertions across cron, flags, and migrations), API/security suite (367/367), full PHPUnit (272 tests / 1,699 assertions), comprehensive suite (388/388), PHPStan (0 errors), changed-file PHP lint, and `git diff --check`. No migration SQL was run and no production ledger rows were changed.

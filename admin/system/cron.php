@@ -19,8 +19,9 @@ $sm   = SystemManager::getInstance();
 $csrf = $_SESSION['csrf_token'] ?? bin2hex(random_bytes(16));
 $_SESSION['csrf_token'] = $csrf;
 
-$jobs = $sm->getCronJobs();
-$cronRegistryAvailable = $sm->isSystemTableAvailable('cron_jobs');
+$cronReadResult = $sm->getCronJobsReadResult();
+$jobs = $cronReadResult['jobs'];
+$cronReadStatus = $cronReadResult['status'];
 $sessionRole = strtolower((string)(
     $_SESSION['admin_user']['role']
     ?? $_SESSION['admin_role']
@@ -70,13 +71,27 @@ $page_title    = 'Cron Scheduler — DT Brand\'s';
                 <div class="sys-card-head">
                     <h3 class="sys-card-title">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-                        Registered Cron Jobs (<?= count($jobs) ?>)
+                        Registered Cron Jobs (<?= $cronReadStatus === 'database' ? number_format(count($jobs)) : '—' ?>)
                     </h3>
-                    <span class="sys-health-badge warn" style="font-size:.68rem;"><?= count(array_filter($jobs, fn($j) => !empty($j['is_active']))) ?> Enabled in registry</span>
+                    <?php if ($cronReadStatus === 'database'): ?>
+                        <span class="sys-health-badge warn" style="font-size:.68rem;"><?= count(array_filter($jobs, fn($j) => !empty($j['is_active']))) ?> Enabled in registry</span>
+                    <?php else: ?>
+                        <span class="sys-health-badge warn" role="status" style="font-size:.68rem;">Registry counts unavailable</span>
+                    <?php endif; ?>
                 </div>
                 <div style="padding:0;">
                     <?php if (empty($jobs)): ?>
-                    <div style="padding:32px;text-align:center;color:#64748B;font-size:13px;"><?= $cronRegistryAvailable ? 'No cron jobs are registered yet.' : 'Cron registry table is unavailable; job state cannot be confirmed.' ?></div>
+                    <div style="padding:32px;text-align:center;color:#64748B;font-size:13px;">
+                        <?php if ($cronReadStatus === 'database'): ?>
+                            No cron jobs are registered yet.
+                        <?php elseif ($cronReadStatus === 'query_error'): ?>
+                            The cron registry query failed. Saved jobs and their enabled states are unknown.
+                        <?php elseif ($cronReadStatus === 'demo'): ?>
+                            Cron registry data is not available in demo mode.
+                        <?php else: ?>
+                            The database is unavailable; cron job state cannot be confirmed.
+                        <?php endif; ?>
+                    </div>
                     <?php endif; ?>
                     <?php foreach ($jobs as $job):
                         $enabled = !empty($job['is_active']);
@@ -201,7 +216,7 @@ $page_title    = 'Cron Scheduler — DT Brand\'s';
                             </tr>
                         <?php endforeach; ?>
                         <?php if (empty($jobs)): ?>
-                            <tr><td colspan="6" style="padding:24px;text-align:center;color:#64748B;font-size:13px;"><?= $cronRegistryAvailable ? 'No jobs are registered.' : 'Cron registry table is unavailable.' ?></td></tr>
+                            <tr><td colspan="6" style="padding:24px;text-align:center;color:#64748B;font-size:13px;">No execution history is available until the cron registry has been read successfully.</td></tr>
                         <?php endif; ?>
                         </tbody>
                     </table>

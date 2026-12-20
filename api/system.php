@@ -181,7 +181,13 @@ if ($method === 'GET') {
 
         // ── Cron jobs list ───────────────────────────────
         case 'cron_list':
-            echo json_encode(['success' => true, 'available' => $sm->isDatabaseAvailable(), 'jobs' => $sm->getCronJobs()]);
+            $cronReadResult = $sm->getCronJobsReadResult();
+            echo json_encode([
+                'success' => true,
+                'available' => $sm->isDatabaseAvailable(),
+                'read_status' => $cronReadResult['status'],
+                'jobs' => $cronReadResult['jobs'],
+            ]);
             break;
 
         // ── Feature flags list ───────────────────────────
@@ -202,7 +208,13 @@ if ($method === 'GET') {
 
         // ── Migration list ───────────────────────────────
         case 'migrations':
-            echo json_encode(['success' => true, 'available' => $sm->isDatabaseAvailable(), 'migrations' => $sm->getMigrationHistory()]);
+            $migrationReadResult = $sm->getMigrationHistoryReadResult();
+            echo json_encode([
+                'success' => true,
+                'available' => $sm->isDatabaseAvailable(),
+                'read_status' => $migrationReadResult['status'],
+                'migrations' => $migrationReadResult['migrations'],
+            ]);
             break;
 
         // ── Cache stats ──────────────────────────────────
