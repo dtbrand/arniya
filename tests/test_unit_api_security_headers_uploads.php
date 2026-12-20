@@ -655,6 +655,99 @@ run_test("Sec55.3e5: WhatsApp lead audit failure rolls back the status change", 
         && ($row['status'] ?? '') === 'active' && (int)($row['audit_count'] ?? -1) === 0;
 });
 
+run_test("Sec55.3f: WhatsApp template writes reject array-shaped and oversized fields", function() {
+    $csrf = 'wa-template-csrf';
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin'], 'csrf_token' => $csrf];
+    $base = ['action' => 'save_template', 'title' => 'Dispatch notice', 'content' => 'Order {{order_number}} dispatched.', 'csrf_token' => $csrf];
+    $arrayTitle = invoke_endpoint('api/whatsapp.php', $session, [], array_merge($base, ['title' => ['Dispatch notice']]));
+    $arrayContent = invoke_endpoint('api/whatsapp.php', $session, [], array_merge($base, ['content' => ['Message']]));
+    $longMetaId = invoke_endpoint('api/whatsapp.php', $session, [], array_merge($base, ['meta_template_id' => str_repeat('m', 101)]));
+    $arrayActive = invoke_endpoint('api/whatsapp.php', $session, [], array_merge($base, ['is_active' => ['1']]));
+    return $arrayTitle['status'] === 400 && ($arrayTitle['json']['error'] ?? '') === 'invalid_template_field'
+        && $arrayContent['status'] === 400 && ($arrayContent['json']['error'] ?? '') === 'invalid_template_field'
+        && $longMetaId['status'] === 400 && ($longMetaId['json']['error'] ?? '') === 'invalid_template_field'
+        && $arrayActive['status'] === 400 && ($arrayActive['json']['error'] ?? '') === 'invalid_template_field'
+        && !str_contains($arrayTitle['body'], 'Array to string conversion')
+        && !str_contains($arrayContent['body'], 'Array to string conversion');
+});
+
+run_test("Sec55.3f1: WhatsApp template create and edit persist exact values with durable audit", function() {
+    $csrf = 'wa-template-csrf';
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin'], 'csrf_token' => $csrf];
+    $templateSchema = "CREATE TABLE notification_templates (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, template_key TEXT NOT NULL UNIQUE, channel TEXT NOT NULL,
+        title TEXT NOT NULL, subject TEXT NULL, category TEXT NOT NULL, content TEXT NOT NULL,
+        variables_json TEXT NOT NULL, is_active INTEGER NOT NULL, meta_template_id TEXT NULL,
+        dlt_template_id TEXT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    )";
+    $inspect = "SELECT template_key, title, content, meta_template_id, category,
+        (SELECT COUNT(*) FROM audit_logs WHERE action = 'save_template' AND entity_id = 'wa_dispatch_test') AS audit_count
+        FROM notification_templates WHERE template_key = 'wa_dispatch_test'";
+    $create = invoke_endpoint('api/whatsapp.php', $session, [], [
+        'action' => 'save_template', 'csrf_token' => $csrf, 'template_key' => 'wa_dispatch_test',
+        'title' => 'Dispatch notice', 'content' => 'Order {{order_number}} dispatched.',
+        'category' => 'Utility', 'meta_template_id' => ''
+    ], [], [$templateSchema], $inspect);
+    $update = invoke_endpoint('api/whatsapp.php', $session, [], [
+        'action' => 'save_template', 'csrf_token' => $csrf, 'template_key' => 'wa_dispatch_test',
+        'title' => 'Dispatch update', 'content' => 'Order {{order_number}} is now with the carrier.',
+        'category' => 'Utility', 'meta_template_id' => 'meta_ref_01', 'is_active' => '0'
+    ], [], [$templateSchema, "INSERT INTO notification_templates (template_key, channel, title, category, content, variables_json, is_active, created_at, updated_at) VALUES ('wa_dispatch_test', 'whatsapp', 'Dispatch notice', 'Utility', 'Order {{order_number}} dispatched.', '[]', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"], $inspect);
+    $generated = invoke_endpoint('api/whatsapp.php', $session, [], [
+        'action' => 'save_template', 'csrf_token' => $csrf, 'title' => 'Dispatch notice',
+        'content' => 'A newly created template with its own generated key.'
+    ], [], [$templateSchema], "SELECT template_key FROM notification_templates WHERE title = 'Dispatch notice'");
+    $createdRow = $create['inspect'][0] ?? [];
+    $updatedRow = $update['inspect'][0] ?? [];
+    return $create['status'] === 200 && ($create['json']['success'] ?? false) === true
+        && ($create['json']['template']['meta_template_id'] ?? null) === null
+        && ($createdRow['title'] ?? '') === 'Dispatch notice' && (int)($createdRow['audit_count'] ?? 0) === 1
+        && $update['status'] === 200 && ($update['json']['success'] ?? false) === true
+        && ($update['json']['template']['meta_template_id'] ?? '') === 'meta_ref_01'
+        && ($update['json']['template']['is_active'] ?? 1) === 0
+        && ($updatedRow['title'] ?? '') === 'Dispatch update' && ($updatedRow['content'] ?? '') === 'Order {{order_number}} is now with the carrier.'
+        && (int)($updatedRow['audit_count'] ?? 0) === 1
+        && $generated['status'] === 200 && ($generated['json']['success'] ?? false) === true
+        && preg_match('/^dt_dispatch_notice_[a-f0-9]{16}$/D', (string)($generated['json']['template']['template_key'] ?? '')) === 1;
+});
+
+run_test("Sec55.3f2: WhatsApp template audit failure rolls back saved content", function() {
+    $csrf = 'wa-template-csrf';
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin'], 'csrf_token' => $csrf];
+    $templateSchema = "CREATE TABLE notification_templates (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, template_key TEXT NOT NULL UNIQUE, channel TEXT NOT NULL,
+        title TEXT NOT NULL, subject TEXT NULL, category TEXT NOT NULL, content TEXT NOT NULL,
+        variables_json TEXT NOT NULL, is_active INTEGER NOT NULL, meta_template_id TEXT NULL,
+        dlt_template_id TEXT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    )";
+    $auditSchema = "CREATE TABLE audit_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, correlation_id TEXT NULL, user_id INTEGER NULL,
+        user_name TEXT DEFAULT 'system', actor_role TEXT DEFAULT 'admin', action TEXT NOT NULL,
+        entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, old_values TEXT NULL, new_values TEXT NULL,
+        status TEXT NOT NULL DEFAULT 'success', details TEXT NULL, ip_address TEXT NULL,
+        user_agent TEXT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    )";
+    $rejectAudit = "CREATE TRIGGER reject_whatsapp_template_audit BEFORE INSERT ON audit_logs WHEN NEW.action = 'save_template' BEGIN SELECT RAISE(FAIL, 'audit unavailable'); END";
+    $inspect = "SELECT COUNT(*) AS template_count FROM notification_templates WHERE template_key = 'wa_dispatch_test'";
+    $res = invoke_endpoint('api/whatsapp.php', $session, [], [
+        'action' => 'save_template', 'csrf_token' => $csrf, 'template_key' => 'wa_dispatch_test',
+        'title' => 'Dispatch notice', 'content' => 'Order {{order_number}} dispatched.',
+        'category' => 'Utility'
+    ], [], [$templateSchema, $auditSchema, $rejectAudit], $inspect);
+    return $res['status'] === 503 && ($res['json']['error'] ?? '') === 'template_audit_unavailable'
+        && (int)($res['inspect'][0]['template_count'] ?? -1) === 0;
+});
+
+run_test("Sec55.3f3: WhatsApp template save requires the notifications edit grant", function() {
+    $csrf = 'wa-template-csrf';
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 5, 'role' => 'support_staff'], 'csrf_token' => $csrf];
+    $res = invoke_endpoint('api/whatsapp.php', $session, [], [
+        'action' => 'save_template', 'csrf_token' => $csrf, 'title' => 'Dispatch notice',
+        'content' => 'Order dispatched.'
+    ]);
+    return $res['status'] === 403 && ($res['json']['error'] ?? '') === 'forbidden';
+});
+
 run_test("Sec55.3e1: Unavailable WhatsApp customer storage fails closed without sample contacts", function() {
     $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin']];
     $missingCustomerTable = ['DROP TABLE customers'];

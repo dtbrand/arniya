@@ -22,6 +22,7 @@ $active_nav = "whatsapp";
 
 $activeTab = isset($_GET['tab']) && $_GET['tab'] === 'gateway' ? 'gateway' : 'templates';
 $current_subnav = $activeTab === 'gateway' ? 'gateway' : 'templates';
+$canManageTemplates = \DTBrand\AdminSecurityManager::checkCurrentPermission('notifications', 'edit');
 
 NotificationManager::initMockDataIfNeeded();
 $waTemplates = NotificationManager::getTemplates(['channel' => 'whatsapp']);
@@ -31,6 +32,7 @@ $logReadStatus = NotificationManager::getLastLogsDataStatus();
 $isDemoData = $templateReadStatus === 'demo' || $logReadStatus === 'demo';
 $storageReadError = in_array('query_error', [$templateReadStatus, $logReadStatus], true);
 $storageUnavailable = in_array('unavailable', [$templateReadStatus, $logReadStatus], true);
+$canSaveTemplates = $canManageTemplates && $templateReadStatus === 'database';
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -111,6 +113,53 @@ $storageUnavailable = in_array('unavailable', [$templateReadStatus, $logReadStat
 
             <?php if ($activeTab === 'templates'): ?>
             <!-- TAB 1: MESSAGE TEMPLATES & LIVE HSM COMPOSER -->
+            <?php if ($canSaveTemplates): ?>
+            <section class="adm-card" aria-labelledby="waTemplateEditorHeading" style="background:#fff; border:1px solid #E2E8F0; border-radius:10px; padding:18px; margin-bottom:16px;">
+                <div class="adm-card-head" style="margin-bottom:14px; padding-bottom:8px; border-bottom:1px solid #F1F5F9;">
+                    <h2 id="waTemplateEditorHeading" class="adm-card-title" style="font-size:15px; font-weight:800; color:#111827; margin:0;">Create or edit a saved WhatsApp template</h2>
+                    <p style="margin:6px 0 0; color:#64748B; font-size:12px;">Saves the local template with an audit record. It does not submit to Meta or change approval status.</p>
+                </div>
+                <form id="waTemplateSaveForm" onsubmit="handleSaveWhatsAppTemplate(event)">
+                    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap:12px;">
+                        <div class="adm-form-group">
+                            <label class="adm-form-label" for="waSavedTemplateTitle">Template title</label>
+                            <input id="waSavedTemplateTitle" name="title" class="wa-input" type="text" maxlength="150" required autocomplete="off" placeholder="Order dispatch update">
+                        </div>
+                        <div class="adm-form-group">
+                            <label class="adm-form-label" for="waSavedTemplateKey">Template key</label>
+                            <input id="waSavedTemplateKey" name="template_key" class="wa-input" type="text" maxlength="80" pattern="[A-Za-z0-9_-]*" autocomplete="off" placeholder="Leave blank to generate from title">
+                        </div>
+                        <div class="adm-form-group">
+                            <label class="adm-form-label" for="waSavedTemplateCategory">Category</label>
+                            <input id="waSavedTemplateCategory" name="category" class="wa-input" type="text" maxlength="50" value="Marketing" required>
+                        </div>
+                        <div class="adm-form-group">
+                            <label class="adm-form-label" for="waSavedTemplateMetaId">Meta template reference (optional)</label>
+                            <input id="waSavedTemplateMetaId" name="meta_template_id" class="wa-input" type="text" maxlength="100" autocomplete="off" placeholder="No reference until assigned by Meta">
+                        </div>
+                        <div class="adm-form-group">
+                            <label class="adm-form-label" for="waSavedTemplateStatus">Local availability</label>
+                            <select id="waSavedTemplateStatus" name="is_active" class="wa-select">
+                                <option value="1">Active</option>
+                                <option value="0">Inactive</option>
+                            </select>
+                        </div>
+                        <div class="adm-form-group" style="grid-column:1/-1;">
+                            <label class="adm-form-label" for="waSavedTemplateContent">Message template content</label>
+                            <textarea id="waSavedTemplateContent" name="content" class="wa-textarea" rows="5" maxlength="65535" required placeholder="Write the reusable message. Use named placeholders such as {{customer_name}}."></textarea>
+                        </div>
+                    </div>
+                    <p id="waTemplateSaveStatus" role="status" aria-live="polite" style="min-height:18px; margin:8px 0; color:#64748B; font-size:12px;"></p>
+                    <div style="display:flex; justify-content:flex-end; flex-wrap:wrap; gap:8px;">
+                        <button type="button" class="wa-btn-pale" onclick="resetWhatsAppTemplateEditor()">New template</button>
+                        <button type="submit" id="waTemplateSaveButton" class="wa-btn-gold">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"></path><path d="M17 21v-8H7v8M7 3v5h8"></path></svg>
+                            <span>Save template</span>
+                        </button>
+                    </div>
+                </form>
+            </section>
+            <?php endif; ?>
             <div class="wa-grid-split" style="display:grid; grid-template-columns:1.2fr 1fr; gap:16px; margin-bottom:20px;">
                 
                 <!-- Composer & Template Selector -->
@@ -212,7 +261,10 @@ $storageUnavailable = in_array('unavailable', [$templateReadStatus, $logReadStat
                         <div>
                             <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:8px;">
                                 <strong style="color:#111827; font-size:13px;"><?= htmlspecialchars($tpl['title']) ?></strong>
-                                <span class="wa-template-pill <?= $cat === 'marketing' ? 'marketing' : 'utility' ?>"><?= ucfirst($cat) ?></span>
+                                <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap; justify-content:flex-end;">
+                                    <span class="wa-template-pill <?= $cat === 'marketing' ? 'marketing' : 'utility' ?>"><?= ucfirst($cat) ?></span>
+                                    <span class="adm-badge <?= !empty($tpl['is_active']) ? 'success' : 'info' ?>" style="font-size:10px;"><?= !empty($tpl['is_active']) ? 'Locally active' : 'Locally inactive' ?></span>
+                                </div>
                             </div>
                             <div style="font-size:11.5px; color:#64748B; margin-bottom:8px;">
                                 Key: <code><?= htmlspecialchars($tpl['template_key']) ?></code> &bull; Ref: <code><?= htmlspecialchars($tpl['meta_template_id'] ?: 'No Meta reference') ?></code>
@@ -223,7 +275,12 @@ $storageUnavailable = in_array('unavailable', [$templateReadStatus, $logReadStat
                         </div>
                         <div style="display:flex; justify-content:space-between; align-items:center; border-top:1px solid #F1F5F9; padding-top:8px;">
                             <span style="font-size:11px; color:#64748B; font-weight:700;">Meta status unverified</span>
-                            <button type="button" class="wa-btn-pale" style="padding:3px 8px; font-size:11px;" onclick="selectTemplateForTest(<?php echo htmlspecialchars(json_encode((string)($tpl['template_key'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">Use Template</button>
+                            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                                <button type="button" class="wa-btn-pale" style="padding:3px 8px; font-size:11px;" onclick="selectTemplateForTest(<?php echo htmlspecialchars(json_encode((string)($tpl['template_key'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">Use Template</button>
+                                <?php if ($canSaveTemplates): ?>
+                                    <button type="button" class="wa-btn-pale" data-wa-edit-template data-template-key="<?= htmlspecialchars((string)($tpl['template_key'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" data-template-title="<?= htmlspecialchars((string)($tpl['title'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" data-template-category="<?= htmlspecialchars((string)($tpl['category'] ?? 'Marketing'), ENT_QUOTES, 'UTF-8') ?>" data-template-meta-id="<?= htmlspecialchars((string)($tpl['meta_template_id'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" data-template-content="<?= htmlspecialchars((string)($tpl['content'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" data-template-active="<?= (int)($tpl['is_active'] ?? 1) === 1 ? '1' : '0' ?>" style="padding:3px 8px; font-size:11px;">Edit</button>
+                                <?php endif; ?>
+                            </div>
                         </div>
                     </div>
                     <?php endforeach; ?>
@@ -310,6 +367,7 @@ $storageUnavailable = in_array('unavailable', [$templateReadStatus, $logReadStat
 <script src="/admin/assets/js/admin.js?v=<?= @filemtime(__DIR__ . '/../assets/js/admin.js') ?: '3.2.1' ?>"></script>
 <script src="/admin/whatsapp/whatsapp.js?v=<?= @filemtime(__DIR__ . '/whatsapp.js') ?: '3.2.1' ?>"></script>
 <script>
+/* global DTWhatsApp */
 function selectTemplateForTest(key) {
     const sel = document.getElementById('waTplSelect');
     if (sel) {
@@ -318,6 +376,87 @@ function selectTemplateForTest(key) {
         window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 }
+
+window.resetWhatsAppTemplateEditor = function resetWhatsAppTemplateEditor() {
+    const form = document.getElementById('waTemplateSaveForm');
+    if (!form) return;
+    form.reset();
+    document.getElementById('waSavedTemplateKey').value = '';
+    document.getElementById('waSavedTemplateCategory').value = 'Marketing';
+    document.getElementById('waSavedTemplateStatus').value = '1';
+    document.getElementById('waTemplateEditorHeading').textContent = 'Create or edit a saved WhatsApp template';
+    document.getElementById('waTemplateSaveButton').querySelector('span').textContent = 'Save template';
+    const status = document.getElementById('waTemplateSaveStatus');
+    status.textContent = '';
+    status.setAttribute('role', 'status');
+    status.style.color = '#64748B';
+};
+
+window.editWhatsAppTemplate = function editWhatsAppTemplate(button) {
+    const form = document.getElementById('waTemplateSaveForm');
+    if (!form || !button) return;
+    document.getElementById('waSavedTemplateKey').value = button.dataset.templateKey || '';
+    document.getElementById('waSavedTemplateTitle').value = button.dataset.templateTitle || '';
+    document.getElementById('waSavedTemplateCategory').value = button.dataset.templateCategory || 'Marketing';
+    document.getElementById('waSavedTemplateMetaId').value = button.dataset.templateMetaId || '';
+    document.getElementById('waSavedTemplateContent').value = button.dataset.templateContent || '';
+    document.getElementById('waSavedTemplateStatus').value = button.dataset.templateActive === '0' ? '0' : '1';
+    document.getElementById('waTemplateEditorHeading').textContent = 'Edit saved WhatsApp template';
+    document.getElementById('waTemplateSaveButton').querySelector('span').textContent = 'Update template';
+    const status = document.getElementById('waTemplateSaveStatus');
+    status.textContent = 'Editing the saved local template. Meta approval is not changed.';
+    status.setAttribute('role', 'status');
+    status.style.color = '#64748B';
+    form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    document.getElementById('waSavedTemplateTitle').focus({ preventScroll: true });
+};
+
+document.querySelectorAll('[data-wa-edit-template]').forEach(button => {
+    button.addEventListener('click', () => window.editWhatsAppTemplate(button));
+});
+
+window.handleSaveWhatsAppTemplate = function handleSaveWhatsAppTemplate(event) {
+    event.preventDefault();
+    const form = document.getElementById('waTemplateSaveForm');
+    const button = document.getElementById('waTemplateSaveButton');
+    const status = document.getElementById('waTemplateSaveStatus');
+    if (!form || !button || !status) return;
+
+    const params = new URLSearchParams();
+    params.append('action', 'save_template');
+    params.append('title', document.getElementById('waSavedTemplateTitle').value.trim());
+    params.append('template_key', document.getElementById('waSavedTemplateKey').value.trim());
+    params.append('category', document.getElementById('waSavedTemplateCategory').value.trim());
+    params.append('meta_template_id', document.getElementById('waSavedTemplateMetaId').value.trim());
+    params.append('is_active', document.getElementById('waSavedTemplateStatus').value);
+    params.append('content', document.getElementById('waSavedTemplateContent').value.trim());
+
+    button.disabled = true;
+    status.textContent = 'Saving template and its audit record…';
+    status.setAttribute('role', 'status');
+    status.style.color = '#64748B';
+    window.dtAdminFetch('/api/whatsapp.php', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: params.toString()
+    })
+    .then(response => response.json())
+    .then(data => {
+        if (!data.success) throw new Error(data.message || 'Template could not be saved.');
+        status.textContent = data.message || 'Template saved.';
+        DTWhatsApp.showToast('WhatsApp template saved.', 'success');
+        setTimeout(() => window.location.reload(), 700);
+    })
+    .catch(error => {
+        status.textContent = error.message || 'Template could not be saved.';
+        status.setAttribute('role', 'alert');
+        status.style.color = '#B91C1C';
+        DTWhatsApp.showToast(status.textContent, 'error');
+    })
+    .finally(() => {
+        button.disabled = false;
+    });
+};
 
 function handleSendTestMessage(e) {
     e.preventDefault();

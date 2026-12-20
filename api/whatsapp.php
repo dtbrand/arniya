@@ -228,61 +228,139 @@ try {
 
     // ── 5. SAVE / UPDATE TEMPLATE ──
     if ($action === 'save_template') {
+        $pdo = Database::getConnection();
         $templateDatabaseState = Database::getConnectionStatus();
-        if ($templateDatabaseState !== 'connected') {
+        if ($pdo === null || $templateDatabaseState !== 'connected' || Database::isMockMode()) {
             http_response_code(503);
             echo json_encode([
                 'success' => false,
                 'error' => 'whatsapp_templates_unavailable',
-                'message' => 'The template was not saved because the database is unavailable.'
+                'message' => 'The template was not saved because persistent template storage is unavailable.'
             ]);
             exit;
         }
 
-        $title = trim((string)($data['title'] ?? ''));
-        $templateKey = trim((string)($data['template_key'] ?? ''));
-        $content = trim((string)($data['content'] ?? ''));
-        $metaId = trim((string)($data['meta_template_id'] ?? ''));
+        $rawTitle = $data['title'] ?? null;
+        $rawContent = $data['content'] ?? null;
+        $rawTemplateKey = $data['template_key'] ?? '';
+        $rawMetaId = $data['meta_template_id'] ?? '';
+        $rawCategory = $data['category'] ?? 'Marketing';
+        $rawIsActive = $data['is_active'] ?? '1';
+        if (!is_string($rawTitle) || !is_string($rawContent) || !is_string($rawTemplateKey)
+            || !is_string($rawMetaId) || !is_string($rawCategory)
+            || !in_array($rawIsActive, [0, 1, '0', '1'], true)) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_template_field', 'message' => 'Template fields must be plain text.']);
+            exit;
+        }
 
-        if (empty($title) || empty($content)) {
+        $title = trim($rawTitle);
+        $templateKey = trim($rawTemplateKey);
+        $content = trim($rawContent);
+        $metaId = trim($rawMetaId);
+        $category = trim($rawCategory);
+
+        if ($title === '' || $content === '') {
             http_response_code(400);
             echo json_encode(['success' => false, 'error' => 'Title and template content are required.']);
             exit;
         }
 
         if (empty($templateKey)) {
-            $templateKey = 'dt_' . strtolower(preg_replace('/[^a-zA-Z0-9_]/', '_', $title));
+            $slug = strtolower(trim((string)preg_replace('/[^a-zA-Z0-9_]/', '_', $title), '_'));
+            $templateKey = 'dt_' . substr($slug !== '' ? $slug : 'template', 0, 60) . '_' . bin2hex(random_bytes(8));
         }
-
-        $saved = NotificationManager::saveTemplate([
-            'template_key' => $templateKey,
-            'channel' => 'whatsapp',
-            'title' => $title,
-            'category' => 'Marketing',
-            'content' => $content,
-            'variables_json' => [],
-            'meta_template_id' => $metaId,
-            'is_active' => 1
-        ]);
-        if (!$saved) {
-            http_response_code(500);
-            echo json_encode(['success' => false, 'error' => 'template_save_failed', 'message' => 'WhatsApp template could not be saved.']);
+        $validTemplateText = preg_match('//u', $title) === 1
+            && preg_match('//u', $content) === 1
+            && preg_match('//u', $metaId) === 1
+            && preg_match('//u', $category) === 1;
+        if (!$validTemplateText || strlen($title) > 150 || strlen($content) > 65535 || strlen($templateKey) > 80
+            || strlen($metaId) > 100 || $category === '' || strlen($category) > 50
+            || preg_match('/^[a-zA-Z0-9_-]+$/D', $templateKey) !== 1) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_template_field', 'message' => 'One or more template fields are outside the supported format or length.']);
             exit;
         }
 
-        // Audit template update
+        $auditManager = AuditManager::getInstance();
+        $auditFailed = false;
+        $oldTemplate = null;
+        $savedTemplate = null;
         try {
-            AuditManager::getInstance()->log([
-                'category' => 'whatsapp',
-                'action' => 'save_template',
-                'entity_type' => 'whatsapp_template',
-                'entity_id' => $templateKey,
-                'details' => "Updated WhatsApp HSM template {$templateKey} ({$title})",
-                'status' => 'success',
-                'metadata' => ['title' => $title, 'meta_id' => $metaId]
+            $pdo->beginTransaction();
+            $lockSuffix = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+            $existingStmt = $pdo->prepare('SELECT template_key, channel, title, category, content, is_active, meta_template_id FROM notification_templates WHERE template_key = ? LIMIT 1' . $lockSuffix);
+            if (!$existingStmt || !$existingStmt->execute([$templateKey])) {
+                throw new RuntimeException('Saved WhatsApp template could not be read.');
+            }
+            $oldTemplate = $existingStmt->fetch(PDO::FETCH_ASSOC) ?: null;
+
+            if (!NotificationManager::saveTemplate([
+                'template_key' => $templateKey,
+                'channel' => 'whatsapp',
+                'title' => $title,
+                'category' => $category,
+                'content' => $content,
+                'variables_json' => [],
+                'meta_template_id' => $metaId,
+                'is_active' => (int)$rawIsActive
+            ])) {
+                throw new RuntimeException('WhatsApp template storage rejected the save.');
+            }
+
+            $savedStmt = $pdo->prepare('SELECT template_key, channel, title, category, content, is_active, meta_template_id, updated_at FROM notification_templates WHERE template_key = ? LIMIT 1');
+            if (!$savedStmt || !$savedStmt->execute([$templateKey])) {
+                throw new RuntimeException('Saved WhatsApp template could not be confirmed.');
+            }
+            $savedTemplate = $savedStmt->fetch(PDO::FETCH_ASSOC) ?: null;
+            if (!is_array($savedTemplate)) {
+                throw new RuntimeException('Saved WhatsApp template could not be confirmed.');
+            }
+
+            $templateAuditSummary = static function (array $template): array {
+                return [
+                    'template_key' => (string)($template['template_key'] ?? ''),
+                    'channel' => (string)($template['channel'] ?? ''),
+                    'title' => (string)($template['title'] ?? ''),
+                    'category' => (string)($template['category'] ?? ''),
+                    'is_active' => (int)($template['is_active'] ?? 0),
+                    'meta_template_id' => ($template['meta_template_id'] ?? null) ?: null,
+                    'content_sha256' => hash('sha256', (string)($template['content'] ?? '')),
+                ];
+            };
+            try {
+                $auditId = $auditManager->log([
+                    'category' => 'whatsapp',
+                    'action' => 'save_template',
+                    'entity_type' => 'whatsapp_template',
+                    'entity_id' => $templateKey,
+                    'old_values' => is_array($oldTemplate) ? $templateAuditSummary($oldTemplate) : null,
+                    'new_values' => $templateAuditSummary($savedTemplate),
+                    'details' => (is_array($oldTemplate) ? 'Updated' : 'Created') . " WhatsApp template {$templateKey}",
+                    'status' => 'success',
+                    'require_persistent' => true,
+                ]);
+            } catch (Throwable $auditError) {
+                $auditFailed = true;
+                throw $auditError;
+            }
+            if ($auditId <= 0) {
+                $auditFailed = true;
+                throw new RuntimeException('The required WhatsApp template audit record was not persisted.');
+            }
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            error_log('WhatsApp template save and audit failed: ' . $e->getMessage());
+            http_response_code($auditFailed ? 503 : 500);
+            echo json_encode([
+                'success' => false,
+                'error' => $auditFailed ? 'template_audit_unavailable' : 'template_save_failed',
+                'message' => $auditFailed
+                    ? 'The template was not saved because its audit record could not be persisted.'
+                    : 'WhatsApp template could not be saved or confirmed.'
             ]);
-        } catch (\Throwable $t) {
-            // Ignore audit fail
+            exit;
         }
 
         echo json_encode([
@@ -290,11 +368,13 @@ try {
             'demo' => false,
             'message' => "WhatsApp template '{$title}' saved. Meta approval status is unchanged.",
             'template' => [
-                'template_key' => $templateKey,
-                'title' => $title,
-                'content' => $content,
-                'meta_template_id' => $metaId ?: $templateKey,
-                'updated_at' => date('Y-m-d H:i:s')
+                'template_key' => (string)$savedTemplate['template_key'],
+                'title' => (string)$savedTemplate['title'],
+                'content' => (string)$savedTemplate['content'],
+                'meta_template_id' => ($savedTemplate['meta_template_id'] ?? null) ?: null,
+                'category' => (string)$savedTemplate['category'],
+                'is_active' => (int)$savedTemplate['is_active'],
+                'updated_at' => (string)$savedTemplate['updated_at']
             ]
         ]);
         exit;

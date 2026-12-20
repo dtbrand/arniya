@@ -109,6 +109,26 @@ assertWaTest(
         && !str_contains($waTemplatesAdminSource, 'wamid-ref')
         && !str_contains($waTemplatesAdminSource, '>Approved</span>')
 );
+$waApiSource = file_get_contents(__DIR__ . '/../api/whatsapp.php');
+assertWaTest(
+    'WhatsApp template editor is permission-gated and wired to create, edit, and save actions',
+    str_contains($waTemplatesAdminSource, "checkCurrentPermission('notifications', 'edit')")
+        && str_contains($waTemplatesAdminSource, '$canManageTemplates && $templateReadStatus === \'database\'')
+        && str_contains($waTemplatesAdminSource, 'id="waTemplateSaveForm"')
+        && str_contains($waTemplatesAdminSource, 'data-wa-edit-template')
+        && str_contains($waTemplatesAdminSource, 'id="waSavedTemplateStatus"')
+        && str_contains($waTemplatesAdminSource, "params.append('action', 'save_template')")
+        && str_contains($waTemplatesAdminSource, "params.append('is_active'")
+        && str_contains($waTemplatesAdminSource, "window.dtAdminFetch('/api/whatsapp.php'")
+);
+assertWaTest(
+    'WhatsApp template saves require persistent audit and return only the stored Meta reference',
+    str_contains($waApiSource, "'require_persistent' => true")
+        && str_contains($waApiSource, '$auditFailed ?')
+        && str_contains($waApiSource, 'template_audit_unavailable')
+        && str_contains($waApiSource, "'meta_template_id' => (" . '$savedTemplate' . "['meta_template_id'] ?? null) ?: null")
+        && !str_contains($waApiSource, "'meta_template_id' => " . '$metaId' . " ?: " . '$templateKey')
+);
 
 // 2. Test api/whatsapp.php - Helper function to execute action in subprocess
 function callWaApi(array $params, string $method = 'GET'): array {
