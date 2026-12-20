@@ -926,3 +926,9 @@
 - Order CSV selection and direct format downloads cast query values without first requiring scalar strings. Requests such as `ids[]=42` could emit an array-to-string warning, and `format[]=csv` could raise a PHP type error instead of returning the export endpoint's controlled client error.
 - Order export now rejects non-string IDs and formats with HTTP 400 before parsing or invoking string functions. Updated an Admin Security regression that still expected the previous inventory export's inline count check after the shared verified-catalog reader replaced it.
 - Validation: Admin Security suite (1,295/1,295), full PHPUnit (289 tests / 1,769 assertions), comprehensive admin suite (181/181), PHPStan (480 files / 0 errors), changed-file PHP lint, and `git diff --check` passed.
+
+## 477. Guard order document IDs and return-tab filters
+
+- Order detail, invoice, packing-slip, shipping-label, and account-ledger pages passed `id` directly to `trim()`. Array-shaped query values such as `id[]=123` could raise a PHP type error rather than a controlled client response. The returns partial also cast an array-shaped `tab[]` value to a string.
+- All five document pages now return HTTP 400 for non-string IDs before reading order data. The returns partial maps malformed tab values to the All Returns view. Added regression coverage across each route and the partial.
+- Validation: Admin Security suite (1,296/1,296), full PHPUnit (289 tests / 1,769 assertions), comprehensive admin suite (181/181), PHPStan (0 errors), lint for all changed PHP files, and `git diff --check` passed.

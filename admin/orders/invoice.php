@@ -17,7 +17,13 @@ require_once __DIR__ . '/../../src/OrderManager.php';
 use DTBrand\Database;
 use DTBrand\OrderManager;
 
-$order_id = isset($_GET['id']) ? trim($_GET['id']) : '';
+$rawOrderId = $_GET['id'] ?? null;
+if ($rawOrderId !== null && !is_string($rawOrderId)) {
+    http_response_code(400);
+    header('Content-Type: text/plain; charset=utf-8');
+    exit('Invalid order ID. Open an order from the list.');
+}
+$order_id = is_string($rawOrderId) ? trim($rawOrderId) : '';
 $rawOrder = null;
 
 if (!empty($order_id)) {

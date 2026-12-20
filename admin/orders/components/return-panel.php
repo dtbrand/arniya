@@ -14,7 +14,8 @@ $returnRupeeSvg = is_string($returnRupeeSvg ?? null) ? $returnRupeeSvg : '<svg w
  * DT Brand's & Jai Hanuman Tex
  */
 $returns_list = $returns_list ?? [];
-$tab_filter = trim((string)($_GET['tab'] ?? 'all'));
+$rawTabFilter = $_GET['tab'] ?? 'all';
+$tab_filter = is_string($rawTabFilter) ? trim($rawTabFilter) : 'all';
 if ($tab_filter !== 'all' && in_array($tab_filter, ['requested', 'approved', 'received', 'completed'], true)) {
     $returns_list = array_values(array_filter($returns_list, static function ($item) use ($tab_filter) {
         return ($item['tab'] ?? '') === $tab_filter;

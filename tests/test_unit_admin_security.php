@@ -685,6 +685,15 @@ it('Order export rejects array-shaped IDs and formats with a controlled client e
 it('Order export uses legacy fulfillment status fallbacks and maps legacy new orders to pending', str_contains($orderExportPageSource, '$exportStatus = trim((string)($r[\'fulfillment_status\'] ?? \'\'))') && str_contains($orderExportPageSource, "if (strtolower(\$exportStatus) === 'new') \$exportStatus = 'pending';"));
 it('Order export scopes count only matching shipped, pending, returned, or refunded orders and update for the selected date range', str_contains($orderExportPageSource, "['shipped', 'out_for_delivery', 'delivered']") && str_contains($orderExportPageSource, "['returned', 'refunded']") && str_contains($orderExportPageSource, 'updateExportScopeCounts') && str_contains($orderExportPageSource, 'getExportRangeData(dateFrom, dateTo)'));
 it('Order export fails closed on unavailable browser data, invalid date ranges, and unsupported server formats', str_contains($orderExportPageSource, 'window.REAL_EXPORT_AVAILABLE') && str_contains($orderExportPageSource, 'Date From must be on or before Date To.') && str_contains($orderExportPageSource, 'Unsupported order export format'));
+$orderDocumentQueryGuards = true;
+foreach (['view.php', 'invoice.php', 'packing-slip.php', 'shipping-label.php', 'ledger.php'] as $orderDocumentPage) {
+    $orderDocumentPageSource = (string)file_get_contents(dirname(__DIR__) . '/admin/orders/' . $orderDocumentPage);
+    $orderDocumentQueryGuards = $orderDocumentQueryGuards
+        && str_contains($orderDocumentPageSource, "if (\$rawOrderId !== null && !is_string(\$rawOrderId))")
+        && str_contains($orderDocumentPageSource, 'Invalid order ID. Open an order from the list.');
+}
+$orderReturnPanelSource = (string)file_get_contents(dirname(__DIR__) . '/admin/orders/components/return-panel.php');
+it('Order documents reject array-shaped IDs and return tabs safely handle malformed values', $orderDocumentQueryGuards && str_contains($orderReturnPanelSource, "\$tab_filter = is_string(\$rawTabFilter) ? trim(\$rawTabFilter) : 'all';"));
 $productExportApiSource = file_get_contents(dirname(__DIR__) . '/api/products/export.php');
 $productExportStudioSource = file_get_contents(dirname(__DIR__) . '/admin/products/exports/index.php');
 $variantExportApiSource = file_get_contents(dirname(__DIR__) . '/api/variants.php');
