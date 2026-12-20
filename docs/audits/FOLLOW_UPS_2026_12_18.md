@@ -698,3 +698,9 @@
 - The backup manager rejected a symlinked backup directory, but the admin page followed that link when checking availability. This made the UI report a healthy empty archive and zero storage even though the backup manager would refuse to read it. The System API also used database connectivity as its backup-list availability flag, mixing two separate states.
 - Added an explicit backup read result (`ok`, `unsafe_path`, `unavailable`, or `unreadable`). The backup page now reports the actual archive condition, while the API returns `read_status` and `database_available` separately.
 - Added isolated directory and symlink regressions and API/page contract checks. Validation: backup read-state tests (3/3, 8 assertions), backup safety suite (16/16), API/security suite (369/369), comprehensive admin suite (181/181), full PHPUnit (285 tests / 1,749 assertions), PHPStan (0 errors at 512 MB), changed-file PHP lint, and `git diff --check`.
+
+## 439. Hide backup actions from roles the API rejects
+
+- The backup page rendered create, download, and delete actions to regular Admin accounts, but the API requires a Super Admin for each operation. Those controls always failed for the visible role.
+- The page now shows backup management controls only to a Super Admin and labels the read-only state for regular Admins. File listing remains visible under the existing page permission.
+- Added a page/API permission-alignment regression. Validation: backup read-state tests (3/3, 10 assertions), backup safety suite (16/16), API/security suite (369/369), comprehensive admin suite (181/181), full PHPUnit (285 tests / 1,751 assertions), PHPStan (0 errors at 512 MB), changed-file PHP lint, and `git diff --check`.

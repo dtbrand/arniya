@@ -23,6 +23,7 @@ $backupReadResult = $sm->getBackupHistoryReadResult();
 $backups = $backupReadResult['backups'];
 $backupStoreStatus = $backupReadResult['status'];
 $backupStoreAvailable = $backupStoreStatus === 'ok';
+$backupCanManage = strtolower((string)($_SESSION['admin_user']['role'] ?? '')) === 'super_admin';
 $backupStoreMessage = match ($backupStoreStatus) {
     'unsafe_path' => 'Backup directory is a symlink and was blocked for safety.',
     'unreadable' => 'Backup directory exists but cannot be read by the application.',
@@ -70,6 +71,7 @@ $page_title    = 'Database Backups — DT Brand\'s';
                     </h1>
                     <p class="adm-page-subtitle" style="margin:4px 0 0;color:#64748B;font-size:.82rem;">Manual MySQL snapshots with structural checks and password-protected deletion. Restore integrity has not been verified.</p>
                 </div>
+                <?php if ($backupCanManage): ?>
                 <div style="display:flex;gap:8px;">
                     <button class="sys-btn-gold" onclick="sysRunBackup()" <?= !$sm->isDatabaseAvailable() ? 'disabled aria-disabled="true"' : '' ?>>
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>
@@ -80,6 +82,9 @@ $page_title    = 'Database Backups — DT Brand\'s';
                         Suite
                     </a>
                 </div>
+                <?php else: ?>
+                <p class="adm-page-subtitle" role="status" style="margin:0;">Backup creation requires a Super Admin account.</p>
+                <?php endif; ?>
             </div>
 
             <!-- Summary Stats -->
@@ -155,6 +160,7 @@ $page_title    = 'Database Backups — DT Brand\'s';
                                     </span>
                                 </td>
                                 <td>
+                                    <?php if ($backupCanManage): ?>
                                     <div style="display:flex;gap:6px;">
                                         <?php if (!empty($bk['filename'])): ?>
                                         <button type="button" onclick="sysDownloadBackup(<?= htmlspecialchars(json_encode((string)$bk['filename'], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?>)" class="sys-btn-pale" style="font-size:11px;padding:4px 9px;">
@@ -166,6 +172,9 @@ $page_title    = 'Database Backups — DT Brand\'s';
                                             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
                                         </button>
                                     </div>
+                                    <?php else: ?>
+                                    <span class="sys-health-meta">Super Admin only</span>
+                                    <?php endif; ?>
                                 </td>
                             </tr>
                         <?php endforeach; ?>

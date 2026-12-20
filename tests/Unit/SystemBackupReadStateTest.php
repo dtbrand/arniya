@@ -67,6 +67,8 @@ final class SystemBackupReadStateTest extends TestCase
         $this->assertStringContainsString("'read_status' => \$backupReadResult['status']", $api);
         $this->assertStringContainsString("'database_available' => \$sm->isDatabaseAvailable()", $api);
         $this->assertStringContainsString('$backupReadResult = $sm->getBackupHistoryReadResult();', $page);
+        $this->assertStringContainsString("\$backupCanManage = strtolower((string)(\$_SESSION['admin_user']['role'] ?? '')) === 'super_admin';", $page);
+        $this->assertStringContainsString('<?php if ($backupCanManage): ?>', $page);
         $this->assertStringContainsString('Backup directory is a symlink and was blocked for safety.', $page);
         $this->assertStringNotContainsString('$backupStoreAvailable = is_dir($backupDir) && is_readable($backupDir);', $page);
     }
