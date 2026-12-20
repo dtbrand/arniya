@@ -193,13 +193,13 @@ class SystemManager
     // =========================================================================
 
     /**
-     * Retrieve all key-value settings as an associative map or by specific section
-     * @param string|null $section Optional section name ('general', 'mail', 'seo', 'b2b', 'payments', 'security', 'notifications_settings')
-     * @return array<string,mixed>
+     * Read settings while preserving whether the database result is known.
+     * @return array{status:'database'|'query_error'|'demo'|'unavailable',settings:array<string,mixed>}
      */
-    public function getSettings(?string $section = null): array
+    public function getSettingsReadResult(?string $section = null): array
     {
         $settings = [];
+        $readStatus = Database::isDemoMode() ? 'demo' : 'unavailable';
 
         if ($this->databaseAvailable()) {
             try {
@@ -207,8 +207,10 @@ class SystemManager
                 while ($row = $stmt->fetch(\PDO::FETCH_ASSOC)) {
                     $settings[$row['key_name']] = (string)($row['value'] ?? '');
                 }
+                $readStatus = 'database';
             } catch (\Throwable $e) {
-                // An empty result is safer than presenting defaults as persisted configuration.
+                $readStatus = 'query_error';
+                error_log('SystemManager settings read failed: ' . $e->getMessage());
             }
         }
 
@@ -220,11 +222,18 @@ class SystemManager
             }
         }
 
-        if ($section !== null) {
-            return $sections[$section] ?? [];
-        }
+        $result = $section !== null ? ($sections[$section] ?? []) : array_merge($settings, $sections);
+        return ['status' => $readStatus, 'settings' => $result];
+    }
 
-        return array_merge($settings, $sections);
+    /**
+     * Retrieve all key-value settings as an associative map or by specific section.
+     * @param string|null $section Optional settings section.
+     * @return array<string,mixed>
+     */
+    public function getSettings(?string $section = null): array
+    {
+        return $this->getSettingsReadResult($section)['settings'];
     }
 
     /** @return list<string>|null */
@@ -266,7 +275,11 @@ class SystemManager
             return ['success' => false, 'saved' => 0, 'message' => 'Settings were not saved because the database is unavailable.'];
         }
         $saved = 0;
-        $oldSettings = $this->getSettings();
+        $settingsReadResult = $this->getSettingsReadResult();
+        if ($settingsReadResult['status'] !== 'database') {
+            return ['success' => false, 'saved' => 0, 'message' => 'Current settings could not be read; no changes were saved.'];
+        }
+        $oldSettings = $settingsReadResult['settings'];
 
         if ($this->pdo !== null && !Database::isMockMode()) {
             $ownsTransaction = !$this->pdo->inTransaction();

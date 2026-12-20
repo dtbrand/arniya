@@ -155,7 +155,13 @@ if ($method === 'GET') {
                 $rejectInvalidGetField('section');
                 break;
             }
-            echo json_encode(['success' => true, 'available' => $sm->isDatabaseAvailable(), 'settings' => $sm->getSettings($section ?: null)]);
+            $settingsReadResult = $sm->getSettingsReadResult($section ?: null);
+            echo json_encode([
+                'success' => true,
+                'available' => $sm->isDatabaseAvailable(),
+                'read_status' => $settingsReadResult['status'],
+                'settings' => $settingsReadResult['settings'],
+            ]);
             break;
 
         // ── System logs tail ─────────────────────────────

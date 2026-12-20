@@ -772,6 +772,22 @@ run_test("Sec55.4m4d: System log API preserves database read failures with fallb
         && array_reduce($logRows, static fn(bool $onlyFallback, array $row): bool => $onlyFallback && ($row['channel'] ?? '') === 'php_error', true);
 });
 
+run_test("Sec55.4m4e: System settings API exposes schema read failures", function() {
+    $session = [
+        'admin_logged_in' => true,
+        'admin_user' => ['id' => 1, 'role' => 'super_admin'],
+        'csrf_token' => 'system-settings-read-test-csrf',
+    ];
+    $res = invoke_endpoint('api/system.php', $session, ['action' => 'settings', 'section' => 'general'], [], [], [
+        'CREATE TABLE settings (key_name TEXT NOT NULL UNIQUE)',
+    ]);
+    return $res['status'] === 200
+        && ($res['json']['success'] ?? false) === true
+        && ($res['json']['available'] ?? false) === true
+        && ($res['json']['read_status'] ?? '') === 'query_error'
+        && is_array($res['json']['settings'] ?? null);
+});
+
 run_test("Sec55.4m5: System Governance validates text fields before dispatch and re-auth", function() {
     $csrf = 'system-text-test-csrf';
     $session = [
