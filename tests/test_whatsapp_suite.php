@@ -62,6 +62,7 @@ $waHubAdminSource = file_get_contents(__DIR__ . '/../admin/whatsapp/index.php');
 $waBroadcastAdminSource = file_get_contents(__DIR__ . '/../admin/whatsapp/broadcast.php');
 $waLeadsAdminSource = file_get_contents(__DIR__ . '/../admin/whatsapp/leads.php');
 $waTemplatesAdminSource = file_get_contents(__DIR__ . '/../admin/whatsapp/templates.php');
+$waJavaScriptSource = file_get_contents(__DIR__ . '/../admin/whatsapp/whatsapp.js');
 assertWaTest(
     'WhatsApp CRM derives counts from one confirmed customer read and labels unavailable storage',
     str_contains($waHubAdminSource, 'CustomerManager::getReadStatus()')
@@ -74,6 +75,22 @@ assertWaTest(
     str_contains($waLeadsAdminSource, '$isDemoData = Database::isDemoMode()')
         && !str_contains($waLeadsAdminSource, 'Database::isMockMode()')
         && str_contains($waLeadsAdminSource, 'No sample leads are shown.')
+);
+assertWaTest(
+    'WhatsApp lead filters separate all trade tiers from account status and disclose the loaded-row limit',
+    str_contains($waLeadsAdminSource, 'value="retailer">Retail Boutique Owners')
+        && str_contains($waLeadsAdminSource, 'id="leadStatusFilter"')
+        && str_contains($waLeadsAdminSource, 'data-status="<?= htmlspecialchars(strtolower($accountStatus)) ?>"')
+        && str_contains($waLeadsAdminSource, '$leadListHasMore')
+        && str_contains($waLeadsAdminSource, 'Loaded Contacts')
+        && str_contains($waLeadsAdminSource, "const matchStatus = status === 'all' || rStatus === status;")
+);
+assertWaTest(
+    'WhatsApp lead approval updates the saved status badge, filters, and shown pending count',
+    str_contains($waJavaScriptSource, "row.setAttribute('data-status', savedStatus)")
+        && str_contains($waJavaScriptSource, "row.querySelector('.lead-status-badge')")
+        && str_contains($waJavaScriptSource, "window.filterLeads()")
+        && str_contains($waLeadsAdminSource, 'id="leadPendingApprovalBadge"')
 );
 assertWaTest(
     'Broadcast counts and link generation fail closed when saved audience data is unavailable',

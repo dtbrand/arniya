@@ -44,6 +44,12 @@ if ($databaseMode === 'offline') {
     }
     \DTBrand\Database::setPdo($pdo, $databaseMode === 'demo');
 }
+if ($databaseMode === 'many_leads' && !\DTBrand\Database::isMockMode()) {
+    $extraLead = $pdo->prepare("INSERT INTO customers (id, name, phone, type, status, credit_limit, lifetime_spend, created_at) VALUES (?, ?, ?, 'retailer', 'active', 0, 0, CURRENT_TIMESTAMP)");
+    for ($leadId = 2; $leadId <= 102; $leadId++) {
+        $extraLead->execute([$leadId, 'Synthetic Lead ' . $leadId, '91910000' . str_pad((string)$leadId, 3, '0', STR_PAD_LEFT)]);
+    }
+}
 if (!\DTBrand\Database::isMockMode() && !empty($_SESSION['admin_logged_in']) && is_array($_SESSION['admin_user'] ?? null)) {
     $admin = $_SESSION['admin_user'];
     $adminId = (int)($admin['id'] ?? 0);

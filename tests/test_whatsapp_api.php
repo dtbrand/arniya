@@ -55,7 +55,13 @@ $templates = $call(['action' => 'get_templates']);
 $assert('get_templates returns saved template records', ($templates['success'] ?? false) === true && count($templates['templates'] ?? []) >= 3 && ($templates['demo'] ?? true) === false, (string)($templates['__harness_error'] ?? ''));
 
 $leads = $call(['action' => 'leads_list']);
-$assert('leads_list queries the isolated synthetic customer fixture', ($leads['success'] ?? false) === true && count($leads['leads'] ?? []) === 1 && ($leads['leads'][0]['name'] ?? '') === 'Synthetic WhatsApp Test Contact' && ($leads['demo'] ?? true) === false, (string)($leads['__harness_error'] ?? ''));
+$assert('leads_list queries the isolated synthetic customer fixture and exposes its result scope', ($leads['success'] ?? false) === true && count($leads['leads'] ?? []) === 1 && ($leads['leads'][0]['name'] ?? '') === 'Synthetic WhatsApp Test Contact' && ($leads['returned_count'] ?? 0) === 1 && ($leads['limit'] ?? 0) === 100 && ($leads['has_more'] ?? true) === false && ($leads['demo'] ?? true) === false, (string)($leads['__harness_error'] ?? ''));
+
+$manyLeads = $call(['action' => 'leads_list'], 'GET', 'many_leads');
+$assert('leads_list signals truncation when more than the 100-row limit is available', ($manyLeads['success'] ?? false) === true && count($manyLeads['leads'] ?? []) === 100 && ($manyLeads['returned_count'] ?? 0) === 100 && ($manyLeads['limit'] ?? 0) === 100 && ($manyLeads['has_more'] ?? false) === true, (string)($manyLeads['__harness_error'] ?? ''));
+
+$leadStatusUpdate = $call(['action' => 'update_lead_status', 'lead_id' => '1', 'status' => 'suspended'], 'POST');
+$assert('update_lead_status persists a valid saved lead status', ($leadStatusUpdate['success'] ?? false) === true && ($leadStatusUpdate['lead_id'] ?? 0) === 1 && ($leadStatusUpdate['status'] ?? '') === 'suspended', (string)($leadStatusUpdate['__harness_error'] ?? ''));
 
 $offlineLeads = $call(['action' => 'leads_list'], 'GET', 'offline');
 $assert('leads_list fails closed without exposing contacts when the database is unavailable', ($offlineLeads['success'] ?? true) === false && in_array($offlineLeads['error'] ?? '', ['unauthorized', 'leads_unavailable'], true) && empty($offlineLeads['leads']), (string)($offlineLeads['__harness_error'] ?? ''));

@@ -303,6 +303,8 @@ try {
     // ── 6. LEADS & INQUIRIES LIST ──
     if ($action === 'leads_list' || $action === 'get_leads') {
         $leads = [];
+        $leadListLimit = 100;
+        $leadListHasMore = false;
         $pdo = Database::getConnection();
         $leadDatabaseState = Database::getConnectionStatus();
         if ($pdo === null || $leadDatabaseState !== 'connected' || Database::isMockMode()) {
@@ -325,10 +327,13 @@ try {
                  FROM customers
                  WHERE phone != ''
                  ORDER BY prio ASC, created_at DESC
-                 LIMIT 100"
+                 LIMIT " . ($leadListLimit + 1)
             );
+            if (!$leadStatement) throw new \RuntimeException('The customer lead query did not return a statement.');
             $leadStatement->execute();
-            $leads = $leadStatement->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+            $leadRows = $leadStatement->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+            $leadListHasMore = count($leadRows) > $leadListLimit;
+            $leads = array_slice($leadRows, 0, $leadListLimit);
         } catch (\Throwable $e) {
             error_log('WhatsApp leads query failed: ' . $e->getMessage());
             http_response_code(503);
@@ -339,6 +344,9 @@ try {
         echo json_encode([
             'success' => true,
             'count' => count($leads),
+            'returned_count' => count($leads),
+            'limit' => $leadListLimit,
+            'has_more' => $leadListHasMore,
             'demo' => false,
             'leads' => $leads
         ]);
@@ -347,15 +355,28 @@ try {
 
     // ── 10. UPDATE LEAD STATUS ──
     if ($action === 'update_lead_status') {
-        $leadId = (int)($data['lead_id'] ?? 0);
-        $newStatus = trim((string)($data['status'] ?? 'active'));
+        $rawLeadId = $data['lead_id'] ?? null;
+        $leadId = null;
+        if (is_int($rawLeadId) && $rawLeadId > 0 && $rawLeadId <= 2147483647) {
+            $leadId = $rawLeadId;
+        } elseif (is_string($rawLeadId) && preg_match('/^[0-9]{1,10}$/D', $rawLeadId) === 1) {
+            $parsedLeadId = (int)$rawLeadId;
+            if ($parsedLeadId > 0 && $parsedLeadId <= 2147483647) $leadId = $parsedLeadId;
+        }
 
-        if ($leadId <= 0) {
+        if ($leadId === null) {
             http_response_code(400);
-            echo json_encode(['success' => false, 'error' => 'Valid lead ID is required.']);
+            echo json_encode(['success' => false, 'error' => 'invalid_lead_id', 'message' => 'A valid positive lead ID is required.']);
             exit;
         }
 
+        $rawStatus = $data['status'] ?? null;
+        if (!is_string($rawStatus)) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_lead_status']);
+            exit;
+        }
+        $newStatus = trim($rawStatus);
         if (!in_array($newStatus, ['active', 'pending', 'suspended'], true)) {
             http_response_code(400);
             echo json_encode(['success' => false, 'error' => 'invalid_lead_status']);
@@ -368,42 +389,71 @@ try {
             echo json_encode(['success' => false, 'error' => 'crm_unavailable', 'message' => 'Lead status was not changed because the live database is unavailable.']);
             exit;
         }
+        $auditManager = AuditManager::getInstance();
+        $auditFailed = false;
+        $oldStatus = '';
         try {
-            $existingLead = Database::fetchOne('SELECT id FROM customers WHERE id = ? LIMIT 1', [$leadId]);
+            $pdo->beginTransaction();
+            $driver = (string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+            $lockSuffix = $driver === 'mysql' ? ' FOR UPDATE' : '';
+            $leadStatement = $pdo->prepare('SELECT id, status FROM customers WHERE id = ? LIMIT 1' . $lockSuffix);
+            if (!$leadStatement || !$leadStatement->execute([$leadId])) {
+                throw new RuntimeException('Lead lookup failed');
+            }
+            $existingLead = $leadStatement->fetch(PDO::FETCH_ASSOC);
             if (!$existingLead) {
+                $pdo->rollBack();
                 http_response_code(404);
                 echo json_encode(['success' => false, 'error' => 'lead_not_found']);
                 exit;
             }
-            $updated = Database::execute("UPDATE customers SET status = ? WHERE id = ?", [$newStatus, $leadId]);
-            if (!$updated) {
-                throw new \RuntimeException('Lead update failed');
-            }
-        } catch (\Throwable $e) {
-            http_response_code(500);
-            echo json_encode(['success' => false, 'error' => 'lead_update_failed', 'message' => 'Lead status could not be updated.']);
-            exit;
-        }
 
-        // Audit log
-        try {
-            AuditManager::getInstance()->log([
-                'category' => 'customer',
-                'action' => 'update_lead_status',
-                'entity_type' => 'customer',
-                'entity_id' => $leadId,
-                'details' => "Updated CRM lead #{$leadId} status to '{$newStatus}'",
-                'status' => 'success'
+            $oldStatus = trim((string)($existingLead['status'] ?? ''));
+            if ($oldStatus !== $newStatus) {
+                $updateStatement = $pdo->prepare('UPDATE customers SET status = ? WHERE id = ?');
+                if (!$updateStatement || !$updateStatement->execute([$newStatus, $leadId]) || $updateStatement->rowCount() !== 1) {
+                    throw new RuntimeException('Lead update failed');
+                }
+
+                try {
+                    $auditId = $auditManager->log([
+                        'category' => 'customer',
+                        'action' => 'update_lead_status',
+                        'entity_type' => 'customer',
+                        'entity_id' => $leadId,
+                        'old_values' => ['status' => $oldStatus],
+                        'new_values' => ['status' => $newStatus],
+                        'details' => "Updated CRM lead #{$leadId} status from '{$oldStatus}' to '{$newStatus}'",
+                        'status' => 'success',
+                        'require_persistent' => true,
+                    ]);
+                    if ($auditId <= 0) throw new RuntimeException('Lead audit record was not persisted.');
+                } catch (Throwable $auditError) {
+                    $auditFailed = true;
+                    throw $auditError;
+                }
+            }
+
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            error_log('WhatsApp lead status update failed: ' . $e->getMessage());
+            http_response_code($auditFailed ? 503 : 500);
+            echo json_encode([
+                'success' => false,
+                'error' => $auditFailed ? 'lead_audit_unavailable' : 'lead_update_failed',
+                'message' => $auditFailed ? 'Lead status was not changed because its audit record could not be saved.' : 'Lead status could not be updated.'
             ]);
-        } catch (\Throwable $t) {
-            // Ignore audit fail
+            exit;
         }
 
         echo json_encode([
             'success' => true,
             'lead_id' => $leadId,
             'status' => $newStatus,
-            'message' => "Lead #{$leadId} status updated to " . ucfirst($newStatus) . "."
+            'message' => $oldStatus === $newStatus
+                ? "Lead #{$leadId} was already " . ucfirst($newStatus) . "."
+                : "Lead #{$leadId} status updated to " . ucfirst($newStatus) . "."
         ]);
         exit;
     }

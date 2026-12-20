@@ -617,6 +617,44 @@ run_test("Sec55.3e: WhatsApp customer data reads and status updates use customer
         && ($leadUpdate['json']['error'] ?? '') === 'forbidden';
 });
 
+run_test("Sec55.3e3: WhatsApp lead status rejects malformed IDs and status values", function() {
+    $csrf = 'wa-lead-status-csrf';
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin'], 'csrf_token' => $csrf];
+    $invalidId = invoke_endpoint('api/whatsapp.php', $session, [], ['action' => 'update_lead_status', 'lead_id' => ['2'], 'status' => 'suspended', 'csrf_token' => $csrf]);
+    $oversizedId = invoke_endpoint('api/whatsapp.php', $session, [], ['action' => 'update_lead_status', 'lead_id' => '2147483648', 'status' => 'suspended', 'csrf_token' => $csrf]);
+    $invalidStatus = invoke_endpoint('api/whatsapp.php', $session, [], ['action' => 'update_lead_status', 'lead_id' => '2', 'status' => ['suspended'], 'csrf_token' => $csrf]);
+    $missingStatus = invoke_endpoint('api/whatsapp.php', $session, [], ['action' => 'update_lead_status', 'lead_id' => '2', 'csrf_token' => $csrf]);
+    return $invalidId['status'] === 400 && ($invalidId['json']['error'] ?? '') === 'invalid_lead_id'
+        && $oversizedId['status'] === 400 && ($oversizedId['json']['error'] ?? '') === 'invalid_lead_id'
+        && $invalidStatus['status'] === 400 && ($invalidStatus['json']['error'] ?? '') === 'invalid_lead_status'
+        && $missingStatus['status'] === 400 && ($missingStatus['json']['error'] ?? '') === 'invalid_lead_status'
+        && !str_contains($invalidStatus['body'], 'Array to string conversion');
+});
+
+run_test("Sec55.3e4: WhatsApp lead status update and persistent audit record commit together", function() {
+    $csrf = 'wa-lead-status-csrf';
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin'], 'csrf_token' => $csrf];
+    $inspect = "SELECT status, (SELECT COUNT(*) FROM audit_logs WHERE action = 'update_lead_status' AND entity_id = '2') AS audit_count FROM customers WHERE id = 2";
+    $updated = invoke_endpoint('api/whatsapp.php', $session, [], ['action' => 'update_lead_status', 'lead_id' => '2', 'status' => 'suspended', 'csrf_token' => $csrf], [], [], $inspect);
+    $stale = invoke_endpoint('api/whatsapp.php', $session, [], ['action' => 'update_lead_status', 'lead_id' => '99', 'status' => 'suspended', 'csrf_token' => $csrf]);
+    $row = $updated['inspect'][0] ?? [];
+    return $updated['status'] === 200 && ($updated['json']['success'] ?? false) === true
+        && ($row['status'] ?? '') === 'suspended' && (int)($row['audit_count'] ?? 0) === 1
+        && $stale['status'] === 404 && ($stale['json']['error'] ?? '') === 'lead_not_found';
+});
+
+run_test("Sec55.3e5: WhatsApp lead audit failure rolls back the status change", function() {
+    $csrf = 'wa-lead-status-csrf';
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin'], 'csrf_token' => $csrf];
+    $auditSchema = "CREATE TABLE audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, correlation_id TEXT NULL, user_id INTEGER NULL, user_name TEXT DEFAULT 'system', actor_role TEXT DEFAULT 'admin', action TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, old_values TEXT NULL, new_values TEXT NULL, status TEXT NOT NULL DEFAULT 'success', details TEXT NULL, ip_address TEXT NULL, user_agent TEXT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP)";
+    $rejectAudit = "CREATE TRIGGER reject_whatsapp_lead_audit BEFORE INSERT ON audit_logs WHEN NEW.action = 'update_lead_status' BEGIN SELECT RAISE(FAIL, 'audit unavailable'); END";
+    $inspect = "SELECT status, (SELECT COUNT(*) FROM audit_logs WHERE action = 'update_lead_status' AND entity_id = '2') AS audit_count FROM customers WHERE id = 2";
+    $res = invoke_endpoint('api/whatsapp.php', $session, [], ['action' => 'update_lead_status', 'lead_id' => '2', 'status' => 'suspended', 'csrf_token' => $csrf], [], [$auditSchema, $rejectAudit], $inspect);
+    $row = $res['inspect'][0] ?? [];
+    return $res['status'] === 503 && ($res['json']['error'] ?? '') === 'lead_audit_unavailable'
+        && ($row['status'] ?? '') === 'active' && (int)($row['audit_count'] ?? -1) === 0;
+});
+
 run_test("Sec55.3e1: Unavailable WhatsApp customer storage fails closed without sample contacts", function() {
     $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin']];
     $missingCustomerTable = ['DROP TABLE customers'];

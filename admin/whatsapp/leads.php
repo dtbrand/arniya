@@ -21,6 +21,8 @@ $current_subnav = "leads";
 $canEditLeadStatus = \DTBrand\AdminSecurityManager::checkCurrentPermission('customers', 'edit');
 
 $leads = [];
+$leadListLimit = 100;
+$leadListHasMore = false;
 $leadReadStatus = 'unavailable';
 $isDemoData = Database::isDemoMode();
 $pdoLead = Database::getConnection();
@@ -44,9 +46,12 @@ if ($isDemoData) {
              FROM customers
              WHERE phone != ''
              ORDER BY prio ASC, created_at DESC
-             LIMIT 100"
+             LIMIT " . ($leadListLimit + 1)
         );
-        $leads = $leadStmt ? $leadStmt->fetchAll(PDO::FETCH_ASSOC) : [];
+        if (!$leadStmt) throw new \RuntimeException('Customer lead query did not return a statement.');
+        $leadRows = $leadStmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        $leadListHasMore = count($leadRows) > $leadListLimit;
+        $leads = array_slice($leadRows, 0, $leadListLimit);
         $leadReadStatus = 'database';
     } catch (\Throwable $e) {
         $leads = [];
@@ -91,12 +96,12 @@ $pendingCount = count(array_filter($leads, fn($l) => ($l['status'] ?? '') === 'p
                     <h1 class="adm-page-title" style="display:flex; align-items:center; gap:8px; margin:0;">
                         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="2.2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
                         <span>Customer Contacts &amp; WhatsApp Outreach</span>
-                        <span class="adm-badge gold" style="font-weight:800;"><?= $leadReadStatus === 'database' ? count($leads) . ' Saved Contacts' : ($leadReadStatus === 'demo' ? count($leads) . ' Demo Contacts' : 'Unavailable') ?></span>
+                        <span class="adm-badge gold" style="font-weight:800;"><?= $leadReadStatus === 'database' ? ($leadListHasMore ? count($leads) . '+ Loaded Contacts' : count($leads) . ' Loaded Contacts') : ($leadReadStatus === 'demo' ? count($leads) . ' Demo Contacts' : 'Unavailable') ?></span>
                         <?php if ($pendingCount > 0): ?>
-                            <span class="adm-badge" style="background:#FEF3C7; color:#B45309; font-weight:800;"><?= $pendingCount ?> Pending Approval</span>
+                            <span id="leadPendingApprovalBadge" class="adm-badge" style="background:#FEF3C7; color:#B45309; font-weight:800;"><?= $pendingCount ?> Pending Approval Shown</span>
                         <?php endif; ?>
                     </h1>
-                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Customer records with phone numbers, sorted with pending account statuses first. Account status is not buyer or identity verification; Chat opens a prefilled WhatsApp link and does not send a message by itself.</p>
+                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Showing up to <?= (int)$leadListLimit ?> saved customer records with phone numbers; pending account statuses are sorted first. Account status is not buyer or identity verification; Chat opens a prefilled WhatsApp link and does not send a message by itself.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:8px;">
                     <a href="/admin/whatsapp/" class="wa-btn-pale" style="text-decoration:none;">
@@ -146,15 +151,21 @@ $pendingCount = count(array_filter($leads, fn($l) => ($l['status'] ?? '') === 'p
                 <div class="adm-table-toolbar" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:14px;">
                     <div style="display:flex; align-items:center; gap:8px;">
                         <input type="text" id="leadSearchInput" placeholder="Search by name or mobile..." class="wa-input" style="height:36px; border:1px solid #CBD5E1; border-radius:6px; padding:0 12px; font-size:12.5px; width:260px;" oninput="filterLeads()">
-                        <select id="leadTypeFilter" class="wa-select" style="height:36px; border:1px solid #CBD5E1; border-radius:6px; padding:0 10px; font-size:12.5px;" onchange="filterLeads()">
+                        <select id="leadTypeFilter" class="wa-select" aria-label="Filter by trade tier" style="height:36px; border:1px solid #CBD5E1; border-radius:6px; padding:0 10px; font-size:12.5px;" onchange="filterLeads()">
                             <option value="all">All Trade Tiers</option>
-                            <option value="pending">Pending Approval Only</option>
                             <option value="wholesale">Wholesale VIP</option>
                             <option value="reseller">Resellers</option>
+                            <option value="retailer">Retail Boutique Owners</option>
                             <option value="retail">Retail Shoppers</option>
                         </select>
+                        <select id="leadStatusFilter" class="wa-select" aria-label="Filter by account status" style="height:36px; border:1px solid #CBD5E1; border-radius:6px; padding:0 10px; font-size:12.5px;" onchange="filterLeads()">
+                            <option value="all">All Account Statuses</option>
+                            <option value="pending">Pending Approval</option>
+                            <option value="active">Active</option>
+                            <option value="suspended">Suspended</option>
+                        </select>
                     </div>
-                    <span style="font-size:12px; color:#64748B;">Priority order: Pending applications first &bull; Instant WhatsApp connect</span>
+                    <span style="font-size:12px; color:#64748B;">Up to <?= (int)$leadListLimit ?> records &bull; Pending statuses first &bull; Chat opens a prefilled link</span>
                 </div>
 
                 <div class="adm-table-responsive">
@@ -185,7 +196,7 @@ $pendingCount = count(array_filter($leads, fn($l) => ($l['status'] ?? '') === 'p
 
                                 $waText = rawurlencode("Namaste {$cName} ji! DT Brand's & Jai Hanuman Tex Surat depot is here with our latest wholesale pure silk catalog. How may we assist your bulk purchase today?");
                             ?>
-                            <tr class="lead-row" data-name="<?= htmlspecialchars(strtolower($cName)) ?>" data-phone="<?= htmlspecialchars($phone) ?>" data-type="<?= htmlspecialchars($cType) ?>" data-pending="<?= $isPending ? '1' : '0' ?>">
+                            <tr class="lead-row" data-name="<?= htmlspecialchars(strtolower($cName)) ?>" data-phone="<?= htmlspecialchars($phone) ?>" data-type="<?= htmlspecialchars($cType) ?>" data-status="<?= htmlspecialchars(strtolower($accountStatus)) ?>" data-pending="<?= $isPending ? '1' : '0' ?>">
                                 <td>
                                     <div style="display:flex; align-items:center; gap:8px;">
                                         <div style="width:30px; height:30px; border-radius:50%; background:#FAF5E8; border:1px solid #D4AF37; color:#8A681F; display:flex; align-items:center; justify-content:center; font-weight:800; font-size:12px;">
@@ -203,7 +214,7 @@ $pendingCount = count(array_filter($leads, fn($l) => ($l['status'] ?? '') === 'p
                                     </span>
                                 </td>
                                 <td>
-                                    <span class="adm-badge <?= $accountStatus === 'active' ? 'success' : ($accountStatus === 'pending' ? 'gold' : 'info') ?>" style="font-weight:700;">
+                                    <span id="leadStatusBadge_<?= $leadId ?>" class="adm-badge lead-status-badge <?= $accountStatus === 'active' ? 'success' : ($accountStatus === 'pending' ? 'gold' : 'info') ?>" style="font-weight:700;">
                                         <?= htmlspecialchars(ucfirst(str_replace('_', ' ', $accountStatus)), ENT_QUOTES, 'UTF-8') ?>
                                     </span>
                                 </td>
@@ -233,6 +244,9 @@ $pendingCount = count(array_filter($leads, fn($l) => ($l['status'] ?? '') === 'p
                                 </td>
                             </tr>
                             <?php endforeach; ?>
+                            <?php if ($leads !== []): ?>
+                                <tr id="leadsNoResults" style="display:none;"><td colspan="6" role="status" style="padding:18px;text-align:center;color:#64748B;">No contacts match the selected search, tier, and account status.</td></tr>
+                            <?php endif; ?>
                         </tbody>
                     </table>
                 </div>
@@ -249,21 +263,27 @@ $pendingCount = count(array_filter($leads, fn($l) => ($l['status'] ?? '') === 'p
 function filterLeads() {
     const q = (document.getElementById('leadSearchInput')?.value || '').toLowerCase().trim();
     const type = document.getElementById('leadTypeFilter')?.value || 'all';
+    const status = document.getElementById('leadStatusFilter')?.value || 'all';
     const rows = document.querySelectorAll('.lead-row');
+    let visibleCount = 0;
 
     rows.forEach(r => {
         const name = r.getAttribute('data-name') || '';
         const phone = r.getAttribute('data-phone') || '';
         const rType = r.getAttribute('data-type') || '';
-        const isPending = r.getAttribute('data-pending') === '1';
+        const rStatus = r.getAttribute('data-status') || '';
 
         let matchText = !q || name.includes(q) || phone.includes(q);
-        let matchType = true;
-        if (type === 'pending') matchType = isPending;
-        else if (type !== 'all') matchType = (rType === type);
+        const matchType = type === 'all' || rType === type;
+        const matchStatus = status === 'all' || rStatus === status;
 
-        r.style.display = (matchText && matchType) ? '' : 'none';
+        const matches = matchText && matchType && matchStatus;
+        r.style.display = matches ? '' : 'none';
+        if (matches) visibleCount++;
     });
+
+    const emptyRow = document.getElementById('leadsNoResults');
+    if (emptyRow) emptyRow.style.display = visibleCount === 0 ? '' : 'none';
 }
 </script>
 </body>

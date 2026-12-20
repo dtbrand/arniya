@@ -198,11 +198,28 @@
             .then(res => res.json())
             .then(data => {
                 if (data.success) {
-                    DTWhatsApp.showToast(`Lead #${leadId} marked as ${newStatus.toUpperCase()}`, 'success');
-                    if (btnElem) {
-                        btnElem.textContent = newStatus === 'active' ? 'Approved' : 'Updated';
-                        btnElem.className = 'adm-badge success';
+                    const savedStatus = typeof data.status === 'string' ? data.status : newStatus;
+                    const row = btnElem ? btnElem.closest('.lead-row') : null;
+                    if (row) {
+                        row.setAttribute('data-status', savedStatus);
+                        row.setAttribute('data-pending', savedStatus === 'pending' ? '1' : '0');
+                        const statusBadge = row.querySelector('.lead-status-badge');
+                        if (statusBadge) {
+                            statusBadge.textContent = savedStatus.charAt(0).toUpperCase() + savedStatus.slice(1).replace(/_/g, ' ');
+                            statusBadge.className = 'adm-badge lead-status-badge ' + (savedStatus === 'active' ? 'success' : (savedStatus === 'pending' ? 'gold' : 'info'));
+                        }
                     }
+                    if (btnElem) {
+                        btnElem.remove();
+                    }
+                    const pendingCount = document.querySelectorAll('.lead-row[data-pending="1"]').length;
+                    const pendingBadge = document.getElementById('leadPendingApprovalBadge');
+                    if (pendingBadge) {
+                        pendingBadge.textContent = pendingCount + ' Pending Approval Shown';
+                        pendingBadge.hidden = pendingCount === 0;
+                    }
+                    if (typeof window.filterLeads === 'function') window.filterLeads();
+                    DTWhatsApp.showToast(`Lead #${leadId} marked as ${savedStatus.toUpperCase()}`, 'success');
                 } else {
                     DTWhatsApp.showToast(data.message || 'Lead status was not updated.', 'error');
                 }
