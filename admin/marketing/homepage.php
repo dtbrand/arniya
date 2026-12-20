@@ -47,7 +47,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($newId > 0) {
                 $message = "Homepage section '{$data['title']}' created successfully!";
             } else {
-                $error = "Failed to create homepage section.";
+                $error = "Homepage section was not created. The section key may already exist; reload the page and verify the saved layout.";
             }
         }
     } elseif ($action === 'update_section') {

@@ -734,3 +734,15 @@
 - `updateHomepageSection()` returned success after an SQL update matched no row, including when the caller submitted an empty update. The mock path already checked its saved ID, so database and mock behavior differed.
 - Database updates now check for the section before accepting a mutation or no-op. The update timestamp uses `CURRENT_TIMESTAMP` for database portability.
 - Extended the isolated SQLite regression to cover existing and missing homepage section IDs. Validation: Marketing Section 29 suite (166/166), full PHPUnit (285 tests / 1,753 assertions), PHPStan (0 errors at 512 MB), changed-file PHP lint, and `git diff --check`.
+
+## 445. Prevent homepage section creation from overwriting an existing key
+
+- The Add Section action used the section-key upsert path and returned the constant ID `1`. Reusing an existing key silently replaced the saved section while the admin page reported a successful create.
+- Homepage creation now performs an insert-only write, rejects an existing section key, and returns the actual inserted database ID. Mock storage follows the same uniqueness rule and assigns the next available ID. The form error now directs staff to check for a duplicate key and reload.
+- Added mock and SQLite regressions proving duplicate attempts leave existing titles untouched and database creates return the actual ID. Validation: Marketing Section 29 suite (169/169), full PHPUnit (285 tests / 1,753 assertions), PHPStan (477 files, 0 errors), comprehensive suite (388/388), changed-file PHP lint, and `git diff --check`.
+
+## 446. Update cache-purge security assertions for recursive scanning
+
+- The admin-security suite still asserted the former flat-file cache purge implementation. Recursive cache scanning now rejects links through iterator link checks and verifies file containment with a canonical path prefix, so that source-shape assertion failed despite the current purge protections.
+- Updated the legacy assertion to check the recursive implementation’s actual link and containment guards. The dedicated cache behavior tests confirm root and nested symlink rejection and nested-file handling.
+- Validation: Admin Security suite (1,292/1,292), API Security suite (369/369), SystemCachePurge PHPUnit suite (4/4, 16 assertions), comprehensive admin suite (181/181), page smoke check (168 pages, 0 fatals), and `git diff --check`.

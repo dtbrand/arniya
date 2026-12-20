@@ -377,9 +377,57 @@ class ContentManager
 
     public static function createHomepageSection(array $data): int
     {
-        $key = trim((string)($data['section_key'] ?? 'section_' . time()));
-        $ok = self::saveHomepageSection($key, $data);
-        return $ok ? 1 : 0;
+        $key = trim((string)($data['section_key'] ?? ''));
+        if ($key === '') return 0;
+
+        $title = trim((string)($data['title'] ?? 'Section'));
+        $subtitle = trim((string)($data['subtitle'] ?? ''));
+        $type = trim((string)($data['section_type'] ?? 'product_grid'));
+        $order = (int)($data['display_order'] ?? 1);
+        $active = isset($data['is_active']) ? (int)$data['is_active'] : 1;
+        try {
+            $config = json_encode($data['config'] ?? [], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        } catch (\Throwable $e) {
+            return 0;
+        }
+
+        $db = Database::getConnection();
+        if ($db === null || Database::isMockMode()) {
+            if (!self::demoContentAllowed() || isset(self::$mockSections[$key])) return 0;
+            $nextId = 1;
+            foreach (self::$mockSections as $section) {
+                $nextId = max($nextId, (int)($section['id'] ?? 0) + 1);
+            }
+            self::$mockSections[$key] = array_merge($data, [
+                'id' => $nextId,
+                'section_key' => $key,
+                'title' => $title,
+                'subtitle' => $subtitle,
+                'section_type' => $type,
+                'display_order' => $order,
+                'is_active' => $active,
+                'config_json' => $config,
+            ]);
+            return $nextId;
+        }
+
+        try {
+            $stmt = $db->prepare("INSERT INTO `homepage_sections`
+                (`section_key`, `title`, `subtitle`, `section_type`, `display_order`, `is_active`, `config_json`, `updated_at`)
+                VALUES (:k, :t, :sub, :type, :ord, :act, :cfg, CURRENT_TIMESTAMP)");
+            if (!$stmt->execute([
+                ':k' => $key,
+                ':t' => $title,
+                ':sub' => $subtitle,
+                ':type' => $type,
+                ':ord' => $order,
+                ':act' => $active,
+                ':cfg' => $config,
+            ])) return 0;
+            return max(0, (int)$db->lastInsertId());
+        } catch (\Throwable $e) {
+            return 0;
+        }
     }
 
     public static function updateHomepageSection(int $id, array $data): bool

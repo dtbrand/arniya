@@ -272,8 +272,9 @@ echo "\n--- Group 2: Homepage Sections Architecture ---\n";
 $sections = ContentManager::getHomepageSections(false);
 assertTest(is_array($sections) && count($sections) >= 5, "ContentManager::getHomepageSections returns at least 5 default sections");
 
+$newSectionKey = 'test_section_' . time();
 $newSecId = ContentManager::createHomepageSection([
-    'section_key' => 'test_section_' . time(),
+    'section_key' => $newSectionKey,
     'title' => 'Test Spotlight Section',
     'subtitle' => 'Special Spotlight',
     'section_type' => 'product_carousel',
@@ -281,6 +282,16 @@ $newSecId = ContentManager::createHomepageSection([
     'is_active' => 1
 ]);
 assertTest($newSecId > 0, "ContentManager::createHomepageSection creates section");
+$duplicateSectionId = ContentManager::createHomepageSection([
+    'section_key' => $newSectionKey,
+    'title' => 'Overwritten Spotlight Section',
+]);
+$createdSection = null;
+foreach (ContentManager::getHomepageSections(false) as $section) {
+    if ((int)($section['id'] ?? 0) === $newSecId) { $createdSection = $section; break; }
+}
+assertTest($duplicateSectionId === 0 && ($createdSection['title'] ?? '') === 'Test Spotlight Section',
+    'Homepage create rejects duplicate section keys instead of overwriting the saved section');
 
 $reorderOk = ContentManager::reorderHomepageSections([$newSecId => 15]);
 assertTest($reorderOk, "ContentManager::reorderHomepageSections reorders successfully");
@@ -308,6 +319,40 @@ $successfulReorderUpdatesEveryRow = ContentManager::reorderHomepageSections([1 =
     && (int)$reorderFixture->query('SELECT display_order FROM homepage_sections WHERE id = 2')->fetchColumn() === 20;
 assertTest($successfulReorderUpdatesEveryRow, 'Homepage section reorder commits every requested row together');
 Database::setPdo($previousReorderPdo, $previousReorderMock);
+
+$previousSectionCreatePdo = Database::getConnection();
+$previousSectionCreateMock = Database::isMockMode();
+$sectionCreateFixture = new \PDO('sqlite::memory:');
+$sectionCreateFixture->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
+$sectionCreateFixture->exec("CREATE TABLE homepage_sections (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    section_key TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    subtitle TEXT,
+    section_type TEXT NOT NULL,
+    display_order INTEGER NOT NULL,
+    is_active INTEGER NOT NULL,
+    config_json TEXT,
+    updated_at TEXT
+);
+INSERT INTO homepage_sections (id, section_key, title, section_type, display_order, is_active) VALUES (7, 'saved_section', 'Saved Section', 'product_grid', 1, 1);");
+Database::setPdo($sectionCreateFixture, false);
+$databaseCreatedSectionId = ContentManager::createHomepageSection([
+    'section_key' => 'new_section',
+    'title' => 'New Section',
+    'section_type' => 'product_carousel',
+]);
+$databaseCreatedRowId = (int)$sectionCreateFixture->query("SELECT id FROM homepage_sections WHERE section_key = 'new_section'")->fetchColumn();
+$databaseDuplicateRejected = ContentManager::createHomepageSection([
+    'section_key' => 'saved_section',
+    'title' => 'Must Not Replace Saved Section',
+]) === 0;
+$databaseExistingTitle = (string)$sectionCreateFixture->query("SELECT title FROM homepage_sections WHERE section_key = 'saved_section'")->fetchColumn();
+assertTest($databaseCreatedSectionId === 8 && $databaseCreatedRowId === 8,
+    'Database homepage create returns the inserted row ID instead of a success sentinel');
+assertTest($databaseDuplicateRejected && $databaseExistingTitle === 'Saved Section',
+    'Database homepage create rejects duplicate keys without updating the existing row');
+Database::setPdo($previousSectionCreatePdo, $previousSectionCreateMock);
 
 
 // ── TEST GROUP 3: Curated Collections Studio ──
