@@ -754,6 +754,24 @@ run_test("Sec55.4m4c: Migration API distinguishes an empty ledger from a failed 
         && ($res['json']['migrations'] ?? null) === [];
 });
 
+run_test("Sec55.4m4d: System log API preserves database read failures with fallback metadata", function() {
+    $session = [
+        'admin_logged_in' => true,
+        'admin_user' => ['id' => 1, 'role' => 'super_admin'],
+        'csrf_token' => 'system-log-read-test-csrf',
+    ];
+    $res = invoke_endpoint('api/system.php', $session, ['action' => 'logs_tail'], [], [], [
+        'CREATE TABLE system_logs (id INTEGER PRIMARY KEY, message TEXT NOT NULL)',
+    ]);
+    $logResult = $res['json']['logs'] ?? [];
+    $logRows = $logResult['logs'] ?? [];
+    return $res['status'] === 200
+        && ($res['json']['success'] ?? false) === true
+        && ($logResult['structured_read_status'] ?? '') === 'query_error'
+        && in_array($logResult['read_status'] ?? '', ['query_error', 'partial'], true)
+        && array_reduce($logRows, static fn(bool $onlyFallback, array $row): bool => $onlyFallback && ($row['channel'] ?? '') === 'php_error', true);
+});
+
 run_test("Sec55.4m5: System Governance validates text fields before dispatch and re-auth", function() {
     $csrf = 'system-text-test-csrf';
     $session = [

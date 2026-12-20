@@ -870,6 +870,7 @@ class SystemManager
 
         $logs = [];
         $structuredAvailable = false;
+        $structuredReadStatus = Database::isDemoMode() ? 'demo' : 'unavailable';
 
         // 1. Read from structured system_logs table if connected
         if ($this->databaseAvailable()) {
@@ -890,10 +891,11 @@ class SystemManager
                     $params[] = '%' . (string)$filters['search'] . '%';
                 }
 
-                $sql = 'SELECT * FROM `system_logs` WHERE ' . implode(' AND ', $where) . ' ORDER BY `id` DESC LIMIT ' . (int)$limit;
+                $sql = 'SELECT `id`, `channel`, `level`, `message`, `created_at` FROM `system_logs` WHERE ' . implode(' AND ', $where) . ' ORDER BY `id` DESC LIMIT ' . (int)$limit;
                 $stmt = $this->pdo->prepare($sql);
                 $stmt->execute($params);
                 $structuredAvailable = true;
+                $structuredReadStatus = 'database';
                 while ($row = $stmt->fetch(\PDO::FETCH_ASSOC)) {
                     $logs[] = [
                         'id' => (int)$row['id'],
@@ -905,13 +907,15 @@ class SystemManager
                     ];
                 }
             } catch (\Throwable $e) {
-                // Silent fallback
+                $structuredReadStatus = 'query_error';
+                error_log('SystemManager system log read failed: ' . $e->getMessage());
             }
         }
 
         // 2. Read recent entries from local error_log if present
         $errorLogPath = dirname(__DIR__) . '/error_log';
-        if (is_file($errorLogPath) && count($logs) < $limit) {
+        $errorLogAvailable = is_file($errorLogPath) && is_readable($errorLogPath);
+        if ($errorLogAvailable && count($logs) < $limit) {
             $recent = $this->readRecentLogLines($errorLogPath, $limit, 1048576);
             foreach (array_reverse($recent) as $idx => $line) {
                 $timestamp = null;
@@ -950,10 +954,20 @@ class SystemManager
             return $bTime <=> $aTime;
         });
 
+        $readStatus = match ($structuredReadStatus) {
+            'database' => 'database',
+            'query_error' => $errorLogAvailable ? 'partial' : 'query_error',
+            'demo' => 'demo',
+            default => $errorLogAvailable ? 'fallback' : 'unavailable',
+        };
+
         return [
             'count' => count($logs),
             'logs' => $logs,
-            'available' => $structuredAvailable || is_readable($errorLogPath)
+            'available' => $structuredAvailable || $errorLogAvailable,
+            'read_status' => $readStatus,
+            'structured_read_status' => $structuredReadStatus,
+            'error_log_available' => $errorLogAvailable,
         ];
     }
 

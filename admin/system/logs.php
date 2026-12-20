@@ -44,6 +44,7 @@ $_SESSION['csrf_token'] = $csrf;
 $logResult = $sm->getSystemLogs($level ?: null, $limit, $search ?: null);
 $logs = $logResult['logs'] ?? [];
 $logsAvailable = !empty($logResult['available']);
+$logReadStatus = $logResult['read_status'] ?? ($logsAvailable ? 'database' : 'unavailable');
 $retentionDays = $sm->getSetting('log_retention_days');
 
 $active_nav    = 'system';
@@ -67,7 +68,16 @@ $page_title    = 'System Logs — DT Brand\'s';
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
             <?php include __DIR__ . '/_availability_notice.php'; ?>
-            <?php if (!$logsAvailable): ?><div role="status" style="margin:0 0 16px;padding:13px 16px;border:1px solid #FCD34D;border-radius:10px;background:#FFFBEB;color:#92400E;font-size:13px;">Log storage is unavailable. An empty list does not confirm that no events occurred.</div><?php endif; ?>
+            <?php if ($logReadStatus !== 'database'): ?>
+            <div role="<?= in_array($logReadStatus, ['query_error', 'partial'], true) ? 'alert' : 'status' ?>" style="margin:0 0 16px;padding:13px 16px;border:1px solid <?= in_array($logReadStatus, ['query_error', 'partial'], true) ? '#FCA5A5' : '#FCD34D' ?>;border-radius:10px;background:<?= in_array($logReadStatus, ['query_error', 'partial'], true) ? '#FEF2F2' : '#FFFBEB' ?>;color:<?= in_array($logReadStatus, ['query_error', 'partial'], true) ? '#991B1B' : '#92400E' ?>;font-size:13px;">
+                <?php if ($logReadStatus === 'query_error'): ?>The structured system log query failed. An empty list does not confirm that no events occurred.
+                <?php elseif ($logReadStatus === 'partial'): ?>The structured system log query failed. Results may contain only entries from the local PHP error log.
+                <?php elseif ($logReadStatus === 'fallback'): ?>Database log storage is unavailable. Only entries from the local PHP error log can be shown.
+                <?php elseif ($logReadStatus === 'demo'): ?>Structured system logs are not available in demo mode.
+                <?php else: ?>Log storage is unavailable. An empty list does not confirm that no events occurred.
+                <?php endif; ?>
+            </div>
+            <?php endif; ?>
 
             <div class="adm-page-head" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:18px;">
                 <div>
@@ -138,7 +148,12 @@ $page_title    = 'System Logs — DT Brand\'s';
                         </thead>
                         <tbody id="sysLogTbody">
                         <?php if (empty($logs)): ?>
-                            <tr><td colspan="5" style="padding:24px;text-align:center;color:#64748B;font-size:13px;"><?= $logsAvailable ? 'No log entries match the current filter.' : 'Log data unavailable.' ?></td></tr>
+                            <tr><td colspan="5" style="padding:24px;text-align:center;color:#64748B;font-size:13px;">
+                                <?php if ($logsAvailable): ?>No log entries match the current filter.
+                                <?php elseif ($logReadStatus === 'query_error'): ?>Database log entries could not be read.
+                                <?php else: ?>Log data unavailable.
+                                <?php endif; ?>
+                            </td></tr>
                         <?php else: ?>
                         <?php foreach ($logs as $log):
                             $lvl = $log['level'] ?? 'info';
