@@ -64,6 +64,8 @@ $developerScriptSource = (string)file_get_contents(__DIR__ . '/../admin/develope
 $developerQueueSource = (string)file_get_contents(__DIR__ . '/../admin/developer/queue.php');
 assertTest('Developer UI disables nonfunctional endpoint probe buttons and labels the API inventory accurately',
     str_contains($developerOverviewSource, 'Live endpoint probes and request telemetry are unavailable.')
+        && str_contains($developerOverviewSource, 'Live request testing is unavailable.')
+        && !str_contains($developerOverviewSource, 'live tester')
         && str_contains($developerOverviewSource, 'disabled aria-disabled="true"')
         && str_contains($developerOverviewSource, 'Endpoint inventory and current probe availability.')
         && !str_contains($developerOverviewSource, 'real-time response latency bars')
@@ -73,6 +75,8 @@ assertTest('Developer UI disables nonfunctional endpoint probe buttons and label
         && str_contains($developerHealthSource, 'Reload Endpoint Inventory')
         && str_contains($developerHealthSource, 'disabled aria-disabled="true"')
         && !str_contains($developerHealthSource, 'testHealthRow(')
+        && str_contains($developerRegistrySource, 'API Registry &amp; cURL Examples')
+        && !str_contains($developerRegistrySource, 'Interactive Playground')
         && str_contains($developerRegistrySource, 'Registry State')
         && str_contains($developerRegistrySource, 'disabled aria-disabled="true"')
         && !str_contains($developerRegistrySource, 'DevStudio.pingEndpoint(')

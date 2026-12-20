@@ -69,7 +69,7 @@ $page_title = 'Developer & API Console — DT Brand\'s';
                     <div style="display:flex; gap:10px; flex-wrap:wrap;">
                         <a href="/admin/developer/api-registry.php" class="dt-btn-pale">
                             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
-                            API Playground
+                            API Registry
                         </a>
                         <a href="/admin/developer/api-health.php" class="dt-btn-gold">
                             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
@@ -238,7 +238,7 @@ $page_title = 'Developer & API Console — DT Brand\'s';
                                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
                                 <span>API Registry</span>
                             </div>
-                            <p style="margin:0; font-size:0.8rem; color:#64748B;">Comprehensive API catalog, parameter schemas, live tester, and instant cURL snippets.</p>
+                            <p style="margin:0; font-size:0.8rem; color:#64748B;">Endpoint catalog, parameter schemas, authorization requirements, and copyable cURL examples. Live request testing is unavailable.</p>
                         </a>
 
                         <a href="/admin/developer/api-health.php" style="text-decoration:none; color:inherit; border:1px solid #E2E8F0; border-radius:10px; padding:18px; background:#F8FAFC; transition:all 0.2s;" onmouseover="this.style.borderColor='#D4AF37'; this.style.background='#FAF5E8';" onmouseout="this.style.borderColor='#E2E8F0'; this.style.background='#F8FAFC';">

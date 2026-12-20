@@ -1013,7 +1013,7 @@ class DeveloperManager
             ['route' => '/admin/system/backups.php', 'method' => 'GET|POST', 'module' => 'System', 'auth' => 'Super Admin', 'view' => 'admin/system/backups.php', 'desc' => 'Database Snapshots & Restore'],
             // Section 37: Developer Admin
             ['route' => '/admin/developer/index.php', 'method' => 'GET', 'module' => 'Developer', 'auth' => 'Super Admin', 'view' => 'admin/developer/index.php', 'desc' => 'Developer Console & API Inventory'],
-            ['route' => '/admin/developer/api-registry.php', 'method' => 'GET', 'module' => 'Developer', 'auth' => 'Super Admin', 'view' => 'admin/developer/api-registry.php', 'desc' => 'API Catalog & Playground'],
+            ['route' => '/admin/developer/api-registry.php', 'method' => 'GET', 'module' => 'Developer', 'auth' => 'Super Admin', 'view' => 'admin/developer/api-registry.php', 'desc' => 'API Catalog & cURL Examples'],
             ['route' => '/admin/developer/api-health.php', 'method' => 'GET', 'module' => 'Developer', 'auth' => 'Super Admin', 'view' => 'admin/developer/api-health.php', 'desc' => 'API Endpoint Probe Availability Inventory'],
             ['route' => '/admin/developer/webhooks.php', 'method' => 'GET|POST', 'module' => 'Developer', 'auth' => 'Super Admin', 'view' => 'admin/developer/webhooks.php', 'desc' => 'Inbound & Outbound Webhook Ledger'],
             ['route' => '/admin/developer/queue.php', 'method' => 'GET|POST', 'module' => 'Developer', 'auth' => 'Super Admin', 'view' => 'admin/developer/queue.php', 'desc' => 'Background Jobs Queue Studio'],

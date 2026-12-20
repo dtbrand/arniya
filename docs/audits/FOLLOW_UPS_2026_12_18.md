@@ -788,3 +788,9 @@
 - The queue page exposed Run All, Run Now, and Retry controls even though `DeveloperManager` returns unavailable for every execution and retry request. Queue records could be listed, but no processor or retry handler was configured.
 - Disabled the execution and retry controls, removed the unused client handlers, and clarified that counts describe saved records rather than operational readiness or worker activity. The API continues to fail closed and records no simulated job result.
 - Validation: Developer admin suite, API Security suite, PHPStan, changed-file PHP lint, JavaScript syntax/format checks, and `git diff --check`.
+
+## 454. Label the API Registry as documentation and cURL examples
+
+- The Developer overview and API Registry called the page an interactive playground/live tester, but its available actions only show endpoint specifications and copy cURL commands; it does not issue test requests.
+- Renamed the page affordances to API Registry and cURL Examples, and state that live request testing is unavailable. No network request behavior was added.
+- Validation: Developer admin suite, PHPStan, changed-file PHP lint, and `git diff --check`.

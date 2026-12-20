@@ -9,7 +9,7 @@ if (!is_file($__dtg)) {
 require_once $__dtg;
 
 /**
- * admin/developer/api-registry.php — API Catalog & Playground
+ * admin/developer/api-registry.php — API Catalog & cURL Examples
  * DT Brand's & Jai Hanuman Tex — Section 37
  */
 
@@ -56,7 +56,7 @@ $page_title = 'API Registry & Catalog — DT Brand\'s Developer Studio';
                                 <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
                                 <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
                             </svg>
-                            <span>API Registry &amp; Interactive Playground</span>
+                            <span>API Registry &amp; cURL Examples</span>
                             <span class="dev-badge-gold"><?= count($registry) ?> Endpoints Documented</span>
                         </h1>
                         <p>Centralized specification for REST API endpoints, parameter schemas, authorization guards, and copyable cURL examples.</p>
