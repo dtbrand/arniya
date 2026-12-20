@@ -319,13 +319,18 @@ try {
                         <button type="button" onclick="document.getElementById('refundSearchInput').value=''; window.DT_REFUNDS.handleSearch('');" style="position:absolute; right:8px; top:50%; transform:translateY(-50%); border:none; background:transparent; cursor:pointer; color:#94A3B8; font-size:12px;" title="Clear Search"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="display:block;"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
                     </div>
                     <div class="dt-refund-toolbar-right">
-                        <!-- Quick Payout Method Filter -->
-                        <select id="payoutFilterSelect" onchange="window.DT_REFUNDS.filterByMethod(this.value)" class="dt-order-search-input" style="height:36px; font-weight:700; border-radius:6px; min-width:180px;">
-                            <option value="all">All Payout Methods</option>
-                            <option value="Bank Transfer">Direct Bank Wire</option>
-                            <option value="UPI">UPI Reversal (PhonePe/GPay)</option>
-                            <option value="B2B Credit">B2B Credit Note Ledger</option>
-                            <option value="Razorpay">Razorpay Instant Reversal</option>
+                        <!-- Filter by saved order payment method; refund payout channels are not recorded here. -->
+                        <select id="paymentMethodFilterSelect" onchange="window.DT_REFUNDS.filterByMethod(this.value)" class="dt-order-search-input" style="height:36px; font-weight:700; border-radius:6px; min-width:180px;">
+                            <option value="all">All Payment Methods</option>
+                            <option value="upi">Direct UPI</option>
+                            <option value="razorpay">Razorpay</option>
+                            <option value="cashfree">Cashfree</option>
+                            <option value="bank_transfer">Bank Transfer</option>
+                            <option value="wallet">Wallet</option>
+                            <option value="credit">B2B Credit</option>
+                            <option value="cod">Cash on Delivery</option>
+                            <option value="whatsapp">WhatsApp Order</option>
+                            <option value="not_recorded">Not recorded</option>
                         </select>
 
                         <!-- Hide / Show Columns Options Dropdown (Like Orders Section) -->
@@ -349,7 +354,7 @@ try {
                                     <label style="display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" data-col="col-ref-id" checked onchange="window.DT_REFUNDS.toggleColumn('col-ref-id', this.checked)"> <span>Record Ref</span></label>
                                     <label style="display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" data-col="col-ref-order" checked onchange="window.DT_REFUNDS.toggleColumn('col-ref-order', this.checked)"> <span>Order Ref</span></label>
                                     <label style="display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" data-col="col-ref-customer" checked onchange="window.DT_REFUNDS.toggleColumn('col-ref-customer', this.checked)"> <span>Customer &amp; Consignee</span></label>
-                                    <label style="display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" data-col="col-ref-gateway" checked onchange="window.DT_REFUNDS.toggleColumn('col-ref-gateway', this.checked)"> <span>Payout Gateway</span></label>
+                                    <label style="display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" data-col="col-ref-gateway" checked onchange="window.DT_REFUNDS.toggleColumn('col-ref-gateway', this.checked)"> <span>Order Payment Method</span></label>
                                     <label style="display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" data-col="col-ref-amount" checked onchange="window.DT_REFUNDS.toggleColumn('col-ref-amount', this.checked)"> <span style="display:inline-flex; align-items:center;">Amount (<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;" aria-hidden="true"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>)</span></label>
                                     <label style="display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" data-col="col-ref-status" checked onchange="window.DT_REFUNDS.toggleColumn('col-ref-status', this.checked)"> <span>Settlement Status</span></label>
                                     <label style="display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" data-col="col-ref-settlement" checked onchange="window.DT_REFUNDS.toggleColumn('col-ref-settlement', this.checked)"> <span>Date / UTR Reference</span></label>
@@ -374,7 +379,7 @@ try {
                                     <th class="col-ref-id" style="width:100px; white-space:nowrap;">Record Ref</th>
                                     <th class="col-ref-order" style="width:110px; white-space:nowrap;">Order Ref</th>
                                     <th class="col-ref-customer" style="min-width:210px;">Customer &amp; Consignee</th>
-                                    <th class="col-ref-gateway" style="min-width:180px;">Payout Gateway</th>
+                                    <th class="col-ref-gateway" style="min-width:180px;">Order Payment Method</th>
                                     <th class="col-ref-amount" style="width:145px; white-space:nowrap;">Order / Recorded Refund</th>
                                     <th class="col-ref-status" style="width:120px; white-space:nowrap;">Status</th>
                                     <th class="col-ref-settlement" style="width:150px; white-space:nowrap;">Settlement Date / UTR</th>
@@ -402,7 +407,16 @@ try {
                                         $custName = htmlspecialchars($ro['customer_name'] ?: ($ro['buyer_name'] ?: 'Direct Customer'));
                                         $custPhone = htmlspecialchars($ro['customer_phone'] ?: ($ro['buyer_phone'] ?: ''));
                                         $custCity = htmlspecialchars($ro['buyer_city'] ?: 'Location not recorded', ENT_QUOTES, 'UTF-8');
-                                        $method = htmlspecialchars($ro['payment_method'] ?: 'Not recorded', ENT_QUOTES, 'UTF-8');
+                                        $paymentMethod = trim((string)($ro['payment_method'] ?? ''));
+                                        $paymentMethodKey = strtolower($paymentMethod);
+                                        $paymentMethodLabels = [
+                                            'direct_upi' => 'Direct UPI', 'upi' => 'UPI',
+                                            'razorpay' => 'Razorpay', 'cashfree' => 'Cashfree', 'cashfree_pg' => 'Cashfree',
+                                            'bank_transfer' => 'Bank Transfer', 'wallet' => 'Wallet', 'credit' => 'B2B Credit',
+                                            'cod' => 'Cash on Delivery', 'cash_on_delivery' => 'Cash on Delivery',
+                                            'whatsapp' => 'WhatsApp Order'
+                                        ];
+                                        $method = htmlspecialchars($paymentMethodLabels[$paymentMethodKey] ?? ($paymentMethod !== '' ? $paymentMethod : 'Not recorded'), ENT_QUOTES, 'UTF-8');
                                         $amount = (float)($ro['total_amount'] ?? 0);
                                         $payStatus = strtolower($ro['payment_status'] ?? '');
                                         $orderRefundLedger = $refundLedgerByOrder[(string)($ro['order_number'] ?? '')] ?? null;
@@ -441,7 +455,8 @@ try {
                                         data-customer="<?php echo htmlspecialchars($ro['customer_name'] ?: ($ro['buyer_name'] ?: 'Direct Customer'), ENT_QUOTES, 'UTF-8'); ?>"
                                         data-contact="<?php echo htmlspecialchars($ro['customer_phone'] ?: ($ro['buyer_phone'] ?: ''), ENT_QUOTES, 'UTF-8'); ?>"
                                         data-location="<?php echo htmlspecialchars($ro['buyer_city'] ?: '—', ENT_QUOTES, 'UTF-8'); ?>"
-                                        data-method="<?php echo $method; ?>"
+                                        data-method="<?php echo htmlspecialchars($paymentMethod, ENT_QUOTES, 'UTF-8'); ?>"
+                                        data-method-label="<?php echo $method; ?>"
                                         data-amount="<?php echo number_format($amount, 2, '.', ''); ?>"
                                         data-refund-ledger-amount="<?php echo number_format($refundLedgerAmount, 2, '.', ''); ?>"
                                         data-refund-recorded="<?php echo $isSettled ? 'true' : 'false'; ?>"

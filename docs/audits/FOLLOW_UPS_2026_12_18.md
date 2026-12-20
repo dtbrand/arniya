@@ -956,3 +956,9 @@
 - The RMA screen applied search and return-type filters independently. Each handler reset row visibility without considering the other active filter, so using both controls could display rows outside the selected type or erase valid search results.
 - Added shared filter state and a single row-visibility pass so type and text filters compose regardless of interaction order. Invalid type values fall back to All Types, and malformed search values clear safely. Added executable regression tests for filter composition and malformed inputs.
 - Validation: JavaScript unit tests (34/34), customer RMA suite (11/11), Admin Security suite (1,298/1,298), API Security suite (382/382), comprehensive admin suite (181/181), changed-page PHP lint, ESLint, and `git diff --check` passed.
+
+## 482. Align refund filters and labels with saved order methods
+
+- Refund filtering compared display strings such as “UPI” and “Razorpay” against raw saved methods such as `direct_upi` and `razorpay`, so common selections returned no rows. The queue called this field a payout method/gateway even though it reads `orders.payment_method`, and omitted Cashfree and other supported checkout methods.
+- Added normalized allowlisted filter groups for UPI, Razorpay, Cashfree, bank transfer, wallet, credit, COD, WhatsApp, and unrecorded methods. The table and detail modal now identify the value as the original order payment method; refund payout details remain accurately described as unrecorded. Added regression tests for aliases, case, blank values, and picker coverage.
+- Validation: JavaScript unit tests (36/36), Payment Admin suite (190/190), changed-page PHP lint, ESLint, and `git diff --check` passed.

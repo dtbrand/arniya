@@ -6,6 +6,23 @@
 (function() {
     'use strict';
 
+    const paymentMethodAliases = {
+        upi: ['direct_upi', 'upi'],
+        razorpay: ['razorpay'],
+        cashfree: ['cashfree', 'cashfree_pg'],
+        bank_transfer: ['bank_transfer', 'banktransfer', 'imps', 'rtgs'],
+        wallet: ['wallet'],
+        credit: ['credit', 'b2b_credit', 'credit_ledger', 'ledger'],
+        cod: ['cod', 'cash_on_delivery'],
+        whatsapp: ['whatsapp', 'whatsapp_order'],
+        not_recorded: ['not_recorded']
+    };
+
+    const normalizePaymentMethod = value => {
+        const normalized = String(value ?? '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+        return normalized || 'not_recorded';
+    };
+
     let currentStatusFilter = 'all';
     let currentMethodFilter = 'all';
     let currentSearchQuery = '';
@@ -27,7 +44,7 @@
             customer: row.dataset.customer || 'Customer',
             contact: row.dataset.contact || 'Not recorded',
             location: row.dataset.location || '—',
-            payoutMethod: row.dataset.method || 'Not recorded',
+            paymentMethod: row.dataset.methodLabel || row.dataset.method || 'Not recorded',
             originalAmount: amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
             refundAmount: settled ? refundLedgerAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : 'Not recorded',
             remainingBalance: 'Not available in order record',
@@ -70,12 +87,12 @@
                         </div>
 
                         <div style="background:#FAF8F4; border:1px solid #E2DFD7; border-radius:8px; padding:12px;">
-                            <div style="font-size:10.5px; font-weight:800; color:#8A681F; text-transform:uppercase; margin-bottom:6px;">Settlement Gateway &amp; Audit</div>
+                            <div style="font-size:10.5px; font-weight:800; color:#8A681F; text-transform:uppercase; margin-bottom:6px;">Refund Ledger &amp; Evidence</div>
                             <div style="display:flex; align-items:center; justify-content:space-between;">
                                 <span style="font-size:11.5px; color:#64748B;">Status:</span>
                                 <span class="dt-status-badge ${badgeClass}"><span class="dt-status-dot"></span><span>${escapeHtml(data.statusText)}</span></span>
                             </div>
-                            <div style="font-size:11.5px; color:#475569; margin-top:4px;">Channel: <strong>${escapeHtml(data.payoutMethod)}</strong></div>
+                            <div style="font-size:11.5px; color:#475569; margin-top:4px;">Original payment method: <strong>${escapeHtml(data.paymentMethod)}</strong></div>
                             <div style="font-size:11px; color:#64748B; margin-top:1px;">UTR / Ref: <strong style="color:#181512;">${escapeHtml(data.utr)}</strong></div>
                         </div>
                     </div>
@@ -195,7 +212,8 @@
         },
 
         filterByMethod: function(method) {
-            currentMethodFilter = method || 'all';
+            const allowedMethods = ['all', ...Object.keys(paymentMethodAliases)];
+            currentMethodFilter = typeof method === 'string' && allowedMethods.includes(method) ? method : 'all';
             this.applyFilters();
         },
 
@@ -204,12 +222,13 @@
             rows.forEach(row => {
                 const rowStatus = row.getAttribute('data-status') || '';
                 const followupGroup = row.getAttribute('data-followup-group') || '';
-                const rowMethod = row.getAttribute('data-method') || '';
+                const rowMethod = normalizePaymentMethod(row.getAttribute('data-method'));
                 const rowText = row.textContent.toLowerCase();
 
                 const matchesStatus = (currentStatusFilter === 'all') || (rowStatus === currentStatusFilter)
                     || (currentStatusFilter === 'processing' && followupGroup === 'gateway');
-                const matchesMethod = (currentMethodFilter === 'all') || (rowMethod.includes(currentMethodFilter));
+                const matchesMethod = currentMethodFilter === 'all'
+                    || paymentMethodAliases[currentMethodFilter].includes(rowMethod);
                 const matchesSearch = (!currentSearchQuery) || (rowText.includes(currentSearchQuery));
 
                 if (matchesStatus && matchesMethod && matchesSearch) {
@@ -220,11 +239,11 @@
             });
         },
 
-        approveClaim: function(refundId, amount, customer) {
+        approveClaim: function(_refundId, _amount, _customer) {
             this.showRefundToast('Refund status was not changed. Verify and record the payout through an authorized server-side refund workflow.', 'warning');
         },
 
-        shareWhatsApp: function(refundId, amount, customer) {
+        shareWhatsApp: function(refundId, _amount, _customer) {
             const record = getLiveRefundRecord(refundId);
             if (!record || !record.settled) {
                 this.showRefundToast('WhatsApp settlement advice requires a matching refund ledger record.', 'warning');
