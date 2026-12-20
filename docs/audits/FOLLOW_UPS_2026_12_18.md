@@ -932,3 +932,9 @@
 - Order detail, invoice, packing-slip, shipping-label, and account-ledger pages passed `id` directly to `trim()`. Array-shaped query values such as `id[]=123` could raise a PHP type error rather than a controlled client response. The returns partial also cast an array-shaped `tab[]` value to a string.
 - All five document pages now return HTTP 400 for non-string IDs before reading order data. The returns partial maps malformed tab values to the All Returns view. Added regression coverage across each route and the partial.
 - Validation: Admin Security suite (1,296/1,296), full PHPUnit (289 tests / 1,769 assertions), comprehensive admin suite (181/181), PHPStan (0 errors), lint for all changed PHP files, and `git diff --check` passed.
+
+## 478. Prevent customer account ledgers from showing another account or invented terms
+
+- The full-page customer ledger silently fell back to the latest order when its requested order was absent or invalid. Its account-history query used customer ID, phone, and name as OR conditions, which could mix distinct accounts. If history reading failed, it displayed one order as a complete ledger. The customer summary also used example phone, GSTIN, tier, and credit-limit values instead of saved profile data.
+- The ledger now requires an explicitly selected existing order, matches account history by customer ID or one exact fallback identity, and returns HTTP 503 instead of generating a partial statement when history cannot be confirmed. Customer contact, GSTIN, tier, credit limit, and fallback address come from saved customer/order records and show “Not recorded” when absent. Escaped the dynamic document title and removed the now-unreachable empty-ledger branch.
+- Validation: Admin Security suite (1,297/1,297), full PHPUnit (289 tests / 1,769 assertions), comprehensive admin suite (181/181), PHPStan (0 errors), changed-file PHP lint, and `git diff --check` passed.

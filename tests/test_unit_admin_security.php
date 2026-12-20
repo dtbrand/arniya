@@ -694,6 +694,8 @@ foreach (['view.php', 'invoice.php', 'packing-slip.php', 'shipping-label.php', '
 }
 $orderReturnPanelSource = (string)file_get_contents(dirname(__DIR__) . '/admin/orders/components/return-panel.php');
 it('Order documents reject array-shaped IDs and return tabs safely handle malformed values', $orderDocumentQueryGuards && str_contains($orderReturnPanelSource, "\$tab_filter = is_string(\$rawTabFilter) ? trim(\$rawTabFilter) : 'all';"));
+$customerLedgerSource = (string)file_get_contents(dirname(__DIR__) . '/admin/orders/ledger.php');
+it('Customer ledger requires a selected order, isolates history by one identity, and uses saved profile fields', str_contains($customerLedgerSource, 'Select a saved order before opening the account ledger.') && !str_contains($customerLedgerSource, '$recentOrders = OrderManager::getAll();') && str_contains($customerLedgerSource, 'WHERE customer_id = ? ORDER BY id ASC') && !str_contains($customerLedgerSource, 'OR customer_phone = ? OR customer_name = ?') && str_contains($customerLedgerSource, 'CustomerManager::getById($customerId)') && !str_contains($customerLedgerSource, "'+91 70463 63528'") && !str_contains($customerLedgerSource, "'24AAECJ1928K1Z5'") && str_contains($customerLedgerSource, 'htmlspecialchars($page_title, ENT_QUOTES | ENT_SUBSTITUTE, \'UTF-8\')') && str_contains($customerLedgerSource, 'No partial ledger was generated.'));
 $productExportApiSource = file_get_contents(dirname(__DIR__) . '/api/products/export.php');
 $productExportStudioSource = file_get_contents(dirname(__DIR__) . '/admin/products/exports/index.php');
 $variantExportApiSource = file_get_contents(dirname(__DIR__) . '/api/variants.php');

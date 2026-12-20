@@ -13,9 +13,11 @@ require_once $__dtg;
  */
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/OrderManager.php';
+require_once __DIR__ . '/../../src/CustomerManager.php';
 
 use DTBrand\Database;
 use DTBrand\OrderManager;
+use DTBrand\CustomerManager;
 
 $rawOrderId = $_GET['id'] ?? null;
 if ($rawOrderId !== null && !is_string($rawOrderId)) {
@@ -25,27 +27,57 @@ if ($rawOrderId !== null && !is_string($rawOrderId)) {
 }
 $order_id = is_string($rawOrderId) ? trim($rawOrderId) : '';
 $auto_print = isset($_GET['print']) && $_GET['print'] === '1';
-
-$rawOrder = null;
-if (!empty($order_id)) {
-    $rawOrder = OrderManager::getOrderDetails($order_id);
+$rawOrder = $order_id !== '' ? OrderManager::getOrderDetails($order_id) : null;
+if ($order_id === '') {
+    http_response_code(400);
+    header('Content-Type: text/plain; charset=utf-8');
+    exit('Select a saved order before opening the account ledger.');
 }
-
 if (!$rawOrder) {
-    $recentOrders = OrderManager::getAll();
-    if (!empty($recentOrders[0]['id'])) {
-        $rawOrder = OrderManager::getOrderDetails($recentOrders[0]['id']);
-    }
+    $readUnavailable = OrderManager::getLastOrderDetailsReadStatus() === 'unavailable';
+    http_response_code($readUnavailable ? 503 : 404);
+    header('Content-Type: text/plain; charset=utf-8');
+    exit($readUnavailable ? 'Order data is temporarily unavailable. Retry before printing.' : 'Saved order not found. Select an existing order before generating this ledger.');
 }
 
 $db = Database::getConnection();
-$customer_name = 'Customer Account';
-$phone = '+91 70463 63528';
-$email = '—';
-$address = 'Surat Central Textile Depot, Ring Road, Surat, Gujarat - 395002';
-$gstin = '24AAECJ1928K1Z5';
-$account_tier = 'Verified Wholesale Account';
-$credit_limit = '5,00,000 (Net 15 Days)';
+if ($db === null || Database::isMockMode()) {
+    http_response_code(503);
+    header('Content-Type: text/plain; charset=utf-8');
+    exit('Customer account order history is unavailable. No partial ledger was generated.');
+}
+
+$customerId = (int)($rawOrder['customer_id'] ?? 0);
+$orderCustomerName = trim((string)($rawOrder['customer_name'] ?? ''));
+$orderPhone = trim((string)($rawOrder['customer_phone'] ?? ''));
+$customerRecord = $customerId > 0
+    ? CustomerManager::getById($customerId)
+    : ($orderPhone !== '' ? CustomerManager::getByPhone($orderPhone) : null);
+
+$customer_name = trim((string)($customerRecord['business_name'] ?? ''));
+if ($customer_name === '') $customer_name = trim((string)($customerRecord['name'] ?? ''));
+if ($customer_name === '') $customer_name = $orderCustomerName !== '' ? $orderCustomerName : 'Direct Customer';
+$phone = trim((string)($customerRecord['phone'] ?? '')) ?: ($orderPhone !== '' ? $orderPhone : 'Not recorded');
+$email = trim((string)($customerRecord['email'] ?? '')) ?: 'Not recorded';
+$address = trim((string)($rawOrder['shipping_address'] ?? ''));
+if ($address === '' && is_array($customerRecord)) {
+    $address = implode(', ', array_values(array_filter([
+        trim((string)($customerRecord['address_line1'] ?? '')),
+        trim((string)($customerRecord['address_line2'] ?? '')),
+        trim((string)($customerRecord['city'] ?? '')),
+        trim((string)($customerRecord['state'] ?? '')),
+        trim((string)($customerRecord['pincode'] ?? '')),
+    ], static fn(string $part): bool => $part !== '')));
+}
+if ($address === '') $address = 'Not recorded';
+$gstin = trim((string)($rawOrder['billing_gstin'] ?? ''));
+if ($gstin === '') $gstin = trim((string)($customerRecord['gstin'] ?? ''));
+if ($gstin === '') $gstin = 'Not recorded';
+$account_tier = trim((string)($customerRecord['tier'] ?? '')) ?: 'Not recorded';
+$creditLimitAvailable = is_array($customerRecord) && array_key_exists('credit_limit', $customerRecord);
+$credit_limit = $creditLimitAvailable
+    ? number_format((float)$customerRecord['credit_limit'], 2, '.', ',')
+    : 'Not recorded';
 
 $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:-1.5px; margin-right:2px;" aria-hidden="true"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>';
 $rupeeSvgSm = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:-1px; margin-right:1px;" aria-hidden="true"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>';
@@ -55,23 +87,32 @@ $totalDebit = 0.0;
 $totalCredit = 0.0;
 
 if ($rawOrder) {
-    $customer_name = $rawOrder['customer_name'] ?? 'Direct Customer';
-    $phone = !empty($rawOrder['customer_phone']) ? $rawOrder['customer_phone'] : '+91 70463 63528';
-    $address = !empty($rawOrder['shipping_address']) ? $rawOrder['shipping_address'] : $address;
-
     $custOrders = [];
-    if ($db !== null && !Database::isMockMode()) {
-        try {
-            $cQuery = "SELECT * FROM orders WHERE (customer_id = ? AND customer_id > 0) OR customer_phone = ? OR customer_name = ? ORDER BY id ASC";
-            $stmt = $db->prepare($cQuery);
-            $stmt->execute([(int)($rawOrder['customer_id'] ?? 0), $phone, $customer_name]);
-            $custOrders = $stmt->fetchAll(\PDO::FETCH_ASSOC);
-        } catch (\Throwable $e) {
-            $custOrders = [$rawOrder];
+    try {
+        if ($customerId > 0) {
+            $stmt = $db->prepare('SELECT * FROM orders WHERE customer_id = ? ORDER BY id ASC');
+            $stmt->execute([$customerId]);
+        } elseif ($orderPhone !== '') {
+            $stmt = $db->prepare('SELECT * FROM orders WHERE customer_phone = ? ORDER BY id ASC');
+            $stmt->execute([$orderPhone]);
+        } elseif ($orderCustomerName !== '') {
+            $stmt = $db->prepare('SELECT * FROM orders WHERE customer_name = ? ORDER BY id ASC');
+            $stmt->execute([$orderCustomerName]);
+        } else {
+            $stmt = $db->prepare('SELECT * FROM orders WHERE id = ? ORDER BY id ASC');
+            $stmt->execute([(int)($rawOrder['id'] ?? 0)]);
         }
+        $custOrders = $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+    } catch (\Throwable $e) {
+        error_log('Customer account ledger order history could not be read: ' . $e->getMessage());
+        http_response_code(503);
+        header('Content-Type: text/plain; charset=utf-8');
+        exit('Customer account order history is unavailable. No partial ledger was generated.');
     }
-    if (empty($custOrders)) {
-        $custOrders = [$rawOrder];
+    if ($custOrders === []) {
+        http_response_code(503);
+        header('Content-Type: text/plain; charset=utf-8');
+        exit('Customer account order history could not be confirmed. No partial ledger was generated.');
     }
 
     $runningBalance = 0.0;
@@ -121,7 +162,7 @@ $page_title = "Financial Ledger — " . $customer_name;
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title><?php echo $page_title; ?> — DT Brand's</title>
+    <title><?php echo htmlspecialchars($page_title, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); ?> — DT Brand's</title>
     <link rel="manifest" href="/manifest.json">
     <meta name="theme-color" content="#8A681F">
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -232,7 +273,7 @@ $page_title = "Financial Ledger — " . $customer_name;
         <div style="border-left:1px dashed #D4AF37; padding-left:16px;">
             <div style="font-size:10px; font-weight:800; text-transform:uppercase; color:#8A681F; margin-bottom:3px;">Wholesale Terms:</div>
             <strong>Account Tier:</strong> <?php echo htmlspecialchars($account_tier); ?><br>
-            <strong>Credit Limit:</strong> <?= $rupeeSvg ?><?php echo htmlspecialchars($credit_limit); ?><br>
+            <strong>Credit Limit:</strong> <?= $creditLimitAvailable ? $rupeeSvg : '' ?><?php echo htmlspecialchars($credit_limit, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); ?><br>
             <strong>Ledger Balance:</strong> <strong style="color:<?= $outstandingBalance <= 0 ? '#15803D' : '#B45309' ?>; display:inline-flex; align-items:center;"><?= $rupeeSvg ?><?= number_format($outstandingBalance, 2) ?>&nbsp;(<?= $outstandingBalance <= 0 ? 'All Invoices Settled' : 'Payment Due' ?>)</strong>
         </div>
     </div>
@@ -275,11 +316,6 @@ $page_title = "Financial Ledger — " . $customer_name;
             </tr>
         </thead>
         <tbody>
-            <?php if (empty($transactions)): ?>
-            <tr>
-                <td colspan="7" style="text-align:center; padding:20px; color:#64748B;">No ledger transactions recorded for this account.</td>
-            </tr>
-            <?php else: ?>
             <?php foreach ($transactions as $t): ?>
             <tr style="border-bottom:1px solid #E2E8F0;">
                 <td style="padding:7px 10px;"><?= htmlspecialchars($t['date']) ?></td>
@@ -291,7 +327,6 @@ $page_title = "Financial Ledger — " . $customer_name;
                 <td style="padding:7px 10px; text-align:center; font-weight:700; color:<?= $t['status_color'] ?>;"><?= htmlspecialchars($t['status']) ?></td>
             </tr>
             <?php endforeach; ?>
-            <?php endif; ?>
         </tbody>
         <tfoot>
             <tr style="background:#FAF5E8; font-weight:800; border-top:2px solid #8A681F; border-bottom:2px solid #8A681F;">
