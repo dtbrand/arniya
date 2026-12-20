@@ -6,6 +6,7 @@
 require_once __DIR__ . '/../src/Database.php';
 require_once __DIR__ . '/../src/CustomerManager.php';
 require_once __DIR__ . '/../src/Auth.php';
+require_once __DIR__ . '/_sqlite_compat.php';
 
 use DTBrand\Database;
 use DTBrand\CustomerManager;
@@ -28,10 +29,10 @@ function assert_test($condition, $name) {
 echo "=== DT BRAND'S CUSTOMER MANAGEMENT TEST SUITE (SECTION 25) ===\n\n";
 
 // 1. Setup in-memory SQLite schema for customer testing
-$sqlite = new \PDO('sqlite::memory:');
+$sqlite = dt_test_sqlite_pdo();
 $sqlite->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
 $sqlite->setAttribute(\PDO::ATTR_DEFAULT_FETCH_MODE, \PDO::FETCH_ASSOC);
-$sqlite->sqliteCreateFunction('NOW', static fn() => date('Y-m-d H:i:s'));
+dt_test_sqlite_create_function($sqlite, 'NOW', static fn() => date('Y-m-d H:i:s'));
 
 $sqlite->exec("
     CREATE TABLE customers (
@@ -213,6 +214,9 @@ $inactivePageSource = file_get_contents(__DIR__ . '/../admin/customers/inactive.
 assert_test(str_contains($customerExportSource, "'active' => 0") && str_contains($customerExportSource, "scope === 'active'") && str_contains($customerExportSource, "'suspended' => 0") && str_contains($customerExportSource, "scope === 'suspended'") && str_contains($activePageSource, 'export.php?scope=active') && str_contains($inactivePageSource, 'export.php?scope=suspended'), "Active and suspended customer export buttons open the matching saved-status cohorts");
 assert_test(str_contains($inactivePageSource, "CustomerManager::getReadStatus()") && str_contains($inactivePageSource, 'Suspended Customer Accounts') && str_contains($inactivePageSource, 'Purchase inactivity is tracked separately') && str_contains($inactivePageSource, 'suspended list is unavailable') && str_contains($inactivePageSource, 'Export Suspended List'), "Legacy inactive page accurately describes suspended accounts and fails closed when customer data is unavailable");
 assert_test(str_contains($customerExportSource, 'CustomerManager::getReadStatus()') && str_contains($customerExportSource, 'Customer export is unavailable because live customer records could not be confirmed') && str_contains($customerExportSource, 'customerDataAvailable') && str_contains($customerExportSource, 'Live customer records are unavailable'), "Customer exports fail closed when live customer records are unavailable");
+assert_test(str_contains($customerExportSource, "\$addressReadStatus = 'unavailable'") && str_contains($customerExportSource, "\$addressReadStatus = 'query_error'") && str_contains($customerExportSource, 'Default address postal codes could not be confirmed') && str_contains($customerExportSource, 'value="pincode" <?= $addressReadStatus === \'database\' ? \'\' : \'disabled'), "Customer export marks missing default-address data and disables the unavailable pincode field");
+assert_test(str_contains($customerExportSource, "unset(\$csvFieldLabels['pincode'])") && str_contains($customerExportSource, "'field_count' => count(\$csvFieldLabels)") && str_contains($customerExportSource, 'fputcsv($output, array_values($csvFieldLabels))') && str_contains($customerExportSource, 'if (!cb.disabled) cb.checked = check;'), "Customer export omits unverified pincode data, audits actual fields, and leaves unavailable fields unselected in bulk toggles");
+assert_test(str_contains($customerExportSource, "if (!is_string(\$rawFilterType))") && str_contains($customerExportSource, "\$rawScope = \$_GET['scope'] ?? 'all'") && str_contains($customerExportSource, "is_string(\$rawScope)"), "Customer export rejects malformed type selectors and safely defaults malformed scope selectors");
 assert_test(str_contains(file_get_contents(__DIR__ . '/../admin/customers/wholesalers.php'), 'export.php?scope=wholesale') && str_contains(file_get_contents(__DIR__ . '/../admin/customers/resellers.php'), 'export.php?scope=reseller') && str_contains(file_get_contents(__DIR__ . '/../admin/customers/retailers.php'), 'export.php?scope=retailer'), "B2B customer export buttons preselect their matching account-type cohorts");
 $bulkActionsSource = file_get_contents(__DIR__ . '/../admin/customers/assets/js/bulk-actions.js');
 $adminGuardSource = file_get_contents(__DIR__ . '/../admin/includes/adminguard.php');
