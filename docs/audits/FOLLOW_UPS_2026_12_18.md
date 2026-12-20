@@ -962,3 +962,9 @@
 - Refund filtering compared display strings such as “UPI” and “Razorpay” against raw saved methods such as `direct_upi` and `razorpay`, so common selections returned no rows. The queue called this field a payout method/gateway even though it reads `orders.payment_method`, and omitted Cashfree and other supported checkout methods.
 - Added normalized allowlisted filter groups for UPI, Razorpay, Cashfree, bank transfer, wallet, credit, COD, WhatsApp, and unrecorded methods. The table and detail modal now identify the value as the original order payment method; refund payout details remain accurately described as unrecorded. Added regression tests for aliases, case, blank values, and picker coverage.
 - Validation: JavaScript unit tests (36/36), Payment Admin suite (190/190), changed-page PHP lint, ESLint, and `git diff --check` passed.
+
+## 483. Align Orders filters with saved channels and payment methods
+
+- The Orders advanced filter labelled “Credit / Debit Card” searched the saved order payment method for `credit`, so it returned B2B credit orders. Online card/gateway orders are stored under gateway methods such as Razorpay and Cashfree. WhatsApp is also a supported saved order channel but had no segment option.
+- Replaced the card filter with an Online Gateway group matching Razorpay/Cashfree, added explicit B2B credit, wallet, COD, and WhatsApp payment choices, and added the WhatsApp order segment. Added executable tests that verify gateway orders exclude credit-ledger orders and WhatsApp orders appear under both relevant filters. Clarified optional browser-storage catch blocks so the touched Orders list passes ESLint cleanly.
+- Validation: JavaScript unit tests (39/39), Order status progression suite, comprehensive admin suite (181/181), changed-component PHP lint, ESLint, new-test Prettier check, and `git diff --check` passed.

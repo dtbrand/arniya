@@ -55,6 +55,7 @@ require_once $__dtg;
                 <option value="b2c">Retail Customer (B2C)</option>
                 <option value="reseller">WhatsApp Reseller</option>
                 <option value="retailer">Retailer / Boutique</option>
+                <option value="whatsapp">WhatsApp Order</option>
             </select>
         </div>
 
@@ -65,8 +66,11 @@ require_once $__dtg;
                 <option value="all">All Payment Methods</option>
                 <option value="upi">UPI / QR Code</option>
                 <option value="bank">Bank Transfer / NEFT / RTGS</option>
-                <option value="card">Credit / Debit Card</option>
+                <option value="gateway">Online Gateway (Razorpay / Cashfree)</option>
+                <option value="credit">B2B Credit Ledger</option>
+                <option value="wallet">Wallet</option>
                 <option value="cod">Cash On Delivery (COD)</option>
+                <option value="whatsapp">WhatsApp Order</option>
             </select>
         </div>
 

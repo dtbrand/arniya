@@ -63,10 +63,16 @@
                     || (segmentFilter === 'b2b' && channel === 'wholesale')
                     || (segmentFilter === 'b2c' && channel === 'retail')
                     || channel === segmentFilter;
-                const methodNeedle = methodFilter === 'bank' ? ['bank', 'neft', 'rtgs', 'imps']
-                    : methodFilter === 'card' ? ['card', 'credit', 'debit']
-                    : methodFilter === 'upi' ? ['upi', 'gpay', 'phonepe', 'paytm']
-                    : methodFilter === 'cod' ? ['cod', 'cash on delivery'] : [];
+                const methodNeedles = {
+                    bank: ['bank', 'neft', 'rtgs', 'imps'],
+                    gateway: ['razorpay', 'cashfree', 'gateway'],
+                    credit: ['credit', 'ledger'],
+                    wallet: ['wallet'],
+                    upi: ['upi', 'gpay', 'phonepe', 'paytm'],
+                    cod: ['cod', 'cash_on_delivery', 'cash on delivery'],
+                    whatsapp: ['whatsapp']
+                };
+                const methodNeedle = methodNeedles[methodFilter] || [];
                 const matchesMethod = methodFilter === 'all' || methodNeedle.some(token => method.includes(token));
                 const courierNeedle = courierFilter === 'bluedart' ? ['bluedart', 'blue dart'] : [courierFilter];
                 const matchesCourier = courierFilter === 'all' || courierNeedle.some(token => courier.includes(token));
@@ -244,7 +250,9 @@
                 const hiddenCols = JSON.parse(localStorage.getItem('dt_hidden_order_cols') || '{}');
                 hiddenCols[colClass] = !isChecked;
                 localStorage.setItem('dt_hidden_order_cols', JSON.stringify(hiddenCols));
-            } catch (e) {}
+            } catch {
+                // Column visibility remains usable when browser storage is blocked.
+            }
 
             if (window.DT_ORDERS) {
                 const cleanName = colClass.replace('col-', '').toUpperCase();
@@ -255,7 +263,9 @@
         resetAllColumns: function() {
             try {
                 localStorage.removeItem('dt_hidden_order_cols');
-            } catch (e) {}
+            } catch {
+                // Resetting the visible columns does not depend on storage access.
+            }
 
             const checkboxes = document.querySelectorAll('#columnVisibilityMenu input[type="checkbox"]');
             checkboxes.forEach(cb => {
@@ -282,7 +292,9 @@
                         if (cb) cb.checked = false;
                     }
                 });
-            } catch (e) {}
+            } catch {
+                // Treat saved column preferences as optional browser state.
+            }
         }
     };
 
