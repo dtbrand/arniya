@@ -1,6 +1,6 @@
 <?php
 /**
- * inventory.php — DT Brand's & Jai Hanuman Tex Inventory Valuation & Stock Turn
+ * inventory.php — DT Brand's & Jai Hanuman Tex Inventory & Stock Levels
  * Section 33: Reports / Analytics & Export Suite
  */
 
@@ -18,7 +18,7 @@ use DTBrand\ReportManager;
 $inv = ReportManager::getInventoryReport();
 $reportUnavailable = in_array($inv['data_status'] ?? 'unavailable', ['unavailable', 'query_error'], true);
 
-$page_title = "Inventory Valuation & Stock Levels";
+$page_title = "Inventory & Stock Levels";
 $active_nav = "reports";
 $current_subnav = "inventory";
 
@@ -54,10 +54,10 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
             <div class="adm-page-head">
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title">
-                        <span>Inventory Valuation &amp; Stock Levels</span>
-                        <span class="dt-badge amber">Asset Audit</span>
+                        <span>Inventory &amp; Stock Levels</span>
+                        <span class="dt-badge amber">Listed Price Estimate</span>
                     </h1>
-                    <p class="adm-page-subtitle">Current product stock quantities and listed-price value. Purchase cost and physical warehouse counts are not recorded in this report source.</p>
+                    <p class="adm-page-subtitle">Current recorded stock quantities and listed-price exposure. Receipt unit costs can be recorded in the inventory ledger, but a current-stock cost value is unavailable until opening stock and all sales or adjustments are reconciled to those receipts.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:10px; align-items:center;">
                     <a href="/admin/reports/" class="dt-btn dt-btn-pale">
@@ -75,7 +75,7 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
             <div class="dt-report-kpi-grid">
                 <div class="dt-report-kpi-card">
                     <div class="dt-report-kpi-top">
-                        <span class="dt-report-kpi-label">Purchase Cost Valuation</span>
+                        <span class="dt-report-kpi-label">Current Stock Cost Value</span>
                         <div class="dt-report-kpi-icon">
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
                         </div>
@@ -88,14 +88,14 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
 
                 <div class="dt-report-kpi-card">
                     <div class="dt-report-kpi-top">
-                        <span class="dt-report-kpi-label">Listed Price Valuation</span>
+                        <span class="dt-report-kpi-label">Listed Price Exposure</span>
                         <div class="dt-report-kpi-icon">
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="8" r="7"></circle><polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88"></polyline></svg>
                         </div>
                     </div>
                     <div class="dt-report-kpi-val"><?= $reportUnavailable ? 'N/A' : $rupeeSvg . ' ' . number_format($inv['retail_valuation']) ?></div>
                     <div class="dt-report-kpi-sub">
-                        <span class="dt-badge emerald"><?= $reportUnavailable ? 'N/A' : ($inv['margin_potential_pct'] === null ? 'Cost data required' : $inv['margin_potential_pct'] . '% Margin Potential') ?></span>
+                        <span class="dt-badge emerald"><?= $reportUnavailable ? 'N/A' : ($inv['margin_potential_pct'] === null ? 'Cost reconciliation required' : $inv['margin_potential_pct'] . '% Margin Potential') ?></span>
                     </div>
                 </div>
 
@@ -114,7 +114,7 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                 </div>
             </div>
 
-            <!-- Inventory Valuation Table -->
+            <!-- Stock and listed-price estimate table -->
             <div class="dt-report-table-card">
                 <div class="dt-report-table-header">
                     <div class="dt-report-table-title">
@@ -129,10 +129,10 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                 <th>SKU &amp; Product Title</th>
                                 <th>Category</th>
                                 <th style="text-align:center;">Recorded Stock</th>
-                                <th style="text-align:right;">Recorded Unit Cost</th>
+                                <th style="text-align:right;">Current Unit Cost</th>
                                 <th style="text-align:right;">Listed Unit Price</th>
-                                <th style="text-align:right;">Total Cost Value</th>
-                                <th style="text-align:right;">Total Retail Value</th>
+                                <th style="text-align:right;">Current Stock Cost Value</th>
+                                <th style="text-align:right;">Listed Price Estimate</th>
                                 <th style="text-align:center;">Health Status</th>
                             </tr>
                         </thead>

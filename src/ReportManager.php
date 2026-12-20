@@ -8,6 +8,7 @@ namespace DTBrand;
  */
 
 require_once __DIR__ . '/Database.php';
+require_once __DIR__ . '/OperatingExpenseManager.php';
 
 class ReportManager
 {
@@ -509,8 +510,12 @@ class ReportManager
         $dataStatus = $kpis['data_status'] ?? 'unavailable';
         $grossRevenue = in_array($dataStatus, ['unavailable', 'query_error'], true) ? null : (float)$kpis['gross_revenue'];
 
-        // There is no persisted purchase-cost or operating-expense ledger in
-        // the current schema. Report revenue, but do not invent a P&L.
+        [$expenseStart, $expenseEnd] = self::parseDateRange($dateRange);
+        $expenseSummary = OperatingExpenseManager::getReportSummary(substr($expenseStart, 0, 10), substr($expenseEnd, 0, 10));
+        $actualOperatingExpenses = ($expenseSummary['success'] ?? false) ? (float)$expenseSummary['total'] : null;
+
+        // Received stock is not yet costed through sales, so gross/net profit
+        // remain unavailable. Show actual operating ledger rows separately.
         if ($dataStatus !== 'demo') {
             return [
                 'gross_revenue' => $grossRevenue,
@@ -518,7 +523,9 @@ class ReportManager
                 'cogs_items' => [],
                 'gross_profit' => null,
                 'gross_margin_pct' => null,
-                'operating_expenses' => null,
+                'operating_expenses' => $actualOperatingExpenses,
+                'operating_expense_count' => $expenseSummary['count'] ?? null,
+                'expense_data_status' => $expenseSummary['data_status'] ?? 'unavailable',
                 'net_profit' => null,
                 'net_margin_pct' => null,
                 'gst_provision' => $grossRevenue === null ? null : $kpis['gst_collected'],
@@ -554,6 +561,8 @@ class ReportManager
             'gross_profit' => $grossProfit,
             'gross_margin_pct' => $grossRevenue > 0 ? round(($grossProfit / $grossRevenue) * 100, 1) : 35.0,
             'operating_expenses' => $operatingExpenses,
+            'operating_expense_count' => null,
+            'expense_data_status' => 'demo',
             'net_profit' => $netProfit,
             'net_margin_pct' => $grossRevenue > 0 ? round(($netProfit / $grossRevenue) * 100, 1) : 27.0,
             'gst_provision' => $kpis['gst_collected'],
@@ -733,7 +742,7 @@ class ReportManager
     }
 
     /**
-     * 6. INVENTORY REPORT: Valuation at Cost vs MRP, Stock Turn & Alerts
+     * 6. INVENTORY REPORT: Recorded Stock, Listed-Price Exposure & Alerts
      */
     public static function getInventoryReport(): array
     {
@@ -1771,7 +1780,12 @@ class ReportManager
                 }
                 fputcsv($out, [self::sanitizeCsvValue('TOTAL COGS'), '', $rep['total_cogs'] === null ? 'N/A' : number_format($rep['total_cogs'], 2, '.', ''), self::sanitizeCsvValue('Requires recorded purchase costs')]);
                 fputcsv($out, [self::sanitizeCsvValue('GROSS PROFIT'), $rep['gross_margin_pct'] === null ? 'N/A' : $rep['gross_margin_pct'] . '%', $rep['gross_profit'] === null ? 'N/A' : number_format($rep['gross_profit'], 2, '.', ''), self::sanitizeCsvValue('Requires recorded purchase costs')]);
-                fputcsv($out, [self::sanitizeCsvValue('Operating & Warehouse Expenses'), 'N/A', $rep['operating_expenses'] === null ? 'N/A' : number_format($rep['operating_expenses'], 2, '.', ''), self::sanitizeCsvValue('Requires an expense ledger')]);
+                $expenseNote = ($rep['data_mode'] ?? '') === 'demo'
+                    ? 'Demo estimate'
+                    : (($rep['expense_data_status'] ?? '') === 'unavailable' || ($rep['expense_data_status'] ?? '') === 'query_error'
+                        ? 'Expense ledger unavailable'
+                        : 'Recorded app ledger entries: ' . (int)($rep['operating_expense_count'] ?? 0));
+                fputcsv($out, [self::sanitizeCsvValue('Operating & Warehouse Expenses'), 'N/A', $rep['operating_expenses'] === null ? 'N/A' : number_format($rep['operating_expenses'], 2, '.', ''), self::sanitizeCsvValue($expenseNote)]);
                 fputcsv($out, [self::sanitizeCsvValue('NET RETAINED PROFIT'), $rep['net_margin_pct'] === null ? 'N/A' : $rep['net_margin_pct'] . '%', $rep['net_profit'] === null ? 'N/A' : number_format($rep['net_profit'], 2, '.', ''), self::sanitizeCsvValue('Requires cost and expense ledgers')]);
                 fputcsv($out, [self::sanitizeCsvValue('GST amount recorded on orders'), 'N/A', number_format($rep['gst_provision'], 2, '.', ''), self::sanitizeCsvValue('Aggregated saved order GST; verify tax rates and filing treatment with accounting records')]);
                 break;
@@ -1813,7 +1827,7 @@ class ReportManager
 
             case 'inventory':
                 $inv = $inventoryExport ?? self::getInventoryReport();
-                fputcsv($out, ['Product ID', 'SKU', 'Title', 'Category', 'Recorded Stock Units', 'Recorded Unit Cost (INR)', 'Listed Unit Price (INR)', 'Recorded Cost Value (INR)', 'Listed Price Value (INR)', 'Status']);
+                fputcsv($out, ['Product ID', 'SKU', 'Title', 'Category', 'Recorded Stock Units', 'Current Unit Cost (INR)', 'Listed Unit Price (INR)', 'Current Stock Cost Value (INR)', 'Listed Price Estimate (INR)', 'Status']);
                 foreach ($inv['ledger'] as $row) {
                     fputcsv($out, [
                         $row['id'],

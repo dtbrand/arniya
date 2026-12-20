@@ -205,6 +205,8 @@ if (isset($active_subnav) && !empty($active_subnav)) {
     $current_subnav = 'orders';
 } elseif (strpos($req_uri, '/reports/revenue.php') !== false) {
     $current_subnav = 'revenue';
+} elseif (strpos($req_uri, '/reports/expenses.php') !== false) {
+    $current_subnav = 'expenses';
 } elseif (strpos($req_uri, '/reports/products.php') !== false) {
     $current_subnav = 'products';
 } elseif (strpos($req_uri, '/reports/categories.php') !== false) {
@@ -1469,6 +1471,14 @@ if (isset($active_subnav) && !empty($active_subnav)) {
                                 <span>Revenue &amp; P&amp;L</span>
                             </a>
                         </li>
+                        <?php if (\DTBrand\AdminSecurityManager::checkCurrentPermission('reports', 'manage_expenses')): ?>
+                        <li>
+                            <a href="/admin/reports/expenses.php" class="adm-nav-subitem <?php echo ($current_nav === 'reports' && $current_subnav === 'expenses') ? 'active' : ''; ?>">
+                                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="2"></rect><path d="M8 2v4M16 2v4M7 10h10M7 14h6"></path></svg>
+                                <span>Operating Expenses</span>
+                            </a>
+                        </li>
+                        <?php endif; ?>
                         <li>
                             <a href="/admin/reports/gst.php" class="adm-nav-subitem <?php echo ($current_nav === 'reports' && $current_subnav === 'gst') ? 'active' : ''; ?>">
                                 <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
@@ -1490,7 +1500,7 @@ if (isset($active_subnav) && !empty($active_subnav)) {
                         <li>
                             <a href="/admin/reports/inventory.php" class="adm-nav-subitem <?php echo ($current_nav === 'reports' && $current_subnav === 'inventory') ? 'active' : ''; ?>">
                                 <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path></svg>
-                                <span>Inventory Valuation</span>
+                                <span>Inventory &amp; Stock Levels</span>
                             </a>
                         </li>
                         <li>

@@ -14,7 +14,9 @@ require_once $__dtg;
 
 require_once __DIR__ . '/report-filters.php';
 require_once __DIR__ . '/../../src/ReportManager.php';
+require_once __DIR__ . '/../../src/AdminSecurityManager.php';
 use DTBrand\ReportManager;
+use DTBrand\AdminSecurityManager;
 
 $rangeFilter = dt_reports_normalize_filter($_GET['range'] ?? null, ['all', 'today', 'yesterday', '7d', '30d', 'mtd', 'last_month', 'ytd'], 'all');
 $range = $rangeFilter['value'];
@@ -23,6 +25,7 @@ $kpis = ReportManager::getSummaryKpis($range);
 $sales = ReportManager::getSalesReport($range);
 $summaryUnavailable = in_array($kpis['data_status'] ?? 'unavailable', ['unavailable', 'query_error'], true);
 $salesUnavailable = in_array($sales['data_status'] ?? 'unavailable', ['unavailable', 'query_error'], true);
+$canManageExpenses = AdminSecurityManager::checkCurrentPermission('reports', 'manage_expenses');
 
 $page_title = "Business Intelligence & Analytics Hub";
 $active_nav = "reports";
@@ -70,7 +73,7 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                         <span>Business Intelligence &amp; Analytics Hub</span>
                         <span class="dt-badge gold">Order Records</span>
                     </h1>
-                    <p class="adm-page-subtitle">Unified reporting suite covering sales, orders, wholesale revenue, inventory valuation, role distribution, payments, carriers, and returns.</p>
+                    <p class="adm-page-subtitle">Unified reporting suite covering sales, orders, wholesale revenue, inventory stock and listed-price exposure, role distribution, payments, carriers, and returns.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:10px; align-items:center;">
                     <a href="/admin/reports/export.php" class="dt-btn dt-btn-pale">
@@ -220,7 +223,7 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                 </div>
                                 <div>
                                     <div class="dt-report-nav-title">Revenue &amp; P&amp;L Statement</div>
-                                    <div class="dt-report-nav-desc">Recorded order revenue; cost and profit values appear only in clearly marked demo mode until ledgers exist.</div>
+                                    <div class="dt-report-nav-desc">Recorded order revenue and app-entered operating expenses; gross and net profit stay unavailable until sales can be matched to purchase costs.</div>
                                 </div>
                             </div>
                             <div class="dt-report-nav-bottom">
@@ -228,6 +231,24 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                 <span class="dt-report-nav-arrow">View Report <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg></span>
                             </div>
                         </a>
+
+                        <?php if ($canManageExpenses): ?>
+                        <a href="/admin/reports/expenses.php" class="dt-report-nav-card">
+                            <div class="dt-report-nav-top">
+                                <div class="dt-report-nav-icon-wrap">
+                                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="2"></rect><path d="M8 2v4M16 2v4M7 10h10M7 14h6"></path></svg>
+                                </div>
+                                <div>
+                                    <div class="dt-report-nav-title">Operating Expense Ledger</div>
+                                    <div class="dt-report-nav-desc">Dated INR entries with invoice references and linked full reversals.</div>
+                                </div>
+                            </div>
+                            <div class="dt-report-nav-bottom">
+                                <span class="dt-report-nav-badge dt-badge gold">Append-only</span>
+                                <span class="dt-report-nav-arrow">Manage Ledger <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg></span>
+                            </div>
+                        </a>
+                        <?php endif; ?>
 
                         <!-- 4. Products Performance -->
                         <a href="/admin/reports/products.php" class="dt-report-nav-card">
@@ -263,7 +284,7 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                             </div>
                         </a>
 
-                        <!-- 6. Inventory Valuation -->
+                        <!-- 6. Inventory & Stock Levels -->
                         <a href="/admin/reports/inventory.php" class="dt-report-nav-card">
                             <div class="dt-report-nav-top">
                                 <div class="dt-report-nav-icon-wrap">
@@ -271,7 +292,7 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                 </div>
                                 <div>
                                     <div class="dt-report-nav-title">Inventory &amp; Stock Levels</div>
-                                    <div class="dt-report-nav-desc">Recorded stock quantities and listed-price values; recorded purchase costs where available.</div>
+                                    <div class="dt-report-nav-desc">Recorded stock quantities and listed-price exposure; current stock cost remains unavailable until opening stock and receipt movements are reconciled.</div>
                                 </div>
                             </div>
                             <div class="dt-report-nav-bottom">

@@ -309,7 +309,7 @@ assertTest(str_contains($productsPage, 'Recorded Order Item Total') && !str_cont
 assertTest(str_contains($productsPage, 'Lifetime Volume Band') && str_contains($productsPage, 'Recorded Purchase Cost') && !str_contains($productsPage, 'stock turn velocity'), "Product report labels lifetime unit bands and does not claim an unavailable stock turn or cost");
 assertTest(str_contains($revenuePage, 'Revenue records could not be loaded') && str_contains($revenuePage, '$revenueUnavailable'), "Revenue report exposes failed and unavailable source states");
 assertTest(str_contains($inventoryPage, 'Inventory data could not be loaded') && str_contains($inventoryPage, '$reportUnavailable'), "Inventory report displays a clear source error instead of zero stock");
-assertTest(str_contains($inventoryPage, 'physical warehouse counts are not recorded') && str_contains($inventoryPage, 'Listed Price Valuation'), "Inventory report avoids unsupported physical stock and MRP claims");
+assertTest(str_contains($inventoryPage, 'current-stock cost value is unavailable') && str_contains($inventoryPage, 'Listed Price Exposure'), "Inventory report distinguishes listed-price exposure from reconciled stock cost");
 assertTest(str_contains($customersPage, 'Customer report data could not be loaded') && str_contains($customersPage, '$reportUnavailable'), "Customer report displays a clear source error instead of an empty customer list");
 assertTest(str_contains($customersPage, 'Recorded Order Total') && !str_contains($customersPage, 'Lifetime Value (LTV)'), "Customer report labels saved order totals without presenting them as calculated lifetime value");
 assertTest(str_contains($rolesPage, 'Role report data could not be loaded') && str_contains($rolesPage, '$reportUnavailable'), "Role report displays a clear source error instead of zero role metrics");
@@ -415,6 +415,18 @@ assertTest($inv['in_stock_count'] > 0, "In stock items count is positive");
 assertTest(is_array($inv['ledger']) && !empty($inv['ledger']), "Inventory ledger contains SKU rows");
 $i0 = $inv['ledger'][0];
 assertTest(isset($i0['sku']) && isset($i0['total_cost_value']) && isset($i0['total_retail_value']), "Ledger row has SKU, cost value, retail value");
+$receiptCostPdo = new PDO('sqlite::memory:');
+$receiptCostPdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$receiptCostPdo->exec("CREATE TABLE products (id INTEGER PRIMARY KEY, title TEXT, sku TEXT, category_name TEXT, stock_qty INTEGER, retail_price REAL);
+    CREATE TABLE inventory_ledger (id INTEGER PRIMARY KEY, product_id INTEGER, receipt_unit_cost DECIMAL(12,2));
+    INSERT INTO products VALUES (1, 'Recorded Cost Probe', 'COST-1', 'Silk', 3, 100);
+    INSERT INTO inventory_ledger VALUES (1, 1, 60.00)");
+\DTBrand\Database::setPdo($receiptCostPdo, false);
+$liveInventory = ReportManager::getInventoryReport();
+assertTest(($liveInventory['data_status'] ?? '') === 'database' && $liveInventory['cost_valuation'] === null
+    && ($liveInventory['ledger'][0]['cost_price'] ?? null) === null && (float)$liveInventory['retail_valuation'] === 300.0,
+    "A recorded receipt unit cost is not misrepresented as a reconciled current-stock valuation");
+\DTBrand\Database::setPdo(null, true);
 
 // --- 11. Customers & Lifetime Value ---
 echo "\n--- Group 11: Customers & Lifetime Value ---\n";

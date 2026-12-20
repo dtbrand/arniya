@@ -116,6 +116,7 @@ if (!function_exists('dt_api_require_admin')) {
             dt_api_request_hint($_POST['operation'] ?? ''),
             dt_api_request_hint($_POST['op'] ?? '')
         ])));
+        if (preg_match('~manage[_ -]?expenses|operating expenses~i', $intent)) return 'manage_expenses';
         if (in_array($method, ['GET', 'HEAD'], true)) {
             $readIntent = strtolower(dt_api_request_hint($_GET['action'] ?? '')) . ' ' . strtolower($what);
             if (preg_match('~export|download~i', $readIntent)) return 'export';
@@ -128,6 +129,7 @@ if (!function_exists('dt_api_require_admin')) {
             'purge|retention' => 'delete',
             'refund' => 'refund', 'adjust[_ -]?stock|stock[_ -]?adjust' => 'adjust_stock',
             'adjust[_ -]?balance' => 'adjust_balance',
+            'manage[_ -]?expenses|operating expenses' => 'manage_expenses',
             'publish' => 'publish',
             'approve|reject|deny|moderate|verify|resolve|mark[_ -]?paid|schedule return|record return|complete return inspection' => 'approve',
             'manage[_ -]?users|admin users|staff accounts' => 'manage_users',

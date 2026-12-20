@@ -179,6 +179,38 @@ run_test("Sec55.1b: Reports API rejects array-shaped date filters", function() {
         && ($res['json']['field'] ?? '') === 'range';
 });
 
+run_test("Sec55.1c: Operating expense API gates ledger access and validates dates and CSRF", function() {
+    $manager = ['admin_logged_in' => true, 'admin_user' => ['id' => 2, 'role' => 'manager']];
+    $superAdmin = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin'], 'csrf_token' => 'expense-test-csrf'];
+    $deniedRead = invoke_endpoint('api/expenses.php', $manager, ['action' => 'list'], [], [], ["UPDATE users SET role = 'manager' WHERE id = 2"]);
+    $invalidDate = invoke_endpoint('api/expenses.php', $superAdmin, ['action' => 'list', 'from_date' => '2026-02-30']);
+    $missingCsrf = invoke_endpoint('api/expenses.php', $superAdmin, [], [
+        'action' => 'create', 'amount' => '20.00', 'category' => 'fees', 'description' => 'CSRF guard probe',
+        'incurred_on' => '2026-12-20', 'idempotency_key' => str_repeat('a', 32),
+    ], ['REQUEST_METHOD' => 'POST']);
+    $expenseSchema = "CREATE TABLE operating_expense_ledger (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, entry_type TEXT NOT NULL, amount_signed DECIMAL(12,2) NOT NULL,
+        category TEXT NOT NULL, description TEXT NOT NULL, incurred_on TEXT NOT NULL, vendor TEXT NULL,
+        reference_text TEXT NULL, reverses_entry_id INTEGER NULL UNIQUE, idempotency_hash TEXT NOT NULL UNIQUE,
+        request_fingerprint TEXT NOT NULL, recorded_by INTEGER NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )";
+    $created = invoke_endpoint('api/expenses.php', $superAdmin, [], [
+        'action' => 'create', 'csrf_token' => 'expense-test-csrf', 'amount' => '42.50', 'category' => 'fees',
+        'description' => 'Gateway statement fee', 'incurred_on' => '2026-12-20', 'vendor' => 'Payment provider',
+        'reference_text' => 'FEE-2026-12', 'idempotency_key' => str_repeat('6', 32),
+    ], ['REQUEST_METHOD' => 'POST'], [$expenseSchema], 'SELECT entry_type, amount_signed, category, description, recorded_by FROM operating_expense_ledger');
+    $unauthenticated = invoke_endpoint('api/expenses.php', null, ['action' => 'list']);
+    $ok = $deniedRead['status'] === 403 && ($deniedRead['json']['error'] ?? '') === 'forbidden'
+        && $invalidDate['status'] === 400 && ($invalidDate['json']['error'] ?? '') === 'invalid_filter'
+        && $missingCsrf['status'] === 403 && ($missingCsrf['json']['error'] ?? '') === 'csrf_invalid'
+        && $created['status'] === 200 && ($created['json']['success'] ?? false) === true
+        && count($created['inspect'] ?? []) === 1 && (float)($created['inspect'][0]['amount_signed'] ?? 0) === 42.5
+        && ($created['inspect'][0]['entry_type'] ?? '') === 'expense' && (int)($created['inspect'][0]['recorded_by'] ?? 0) === 1
+        && $unauthenticated['status'] === 401 && ($unauthenticated['json']['error'] ?? '') === 'unauthorized';
+    if (!$ok) fwrite(STDERR, 'Expense API security results: ' . json_encode(array_map(static fn(array $result): array => ['status' => $result['status'], 'json' => $result['json']], [$deniedRead, $invalidDate, $missingCsrf, $unauthenticated])) . "\n");
+    return $ok;
+});
+
 run_test("Sec55.2: api/notifications.php Blocks Unauthenticated Access (401)", function() {
     $res = invoke_endpoint('api/notifications.php', null, ['action' => 'list']);
     return $res['status'] === 401 && ($res['json']['error'] ?? '') === 'unauthorized';

@@ -34,12 +34,12 @@ echo "--- 1. Manager Instantiation & Architecture ---\n";
 $manager = AdminSecurityManager::getInstance();
 it("AdminSecurityManager singleton instantiation", $manager instanceof AdminSecurityManager);
 it("AdminSecurityManager defined modules count is 14", count(AdminSecurityManager::MODULES) === 14);
-it("AdminSecurityManager defined actions count is 17", count(AdminSecurityManager::ACTIONS) === 17);
+it("AdminSecurityManager defined actions count is 18", count(AdminSecurityManager::ACTIONS) === 18);
 
 // Verify required actions from Master Specification Section 34
 $requiredActions = [
     'view', 'create', 'edit', 'delete', 'archive', 'restore', 'import', 'export',
-    'approve', 'publish', 'adjust_stock', 'adjust_balance', 'refund', 'manage_users', 'manage_settings',
+    'approve', 'publish', 'adjust_stock', 'adjust_balance', 'manage_expenses', 'refund', 'manage_users', 'manage_settings',
     'manage_integrations', 'view_logs'
 ];
 $actionsCatalog = array_keys(AdminSecurityManager::ACTIONS);
@@ -61,6 +61,8 @@ it("Admin role denied users:manage_users", $manager->hasPermission('admin', 'use
 it("Admin role needs an explicit grant for system:manage_settings", $manager->hasPermission('admin', 'system', 'manage_settings') === false);
 it("Admin role may approve manually verified payments", $manager->hasPermission('admin', 'payments', 'approve') === true);
 it("Admin role may record reasoned customer balance adjustments", $manager->hasPermission('admin', 'customers', 'adjust_balance') === true);
+it("Admin role may manage operating expenses", $manager->hasPermission('admin', 'reports', 'manage_expenses') === true);
+it("Operations Manager cannot manage operating expenses by default", $manager->hasPermission('manager', 'reports', 'manage_expenses') === false);
 it("Operations Manager cannot adjust customer balances by default", $manager->hasPermission('manager', 'customers', 'adjust_balance') === false);
 it("Operations Manager has permission inventory:adjust_stock", $manager->hasPermission('manager', 'inventory', 'adjust_stock') === true);
 it("Operations Manager denied products:delete", $manager->hasPermission('manager', 'products', 'delete') === false);
@@ -642,6 +644,17 @@ $paymentsReconciliationSource = file_get_contents(dirname(__DIR__) . '/admin/pay
 it('Payment ledger and reconciliation downloads require payments export permission', str_contains($adminGuardSource, "'payments/index.php', 'payments/reconciliation.php'") && str_contains($paymentsIndexSource, "\$_GET['export'] ?? ''") && str_contains($paymentsReconciliationSource, "\$_GET['export'] ?? ''"));
 $gstReportSource = file_get_contents(dirname(__DIR__) . '/admin/reports/gst.php');
 it('Recorded GST CSV download requires reports export permission and formula-safe cells', str_contains($adminGuardSource, "\$relativePath === 'reports/gst.php'") && str_contains($adminGuardSource, "\$_GET['download'] ?? ''") && str_contains($gstReportSource, "(?:[\\t\\r]|[\\s\\x00-\\x1F]*[=+@-])"));
+$expenseLedgerPageSource = (string)file_get_contents(dirname(__DIR__) . '/admin/reports/expenses.php');
+$expenseApiSource = (string)file_get_contents(dirname(__DIR__) . '/api/expenses.php');
+it('Operating expense page requires a report admin guard and the dedicated manage permission', str_contains($expenseLedgerPageSource, 'require_once $__dtg;') && str_contains($expenseLedgerPageSource, "checkCurrentPermission('reports', 'manage_expenses')"));
+it('Operating expense writes require report permission, CSRF, bounded JSON, and explicit expense actions', str_contains($expenseApiSource, "dt_api_require_admin('manage expenses', 'reports')") && str_contains($expenseApiSource, 'dt_api_require_csrf(') && str_contains($expenseApiSource, "['create', 'reverse']") && str_contains($expenseApiSource, 'request_too_large') && str_contains($expenseApiSource, 'invalid_json'));
+it('Operating expense UI uses the rupee SVG and keeps retry keys stable after uncertain responses', str_contains($expenseLedgerPageSource, '$rupeeSvg') && !str_contains($expenseLedgerPageSource, '₹') && str_contains($expenseLedgerPageSource, 'stableExpenseRequestKey(form)'));
+$reportsIndexSource = (string)file_get_contents(dirname(__DIR__) . '/admin/reports/index.php');
+it('Reports navigation exposes the operating expense ledger only with its dedicated permission', str_contains($reportsIndexSource, "checkCurrentPermission('reports', 'manage_expenses')") && str_contains($reportsIndexSource, 'href="/admin/reports/expenses.php"'));
+$adminSidebarSource = (string)file_get_contents(dirname(__DIR__) . '/admin/includes/adminsidebar.php');
+it('Admin sidebar links to operating expenses only for roles with the dedicated report permission', str_contains($adminSidebarSource, "checkCurrentPermission('reports', 'manage_expenses')") && str_contains($adminSidebarSource, 'href="/admin/reports/expenses.php"') && str_contains($adminSidebarSource, "\$current_subnav === 'expenses'"));
+$inventoryReportPageSource = (string)file_get_contents(dirname(__DIR__) . '/admin/reports/inventory.php');
+it('Inventory report distinguishes receipt unit costs from reconciled current-stock cost and listed-price estimates', str_contains($inventoryReportPageSource, 'Receipt unit costs can be recorded in the inventory ledger') && str_contains($inventoryReportPageSource, 'Current Stock Cost Value') && str_contains($inventoryReportPageSource, 'Listed Price Estimate'));
 $orderExportPageSource = file_get_contents(dirname(__DIR__) . '/admin/orders/export.php');
 it('Order export studio escapes XML content and requires export permission at the guard', strpos($adminGuardSource, "\$relativePath === 'orders/export.php'") !== false && strpos($adminGuardSource, "\$pageAction = 'export';") !== false && strpos($orderExportPageSource, "ENT_XML1 | ENT_QUOTES | ENT_SUBSTITUTE") !== false);
 $customerExportPageSource = file_get_contents(dirname(__DIR__) . '/admin/customers/export.php');
@@ -652,7 +665,7 @@ it('Inventory downloads require export permission and protect formula-like value
 it('Inventory ledger export buffers and fails closed when any joined ledger rows are missing', str_contains($inventoryExportPageSource, 'SELECT COUNT(*) FROM inventory_ledger l LEFT JOIN products p') && str_contains($inventoryExportPageSource, 'getLedger([], 1000, $offset)') && str_contains($inventoryExportPageSource, 'php://temp/maxmemory:2097152') && str_contains($inventoryExportPageSource, 'Inventory ledger changed or could not be read completely') && !str_contains($inventoryExportPageSource, 'EXPORT INCOMPLETE') && !str_contains($inventoryExportPageSource, 'getLedger([], 5000, 0)'));
 it('Stock export fails closed on an incomplete product catalog and omits invented identity or warehouse values', str_contains($inventoryExportPageSource, '$sanitizeCsv($p[\'sku\'] ?? \'\')') && str_contains($inventoryExportPageSource, '$sanitizeCsv($p[\'title\'] ?? \'\')') && str_contains($inventoryExportPageSource, 'count($allProds) !== $productCount') && !str_contains($inventoryExportPageSource, 'EXPORT INCOMPLETE') && !str_contains($inventoryExportPageSource, 'Surat Central Depot (Ring Road)'));
 it('Inventory stock CSV reports the recorded retail list price rather than the effective sale price', str_contains($inventoryExportPageSource, "'retail_price'] ?? 0") && !str_contains($inventoryExportPageSource, "'price'] ?? 0"));
-it('Inventory export labels wholesale-price exposure accurately and avoids unsupported audit certification claims', str_contains($inventoryExportPageSource, 'Wholesale Price Exposure (INR)') && str_contains($inventoryExportPageSource, 'not recorded product cost') && !str_contains($inventoryExportPageSource, 'CA &amp; Audit Ready') && !str_contains($inventoryExportPageSource, 'certified CSV datasets'));
+it('Inventory export labels wholesale-price exposure accurately and avoids unsupported audit certification claims', str_contains($inventoryExportPageSource, 'Wholesale Price Exposure:') && str_contains($inventoryExportPageSource, 'Wholesale Price Estimate CSV') && str_contains($inventoryExportPageSource, 'not recorded product cost') && !str_contains($inventoryExportPageSource, 'CA &amp; Audit Ready') && !str_contains($inventoryExportPageSource, 'certified CSV datasets'));
 it('Report downloads require the export permission at the admin page guard', strpos($adminGuardSource, "\$relativePath === 'reports/export.php'") !== false && strpos($adminGuardSource, "isset(\$_GET['format'])") !== false);
 $dashboardExportSource = file_get_contents(dirname(__DIR__) . '/admin/assets/js/admin.js');
 it('Combined dashboard requires permission to view every embedded module', str_contains($adminGuardSource, '$dashboardPermissions = [') && str_contains($adminGuardSource, 'Your admin role does not have access to the combined dashboard.') && str_contains($adminGuardSource, "'/admin/reports/'"));

@@ -73,7 +73,7 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
             </div>
             <?php elseif (empty($revData['pnl_available'])): ?>
             <div role="status" style="margin:0 0 16px;padding:14px 16px;border:1px solid #D4AF37;border-radius:10px;background:#FAF5E8;color:#5A4210;">
-                Revenue is read from order records. Profit and inventory cost are unavailable until actual purchase costs and operating expenses are recorded; no margin estimate is shown.
+                Revenue and app-recorded operating expense entries are read from saved records. Profit and margins remain unavailable until sold quantities are matched to recorded purchase costs using a documented costing method.
             </div>
             <?php endif; ?>
             
@@ -83,7 +83,7 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                         <span>Revenue &amp; Net Profit Statement</span>
                         <span class="dt-badge emerald">P&amp;L Ledger</span>
                     </h1>
-                    <p class="adm-page-subtitle">Billed order revenue is available now. Cost, profit, and margin appear after actual purchase-cost and expense ledgers are configured.</p>
+                    <p class="adm-page-subtitle">Billed order revenue and app-recorded expense entries are available from their ledgers. Profit and margin remain unavailable until sold quantities can be matched to purchase costs.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:10px; align-items:center;">
                     <a href="/admin/reports/" class="dt-btn dt-btn-pale">
@@ -224,10 +224,10 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                             </tr>
                             <tr>
                                 <td style="padding-left:28px; font-weight:600; color:#334155;">Operating &amp; Depot Overheads</td>
-                                <td style="color:#64748B; font-size:0.78rem;">Operating expenses require an expense ledger</td>
+                                <td style="color:#64748B; font-size:0.78rem;">App-entered expense rows for this date range; completeness depends on capture and supporting records</td>
                                 <td style="text-align:right; color:#DC2626; font-weight:700;">- <?= $revData['operating_expenses'] === null ? 'N/A' : $rupeeSvg . ' ' . number_format($revData['operating_expenses'], 2) ?></td>
-                                <td style="text-align:center; color:#64748B;"><?= $revData['operating_expenses'] === null ? 'N/A' : 'Actual ledger' ?></td>
-                                <td style="text-align:center;"><span class="dt-badge blue"><?= ($revData['data_mode'] ?? '') === 'demo' ? 'Demo estimate' : 'Not recorded' ?></span></td>
+                                <td style="text-align:center; color:#64748B;"><?= $revData['operating_expenses'] === null ? 'N/A' : (int)($revData['operating_expense_count'] ?? 0) . ' ledger rows' ?></td>
+                                <td style="text-align:center;"><span class="dt-badge blue"><?= ($revData['data_mode'] ?? '') === 'demo' ? 'Demo estimate' : (($revData['expense_data_status'] ?? '') === 'unavailable' || ($revData['expense_data_status'] ?? '') === 'query_error' ? 'Unavailable' : 'App ledger entries') ?></span></td>
                             </tr>
                             <tr style="background:#ECFDF5; font-weight:800; font-size:0.95rem; border-top:2px solid #15803D;">
                                 <td style="color:#111827;">NET RETAINED PROFIT (EBITDA)</td>

@@ -45,6 +45,9 @@ jobs:
       - name: Run Admin Session Registry Regression Suite
         run: php tests/test_unit_admin_session_revocation.php
 
+      - name: Run Operating Expense Ledger Regression Suite
+        run: php tests/test_unit_operating_expenses.php
+
       - name: Verify Deployment Package Manifests
         run: |
           php tests/test_unit_deploy_zip_builder.php
@@ -174,6 +177,9 @@ jobs:
 
       - name: Verify Receipt-Cost Migration Is Idempotent
         run: php tests/integration/mysql_inventory_receipt_cost_migration.php
+
+      - name: Verify Operating Expense Migration Is Idempotent
+        run: php tests/integration/mysql_operating_expense_migration.php
 
       - name: Verify Legacy Order Item Total Backfill
         run: php tests/integration/mysql_legacy_order_item_totals_migration.php

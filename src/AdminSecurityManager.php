@@ -82,6 +82,7 @@ class AdminSecurityManager
         'publish'             => 'Publish live to storefront',
         'adjust_stock'        => 'Perform manual stock adjustments',
         'adjust_balance'      => 'Record reasoned customer balance adjustments',
+        'manage_expenses'     => 'Record, inspect, and reverse operating expenses',
         'refund'              => 'Process payment/credit refunds',
         'manage_users'        => 'Create and modify admin staff accounts',
         'manage_settings'     => 'Update core application configurations',
@@ -106,7 +107,7 @@ class AdminSecurityManager
             'marketing'     => ['view', 'create', 'edit', 'publish'],
             'notifications' => ['view', 'create', 'edit'],
             'integrations'  => ['view'],
-            'reports'       => ['view', 'export'],
+            'reports'       => ['view', 'export', 'manage_expenses'],
             'users'         => ['view'],
             'system'        => ['view_logs']
         ],
