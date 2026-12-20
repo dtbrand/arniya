@@ -90,6 +90,9 @@ body, .adm-layout, .adm-content {
 
 .dt-report-pill-group {
     display: inline-flex;
+    flex-wrap: wrap;
+    max-width: 100%;
+    box-sizing: border-box;
     background: #F1F5F9;
     border-radius: 8px;
     padding: 3px;
@@ -100,6 +103,7 @@ body, .adm-layout, .adm-content {
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    min-height: 36px;
     padding: 6px 14px;
     font-size: 0.78rem;
     font-weight: 700;

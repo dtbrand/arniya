@@ -41,15 +41,36 @@ $isValidShippingMoney = static function (mixed $value, float $maximum): bool {
 /**
  * Log administrative and carrier operations to shipping_audit_logs table
  */
-function logShippingAudit(?\PDO $pdo, string $eventType, ?string $carrier, ?string $awb, ?string $orderNo, string $details, int $code = 200): void {
-    if ($pdo === null || Database::isMockMode()) return;
+function shippingTableExists(\PDO $pdo, string $table): bool {
+    try {
+        $driver = (string)$pdo->getAttribute(\PDO::ATTR_DRIVER_NAME);
+        if ($driver === 'sqlite') {
+            $stmt = $pdo->prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1");
+            $stmt->execute([$table]);
+            return (bool)$stmt->fetchColumn();
+        }
+        if ($driver === 'mysql') {
+            $stmt = $pdo->prepare('SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ? LIMIT 1');
+            $stmt->execute([$table]);
+            return (bool)$stmt->fetchColumn();
+        }
+    } catch (\Throwable $e) {
+        error_log('Shipping table availability check failed: ' . $e->getMessage());
+    }
+    return false;
+}
+
+function logShippingAudit(?\PDO $pdo, string $eventType, ?string $carrier, ?string $awb, ?string $orderNo, string $details, int $code = 200): bool {
+    if ($pdo === null || Database::isMockMode()) return false;
     try {
         $ip = $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
         $admin = $_SESSION['admin_user']['name'] ?? ($_SESSION['admin_user']['email'] ?? ($_SESSION['admin']['username'] ?? 'System Admin'));
         $stmt = $pdo->prepare("INSERT INTO `shipping_audit_logs` (event_type, carrier, awb_number, order_number, admin_user, ip_address, details, status_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
         $stmt->execute([$eventType, $carrier, $awb, $orderNo, $admin, $ip, $details, $code]);
+        return true;
     } catch (\Throwable $e) {
-        // Fail open without breaking primary response
+        error_log('Shipping audit write failed: ' . $e->getMessage());
+        return false;
     }
 }
 
@@ -282,36 +303,34 @@ try {
         $pdo = Database::getConnection();
         if ($pdo !== null && !Database::isMockMode()) {
             try {
-                // Ensure shipping_zones table exists
-                $pdo->exec("CREATE TABLE IF NOT EXISTS `shipping_zones` (
-                    `id` INT AUTO_INCREMENT PRIMARY KEY,
-                    `zone_code` VARCHAR(50) NOT NULL UNIQUE,
-                    `zone_name` VARCHAR(150) NOT NULL,
-                    `state_names` TEXT NULL,
-                    `city_names` TEXT NULL,
-                    `pincode_prefixes` VARCHAR(255) NULL,
-                    `base_rate` DECIMAL(10,2) NOT NULL DEFAULT 0.00,
-                    `per_unit_rate` DECIMAL(10,2) NOT NULL DEFAULT 0.00,
-                    `free_threshold` DECIMAL(10,2) NOT NULL DEFAULT 0.00,
-                    `sla` VARCHAR(100) NOT NULL DEFAULT 'Not configured',
-                    `is_active` TINYINT(1) NOT NULL DEFAULT 0,
-                    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+                if (!shippingTableExists($pdo, 'shipping_zones') || !shippingTableExists($pdo, 'shipping_audit_logs')) {
+                    throw new \RuntimeException('Shipping configuration or audit storage is unavailable.');
+                }
+                $isSqlite = $pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite';
+                $upsertSql = $isSqlite
+                    ? "INSERT INTO `shipping_zones` (zone_code, zone_name, city_names, base_rate, per_unit_rate, free_threshold, sla)
+                       VALUES (?, ?, ?, ?, ?, ?, ?)
+                       ON CONFLICT(zone_code) DO UPDATE SET
+                           zone_name = excluded.zone_name,
+                           city_names = excluded.city_names,
+                           base_rate = excluded.base_rate,
+                           per_unit_rate = excluded.per_unit_rate,
+                           free_threshold = excluded.free_threshold,
+                           sla = excluded.sla,
+                           updated_at = CURRENT_TIMESTAMP"
+                    : "INSERT INTO `shipping_zones` (zone_code, zone_name, city_names, base_rate, per_unit_rate, free_threshold, sla)
+                       VALUES (?, ?, ?, ?, ?, ?, ?)
+                       ON DUPLICATE KEY UPDATE
+                           zone_name = VALUES(zone_name),
+                           city_names = VALUES(city_names),
+                           base_rate = VALUES(base_rate),
+                           per_unit_rate = VALUES(per_unit_rate),
+                           free_threshold = VALUES(free_threshold),
+                           sla = VALUES(sla),
+                           updated_at = CURRENT_TIMESTAMP";
+                $upsert = $pdo->prepare($upsertSql);
 
-                $upsert = $pdo->prepare("
-                    INSERT INTO `shipping_zones` (zone_code, zone_name, city_names, base_rate, per_unit_rate, free_threshold, sla)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                    ON DUPLICATE KEY UPDATE
-                        zone_name = VALUES(zone_name),
-                        city_names = VALUES(city_names),
-                        base_rate = VALUES(base_rate),
-                        per_unit_rate = VALUES(per_unit_rate),
-                        free_threshold = VALUES(free_threshold),
-                        sla = VALUES(sla),
-                        updated_at = NOW()
-                ");
-
+                $pdo->beginTransaction();
                 foreach ($ratesInput as $r) {
                     $code = $r['zone_code'];
                     $name = $r['zone_name'];
@@ -324,7 +343,10 @@ try {
                     $upsert->execute([$code, $name, $coverage, $base, $perUnit, $free, $sla]);
                 }
 
-                logShippingAudit($pdo, 'RATE_UPDATE', null, null, null, 'Updated ' . count($ratesInput) . ' shipping freight rate slabs.');
+                if (!logShippingAudit($pdo, 'RATE_UPDATE', null, null, null, 'Updated ' . count($ratesInput) . ' shipping freight rate slabs.')) {
+                    throw new \RuntimeException('Shipping rate audit could not be recorded.');
+                }
+                $pdo->commit();
 
                 echo json_encode([
                     'success' => true,
@@ -332,8 +354,10 @@ try {
                 ]);
                 exit;
             } catch (\Throwable $e) {
-                http_response_code(500);
-                echo json_encode(['success' => false, 'error' => 'Shipping request could not be completed. Please try again shortly.']);
+                if ($pdo->inTransaction()) $pdo->rollBack();
+                error_log('Shipping rate update failed: ' . $e->getMessage());
+                http_response_code(503);
+                echo json_encode(['success' => false, 'error' => 'Shipping rate changes and their audit record could not be saved. No rate changes were kept.']);
                 exit;
             }
         }
@@ -481,30 +505,53 @@ try {
         $pdo = Database::getConnection();
         if ($pdo !== null && !Database::isMockMode()) {
             try {
-                $stmt = $pdo->prepare("
-                    INSERT INTO `shipping_zones` (zone_code, zone_name, state_names, city_names, pincode_prefixes, base_rate, per_unit_rate, free_threshold, sla, is_active)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON DUPLICATE KEY UPDATE
-                        zone_name = VALUES(zone_name),
-                        state_names = VALUES(state_names),
-                        city_names = VALUES(city_names),
-                        pincode_prefixes = VALUES(pincode_prefixes),
-                        base_rate = VALUES(base_rate),
-                        per_unit_rate = VALUES(per_unit_rate),
-                        free_threshold = VALUES(free_threshold),
-                        sla = VALUES(sla),
-                        is_active = VALUES(is_active),
-                        updated_at = NOW()
-                ");
+                if (!shippingTableExists($pdo, 'shipping_zones') || !shippingTableExists($pdo, 'shipping_audit_logs')) {
+                    throw new \RuntimeException('Shipping configuration or audit storage is unavailable.');
+                }
+                $isSqlite = $pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite';
+                $upsertSql = $isSqlite
+                    ? "INSERT INTO `shipping_zones` (zone_code, zone_name, state_names, city_names, pincode_prefixes, base_rate, per_unit_rate, free_threshold, sla, is_active)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       ON CONFLICT(zone_code) DO UPDATE SET
+                           zone_name = excluded.zone_name,
+                           state_names = excluded.state_names,
+                           city_names = excluded.city_names,
+                           pincode_prefixes = excluded.pincode_prefixes,
+                           base_rate = excluded.base_rate,
+                           per_unit_rate = excluded.per_unit_rate,
+                           free_threshold = excluded.free_threshold,
+                           sla = excluded.sla,
+                           is_active = excluded.is_active,
+                           updated_at = CURRENT_TIMESTAMP"
+                    : "INSERT INTO `shipping_zones` (zone_code, zone_name, state_names, city_names, pincode_prefixes, base_rate, per_unit_rate, free_threshold, sla, is_active)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       ON DUPLICATE KEY UPDATE
+                           zone_name = VALUES(zone_name),
+                           state_names = VALUES(state_names),
+                           city_names = VALUES(city_names),
+                           pincode_prefixes = VALUES(pincode_prefixes),
+                           base_rate = VALUES(base_rate),
+                           per_unit_rate = VALUES(per_unit_rate),
+                           free_threshold = VALUES(free_threshold),
+                           sla = VALUES(sla),
+                           is_active = VALUES(is_active),
+                           updated_at = CURRENT_TIMESTAMP";
+                $stmt = $pdo->prepare($upsertSql);
+                $pdo->beginTransaction();
                 $stmt->execute([$zoneCode, $zoneName, $stateNames, $cityNames, $pincodePrefixes, $baseRate, $perUnitRate, $freeThreshold, $sla, $isActive]);
 
-                logShippingAudit($pdo, 'ZONE_UPDATE', null, null, null, "Upserted shipping zone: {$zoneName} ({$zoneCode})");
+                if (!logShippingAudit($pdo, 'ZONE_UPDATE', null, null, null, "Upserted shipping zone: {$zoneName} ({$zoneCode})")) {
+                    throw new \RuntimeException('Shipping zone audit could not be recorded.');
+                }
+                $pdo->commit();
 
                 echo json_encode(['success' => true, 'message' => "Zone {$zoneName} saved successfully."]);
                 exit;
             } catch (\Throwable $e) {
-                http_response_code(500);
-                echo json_encode(['success' => false, 'error' => 'Shipping request could not be completed. Please try again shortly.']);
+                if ($pdo->inTransaction()) $pdo->rollBack();
+                error_log('Shipping zone update failed: ' . $e->getMessage());
+                http_response_code(503);
+                echo json_encode(['success' => false, 'error' => 'Shipping zone changes and their audit record could not be saved. No zone changes were kept.']);
                 exit;
             }
         }
@@ -737,8 +784,7 @@ try {
             exit;
         }
         try {
-            $hasTable = (int)$pdo->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='shipping_exceptions'")->fetchColumn();
-            if ($hasTable < 1) {
+            if (!shippingTableExists($pdo, 'shipping_exceptions') || !shippingTableExists($pdo, 'shipping_audit_logs')) {
                 http_response_code(503);
                 echo json_encode(['success' => false, 'error' => 'Shipping exception table is unavailable; no update was saved.']);
                 exit;
@@ -750,10 +796,15 @@ try {
                 echo json_encode(['success' => false, 'error' => 'Delivery exception was not found.']);
                 exit;
             }
-            $stmt = $pdo->prepare("UPDATE `shipping_exceptions` SET status = ?, resolution_notes = ?, resolved_at = CASE WHEN ?='RESOLVED' THEN NOW() WHEN ? IN ('RE_ATTEMPT_SCHEDULED', 'RTO_IN_TRANSIT') THEN NULL ELSE resolved_at END, updated_at = NOW() WHERE id = ?");
+            $stmt = $pdo->prepare("UPDATE `shipping_exceptions` SET status = ?, resolution_notes = ?, resolved_at = CASE WHEN ?='RESOLVED' THEN CURRENT_TIMESTAMP WHEN ? IN ('RE_ATTEMPT_SCHEDULED', 'RTO_IN_TRANSIT') THEN NULL ELSE resolved_at END, updated_at = CURRENT_TIMESTAMP WHERE id = ?");
+            $pdo->beginTransaction();
             $stmt->execute([$newStatus, $notes, $newStatus, $newStatus, $exceptionId]);
-            logShippingAudit($pdo, 'EXCEPTION_RESOLVE', null, null, null, "Updated Exception #{$exceptionId} status to {$newStatus}.");
+            if (!logShippingAudit($pdo, 'EXCEPTION_RESOLVE', null, null, null, "Updated Exception #{$exceptionId} status to {$newStatus}.")) {
+                throw new \RuntimeException('Shipping exception audit could not be recorded.');
+            }
+            $pdo->commit();
         } catch (\Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
             error_log('Shipping exception update failed: ' . $e->getMessage());
             http_response_code(503);
             echo json_encode(['success' => false, 'error' => 'Delivery exception could not be saved.']);
@@ -825,7 +876,11 @@ try {
             return $value !== false && trim($value) !== '' ? trim($value) : 'Not recorded';
         };
 
-        logShippingAudit($pdo, 'ADDRESS_SHEET_VIEW', $carrier !== '' ? $carrier : null, $tracking !== '' ? $tracking : null, $orderData['order_number'] ?? '', 'Prepared internal address sheet from saved order data. No carrier label or barcode was generated.');
+        if (!logShippingAudit($pdo, 'ADDRESS_SHEET_VIEW', $carrier !== '' ? $carrier : null, $tracking !== '' ? $tracking : null, $orderData['order_number'] ?? '', 'Prepared internal address sheet from saved order data. No carrier label or barcode was generated.')) {
+            http_response_code(503);
+            echo json_encode(['success' => false, 'error' => 'Access could not be recorded in the shipping audit ledger; the internal address sheet was not returned.']);
+            exit;
+        }
 
         echo json_encode([
             'success' => true,

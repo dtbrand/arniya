@@ -6210,6 +6210,73 @@ run_test("Sec61.10: Shipping API validates action, tracking, zone, shipment, and
         && $method['status'] === 405 && ($method['json']['error'] ?? '') === 'method_not_allowed';
 });
 
+run_test("Sec61.10c: Shipping rate, zone, and exception changes roll back when audit persistence fails", function() {
+    $shippingAdmin = ['csrf_token' => 'test-csrf', 'admin_logged_in' => true, 'admin_user' => ['id' => 1, 'name' => 'Test Owner', 'role' => 'super_admin']];
+    $auditTable = "CREATE TABLE shipping_audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, event_type TEXT NOT NULL, carrier TEXT NULL, awb_number TEXT NULL, order_number TEXT NULL, admin_user TEXT NOT NULL, ip_address TEXT NULL, details TEXT NULL, status_code INTEGER DEFAULT 200, created_at TEXT DEFAULT CURRENT_TIMESTAMP)";
+    $rejectAudit = "CREATE TRIGGER reject_shipping_audit BEFORE INSERT ON shipping_audit_logs BEGIN SELECT RAISE(FAIL, 'audit rejected'); END";
+    $rateSetup = [
+        "CREATE TABLE shipping_zones (id INTEGER PRIMARY KEY AUTOINCREMENT, zone_code TEXT NOT NULL UNIQUE, zone_name TEXT NOT NULL, state_names TEXT NULL, city_names TEXT NULL, pincode_prefixes TEXT NULL, base_rate REAL NOT NULL DEFAULT 0, per_unit_rate REAL NOT NULL DEFAULT 0, free_threshold REAL NOT NULL DEFAULT 0, sla TEXT NOT NULL DEFAULT '', is_active INTEGER NOT NULL DEFAULT 0, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)",
+        "INSERT INTO shipping_zones (zone_code, zone_name, city_names, base_rate, per_unit_rate, free_threshold, sla) VALUES ('W', 'Original West', 'Surat', 10, 1, 500, 'Existing')",
+        $auditTable,
+        $rejectAudit,
+    ];
+    $zoneSetup = [
+        $rateSetup[0],
+        "INSERT INTO shipping_zones (zone_code, zone_name, city_names, base_rate, per_unit_rate, free_threshold, sla) VALUES ('W', 'Original West', 'Surat', 10, 1, 500, 'Existing')",
+        $auditTable,
+        $rejectAudit,
+    ];
+    $exceptionSetup = [
+        "CREATE TABLE shipping_exceptions (id INTEGER PRIMARY KEY, status TEXT NOT NULL, resolution_notes TEXT NULL, resolved_at TEXT NULL, updated_at TEXT NULL)",
+        "INSERT INTO shipping_exceptions (id, status, resolution_notes) VALUES (7, 'PENDING', '')",
+        $auditTable,
+        $rejectAudit,
+    ];
+    $rateResult = invoke_endpoint('api/shipping.php', $shippingAdmin, [], [
+        'action' => 'update_rates', 'csrf_token' => 'test-csrf',
+        'rates' => [['zone_code' => 'W', 'zone_name' => 'Changed West', 'coverage' => 'Surat', 'base_rate' => '29.50', 'per_unit_rate' => '2.00', 'free_threshold' => '1000.00', 'sla' => 'Updated']]
+    ], [], $rateSetup, "SELECT zone_name, base_rate, (SELECT COUNT(*) FROM shipping_audit_logs) AS audit_count FROM shipping_zones WHERE zone_code = 'W'");
+    $zoneResult = invoke_endpoint('api/shipping.php', $shippingAdmin, [], [
+        'action' => 'save_zone', 'csrf_token' => 'test-csrf', 'zone_code' => 'W', 'zone_name' => 'Changed West',
+        'state_names' => 'Gujarat', 'city_names' => 'Surat', 'pincode_prefixes' => '39',
+        'base_rate' => '29.50', 'per_unit_rate' => '2.00', 'free_threshold' => '1000.00', 'sla' => 'Updated', 'is_active' => 1,
+    ], [], $zoneSetup, "SELECT zone_name, base_rate, (SELECT COUNT(*) FROM shipping_audit_logs) AS audit_count FROM shipping_zones WHERE zone_code = 'W'");
+    $exceptionResult = invoke_endpoint('api/shipping.php', $shippingAdmin, [], [
+        'action' => 'resolve_exception', 'csrf_token' => 'test-csrf', 'exception_id' => 7, 'status' => 'RESOLVED', 'notes' => 'Customer confirmed delivery'
+    ], [], $exceptionSetup, "SELECT status, resolution_notes, (SELECT COUNT(*) FROM shipping_audit_logs) AS audit_count FROM shipping_exceptions WHERE id = 7");
+    return $rateResult['status'] === 503 && ($rateResult['inspect'][0]['zone_name'] ?? '') === 'Original West'
+        && (float)($rateResult['inspect'][0]['base_rate'] ?? -1) === 10.0 && (int)($rateResult['inspect'][0]['audit_count'] ?? -1) === 0
+        && $zoneResult['status'] === 503 && ($zoneResult['inspect'][0]['zone_name'] ?? '') === 'Original West'
+        && (float)($zoneResult['inspect'][0]['base_rate'] ?? -1) === 10.0 && (int)($zoneResult['inspect'][0]['audit_count'] ?? -1) === 0
+        && $exceptionResult['status'] === 503 && ($exceptionResult['inspect'][0]['status'] ?? '') === 'PENDING'
+        && ($exceptionResult['inspect'][0]['resolution_notes'] ?? '') === '' && (int)($exceptionResult['inspect'][0]['audit_count'] ?? -1) === 0;
+});
+
+run_test("Sec61.10d: Successful shipping mutations and audit records commit together", function() {
+    $shippingAdmin = ['csrf_token' => 'test-csrf', 'admin_logged_in' => true, 'admin_user' => ['id' => 1, 'name' => 'Test Owner', 'role' => 'super_admin']];
+    $auditTable = "CREATE TABLE shipping_audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, event_type TEXT NOT NULL, carrier TEXT NULL, awb_number TEXT NULL, order_number TEXT NULL, admin_user TEXT NOT NULL, ip_address TEXT NULL, details TEXT NULL, status_code INTEGER DEFAULT 200, created_at TEXT DEFAULT CURRENT_TIMESTAMP)";
+    $zoneTable = "CREATE TABLE shipping_zones (id INTEGER PRIMARY KEY AUTOINCREMENT, zone_code TEXT NOT NULL UNIQUE, zone_name TEXT NOT NULL, state_names TEXT NULL, city_names TEXT NULL, pincode_prefixes TEXT NULL, base_rate REAL NOT NULL DEFAULT 0, per_unit_rate REAL NOT NULL DEFAULT 0, free_threshold REAL NOT NULL DEFAULT 0, sla TEXT NOT NULL DEFAULT '', is_active INTEGER NOT NULL DEFAULT 0, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)";
+    $rateResult = invoke_endpoint('api/shipping.php', $shippingAdmin, [], [
+        'action' => 'update_rates', 'csrf_token' => 'test-csrf',
+        'rates' => [['zone_code' => 'W', 'zone_name' => 'West', 'coverage' => 'Surat', 'base_rate' => '29.50', 'per_unit_rate' => '2.00', 'free_threshold' => '1000.00', 'sla' => 'Updated']]
+    ], [], [$zoneTable, $auditTable], "SELECT zone_name, base_rate, (SELECT COUNT(*) FROM shipping_audit_logs WHERE event_type = 'RATE_UPDATE') AS audit_count FROM shipping_zones WHERE zone_code = 'W'");
+    $zoneResult = invoke_endpoint('api/shipping.php', $shippingAdmin, [], [
+        'action' => 'save_zone', 'csrf_token' => 'test-csrf', 'zone_code' => 'W', 'zone_name' => 'West',
+        'state_names' => 'Gujarat', 'city_names' => 'Surat', 'pincode_prefixes' => '39',
+        'base_rate' => '29.50', 'per_unit_rate' => '2.00', 'free_threshold' => '1000.00', 'sla' => 'Updated', 'is_active' => 1,
+    ], [], [$zoneTable, $auditTable], "SELECT zone_name, base_rate, (SELECT COUNT(*) FROM shipping_audit_logs WHERE event_type = 'ZONE_UPDATE') AS audit_count FROM shipping_zones WHERE zone_code = 'W'");
+    $exceptionResult = invoke_endpoint('api/shipping.php', $shippingAdmin, [], [
+        'action' => 'resolve_exception', 'csrf_token' => 'test-csrf', 'exception_id' => 7, 'status' => 'RESOLVED', 'notes' => 'Customer confirmed delivery'
+    ], [], ["CREATE TABLE shipping_exceptions (id INTEGER PRIMARY KEY, status TEXT NOT NULL, resolution_notes TEXT NULL, resolved_at TEXT NULL, updated_at TEXT NULL)", "INSERT INTO shipping_exceptions (id, status) VALUES (7, 'PENDING')", $auditTable], "SELECT status, resolution_notes, resolved_at, (SELECT COUNT(*) FROM shipping_audit_logs WHERE event_type = 'EXCEPTION_RESOLVE') AS audit_count FROM shipping_exceptions WHERE id = 7");
+    return $rateResult['status'] === 200 && ($rateResult['json']['success'] ?? false) === true
+        && ($rateResult['inspect'][0]['zone_name'] ?? '') === 'West' && (float)($rateResult['inspect'][0]['base_rate'] ?? 0) === 29.5 && (int)($rateResult['inspect'][0]['audit_count'] ?? 0) === 1
+        && $zoneResult['status'] === 200 && ($zoneResult['json']['success'] ?? false) === true
+        && ($zoneResult['inspect'][0]['zone_name'] ?? '') === 'West' && (float)($zoneResult['inspect'][0]['base_rate'] ?? 0) === 29.5 && (int)($zoneResult['inspect'][0]['audit_count'] ?? 0) === 1
+        && $exceptionResult['status'] === 200 && ($exceptionResult['json']['success'] ?? false) === true
+        && ($exceptionResult['inspect'][0]['status'] ?? '') === 'RESOLVED' && ($exceptionResult['inspect'][0]['resolution_notes'] ?? '') === 'Customer confirmed delivery'
+        && !empty($exceptionResult['inspect'][0]['resolved_at']) && (int)($exceptionResult['inspect'][0]['audit_count'] ?? 0) === 1;
+});
+
 run_test("Sec61.10a: Shipping rate matrix validates visible required fields before sending", function() {
     $ui = (string)file_get_contents(__DIR__ . '/../admin/shipping/rates.php');
     $saveFunction = strstr($ui, 'function saveShippingRateMatrix()');

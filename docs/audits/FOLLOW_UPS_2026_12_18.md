@@ -617,3 +617,18 @@
 - The audit also found stale inventory report wording that could imply recorded receipt costs already produced a current-stock valuation. The inventory page, navigation, and CSV now distinguish receipt unit costs from current stock cost value and listed-price estimates. The live report does not convert receipt costs into a stock valuation without opening-stock and movement reconciliation.
 - Added a rerunnable MySQL candidate migration check for the ledger, self-reference constraint, permission catalog, and Admin grant. No production database was migrated in this work.
 - Validation: operating-expense ledger suite (18/18), API security suite (359/359, including the authorized create path), reports suite (270/270), Admin security suite (1,292/1,292), comprehensive suite (388/388), PHPUnit (263 tests / 1,655 assertions), PHPStan (0 errors), admin page smoke test (168 pages / 0 failures), changed-file PHP lint, inline JavaScript syntax, Prettier workflow check, and `git diff --check`. MySQL migration idempotency runs in candidate CI after push.
+
+## 426. Expose every supported Revenue & P&L date range
+
+- Revenue & P&L accepted `yesterday`, `last_month`, and `ytd` in the report/export path, but the visible date controls exposed only five of the eight supported ranges. Added all three missing options and marked each selected option consistently with the current filter.
+- The shared report pill group now wraps within its available width, and each range button has a 36px minimum height for mobile touch use.
+- Added a regression that compares the page controls to the backend allowlist exactly and checks the responsive wrapping/touch-target rules.
+- Validation: reports suite (272/272), PHP lint for changed PHP files, and `git diff --check` passed. No report data was changed.
+
+## 427. Commit shipping mutations only when their audit records persist
+
+- Shipping rate, geographic-zone, and delivery-exception mutations previously returned success when `shipping_audit_logs` insert failed. They now write the mutation and required audit event inside one transaction, roll back on audit failure, and return HTTP 503 with a clear no-change result.
+- The rates endpoint no longer creates `shipping_zones` through runtime DDL, which could implicitly commit before the audit transaction. It requires the migration-owned zone and audit tables to be present. Table checks support MySQL and isolated SQLite verification.
+- Access to an internal address sheet now also fails closed when its audit event cannot be recorded, so sensitive order address data is not returned without an access record.
+- Added isolated SQLite endpoint regressions for failed-audit rollback and successful mutation/audit pairing across all three shipping settings and exception writes.
+- Validation: API security suite (361/361), shipping admin suite (113/113), reports suite (272/272), comprehensive application suite (388/388), PHPUnit (263 tests / 1,655 assertions), PHPStan (0 errors at 512 MB), changed-file PHP lint, and `git diff --check` passed. No production shipping records were changed.

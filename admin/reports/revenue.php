@@ -104,9 +104,12 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                     <div class="dt-report-pill-group">
                         <button type="button" class="dt-report-pill <?= $range === 'all' ? 'active' : '' ?>" data-range="all">All Time</button>
                         <button type="button" class="dt-report-pill <?= $range === 'today' ? 'active' : '' ?>" data-range="today">Today</button>
+                        <button type="button" class="dt-report-pill <?= $range === 'yesterday' ? 'active' : '' ?>" data-range="yesterday">Yesterday</button>
                         <button type="button" class="dt-report-pill <?= $range === '7d' ? 'active' : '' ?>" data-range="7d">Last 7 Days</button>
                         <button type="button" class="dt-report-pill <?= $range === '30d' ? 'active' : '' ?>" data-range="30d">Last 30 Days</button>
                         <button type="button" class="dt-report-pill <?= $range === 'mtd' ? 'active' : '' ?>" data-range="mtd">This Month</button>
+                        <button type="button" class="dt-report-pill <?= $range === 'last_month' ? 'active' : '' ?>" data-range="last_month">Last Month</button>
+                        <button type="button" class="dt-report-pill <?= $range === 'ytd' ? 'active' : '' ?>" data-range="ytd">This Year (YTD)</button>
                     </div>
                 </div>
                 <div class="dt-report-toolbar-right">
