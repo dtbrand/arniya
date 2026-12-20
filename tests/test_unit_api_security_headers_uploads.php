@@ -4166,6 +4166,54 @@ run_test("Sec55.4f5: Content deletion and publishing use dedicated permissions",
         && str_contains($contentApi, "default => 'edit storefront content and merchandising'");
 });
 
+run_test("Sec55.4f5a0: Banner toggle and deletion reject malformed or stale IDs", function() {
+    $session = [
+        'admin_logged_in' => true,
+        'admin_user' => ['id' => 1, 'role' => 'super_admin'],
+        'csrf_token' => 'test-csrf'
+    ];
+    $schema = [
+        'CREATE TABLE banners (id INTEGER PRIMARY KEY, title TEXT, status TEXT, updated_at TEXT)',
+        "INSERT INTO banners VALUES (1,'First Banner','active',NULL),(2,'Second Banner','inactive',NULL)"
+    ];
+    $missingToggle = invoke_endpoint('api/content.php', $session, [], [
+        'action' => 'toggle_banner', 'id' => 9, 'csrf_token' => 'test-csrf'
+    ], [], $schema, 'SELECT id,status FROM banners ORDER BY id');
+    $validToggle = invoke_endpoint('api/content.php', $session, [], [
+        'action' => 'toggle_banner', 'id' => 1, 'csrf_token' => 'test-csrf'
+    ], [], $schema, 'SELECT id,status FROM banners ORDER BY id');
+    $malformedToggle = invoke_endpoint('api/content.php', $session, [], [
+        'action' => 'toggle_banner', 'id' => '1suffix', 'csrf_token' => 'test-csrf'
+    ], [], $schema, 'SELECT id,status FROM banners ORDER BY id');
+    $missingDelete = invoke_endpoint('api/content.php', $session, [], [
+        'action' => 'delete_banner', 'id' => 9, 'csrf_token' => 'test-csrf'
+    ], [], $schema, 'SELECT id,status FROM banners ORDER BY id');
+    $validDelete = invoke_endpoint('api/content.php', $session, [], [
+        'action' => 'delete_banner', 'id' => 2, 'csrf_token' => 'test-csrf'
+    ], [], $schema, 'SELECT id,status FROM banners ORDER BY id');
+    $malformedDelete = invoke_endpoint('api/content.php', $session, [], [
+        'action' => 'delete_banner', 'id' => ['2'], 'csrf_token' => 'test-csrf'
+    ], [], $schema);
+    $oversizedToggle = invoke_endpoint('api/content.php', $session, [], [
+        'action' => 'toggle_banner', 'id' => '2147483648', 'csrf_token' => 'test-csrf'
+    ], [], $schema);
+    return $missingToggle['status'] === 404
+        && ($missingToggle['json']['success'] ?? true) === false
+        && count($missingToggle['inspect'] ?? []) === 2
+        && $validToggle['status'] === 200
+        && ($validToggle['json']['status'] ?? '') === 'inactive'
+        && ($validToggle['inspect'][0]['status'] ?? '') === 'inactive'
+        && $malformedToggle['status'] === 400
+        && ($malformedToggle['inspect'][0]['status'] ?? '') === 'active'
+        && $missingDelete['status'] === 404
+        && count($missingDelete['inspect'] ?? []) === 2
+        && $validDelete['status'] === 200
+        && count($validDelete['inspect'] ?? []) === 1
+        && (int)($validDelete['inspect'][0]['id'] ?? 0) === 1
+        && $malformedDelete['status'] === 400
+        && $oversizedToggle['status'] === 400;
+});
+
 run_test("Sec55.4f5a: CMS page edits require edit permission, stable IDs, and strict create conflict handling", function() {
     $session = [
         'admin_logged_in' => true,
@@ -4334,6 +4382,9 @@ run_test("Sec55.4f5b1: Homepage section toggle validates visibility and rejects 
     $malformedId = invoke_endpoint('api/content.php', $session, [], [
         'action' => 'toggle_section', 'id' => '2garbage', 'is_active' => 1, 'csrf_token' => 'test-csrf'
     ], [], $schema);
+    $oversizedId = invoke_endpoint('api/content.php', $session, [], [
+        'action' => 'toggle_section', 'id' => '2147483648', 'is_active' => 1, 'csrf_token' => 'test-csrf'
+    ], [], $schema);
     return $missing['status'] === 404
         && ($missing['json']['success'] ?? true) === false
         && (int)($missing['inspect'][0]['is_active'] ?? -1) === 0
@@ -4342,7 +4393,8 @@ run_test("Sec55.4f5b1: Homepage section toggle validates visibility and rejects 
         && (int)($updated['inspect'][0]['is_active'] ?? 0) === 1
         && $invalidState['status'] === 400
         && (int)($invalidState['inspect'][0]['is_active'] ?? 0) === 0
-        && $malformedId['status'] === 400;
+        && $malformedId['status'] === 400
+        && $oversizedId['status'] === 400;
 });
 
 run_test("Sec55.4f6: Catalog staff cannot delete category records", function() {

@@ -752,3 +752,15 @@
 - The `toggle_section` API cast any submitted ID to an integer and used truthiness for visibility. It could report success when a stale ID matched no row, and malformed values could be silently converted into a visibility change.
 - The endpoint now validates bounded integer IDs and explicit boolean visibility values. It locks the saved row in a transaction on MySQL, returns 404 when the row is missing, checks write execution, and uses portable `CURRENT_TIMESTAMP` syntax.
 - Added isolated SQLite endpoint checks for a valid update, a stale ID, malformed ID, and invalid visibility value. Validation: API Security suite (370/370), PHPStan (477 files, 0 errors), changed-file PHP lint, and `git diff --check`.
+
+## 448. Reject malformed and stale banner mutations
+
+- Banner toggle and delete actions cast submitted IDs directly to integers, which could convert malformed input into a different target ID. They also read and wrote without locking the selected row, and toggle timestamps used MySQL-only syntax.
+- Both actions now accept only bounded positive integer IDs, lock existing records in a transaction on MySQL, return 404 for stale IDs, check write outcomes, and use portable `CURRENT_TIMESTAMP` syntax. The isolated SQLite endpoint regression covers valid toggle/delete operations, malformed and oversized IDs, and missing records.
+- Validation: API Security suite (371/371), PHPStan (477 files, 0 errors), changed-file PHP lint, and `git diff --check`.
+
+## 449. Enforce the integer limit on homepage section ID strings
+
+- The homepage section toggle accepted numeric string IDs with up to ten digits but applied the database integer limit only to native integer inputs. A string above the supported ID range could therefore pass validation.
+- Numeric strings now pass through integer validation and the same 2,147,483,647 upper bound as native integers. Added an oversized-string regression alongside the banner mutation checks.
+- Validation: API Security suite (371/371), PHPStan (477 files, 0 errors), changed-file PHP lint, and `git diff --check`.

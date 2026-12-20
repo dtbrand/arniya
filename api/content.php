@@ -181,40 +181,76 @@ if ($method === 'POST' || $method === 'PUT' || $method === 'DELETE') {
                 exit;
 
             case 'toggle_banner':
-                $bid = (int)($postData['id'] ?? 0);
-                if ($bid <= 0) {
+                $rawBannerId = $postData['id'] ?? 0;
+                $bannerId = is_int($rawBannerId)
+                    ? $rawBannerId
+                    : (is_string($rawBannerId) && preg_match('/^[1-9][0-9]{0,9}$/D', $rawBannerId)
+                        ? filter_var($rawBannerId, FILTER_VALIDATE_INT)
+                        : false);
+                if ($bannerId === false || $bannerId <= 0 || $bannerId > 2147483647) {
                     http_response_code(400);
                     echo json_encode(['success' => false, 'message' => 'Valid banner ID required.']);
                     exit;
                 }
-                $cur = $pdo->prepare("SELECT status FROM banners WHERE id = ? LIMIT 1");
-                $cur->execute([$bid]);
-                $row = $cur->fetch(\PDO::FETCH_ASSOC);
-                if (!$row) {
-                    http_response_code(404);
-                    echo json_encode(['success' => false, 'message' => 'Banner not found.']);
-                    exit;
+                $bid = $bannerId;
+                $pdo->beginTransaction();
+                try {
+                    $lockSuffix = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+                    $cur = $pdo->prepare('SELECT status FROM banners WHERE id = ? LIMIT 1' . $lockSuffix);
+                    $cur->execute([$bid]);
+                    $row = $cur->fetch(PDO::FETCH_ASSOC);
+                    if (!$row) {
+                        $pdo->rollBack();
+                        http_response_code(404);
+                        echo json_encode(['success' => false, 'message' => 'Banner not found.']);
+                        exit;
+                    }
+                    $next = $row['status'] === 'active' ? 'inactive' : 'active';
+                    $updateBanner = $pdo->prepare('UPDATE banners SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?');
+                    if (!$updateBanner->execute([$next, $bid]) || $updateBanner->rowCount() !== 1) {
+                        throw new \RuntimeException('Banner status update failed.');
+                    }
+                    $pdo->commit();
+                } catch (\Throwable $error) {
+                    if ($pdo->inTransaction()) $pdo->rollBack();
+                    throw $error;
                 }
-                $next = $row['status'] === 'active' ? 'inactive' : 'active';
-                $pdo->prepare("UPDATE banners SET status = ?, updated_at = NOW() WHERE id = ?")->execute([$next, $bid]);
                 echo json_encode(['success' => true, 'id' => $bid, 'status' => $next, 'message' => 'Banner status set to ' . $next . '.']);
                 exit;
 
             case 'delete_banner':
-                $bid = (int)($postData['id'] ?? 0);
-                if ($bid <= 0) {
+                $rawBannerId = $postData['id'] ?? 0;
+                $bannerId = is_int($rawBannerId)
+                    ? $rawBannerId
+                    : (is_string($rawBannerId) && preg_match('/^[1-9][0-9]{0,9}$/D', $rawBannerId)
+                        ? filter_var($rawBannerId, FILTER_VALIDATE_INT)
+                        : false);
+                if ($bannerId === false || $bannerId <= 0 || $bannerId > 2147483647) {
                     http_response_code(400);
                     echo json_encode(['success' => false, 'message' => 'Valid banner ID required.']);
                     exit;
                 }
-                $bannerExists = $pdo->prepare('SELECT id FROM banners WHERE id = ? LIMIT 1');
-                $bannerExists->execute([$bid]);
-                if (!$bannerExists->fetchColumn()) {
-                    http_response_code(404);
-                    echo json_encode(['success' => false, 'message' => 'Banner not found. It may already have been removed.']);
-                    exit;
+                $bid = $bannerId;
+                $pdo->beginTransaction();
+                try {
+                    $lockSuffix = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+                    $bannerExists = $pdo->prepare('SELECT id FROM banners WHERE id = ? LIMIT 1' . $lockSuffix);
+                    $bannerExists->execute([$bid]);
+                    if ($bannerExists->fetchColumn() === false) {
+                        $pdo->rollBack();
+                        http_response_code(404);
+                        echo json_encode(['success' => false, 'message' => 'Banner not found. It may already have been removed.']);
+                        exit;
+                    }
+                    $deleteBanner = $pdo->prepare('DELETE FROM banners WHERE id = ?');
+                    if (!$deleteBanner->execute([$bid]) || $deleteBanner->rowCount() !== 1) {
+                        throw new \RuntimeException('Banner deletion failed.');
+                    }
+                    $pdo->commit();
+                } catch (\Throwable $error) {
+                    if ($pdo->inTransaction()) $pdo->rollBack();
+                    throw $error;
                 }
-                $pdo->prepare("DELETE FROM banners WHERE id = ?")->execute([$bid]);
                 echo json_encode(['success' => true, 'id' => $bid, 'message' => 'Banner deleted from database.']);
                 exit;
 
@@ -271,13 +307,17 @@ if ($method === 'POST' || $method === 'PUT' || $method === 'DELETE') {
 
             case 'toggle_section':
                 $rawSectionId = $postData['id'] ?? 0;
-                if (!(is_int($rawSectionId) && $rawSectionId > 0 && $rawSectionId <= 2147483647)
-                    && !(is_string($rawSectionId) && preg_match('/^[1-9][0-9]{0,9}$/D', $rawSectionId))) {
+                $sectionId = is_int($rawSectionId)
+                    ? $rawSectionId
+                    : (is_string($rawSectionId) && preg_match('/^[1-9][0-9]{0,9}$/D', $rawSectionId)
+                        ? filter_var($rawSectionId, FILTER_VALIDATE_INT)
+                        : false);
+                if ($sectionId === false || $sectionId <= 0 || $sectionId > 2147483647) {
                     http_response_code(400);
                     echo json_encode(['success' => false, 'message' => 'Valid section ID required.']);
                     exit;
                 }
-                $sid = (int)$rawSectionId;
+                $sid = $sectionId;
                 $rawIsActive = $postData['is_active'] ?? null;
                 if (!in_array($rawIsActive, [true, false, 0, 1, '0', '1'], true)) {
                     http_response_code(400);
