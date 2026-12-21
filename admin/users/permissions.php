@@ -26,11 +26,28 @@ $current_subnav = "permissions";
 
 $roles = $secManager->getRoles();
 $roleCountsAreLive = ($secManager->getReadStatus('roles') === 'database');
-$currentRoleSlug = strtolower(trim((string)($_GET['role'] ?? 'admin')));
 $roleSlugs = array_column($roles, 'slug');
-if (!in_array($currentRoleSlug, $roleSlugs, true)) {
-    $currentRoleSlug = 'admin';
-}
+$invalidRoleFilter = false;
+$readRoleFilter = static function (array $query, array $allowedSlugs, bool &$invalid): string {
+    if (!array_key_exists('role', $query)) {
+        return 'admin';
+    }
+
+    $value = $query['role'];
+    if (!is_string($value) || strlen($value) > 64) {
+        $invalid = true;
+        return 'admin';
+    }
+
+    $value = strtolower(trim($value));
+    if (!in_array($value, $allowedSlugs, true)) {
+        $invalid = true;
+        return 'admin';
+    }
+
+    return $value;
+};
+$currentRoleSlug = $readRoleFilter($_GET, $roleSlugs, $invalidRoleFilter);
 
 $modules = AdminSecurityManager::MODULES;
 $actions = AdminSecurityManager::ACTIONS;
@@ -93,6 +110,10 @@ $canEditPermissions = $isSuper && $currentRoleSlug !== 'super_admin' && $permiss
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+
+            <?php if ($invalidRoleFilter): ?>
+            <div role="status" style="margin:0 0 16px;padding:12px 14px;border:1px solid #FDE68A;border-radius:8px;background:#FFFBEB;color:#713F12;font-weight:600;">The requested role was invalid and the matrix was reset to the Admin role.</div>
+            <?php endif; ?>
             
             <div class="adm-page-head">
                 <div class="adm-page-title-group">

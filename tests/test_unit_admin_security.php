@@ -515,8 +515,10 @@ it("Formula injection sanitization leaves normal text unchanged", AdminSecurityM
 echo "\n--- 7B. Admin Audit Filter Input Normalization ---\n";
 $securityEventsPath = dirname(__DIR__) . '/admin/users/security-events.php';
 $loginAuditPath = dirname(__DIR__) . '/admin/users/login-audit.php';
+$permissionPagePath = dirname(__DIR__) . '/admin/users/permissions.php';
 $securityEventsSource = (string)file_get_contents($securityEventsPath);
 $loginAuditSource = (string)file_get_contents($loginAuditPath);
+$permissionPageSource = (string)file_get_contents($permissionPagePath);
 $extractClosure = static function (string $source, string $assignment): ?Closure {
     $start = strpos($source, $assignment . ' = static function');
     if ($start === false) return null;
@@ -554,6 +556,15 @@ $_GET = [];
 it('Login audit exposes the persisted rate_limited status in its allowlist and selector', str_contains($loginAuditSource, "'user_not_found', 'rate_limited'") && str_contains($loginAuditSource, 'option value="rate_limited"'));
 it('Security event filters are server-side allowlisted', str_contains($securityEventsSource, "'all', 'auth', 'security_policy'") && str_contains($securityEventsSource, "['all', 'info', 'warning', 'critical']"));
 it('Both user audit pages clamp valid page numbers to the available page count', str_contains($securityEventsSource, '$eventPage = min($eventPage, $eventPages)') && str_contains($loginAuditSource, '$auditPage = min($auditPage, $loginPages)'));
+$permissionReadRole = $extractClosure($permissionPageSource, '$readRoleFilter');
+it('Permission matrix role selection has an executable scalar-safe normalizer', $permissionReadRole instanceof Closure);
+if ($permissionReadRole instanceof Closure) {
+    $validPermissionRole = false;
+    $invalidPermissionRole = false;
+    it('Permission matrix rejects array and unknown role values without coercion', $permissionReadRole(['role' => ['admin']], ['admin', 'manager'], $invalidPermissionRole) === 'admin' && $invalidPermissionRole && $permissionReadRole(['role' => 'owner'], ['admin', 'manager'], $invalidPermissionRole) === 'admin' && $invalidPermissionRole);
+    it('Permission matrix preserves a supported role slug', $permissionReadRole(['role' => 'manager'], ['admin', 'manager'], $validPermissionRole) === 'manager' && !$validPermissionRole);
+}
+it('Permission matrix visibly reports invalid role filters and avoids direct raw GET string casts', str_contains($permissionPageSource, '$invalidRoleFilter') && str_contains($permissionPageSource, 'role was invalid') && !str_contains($permissionPageSource, "(string)\$_GET['role']"));
 
 // ── TEST GROUP 8: ADMIN UI PAGES INTEGRITY & LINT CHECK ──
 echo "\n--- 8. Admin UI Pages Integrity & Guard Verification ---\n";

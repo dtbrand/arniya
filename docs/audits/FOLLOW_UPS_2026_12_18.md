@@ -1034,3 +1034,9 @@
 - Catalog and security audit pages fetched only the latest 500 events and then filtered them in memory. Older matching entries were hidden once newer unrelated events exceeded that cap. Neither page had navigation to reach all matching records, and storage failures appeared as empty histories.
 - Moved catalog and security-domain filtering into `AuditManager::getLogs()`, use the full matching total and 25-row pages, added Previous/Next navigation, and show a distinct unavailable state. The security and catalog filters now preserve their selection as users navigate.
 - Validation: Audit suite (135/135), Admin Security suite (1,308/1,308), syntax checks for all changed PHP files, and `git diff --check` passed.
+
+## 495. Reject malformed role selectors in the permissions matrix
+
+- The role-permission page cast `role` directly to a string. A request such as `role[]=admin` could emit an array-to-string warning, while an unsupported role silently displayed the Admin matrix.
+- Role selection now accepts only bounded scalar slugs present in the loaded role list. Invalid values fall back safely to Admin and show a visible notice. Added executable regression checks for array, unsupported, and valid role values.
+- Validation: Admin Security suite (1,312/1,312), syntax checks for the permissions page and test, and `git diff --check` passed.
