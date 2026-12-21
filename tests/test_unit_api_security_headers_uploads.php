@@ -1991,6 +1991,31 @@ run_test("Sec55.4r16a: Reports API validates filter shapes and caps product row 
         && str_contains($api, 'min(500, (int)$_GET[\'limit\'])');
 });
 
+run_test("Sec55.4r16b: Reports reject unsupported action-specific enum filters and keep supported values", function() {
+    $superAdmin = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin']];
+    $invalidOrders = invoke_endpoint('api/reports.php', $superAdmin, ['action' => 'orders', 'status' => 'unknown']);
+    $invalidSales = invoke_endpoint('api/reports.php', $superAdmin, ['action' => 'sales', 'channel' => 'unknown']);
+    $invalidCustomers = invoke_endpoint('api/reports.php', $superAdmin, ['action' => 'customers', 'role' => 'unknown']);
+    $invalidRoleDetail = invoke_endpoint('api/reports.php', $superAdmin, ['action' => 'role_detail', 'role' => 'customer']);
+    $invalidExport = invoke_endpoint('api/reports.php', $superAdmin, ['action' => 'export', 'type' => 'orders', 'status' => 'unknown']);
+    $validOrders = invoke_endpoint('api/reports.php', $superAdmin, ['action' => 'orders', 'status' => 'RETURNED']);
+    $validSales = invoke_endpoint('api/reports.php', $superAdmin, ['action' => 'sales', 'channel' => 'RETAIL']);
+    $validCustomers = invoke_endpoint('api/reports.php', $superAdmin, ['action' => 'customers', 'role' => 'CUSTOMER']);
+    $validRoleDetail = invoke_endpoint('api/reports.php', $superAdmin, ['action' => 'role_detail', 'role' => 'RESELLER']);
+    $validExport = invoke_endpoint('api/reports.php', $superAdmin, ['action' => 'export', 'type' => 'customers', 'role' => 'CUSTOMER']);
+    foreach ([$invalidOrders, $invalidSales, $invalidCustomers, $invalidRoleDetail, $invalidExport] as $invalid) {
+        if ($invalid['status'] !== 400 || ($invalid['json']['error'] ?? '') !== 'invalid_report_filter') return false;
+    }
+    foreach ([$validOrders, $validSales, $validCustomers, $validRoleDetail, $validExport] as $valid) {
+        if (($valid['json']['error'] ?? '') === 'invalid_report_filter') return false;
+    }
+    return ($invalidOrders['json']['field'] ?? '') === 'status'
+        && ($invalidSales['json']['field'] ?? '') === 'channel'
+        && ($invalidCustomers['json']['field'] ?? '') === 'role'
+        && ($invalidRoleDetail['json']['field'] ?? '') === 'role'
+        && ($invalidExport['json']['field'] ?? '') === 'status';
+});
+
 run_test("Sec55.4r17: Admin customer address saves commit with non-PII audit data", function() {
     $api = (string)file_get_contents(__DIR__ . '/../api/customer_addresses.php');
     $auth = (string)file_get_contents(__DIR__ . '/../src/Auth.php');
@@ -4007,6 +4032,20 @@ run_test("Sec55.4z14: Coupon admin actions reject malformed field types", functi
         && $update['status'] === 400
         && $delete['status'] === 400
         && $list['status'] === 400;
+});
+run_test("Sec55.4z14f: Coupon list filters reject unsupported enums and accept supported or empty filters", function() {
+    $invalidStatus = invoke_endpoint('api/coupons.php', null, ['action' => 'get_all', 'status' => 'paused']);
+    $invalidChannel = invoke_endpoint('api/coupons.php', null, ['action' => 'get_all', 'channel' => 'affiliate']);
+    $validFilters = invoke_endpoint('api/coupons.php', null, ['action' => 'get_all', 'status' => 'ACTIVE', 'channel' => 'RETAILER']);
+    $emptyFilters = invoke_endpoint('api/coupons.php', null, ['action' => 'get_all', 'status' => '', 'channel' => '']);
+    return $invalidStatus['status'] === 400
+        && ($invalidStatus['json']['error'] ?? '') === 'invalid_filter'
+        && ($invalidStatus['json']['field'] ?? '') === 'status'
+        && $invalidChannel['status'] === 400
+        && ($invalidChannel['json']['error'] ?? '') === 'invalid_filter'
+        && ($invalidChannel['json']['field'] ?? '') === 'channel'
+        && $validFilters['status'] === 401
+        && $emptyFilters['status'] === 401;
 });
 run_test("Sec55.4z14a: Coupon actions require their intended HTTP methods", function() {
     $createGet = invoke_endpoint('api/coupons.php', null, ['action' => 'create', 'code' => 'SAVE10']);

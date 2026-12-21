@@ -16,9 +16,11 @@ require_once $__dtg;
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/ContentManager.php';
 require_once __DIR__ . '/_require_live_content_storage.php';
+require_once __DIR__ . '/../../src/AdminInput.php';
 
 use DTBrand\Database;
 use DTBrand\ContentManager;
+use DTBrand\AdminInput;
 
 $page_title = "Store Announcements & Marquee Studio";
 $active_nav = "marketing";
@@ -26,11 +28,19 @@ $active_subnav = "announcements";
 
 $message = '';
 $error = '';
+$announcementActions = ['create_announcement', 'update_announcement', 'delete_announcement', 'toggle_status'];
+$announcementPlacements = ['topbar', 'cart_drawer', 'checkout'];
+$announcementStatuses = ['active', 'inactive'];
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $action = trim((string)($_POST['action'] ?? ''));
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && array_filter($_POST, static fn($value): bool => !is_string($value)) !== []) {
+    $error = 'Invalid form data. Submit each field as a single value and try again.';
+} elseif ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $rawAction = $_POST['action'] ?? null;
+    $action = is_string($rawAction) ? trim($rawAction) : '';
 
-    if ($action === 'create_announcement') {
+    if (!in_array($action, $announcementActions, true)) {
+        $error = 'Unsupported announcement action. Reload the page and try again.';
+    } elseif ($action === 'create_announcement') {
         $data = [
             'title' => trim((string)($_POST['title'] ?? '')),
             'message' => trim((string)($_POST['message'] ?? '')),
@@ -43,7 +53,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'status' => trim((string)($_POST['status'] ?? 'active')),
         ];
 
-        if ($data['message'] === '') {
+        if (!in_array($data['placement'], $announcementPlacements, true)) {
+            $error = 'Choose a supported announcement placement.';
+        } elseif (!in_array($data['status'], $announcementStatuses, true)) {
+            $error = 'Choose a supported announcement status.';
+        } elseif ($data['message'] === '') {
             $error = "Announcement text is required.";
         } else {
             $newId = ContentManager::createAnnouncement($data);
@@ -54,7 +68,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
     } elseif ($action === 'update_announcement') {
-        $id = (int)($_POST['id'] ?? 0);
+        $id = AdminInput::positiveId($_POST['id'] ?? null);
         $data = [
             'title' => trim((string)($_POST['title'] ?? '')),
             'message' => trim((string)($_POST['message'] ?? '')),
@@ -67,21 +81,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'status' => trim((string)($_POST['status'] ?? 'active')),
         ];
 
-        if ($id > 0 && $data['message'] !== '') {
+        if ($id === null) {
+            $error = 'A valid announcement ID is required before updating it.';
+        } elseif (!in_array($data['placement'], $announcementPlacements, true)) {
+            $error = 'Choose a supported announcement placement.';
+        } elseif (!in_array($data['status'], $announcementStatuses, true)) {
+            $error = 'Choose a supported announcement status.';
+        } elseif ($data['message'] !== '') {
             if (ContentManager::updateAnnouncement($id, $data)) $message = "Announcement #{$id} updated successfully!";
             else $error = "Announcement #{$id} could not be updated.";
+        } else {
+            $error = 'Announcement text is required before saving.';
         }
     } elseif ($action === 'delete_announcement') {
-        $id = (int)($_POST['id'] ?? 0);
-        if ($id > 0) {
+        $id = AdminInput::positiveId($_POST['id'] ?? null);
+        if ($id !== null) {
             if (ContentManager::deleteAnnouncement($id)) $message = "Announcement #{$id} deleted.";
             else $error = "Announcement #{$id} could not be deleted.";
+        } else {
+            $error = 'A valid announcement ID is required before deleting it.';
         }
     } elseif ($action === 'toggle_status') {
-        $id = (int)($_POST['id'] ?? 0);
-        $current = trim((string)($_POST['current_status'] ?? 'active'));
-        $newStatus = ($current === 'active') ? 'inactive' : 'active';
-        if ($id > 0) {
+        $id = AdminInput::positiveId($_POST['id'] ?? null);
+        $rawCurrentStatus = $_POST['current_status'] ?? null;
+        $current = is_string($rawCurrentStatus) ? trim($rawCurrentStatus) : '';
+        if ($id === null) {
+            $error = 'A valid announcement ID is required before changing its status.';
+        } elseif (!in_array($current, $announcementStatuses, true)) {
+            $error = 'Choose a supported announcement status before changing it.';
+        } else {
+            $newStatus = ($current === 'active') ? 'inactive' : 'active';
             if (ContentManager::updateAnnouncement($id, ['status' => $newStatus])) $message = "Announcement #{$id} status changed to {$newStatus}.";
             else $error = "Announcement #{$id} status could not be changed.";
         }
@@ -185,6 +214,9 @@ $activeAnnouncements = array_filter($announcements, fn($a) => ($a['status'] ?? '
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
                     <span><?php echo htmlspecialchars($message); ?></span>
                 </div>
+            <?php endif; ?>
+            <?php if (!empty($error)): ?>
+                <div role="alert" style="background:#FEF2F2;border:1px solid #FCA5A5;color:#B91C1C;padding:10px 14px;border-radius:8px;margin-bottom:14px;font-weight:700;font-size:13px;"><?php echo htmlspecialchars($error, ENT_QUOTES, 'UTF-8'); ?></div>
             <?php endif; ?>
 
             <div class="adm-page-head" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">

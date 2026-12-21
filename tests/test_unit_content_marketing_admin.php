@@ -1127,6 +1127,24 @@ assertTest(str_contains($homepageAdminSource, "\$homepageActions = ['create_sect
     && str_contains($homepageAdminSource, 'array_key_exists(\'is_active\', $_POST)')
     && str_contains($homepageAdminSource, 'Invalid form data. Submit each field as a single value and try again.'),
     'Homepage actions reject malformed scalar fields before casts while retaining the validated order array and safe visibility values');
+$announcementPostShapeGuard = strpos($announcementAdminPage, "array_filter(\$_POST, static fn(\$value): bool => !is_string(\$value)) !== []");
+$announcementActionRead = strpos($announcementAdminPage, "\$rawAction = \$_POST['action'] ?? null;");
+assertTest($announcementPostShapeGuard !== false && $announcementActionRead !== false && $announcementPostShapeGuard < $announcementActionRead
+    && str_contains($announcementAdminPage, "\$announcementActions = ['create_announcement', 'update_announcement', 'delete_announcement', 'toggle_status']")
+    && str_contains($announcementAdminPage, "\$announcementStatuses = ['active', 'inactive']")
+    && str_contains($announcementAdminPage, "\$announcementPlacements = ['topbar', 'cart_drawer', 'checkout']")
+    && substr_count($announcementAdminPage, "AdminInput::positiveId(\$_POST['id'] ?? null)") === 3
+    && !str_contains($announcementAdminPage, "(int)(\$_POST['id'] ?? 0)"),
+    'Announcement writes guard POST scalar shapes, allowlist actions/status/placement, and validate IDs before CRUD');
+$seoPostShapeGuard = strpos($seoAdminSource, "array_filter(\$_POST, static fn(\$value): bool => !is_string(\$value)) !== []");
+$seoActionRead = strpos($seoAdminSource, "\$rawAction = \$_POST['action'] ?? null;");
+$seoPostRouteRead = strpos($seoAdminSource, "\$_POST['page_route'] ?? '/'");
+assertTest($seoPostShapeGuard !== false && $seoActionRead !== false && $seoPostRouteRead !== false
+    && $seoPostShapeGuard < $seoActionRead && $seoPostShapeGuard < $seoPostRouteRead
+    && str_contains($seoAdminSource, "\$seoActions = ['save_seo']")
+    && str_contains($seoAdminSource, "\$_POST['og_description'] ?? ''")
+    && str_contains($seoAdminSource, 'Invalid form data. Submit each field as a single value and try again.'),
+    'SEO writes reject malformed action and metadata fields before route parsing or setSeoMetadata');
 assertTest(AdminInput::positiveId(['1']) === null && AdminInput::positiveId('1') === 1,
     'Marketing POST ID validation rejects array input instead of coercing it into record one');
 

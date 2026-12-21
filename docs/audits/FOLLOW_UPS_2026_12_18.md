@@ -1106,3 +1106,15 @@
 - Legacy category and product forms still read submitted fields directly. Array-shaped names, descriptions, images, or product attributes could reach `trim()` or the catalog manager after the delete IDs had already been hardened.
 - Both forms now reject non-scalar POST values before reading action fields or calling CRUD, and display an error while preserving the existing scalar-only form submissions.
 - Validation: Admin Security suite (1,320/1,320), PHP syntax checks for both pages and suite, and `git diff --check` passed.
+
+## 507. Validate announcement and SEO write forms
+
+- Announcement and SEO forms cast or trimmed raw action and field values before persistence. Malformed arrays could fail request handling, and announcement status/placement values were not restricted to visible form choices.
+- Announcement writes now validate scalar fields, action, status, placement, and positive IDs. SEO writes validate scalar fields and the supported save action. Both pages display a clear error for invalid requests.
+- Validation: content/marketing suite (208/208), PHP syntax checks for both pages and suite, and `git diff --check` passed.
+
+## 508. Reject unsupported report and coupon API filters
+
+- Reports accepted unsupported status/channel/role values after checking only their shape. An unknown order status could make the manager omit its status predicate and return every order status. Coupon list filters also accepted unsupported values and returned a misleading empty result.
+- Added per-action report filter allowlists and supported coupon status/channel allowlists. Blank coupon filters continue to mean “all”; matching is normalized case-insensitively before querying.
+- Validation: API Security suite (384/384), PHP syntax checks for both APIs and suite, and `git diff --check` passed.

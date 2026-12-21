@@ -73,6 +73,36 @@ if (!in_array($range, $supportedRanges, true)) {
     exit;
 }
 
+/** Reject unsupported filters before a manager can treat them as an omitted filter. */
+$validateReportFilter = static function (string $field, string $value, array $allowed): void {
+    $normalized = strtolower(trim($value));
+    if (!in_array($normalized, $allowed, true)) {
+        http_response_code(400);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode([
+            'success' => false,
+            'error' => 'invalid_report_filter',
+            'field' => $field,
+            'message' => 'Choose a supported report filter.',
+        ]);
+        exit;
+    }
+    $_GET[$field] = $normalized;
+};
+
+$reportFilterAllowlist = match ($action) {
+    'sales' => ['channel' => ['all', 'wholesale', 'retailer', 'reseller', 'retail', 'other']],
+    'orders' => ['status' => ['all', 'new', 'processing', 'packed', 'shipped', 'delivered', 'cancelled', 'returned']],
+    'customers' => ['role' => ['all', 'wholesaler', 'retailer', 'reseller', 'customer']],
+    'role_detail' => ['role' => ['retailer', 'reseller', 'wholesaler']],
+    default => [],
+};
+foreach ($reportFilterAllowlist as $field => $allowedValues) {
+    if (isset($_GET[$field])) {
+        $validateReportFilter($field, $_GET[$field], $allowedValues);
+    }
+}
+
 // Handle Export Action
 if ($action === 'export') {
     $type = isset($_GET['type']) ? strtolower(trim($_GET['type'])) : 'sales';
@@ -84,6 +114,17 @@ if ($action === 'export') {
         header('Content-Type: application/json; charset=utf-8');
         echo json_encode(['success' => false, 'error' => 'invalid_export_options', 'message' => 'Choose a supported report, date range, and CSV format.']);
         exit;
+    }
+    $exportFilterAllowlist = match ($type) {
+        'sales' => ['channel' => ['all', 'wholesale', 'retailer', 'reseller', 'retail', 'other']],
+        'orders' => ['status' => ['all', 'new', 'processing', 'packed', 'shipped', 'delivered', 'cancelled', 'returned']],
+        'customers' => ['role' => ['all', 'wholesaler', 'retailer', 'reseller', 'customer']],
+        default => [],
+    };
+    foreach ($exportFilterAllowlist as $field => $allowedValues) {
+        if (isset($_GET[$field])) {
+            $validateReportFilter($field, $_GET[$field], $allowedValues);
+        }
     }
     $channel = isset($_GET['channel']) ? trim($_GET['channel']) : 'all';
     $status = isset($_GET['status']) ? trim($_GET['status']) : 'all';

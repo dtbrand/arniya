@@ -102,6 +102,29 @@ if (isset($fieldRules[$action])) {
         }
     }
 }
+if ($action === 'get_all') {
+    $couponFilterAllowlist = [
+        'status' => ['all', 'active', 'inactive', 'expired'],
+        'channel' => ['all', 'customer', 'retail', 'wholesale', 'wholesaler', 'retailer', 'reseller'],
+    ];
+    foreach ($couponFilterAllowlist as $field => $allowedValues) {
+        if (!array_key_exists($field, $_GET)) continue;
+        $normalized = strtolower(trim($_GET[$field]));
+        // Empty query values have historically meant “no filter”.
+        if ($normalized === '') $normalized = 'all';
+        if (!in_array($normalized, $allowedValues, true)) {
+            http_response_code(400);
+            echo json_encode([
+                'success' => false,
+                'error' => 'invalid_filter',
+                'field' => $field,
+                'message' => 'Choose a supported coupon filter.',
+            ]);
+            exit;
+        }
+        $_GET[$field] = $normalized;
+    }
+}
 $couponValidationInput = null;
 if ($action === 'validate') {
     $rawCode = $_REQUEST['code'] ?? '';
