@@ -14,10 +14,13 @@ require_once $__dtg;
 $page_title = "Edit Brand";
 $active_nav = "products";
 $active_subnav = "brands";
-$brand_id = isset($_GET['id']) ? intval($_GET['id']) : 0;
 
 require_once __DIR__ . '/../../../src/Database.php';
+require_once __DIR__ . '/../../../src/AdminInput.php';
+use DTBrand\AdminInput;
 use DTBrand\Database;
+
+$brand_id = AdminInput::positiveIdFromQuery($_GET, 'id') ?? 0;
 
 $cur_brand = null;
 $pdoBrand = Database::getConnection();

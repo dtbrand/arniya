@@ -14,14 +14,15 @@ require_once $__dtg;
 require_once __DIR__ . '/../../../src/Database.php';
 require_once __DIR__ . '/../../../src/CustomerManager.php';
 require_once __DIR__ . '/../../../src/AdminSecurityManager.php';
+require_once __DIR__ . '/../../../src/AdminInput.php';
 
 use DTBrand\Database;
 use DTBrand\CustomerManager;
 use DTBrand\AdminSecurityManager;
+use DTBrand\AdminInput;
 
 // Accept "42" or "CUST-42" and resolve to the numeric primary key.
-$customer_id_raw = isset($_GET['id']) ? trim((string)$_GET['id']) : '';
-$customer_id = (int)preg_replace('/[^0-9]/', '', $customer_id_raw);
+$customer_id = AdminInput::customerIdFromQuery($_GET, 'id') ?? 0;
 // view.php already loaded this row; reuse it rather than querying again.
 $custData = isset($dossierCustomer)
     ? $dossierCustomer

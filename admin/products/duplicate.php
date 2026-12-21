@@ -6,6 +6,9 @@ if (!is_file($__dtg)) {
     exit('Admin access guard is unavailable.');
 }
 require_once $__dtg;
+require_once __DIR__ . '/../../src/AdminInput.php';
+
+use DTBrand\AdminInput;
 
 /**
  * duplicate.php — 1-Click Product Cloner
@@ -15,7 +18,7 @@ require_once $__dtg;
  * this database, so "Duplicate" silently opened a blank Add Product form as if
  * the clone had loaded. An invalid id now goes back to the catalogue instead.
  */
-$id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
+$id = AdminInput::positiveIdFromQuery($_GET, 'id') ?? 0;
 if ($id <= 0) {
     header("Location: /admin/products/");
     exit;

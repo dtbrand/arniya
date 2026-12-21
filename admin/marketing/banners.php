@@ -16,9 +16,11 @@ require_once $__dtg;
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/ContentManager.php';
 require_once __DIR__ . '/_require_live_content_storage.php';
+require_once __DIR__ . '/../../src/AdminInput.php';
 
 use DTBrand\Database;
 use DTBrand\ContentManager;
+use DTBrand\AdminInput;
 
 $page_title = "Promotional Banners & Hero Studio";
 $active_nav = "marketing";
@@ -28,8 +30,11 @@ $message = '';
 $error = '';
 
 // Handle POST actions
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $action = trim((string)($_POST['action'] ?? ''));
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && array_filter($_POST, static fn($value): bool => !is_string($value)) !== []) {
+    $error = 'Invalid form data. Submit each field as a single value and try again.';
+} elseif ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $rawAction = $_POST['action'] ?? null;
+    $action = is_string($rawAction) ? trim($rawAction) : '';
 
     if ($action === 'create_banner') {
         $data = [
@@ -57,7 +62,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
     } elseif ($action === 'update_banner') {
-        $id = (int)($_POST['id'] ?? 0);
+        $id = AdminInput::positiveId($_POST['id'] ?? null);
         $data = [
             'title' => trim((string)($_POST['title'] ?? '')),
             'subtitle' => trim((string)($_POST['subtitle'] ?? '')),
@@ -72,7 +77,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'status' => trim((string)($_POST['status'] ?? 'active')),
         ];
 
-        if ($id <= 0 || $data['title'] === '' || $data['image_url'] === '') {
+        if ($id === null || $data['title'] === '' || $data['image_url'] === '') {
             $error = "Valid banner ID, title, and image URL are required.";
         } else {
             $ok = ContentManager::updateBanner($id, $data);
@@ -83,31 +88,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
     } elseif ($action === 'delete_banner') {
-        $id = (int)($_POST['id'] ?? 0);
-        if ($id > 0) {
+        $id = AdminInput::positiveId($_POST['id'] ?? null);
+        if ($id !== null) {
             $ok = ContentManager::deleteBanner($id);
             if ($ok) {
                 $message = "Banner #{$id} removed successfully.";
             } else {
                 $error = "Failed to delete banner #{$id}.";
             }
+        } else {
+            $error = 'A valid banner ID is required before deleting a banner.';
         }
     } elseif ($action === 'toggle_status') {
-        $id = (int)($_POST['id'] ?? 0);
-        $currentStatus = trim((string)($_POST['current_status'] ?? 'active'));
+        $id = AdminInput::positiveId($_POST['id'] ?? null);
+        $rawCurrentStatus = $_POST['current_status'] ?? null;
+        $currentStatus = is_string($rawCurrentStatus) ? trim($rawCurrentStatus) : 'active';
         $newStatus = ($currentStatus === 'active') ? 'inactive' : 'active';
-        if ($id > 0) {
+        if ($id !== null) {
             if (ContentManager::updateBanner($id, ['status' => $newStatus])) {
                 $message = "Banner #{$id} status changed to {$newStatus}.";
             } else {
                 $error = "Banner #{$id} status could not be updated.";
             }
+        } else {
+            $error = 'A valid banner ID is required before changing its status.';
         }
     }
 }
 
 // Fetch banners from ContentManager
-$selectedPlacement = trim((string)($_GET['placement'] ?? ''));
+$placementChoices = ['', 'hero', 'promo_strip', 'sidebar', 'popup'];
+$rawPlacement = $_GET['placement'] ?? null;
+$invalidPlacementFilter = array_key_exists('placement', $_GET)
+    && (!is_string($rawPlacement) || strlen($rawPlacement) > 64 || !in_array($rawPlacement, $placementChoices, true));
+$selectedPlacement = AdminInput::choiceFromQuery($_GET, 'placement', $placementChoices, '');
 $banners = ContentManager::getBanners(false, $selectedPlacement !== '' ? $selectedPlacement : null);
 
 // Metric calculations
@@ -436,6 +450,9 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php if ($invalidPlacementFilter): ?>
+                <div role="status" style="background:#FFFBEB;border:1px solid #FCD34D;color:#92400E;padding:10px 14px;border-radius:8px;margin-bottom:14px;font-weight:600;">The requested banner placement is unsupported. Showing all placements.</div>
+            <?php endif; ?>
             <?php dt_content_read_status_notice('promotional banners', $contentReadStatus); ?>
             <!-- Alert Notifications -->
             <?php if (!empty($message)): ?>

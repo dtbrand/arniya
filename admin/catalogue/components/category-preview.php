@@ -7,6 +7,7 @@ if (!is_file($__dtg)) {
 }
 require_once $__dtg;
 require_once __DIR__ . '/../../../src/ProductCatalog.php';
+require_once __DIR__ . '/../../../src/AdminInput.php';
 
 /**
  * category-preview.php — Storefront preview using saved categories and public products.
@@ -20,8 +21,7 @@ try {
 } catch (\Throwable $e) {
     $previewLoadError = true;
 }
-$previewCategoryId = isset($_GET['preview_category_id']) && preg_match('/^[1-9][0-9]{0,9}$/D', (string)$_GET['preview_category_id'])
-    ? (int)$_GET['preview_category_id'] : 0;
+$previewCategoryId = \DTBrand\AdminInput::positiveIdFromQuery($_GET, 'preview_category_id') ?? 0;
 $previewCategory = null;
 foreach ($previewCategories as $candidate) {
     if ((int)($candidate['id'] ?? 0) === $previewCategoryId) {

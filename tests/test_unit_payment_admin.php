@@ -51,6 +51,7 @@ class PaymentAdminTestSuite
         $this->testRefundSettlementRequiresLedgerEvidence();
         $this->testCashfreeFailureKeepsOrderRetryable();
         $this->testOrderAdminNewTabLinksUseNoopener();
+        $this->testPaymentMethodsRejectMalformedChannelFilters();
 
         echo "\n" . str_repeat('-', 78) . "\n";
         echo sprintf(" Results: %d PASSED | %d FAILED\n", $this->passed, $this->failed);
@@ -1157,6 +1158,25 @@ class PaymentAdminTestSuite
             $isolatedLinks += substr_count($source, 'target="_blank" rel="noopener noreferrer"');
         }
         $this->assert('All audited admin/storefront new-tab links include rel=noopener', $newTabLinks >= 25 && $isolatedLinks === $newTabLinks);
+    }
+
+    private function testPaymentMethodsRejectMalformedChannelFilters(): void
+    {
+        echo "\n── 11. Payment Method Channel Query Validation ──\n";
+        $source = (string)file_get_contents(__DIR__ . '/../api/payments.php');
+        $this->assert(
+            'Payment method channel filters reject arrays and oversized values before normalization',
+            str_contains($source, '$rawChannel = $_GET[\'channel\'] ?? \'retail\';')
+                && str_contains($source, '!is_string($rawChannel) || strlen($rawChannel) > 20')
+                && str_contains($source, "'error' => 'invalid_channel'")
+                && !str_contains($source, "(string)(\$_GET['channel']")
+        );
+        $this->assert(
+            'Payment method channel values are normalized and checked against the supported channel catalog',
+            str_contains($source, '$channel = strtolower(trim($rawChannel));')
+                && str_contains($source, "['retail', 'wholesale', 'reseller', 'retailer']")
+                && str_contains($source, 'in_array($channel, $allowedChannels, true)')
+        );
     }
 }
 

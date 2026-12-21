@@ -626,7 +626,18 @@ foreach ($adminIterator as $adminFile) {
 it('Admin protected route audit covers at least 300 routes and components', $guardedRouteCount >= 300);
 
 $loginSource = (string)file_get_contents(dirname(__DIR__) . '/admin/login.php');
-it('Admin login form includes a CSRF token', str_contains($loginSource, 'dt_csrf_token()') && str_contains($loginSource, 'dt_csrf_validate($_POST[\'csrf_token\'] ?? null)') && str_contains($loginSource, 'name="csrf_token"'));
+it('Admin login form includes a CSRF token', str_contains($loginSource, 'dt_csrf_token()') && str_contains($loginSource, 'dt_csrf_validate($csrfCandidate)') && str_contains($loginSource, 'name="csrf_token"'));
+$legacyLoginSource = (string)file_get_contents(dirname(__DIR__) . '/adminlogin.php');
+foreach (['admin/login.php' => $loginSource, 'adminlogin.php' => $legacyLoginSource] as $loginRoute => $routeSource) {
+    $csrfCandidateRead = strpos($routeSource, "\$csrfCandidate = \$_POST['csrf_token'] ?? null;");
+    $csrfTypeCheck = strpos($routeSource, 'is_string($csrfCandidate) && dt_csrf_validate($csrfCandidate)');
+    $emailPasswordTypeCheck = strpos($routeSource, "!is_string(\$_POST['email'] ?? null) || !is_string(\$_POST['password'] ?? null)");
+    $emailTrim = strpos($routeSource, "trim(\$_POST['email'] ?? '')");
+    it("{$loginRoute} rejects malformed CSRF, email, and password shapes before typed calls or trim",
+        $csrfCandidateRead !== false && $csrfTypeCheck !== false && $csrfCandidateRead < $csrfTypeCheck
+        && $emailPasswordTypeCheck !== false && $emailTrim !== false && $emailPasswordTypeCheck < $emailTrim
+        && str_contains($routeSource, 'Invalid credentials. Please verify your admin email and password.'));
+}
 it('Admin login does not log out via GET', !str_contains($loginSource, "action'] === 'logout'") && !str_contains($loginSource, 'session_destroy()'));
 $logoutSource = (string)file_get_contents(dirname(__DIR__) . '/admin/logout.php');
 it('Admin logout validates CSRF before revoking the session', str_contains($logoutSource, 'dt_api_require_csrf();') && strpos($logoutSource, 'dt_api_require_csrf();') < strpos($logoutSource, 'Auth::adminLogout()'));
@@ -857,6 +868,29 @@ foreach ($productTree as $productFile) {
     if ($productFile->isFile() && strtolower($productFile->getExtension()) === 'php') $productFiles[] = $productFile->getPathname();
 }
 it('Product admin pages and components discovered', count($productFiles) >= 63);
+$legacyCategoryAdminSource = (string)file_get_contents(dirname(__DIR__) . '/admin/categories.php');
+$legacyProductAdminSource = (string)file_get_contents(dirname(__DIR__) . '/admin/products.php');
+it('Category delete rejects malformed scalar and array IDs before the SQL mutation',
+    str_contains($legacyCategoryAdminSource, "AdminInput::positiveId(\$_POST['id'] ?? null)")
+    && str_contains($legacyCategoryAdminSource, '$delId !== null && Database::execute("DELETE FROM categories WHERE id = ?", [$delId])')
+    && !str_contains($legacyCategoryAdminSource, "(int)\$_POST['id']"));
+it('Legacy product delete rejects malformed scalar and array IDs before ProductCatalog::delete',
+    str_contains($legacyProductAdminSource, "AdminInput::positiveId(\$_POST['id'] ?? null)")
+    && str_contains($legacyProductAdminSource, 'if ($delId === null)')
+    && str_contains($legacyProductAdminSource, 'ProductCatalog::delete($delId)')
+    && !str_contains($legacyProductAdminSource, "(int)\$_POST['id']"));
+$categoryPostGuardPosition = strpos($legacyCategoryAdminSource, 'foreach ($_POST as $postField => $postValue)');
+$categoryActionReadPosition = strpos($legacyCategoryAdminSource, '$action = $_POST[\'action\'];');
+$productPostGuardPosition = strpos($legacyProductAdminSource, 'foreach ($_POST as $postField => $postValue)');
+$productCreatePosition = strpos($legacyProductAdminSource, 'ProductCatalog::create($_POST)');
+it('Category forms reject non-scalar POST fields before action or text-field reads',
+    $categoryPostGuardPosition !== false && $categoryActionReadPosition !== false
+    && $categoryPostGuardPosition < $categoryActionReadPosition
+    && str_contains($legacyCategoryAdminSource, 'A form field has an invalid format.'));
+it('Product forms reject non-scalar POST fields before action reads or ProductCatalog writes',
+    $productPostGuardPosition !== false && $productCreatePosition !== false
+    && $productPostGuardPosition < $productCreatePosition
+    && str_contains($legacyProductAdminSource, 'A form field has an invalid format.'));
 foreach ($productFiles as $fullPath) {
     $content = file_get_contents($fullPath);
     $pageRel = str_replace(dirname(__DIR__) . '/', '', $fullPath);
@@ -960,6 +994,8 @@ $apiPath = dirname(__DIR__) . '/api/admin_security.php';
 it("API endpoint api/admin_security.php exists", file_exists($apiPath));
 $apiContent = file_get_contents($apiPath);
 it("API endpoint enforces _guard.php", strpos($apiContent, '_guard.php') !== false);
+it("API validates login and event pagination as bounded scalar integers before manager casts", str_contains($apiContent, "'limit' => ['max_digits' => 3, 'min' => 1, 'max' => 500]") && str_contains($apiContent, "'offset' => ['max_digits' => 10, 'min' => 0, 'max' => 1000000000]") && str_contains($apiContent, '!is_string($rawValue)') && str_contains($apiContent, 'invalid_query'));
+it("API normalizes and rejects unsupported persisted login and security event enum filters", str_contains($apiContent, "'failed_password'") && str_contains($apiContent, "'brute_force_alert'") && str_contains($apiContent, "'critical'") && str_contains($apiContent, 'in_array($normalizedValue, $allowedValues, true)'));
 
 // Migration file check
 $migrationPath = dirname(__DIR__) . '/database/migrations/2026_09_12_000010_create_admin_security_roles_and_permissions_tables.sql';

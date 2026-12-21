@@ -338,6 +338,10 @@ assertCondition(str_contains($apiContent, '_guard.php'), "api/audit.php enforces
 assertCondition(str_contains($apiContent, 'dt_api_require_admin'), "api/audit.php enforces admin authentication and role permissions");
 assertCondition(!str_contains($apiContent, 'Access-Control-Allow-Origin: *'), "api/audit.php does not allow wildcard CORS");
 assertCondition(str_contains($apiContent, 'dt_api_require_csrf'), "api/audit.php enforces CSRF on mutations");
+assertCondition(str_contains($apiContent, "'page' => [1, 1000000]") && str_contains($apiContent, "'limit' => [1, 500]") && str_contains($apiContent, "'id' => [1, 2147483647]"), "Audit page, limit, and record ID inputs have explicit supported ranges");
+assertCondition(str_contains($apiContent, "'action' => 100, 'entity_type' => 50, 'entity_id' => 50") && str_contains($apiContent, "'correlation_id' => 64") && str_contains($apiContent, "'details' => 2000") && str_contains($apiContent, "'user_agent' => 255"), "Custom audit required and optional text fields follow persistent schema bounds");
+assertCondition(str_contains($apiContent, '!is_string($value) || trim($value) === \'\'') && str_contains($apiContent, '!is_array($_POST[$field])') && str_contains($apiContent, "'invalid_audit_event'"), "Custom audit rejects malformed required text and non-array state snapshots before logging");
+assertCondition(str_contains($apiContent, '$normalizeJsonValue') && str_contains($apiContent, 'get_object_vars($value)'), "Custom audit preserves nested JSON object state by normalizing it to arrays before masking");
 
 echo "\n======================================================================\n";
 echo "  SECTION 35 TEST RESULTS: {$passed} PASSED, {$failed} FAILED\n";

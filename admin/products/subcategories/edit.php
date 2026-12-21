@@ -17,14 +17,16 @@ require_once $__dtg;
  * POSTs the change to /api/categories.php.
  */
 require_once __DIR__ . '/../../../src/Database.php';
+require_once __DIR__ . '/../../../src/AdminInput.php';
 
+use DTBrand\AdminInput;
 use DTBrand\Database;
 
 $page_title = "Edit Subcategory";
 $active_nav = "products";
 $active_subnav = "subcategories";
 
-$subcat_id = isset($_GET['id']) ? intval($_GET['id']) : 0;
+$subcat_id = AdminInput::positiveIdFromQuery($_GET, 'id') ?? 0;
 $subcat = null;
 $parents = [];
 $subcategoryLoadError = false;

@@ -18,14 +18,16 @@ require_once $__dtg;
  * /api/attributes.php actions add_term / remove_term (admin-guarded).
  */
 require_once __DIR__ . '/../../../src/Database.php';
+require_once __DIR__ . '/../../../src/AdminInput.php';
 
+use DTBrand\AdminInput;
 use DTBrand\Database;
 
 $page_title = "Manage Attribute Terms";
 $active_nav = "products";
 $active_subnav = "attributes";
 
-$attr_id = isset($_GET['id']) ? intval($_GET['id']) : 0;
+$attr_id = AdminInput::positiveIdFromQuery($_GET, 'id') ?? 0;
 
 $attr = null;
 $terms = [];

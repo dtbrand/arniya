@@ -24,11 +24,13 @@ require_once $__dtg;
  */
 require_once __DIR__ . '/../../../src/CustomerManager.php';
 require_once __DIR__ . '/../../../src/AuditManager.php';
+require_once __DIR__ . '/../../../src/AdminInput.php';
 
+use DTBrand\AdminInput;
 use DTBrand\CustomerManager;
 use DTBrand\AuditManager;
 
-$actCustId = (int)preg_replace('/[^0-9]/', '', isset($_GET['id']) ? (string)$_GET['id'] : '');
+$actCustId = AdminInput::customerIdFromQuery($_GET, 'id') ?? 0;
 $actCust = isset($dossierCustomer) ? $dossierCustomer : ($actCustId > 0 ? CustomerManager::getById($actCustId) : null);
 $actOrders = (isset($dossierOrders) && is_array($dossierOrders)) ? $dossierOrders : [];
 $events = [];

@@ -29,7 +29,14 @@ if ($method === 'POST' && str_contains(strtolower((string)($_SERVER['CONTENT_TYP
         echo json_encode(['success' => false, 'error' => 'invalid_json', 'message' => 'Request body must be a JSON object.']);
         exit;
     }
-    $_POST = array_merge($_POST, (array)$jsonBody);
+    $normalizeJsonValue = static function ($value) use (&$normalizeJsonValue) {
+        if (is_object($value)) $value = get_object_vars($value);
+        if (is_array($value)) {
+            foreach ($value as $key => $nestedValue) $value[$key] = $normalizeJsonValue($nestedValue);
+        }
+        return $value;
+    };
+    $_POST = array_merge($_POST, $normalizeJsonValue($jsonBody));
 }
 
 $rawAction = $method === 'GET' ? ($_GET['action'] ?? 'logs') : ($_POST['action'] ?? '');
@@ -91,6 +98,22 @@ if ($method === 'GET') {
         http_response_code(400);
         echo json_encode(['success' => false, 'error' => 'invalid_query', 'field' => $invalidField, 'message' => 'Audit filter has an invalid format.']);
         exit;
+    }
+
+    $numericRanges = [
+        'page' => [1, 1000000],
+        'limit' => [1, 500],
+        'id' => [1, 2147483647],
+    ];
+    foreach ($numericRanges as $field => [$minimum, $maximum]) {
+        if (!array_key_exists($field, $_GET)) continue;
+        $numericValue = (int)$_GET[$field];
+        if ($numericValue < $minimum || $numericValue > $maximum) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_query', 'field' => $field, 'message' => 'Audit pagination or record ID is outside the supported range.']);
+            exit;
+        }
+        $_GET[$field] = $numericValue;
     }
 }
 
@@ -220,7 +243,49 @@ try {
 
         case 'log':
             // Custom audit entries can otherwise be used to forge administrative history.
-            $input = $_POST;
+            $requiredText = ['action' => 100, 'entity_type' => 50, 'entity_id' => 50];
+            $optionalText = [
+                'status' => 20,
+                'details' => 2000,
+                'correlation_id' => 64,
+                'ip_address' => 45,
+                'user_agent' => 255,
+            ];
+            $invalidLogField = null;
+            foreach ($requiredText as $field => $maxLength) {
+                $value = $_POST[$field] ?? null;
+                if (!is_string($value) || trim($value) === '' || strlen($value) > $maxLength) {
+                    $invalidLogField = $field;
+                    break;
+                }
+            }
+            if ($invalidLogField === null) {
+                foreach ($optionalText as $field => $maxLength) {
+                    if (!array_key_exists($field, $_POST) || $_POST[$field] === null) continue;
+                    if (!is_string($_POST[$field]) || strlen($_POST[$field]) > $maxLength) {
+                        $invalidLogField = $field;
+                        break;
+                    }
+                }
+            }
+            if ($invalidLogField === null) {
+                foreach ($requiredText as $field => $_maxLength) $_POST[$field] = trim($_POST[$field]);
+                if (isset($_POST['status'])) {
+                    $_POST['status'] = strtolower(trim($_POST['status']));
+                    if (!in_array($_POST['status'], ['success', 'warning', 'failure'], true)) $invalidLogField = 'status';
+                }
+            }
+            foreach (['old_values', 'new_values'] as $field) {
+                if ($invalidLogField !== null || !array_key_exists($field, $_POST) || $_POST[$field] === null) continue;
+                if (!is_array($_POST[$field])) $invalidLogField = $field;
+            }
+            if ($invalidLogField !== null) {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'error' => 'invalid_audit_event', 'field' => $invalidLogField, 'message' => 'Custom audit fields must use bounded plain text and supported values.']);
+                break;
+            }
+
+            $input = array_intersect_key($_POST, array_flip(array_merge(array_keys($requiredText), array_keys($optionalText), ['old_values', 'new_values'])));
             if (empty($input['action']) || empty($input['entity_type']) || empty($input['entity_id'])) {
                 http_response_code(400);
                 echo json_encode(['success' => false, 'message' => 'Action, entity_type, and entity_id are required fields.']);

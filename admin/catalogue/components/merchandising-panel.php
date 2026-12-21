@@ -8,12 +8,15 @@ if (!is_file($__dtg)) {
 require_once $__dtg;
 require_once __DIR__ . '/../../../src/ProductCatalog.php';
 require_once __DIR__ . '/../../../src/Database.php';
+require_once __DIR__ . '/../../../src/AdminInput.php';
 
 /**
  * merchandising-panel.php — Products and persisted merchandising preferences.
  */
 $merchCategories = \DTBrand\ProductCatalog::getCategoriesWithDetails(false);
-$merchCategoryId = (int)(isset($cat) && is_array($cat) ? ($cat['id'] ?? 0) : ($_GET['category_id'] ?? 0));
+$merchCategoryId = isset($cat) && is_array($cat)
+    ? (\DTBrand\AdminInput::positiveId($cat['id'] ?? null) ?? 0)
+    : (\DTBrand\AdminInput::positiveIdFromQuery($_GET, 'category_id') ?? 0);
 $merchCategory = null;
 foreach ($merchCategories as $candidate) {
     if ((int)($candidate['id'] ?? 0) === $merchCategoryId) {

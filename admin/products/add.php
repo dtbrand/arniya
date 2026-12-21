@@ -13,7 +13,9 @@ require_once $__dtg;
  */
 require_once __DIR__ . '/../../src/ProductCatalog.php';
 require_once __DIR__ . '/../../src/Database.php';
+require_once __DIR__ . '/../../src/AdminInput.php';
 
+use DTBrand\AdminInput;
 use DTBrand\ProductCatalog;
 use DTBrand\Database;
 
@@ -21,7 +23,7 @@ $page_title = "Add Product";
 $active_nav = "products";
 $active_subnav = "add";
 
-$cloned_id = isset($_GET['cloned_from']) ? intval($_GET['cloned_from']) : 0;
+$cloned_id = AdminInput::positiveIdFromQuery($_GET, 'cloned_from') ?? 0;
 $prod = null;
 if ($cloned_id > 0) {
     $orig = ProductCatalog::getById($cloned_id);

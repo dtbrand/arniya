@@ -14,7 +14,9 @@ require_once $__dtg;
 
 require_once __DIR__ . '/../src/Database.php';
 require_once __DIR__ . '/../src/ProductCatalog.php';
+require_once __DIR__ . '/../src/AdminInput.php';
 
+use DTBrand\AdminInput;
 use DTBrand\ProductCatalog;
 use DTBrand\Database;
 
@@ -27,7 +29,19 @@ use DTBrand\Database;
  */
 $msg = '';
 $msgOk = true;
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
+$invalidPostField = null;
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
+    foreach ($_POST as $postField => $postValue) {
+        if (!is_string($postValue)) {
+            $invalidPostField = is_string($postField) ? $postField : 'form';
+            break;
+        }
+    }
+}
+if ($invalidPostField !== null) {
+    $msg = 'A form field has an invalid format. Submit plain text values and try again.';
+    $msgOk = false;
+} elseif (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action'])) {
     $action = $_POST['action'];
     $pdo = Database::getConnection();
 
@@ -59,11 +73,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 : 'The category could not be saved. The name or slug may already exist - check the server error log.';
         }
     } elseif ($action === 'delete') {
-        $delId = isset($_POST['id']) ? (int)$_POST['id'] : 0;
-        $msgOk = $delId > 0 && Database::execute("DELETE FROM categories WHERE id = ?", [$delId]);
+        $delId = AdminInput::positiveId($_POST['id'] ?? null);
+        $msgOk = $delId !== null && Database::execute("DELETE FROM categories WHERE id = ?", [$delId]);
         $msg = $msgOk
             ? 'Category deleted.'
-            : 'The category could not be deleted - check the server error log.';
+            : ($delId === null
+                ? 'A valid category ID is required before deleting it.'
+                : 'The category could not be deleted - check the server error log.');
     }
 }
 

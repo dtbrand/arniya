@@ -61,9 +61,40 @@ try {
             if ($invalidField !== null || !array_key_exists($field, $_GET)) continue;
             if (!is_string($_GET[$field]) || strlen($_GET[$field]) > $maxLength) $invalidField = $field;
         }
+        if ($invalidField === null) {
+            $numericRanges = [
+                'page' => [1, 1000000],
+                'limit' => [1, 100],
+                'product_id' => [0, 4294967295],
+            ];
+            foreach ($numericRanges as $field => [$minimum, $maximum]) {
+                if (!array_key_exists($field, $_GET)) continue;
+                $numericValue = (int)$_GET[$field];
+                if ($numericValue < $minimum || $numericValue > $maximum) {
+                    $invalidField = $field;
+                    break;
+                }
+                $_GET[$field] = $numericValue;
+            }
+        }
+        if ($invalidField === null) {
+            $enumFilters = [
+                'role_tier' => ['', 'all', 'wholesale', 'reseller', 'retailer', 'customer'],
+                'product_type' => ['', 'all', 'single_piece', 'full_set'],
+            ];
+            foreach ($enumFilters as $field => $allowedValues) {
+                if (!array_key_exists($field, $_GET)) continue;
+                $normalizedValue = strtolower(trim($_GET[$field]));
+                if (!in_array($normalizedValue, $allowedValues, true)) {
+                    $invalidField = $field;
+                    break;
+                }
+                $_GET[$field] = $normalizedValue;
+            }
+        }
         if ($invalidField !== null) {
             http_response_code(400);
-            echo json_encode(['success' => false, 'error' => 'invalid_query', 'field' => $invalidField, 'message' => 'Pricing history filter has an invalid format.']);
+            echo json_encode(['success' => false, 'error' => 'invalid_query', 'field' => $invalidField, 'message' => 'Pricing history filter is malformed or outside its supported values.']);
             exit;
         }
     }

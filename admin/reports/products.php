@@ -13,9 +13,15 @@ if (!is_file($__dtg)) {
 require_once $__dtg;
 
 require_once __DIR__ . '/../../src/ReportManager.php';
+require_once __DIR__ . '/../../src/AdminInput.php';
 use DTBrand\ReportManager;
+use DTBrand\AdminInput;
 
-$limit = isset($_GET['limit']) ? max(1, (int)$_GET['limit']) : 50;
+$limitChoices = ['25', '50', '100'];
+$rawLimit = $_GET['limit'] ?? null;
+$invalidLimit = array_key_exists('limit', $_GET)
+    && (!is_string($rawLimit) || !in_array($rawLimit, $limitChoices, true));
+$limit = (int)AdminInput::choiceFromQuery($_GET, 'limit', $limitChoices, '50');
 $productReport = ReportManager::getProductsPerformanceReport($limit);
 $products = $productReport['products'] ?? [];
 $reportUnavailable = in_array($productReport['data_status'] ?? 'unavailable', ['unavailable', 'query_error'], true);
@@ -47,6 +53,9 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
 
+            <?php if ($invalidLimit): ?>
+            <div role="status" style="margin:0 0 16px;padding:11px 14px;border:1px solid #FCD34D;border-radius:8px;background:#FFFBEB;color:#92400E;font-weight:700;">The requested product report limit is unsupported. Showing the top 50 products.</div>
+            <?php endif; ?>
             <?php if ($reportUnavailable): ?>
             <div role="alert" style="margin:0 0 16px;padding:14px 16px;border:1px solid #DC2626;border-radius:10px;background:#FEF2F2;color:#991B1B;">Product report data could not be loaded. An empty list cannot be treated as zero products.</div>
             <?php elseif (($productReport['data_status'] ?? '') === 'demo'): ?>

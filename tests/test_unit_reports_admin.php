@@ -5,8 +5,10 @@
  */
 
 use DTBrand\ReportManager;
+use DTBrand\AdminInput;
 
 require_once __DIR__ . '/../src/ReportManager.php';
+require_once __DIR__ . '/../src/AdminInput.php';
 require_once __DIR__ . '/../admin/reports/report-filters.php';
 \DTBrand\Database::setPdo(null, true);
 putenv('APP_ENV=testing');
@@ -241,6 +243,14 @@ $reportRangeCss = file_get_contents(__DIR__ . '/../admin/reports/report-range-co
 $reportManagerSource = file_get_contents(__DIR__ . '/../src/ReportManager.php');
 $exportStudioPage = file_get_contents(__DIR__ . '/../admin/reports/export.php');
 $productsPage = file_get_contents(__DIR__ . '/../admin/reports/products.php');
+$productLimitInputIsValidated = str_contains($productsPage, "choiceFromQuery(\$_GET, 'limit', \$limitChoices, '50')")
+    && str_contains($productsPage, 'The requested product report limit is unsupported. Showing the top 50 products.')
+    && !str_contains($productsPage, "max(1, (int)\$_GET['limit'])");
+assertTest($productLimitInputIsValidated, "Product report limit is scalar-safe, capped to visible options, and has an invalid-input notice");
+assertTest(AdminInput::choiceFromQuery(['limit' => ['999999']], 'limit', ['25', '50', '100'], '50') === '50'
+    && AdminInput::choiceFromQuery(['limit' => '-1'], 'limit', ['25', '50', '100'], '50') === '50'
+    && AdminInput::choiceFromQuery(['limit' => '999999'], 'limit', ['25', '50', '100'], '50') === '50'
+    && AdminInput::choiceFromQuery(['limit' => '100'], 'limit', ['25', '50', '100'], '50') === '100', "Product report limit rejects arrays, negative and oversized values, and preserves supported values");
 $revenuePage = file_get_contents(__DIR__ . '/../admin/reports/revenue.php');
 $inventoryPage = file_get_contents(__DIR__ . '/../admin/reports/inventory.php');
 $customersPage = file_get_contents(__DIR__ . '/../admin/reports/customers.php');

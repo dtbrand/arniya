@@ -14,7 +14,9 @@ require_once $__dtg;
 
 require_once __DIR__ . '/../src/Database.php';
 require_once __DIR__ . '/../src/ProductCatalog.php';
+require_once __DIR__ . '/../src/AdminInput.php';
 
+use DTBrand\AdminInput;
 use DTBrand\ProductCatalog;
 use DTBrand\Database;
 
@@ -25,21 +27,38 @@ use DTBrand\Database;
 // ProductCatalog so there is exactly one write path, and reports what it returned.
 $msg = '';
 $msgOk = true;
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
+$invalidPostField = null;
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
+    foreach ($_POST as $postField => $postValue) {
+        if (!is_string($postValue)) {
+            $invalidPostField = is_string($postField) ? $postField : 'form';
+            break;
+        }
+    }
+}
+if ($invalidPostField !== null) {
+    $msgOk = false;
+    $msg = 'A form field has an invalid format. Submit plain text values and try again.';
+} elseif (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action'])) {
     $action = $_POST['action'];
 
     if ($action === 'create') {
         $res = ProductCatalog::create($_POST);
         $msgOk = !empty($res['success']);
         $msg = (string)($res['message'] ?? 'Product was not saved.');
-    } elseif ($action === 'delete' && isset($_POST['id'])) {
-        $delId = (int)$_POST['id'];
-        $msgOk = ProductCatalog::delete($delId);
-        if ($msgOk) {
+    } elseif ($action === 'delete') {
+        $delId = AdminInput::positiveId($_POST['id'] ?? null);
+        if ($delId === null) {
+            $msgOk = false;
+            $msg = 'A valid product ID is required before deleting it.';
+        } elseif (ProductCatalog::delete($delId)) {
+            $msgOk = true;
             $msg = 'Product #' . $delId . ' deleted.';
         } elseif (ProductCatalog::hasPendingInventoryReservation($delId)) {
+            $msgOk = false;
             $msg = ProductCatalog::PENDING_PRODUCT_DELETE_LOCK_MESSAGE;
         } else {
+            $msgOk = false;
             $msg = 'Product #' . $delId . ' could not be deleted - it may already be gone, or the database is unreachable.';
         }
     }

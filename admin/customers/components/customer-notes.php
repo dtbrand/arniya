@@ -21,10 +21,12 @@ require_once $__dtg;
  * /api/customer_notes.php.
  */
 require_once __DIR__ . '/../../../src/Database.php';
+require_once __DIR__ . '/../../../src/AdminInput.php';
 
+use DTBrand\AdminInput;
 use DTBrand\Database;
 
-$noteCustId = (int)preg_replace('/[^0-9]/', '', isset($_GET['id']) ? (string)$_GET['id'] : '');
+$noteCustId = AdminInput::customerIdFromQuery($_GET, 'id') ?? 0;
 $noteRows = [];
 $notesNeedMigration = false;
 $notesUnavailable = false;

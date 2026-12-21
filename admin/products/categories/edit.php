@@ -35,6 +35,8 @@ require_once $__dtg;
  */
 require_once __DIR__ . '/../../../src/Database.php';
 require_once __DIR__ . '/../../../src/ProductCatalog.php';
+require_once __DIR__ . '/../../../src/AdminInput.php';
+use DTBrand\AdminInput;
 use DTBrand\Database;
 use DTBrand\ProductCatalog;
 
@@ -42,7 +44,7 @@ $page_title = "Edit Category";
 $active_nav = "products";
 $active_subnav = "categories";
 
-$cat_id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
+$cat_id = AdminInput::positiveIdFromQuery($_GET, 'id') ?? 0;
 $category = null;
 $dbDown = false;
 

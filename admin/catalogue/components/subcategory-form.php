@@ -7,13 +7,15 @@ if (!is_file($__dtg)) {
 }
 require_once $__dtg;
 require_once __DIR__ . '/../../../src/ProductCatalog.php';
+require_once __DIR__ . '/../../../src/AdminInput.php';
 
 $subcategoryCategories = \DTBrand\ProductCatalog::getCategoriesWithDetails(false);
 $subcategoryData = isset($subcategory_data) && is_array($subcategory_data) ? $subcategory_data : [];
 $subcategoryId = (int)($subcategoryData['id'] ?? 0);
 $subcategoryName = (string)($subcategoryData['name'] ?? '');
 $subcategoryDescription = (string)($subcategoryData['description'] ?? '');
-$subcategoryParentId = (int)($subcategoryData['category_id'] ?? ($_GET['category_id'] ?? 0));
+$subcategoryParentId = \DTBrand\AdminInput::positiveId($subcategoryData['category_id'] ?? null)
+    ?? (\DTBrand\AdminInput::positiveIdFromQuery($_GET, 'category_id') ?? 0);
 $subcategoryStatus = strtolower((string)($subcategoryData['status'] ?? 'active')) === 'inactive' ? 'inactive' : 'active';
 $subcategoryFormDisabled = !empty($subcategory_form_error);
 ?>

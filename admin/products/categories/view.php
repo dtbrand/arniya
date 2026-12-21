@@ -20,7 +20,9 @@ require_once $__dtg;
  */
 require_once __DIR__ . '/../../../src/ProductCatalog.php';
 require_once __DIR__ . '/../../../src/Database.php';
+require_once __DIR__ . '/../../../src/AdminInput.php';
 
+use DTBrand\AdminInput;
 use DTBrand\ProductCatalog;
 use DTBrand\Database;
 
@@ -28,7 +30,7 @@ $page_title = "Category Overview";
 $active_nav = "products";
 $active_subnav = "categories";
 
-$catId = isset($_GET['id']) ? (int)$_GET['id'] : 0;
+$catId = AdminInput::positiveIdFromQuery($_GET, 'id') ?? 0;
 $category = null;
 $dbDown = false;
 

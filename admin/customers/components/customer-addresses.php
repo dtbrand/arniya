@@ -13,13 +13,15 @@ require_once $__dtg;
  */
 require_once __DIR__ . '/../../../src/Database.php';
 require_once __DIR__ . '/../../../src/Auth.php';
+require_once __DIR__ . '/../../../src/AdminInput.php';
 
+use DTBrand\AdminInput;
 use DTBrand\Database;
 use DTBrand\Auth;
 
-$addrCustId = (int)preg_replace('/[^0-9]/', '', isset($_GET['id']) ? (string)$_GET['id'] : '');
+$addrCustId = AdminInput::customerIdFromQuery($_GET, 'id') ?? 0;
 if ($addrCustId <= 0 && isset($customer_id)) {
-    $addrCustId = (int)$customer_id;
+    $addrCustId = AdminInput::positiveId($customer_id) ?? 0;
 }
 
 $custGstin = '';

@@ -13,7 +13,9 @@ require_once $__dtg;
  */
 require_once __DIR__ . '/../../src/ProductCatalog.php';
 require_once __DIR__ . '/../../src/Database.php';
+require_once __DIR__ . '/../../src/AdminInput.php';
 
+use DTBrand\AdminInput;
 use DTBrand\ProductCatalog;
 use DTBrand\Database;
 
@@ -24,7 +26,7 @@ $active_nav = "products";
 // in the catalogue", then to a hardcoded Kanjivaram row. Editing ?id=9999 opened
 // a DIFFERENT product with its real id in #pFormId, so pressing Update silently
 // overwrote whichever product happened to be first.
-$product_id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
+$product_id = AdminInput::positiveIdFromQuery($_GET, 'id') ?? 0;
 $prod = $product_id > 0 ? ProductCatalog::getById($product_id) : null;
 if (!$prod) {
     http_response_code(404);

@@ -17,19 +17,22 @@ require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/ContentManager.php';
 require_once __DIR__ . '/_require_live_content_storage.php';
 require_once __DIR__ . '/../../src/ProductCatalog.php';
+require_once __DIR__ . '/../../src/AdminInput.php';
 
 use DTBrand\Database;
 use DTBrand\ContentManager;
 use DTBrand\ProductCatalog;
+use DTBrand\AdminInput;
 
 $page_title = "Product Curation & Pinned Reels Console";
 $active_nav = "marketing";
 $active_subnav = "curation";
 
-$currentType = trim((string)($_GET['type'] ?? 'featured'));
-if (!in_array($currentType, ['featured', 'bestseller', 'new_arrival', 'trending'], true)) {
-    $currentType = 'featured';
-}
+$curationTypes = ['featured', 'bestseller', 'new_arrival', 'trending'];
+$rawCurationType = $_GET['type'] ?? null;
+$invalidCurationType = array_key_exists('type', $_GET)
+    && (!is_string($rawCurationType) || strlen($rawCurationType) > 64 || !in_array($rawCurationType, $curationTypes, true));
+$currentType = AdminInput::choiceFromQuery($_GET, 'type', $curationTypes, 'featured');
 
 $message = '';
 $error = '';
@@ -37,34 +40,43 @@ $allProducts = ProductCatalog::getAll(true);
 $allProductIds = array_fill_keys(array_map(static fn($product) => (int)($product['id'] ?? 0), $allProducts), true);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $action = trim((string)($_POST['action'] ?? ''));
+    if (array_filter($_POST, static fn($value): bool => !is_string($value)) !== []) {
+        $error = 'Invalid form data. Submit each field as a single value and try again.';
+    } else {
+        $rawAction = $_POST['action'] ?? null;
+        $action = is_string($rawAction) ? trim($rawAction) : '';
 
-    if ($action === 'add_product') {
-        $pId = (int)($_POST['product_id'] ?? 0);
-        if ($pId > 0 && !isset($allProductIds[$pId])) {
-            $error = "Product #{$pId} does not exist in the catalogue.";
-        } elseif ($pId > 0) {
-            $existing = ContentManager::getCuratedProducts($currentType, false, 'admin');
-            $ids = array_map(fn($p) => (int)$p['id'], $existing);
-            if (!in_array($pId, $ids, true)) {
-                $ids[] = $pId;
-                if (ContentManager::setCuratedProducts($currentType, $ids)) $message = "Product #{$pId} pinned to " . ucfirst($currentType) . " reel!";
-                else $error = "Product #{$pId} could not be pinned. Check the database connection.";
+        if ($action === 'add_product') {
+            $pId = AdminInput::positiveId($_POST['product_id'] ?? null);
+            if ($pId === null) {
+                $error = 'Choose a valid catalogue product before pinning it.';
+            } elseif (!isset($allProductIds[$pId])) {
+                $error = "Product #{$pId} does not exist in the catalogue.";
             } else {
-                $error = "Product #{$pId} is already in this reel.";
+                $existing = ContentManager::getCuratedProducts($currentType, false, 'admin');
+                $ids = array_map(fn($p) => (int)$p['id'], $existing);
+                if (!in_array($pId, $ids, true)) {
+                    $ids[] = $pId;
+                    if (ContentManager::setCuratedProducts($currentType, $ids)) $message = "Product #{$pId} pinned to " . ucfirst($currentType) . " reel!";
+                    else $error = "Product #{$pId} could not be pinned. Check the database connection.";
+                } else {
+                    $error = "Product #{$pId} is already in this reel.";
+                }
             }
-        }
-    } elseif ($action === 'remove_product') {
-        $pId = (int)($_POST['product_id'] ?? 0);
-        if ($pId > 0) {
-            $existing = ContentManager::getCuratedProducts($currentType, false, 'admin');
-            $ids = array_filter(array_map(fn($p) => (int)$p['id'], $existing), fn($id) => $id !== $pId);
-            if (!in_array($pId, array_map(fn($p) => (int)$p['id'], $existing), true)) {
-                $error = "Product #{$pId} is not in this reel.";
-            } elseif (ContentManager::setCuratedProducts($currentType, array_values($ids))) {
-                $message = "Product #{$pId} removed from " . ucfirst($currentType) . " reel.";
+        } elseif ($action === 'remove_product') {
+            $pId = AdminInput::positiveId($_POST['product_id'] ?? null);
+            if ($pId === null) {
+                $error = 'Choose a valid catalogue product before removing it.';
             } else {
-                $error = "Product #{$pId} could not be removed. Check the database connection.";
+                $existing = ContentManager::getCuratedProducts($currentType, false, 'admin');
+                $ids = array_filter(array_map(fn($p) => (int)$p['id'], $existing), fn($id) => $id !== $pId);
+                if (!in_array($pId, array_map(fn($p) => (int)$p['id'], $existing), true)) {
+                    $error = "Product #{$pId} is not in this reel.";
+                } elseif (ContentManager::setCuratedProducts($currentType, array_values($ids))) {
+                    $message = "Product #{$pId} removed from " . ucfirst($currentType) . " reel.";
+                } else {
+                    $error = "Product #{$pId} could not be removed. Check the database connection.";
+                }
             }
         }
     }
@@ -196,6 +208,9 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php if ($invalidCurationType): ?>
+                <div role="status" style="background:#FFFBEB;border:1px solid #FCD34D;color:#92400E;padding:10px 14px;border-radius:8px;margin-bottom:14px;font-weight:600;">The requested reel type is invalid. Showing Featured products.</div>
+            <?php endif; ?>
             <?php dt_content_read_status_notice('the selected product list', $contentReadStatus); ?>
             <?php if (!empty($message)): ?>
                 <div style="background:#DCFCE7; border:1px solid #86EFAC; color:#15803D; padding:10px 14px; border-radius:8px; margin-bottom:14px; font-weight:700; font-size:13px; display:flex; align-items:center; gap:8px;">

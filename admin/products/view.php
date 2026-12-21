@@ -13,14 +13,16 @@ require_once $__dtg;
  */
 require_once __DIR__ . '/../../src/ProductCatalog.php';
 require_once __DIR__ . '/../../src/Database.php';
+require_once __DIR__ . '/../../src/AdminInput.php';
 
+use DTBrand\AdminInput;
 use DTBrand\ProductCatalog;
 use DTBrand\Database;
 
 $page_title = "Product Overview";
 $active_nav = "products";
 
-$product_id = isset($_GET['id']) ? intval($_GET['id']) : 0;
+$product_id = AdminInput::positiveIdFromQuery($_GET, 'id') ?? 0;
 $p = $product_id > 0 ? ProductCatalog::getById($product_id) : null;
 
 /*

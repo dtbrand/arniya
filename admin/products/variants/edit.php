@@ -6,11 +6,18 @@ if (!is_file($__dtg)) {
     exit('Admin access guard is unavailable.');
 }
 require_once $__dtg;
+require_once __DIR__ . '/../../../src/AdminInput.php';
+
+use DTBrand\AdminInput;
 
 /**
  * edit.php — Edit Product Variant Form
  * DT Brand's & Jai Hanuman Tex
  */
-$id = isset($_GET['id']) ? (int)$_GET['id'] : 1;
-header("Location: /admin/products/variants/index.php?edit_id=" . $id);
+$id = AdminInput::positiveIdFromQuery($_GET, 'id');
+$redirect = '/admin/products/variants/index.php';
+if ($id !== null) {
+    $redirect .= '?edit_id=' . $id;
+}
+header('Location: ' . $redirect);
 exit;

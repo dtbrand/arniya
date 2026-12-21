@@ -16,10 +16,12 @@ require_once $__dtg;
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/ContentManager.php';
 require_once __DIR__ . '/_require_live_content_storage.php';
+require_once __DIR__ . '/../../src/AdminInput.php';
 
 use DTBrand\Database;
 use DTBrand\ContentManager;
 use DTBrand\HomepageSectionLayout;
+use DTBrand\AdminInput;
 
 $page_title = "Homepage Layout & Sections Manager";
 $active_nav = "marketing";
@@ -30,85 +32,131 @@ $error = '';
 $homepageCanCreate = \DTBrand\AdminSecurityManager::checkCurrentPermission('marketing', 'create');
 $homepageCanEdit = \DTBrand\AdminSecurityManager::checkCurrentPermission('marketing', 'edit');
 $homepageCanPublish = \DTBrand\AdminSecurityManager::checkCurrentPermission('marketing', 'publish');
+$homepageActions = ['create_section', 'update_section', 'toggle_active', 'save_orders'];
+$homepageActiveValues = ['0', '1'];
+$parseHomepageOrder = static function (mixed $value): ?int {
+    if ($value === null || $value === '') return 0;
+    if (!is_string($value) || !preg_match('/^(0|[1-9][0-9]*)$/D', $value)) return null;
+    $order = filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 99]]);
+    return is_int($order) ? $order : null;
+};
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $action = trim((string)($_POST['action'] ?? ''));
-    $homepageActionAuthorized = match ($action) {
-        'create_section' => $homepageCanCreate && $homepageCanPublish,
-        'update_section' => $homepageCanEdit,
-        'toggle_active' => $homepageCanPublish,
-        'save_orders' => $homepageCanEdit,
-        default => true,
-    };
-
-    if (!$homepageActionAuthorized) {
-        http_response_code(403);
-        $error = 'Your account does not have permission to make this homepage change.';
-    } elseif ($action === 'create_section') {
-        $data = [
-            'section_key' => trim((string)($_POST['section_key'] ?? '')),
-            'title' => trim((string)($_POST['title'] ?? '')),
-            'subtitle' => trim((string)($_POST['subtitle'] ?? '')),
-            'section_type' => trim((string)($_POST['section_type'] ?? 'product_carousel')),
-            'display_order' => (int)($_POST['display_order'] ?? 0),
-            'is_active' => (int)($_POST['is_active'] ?? 1),
-        ];
-
-        if ($data['section_key'] === '' || $data['title'] === '') {
-            $error = "Section key and title are required.";
-        } else {
-            $newId = ContentManager::createHomepageSection($data);
-            if ($newId > 0) {
-                $message = "Homepage section '{$data['title']}' created successfully!";
-            } else {
-                $error = "Homepage section was not created. Choose an available storefront template and reload if another administrator changed the layout.";
-            }
+    $rawAction = $_POST['action'] ?? null;
+    $action = is_string($rawAction) ? trim($rawAction) : '';
+    $hasMalformedHomepageField = false;
+    foreach ($_POST as $field => $value) {
+        if ($field === 'order' && $action === 'save_orders') continue;
+        if (!is_string($value)) {
+            $hasMalformedHomepageField = true;
+            break;
         }
-    } elseif ($action === 'update_section') {
-        if (array_key_exists('is_active', $_POST) && !$homepageCanPublish) {
+    }
+
+    if ($hasMalformedHomepageField) {
+        $error = 'Invalid form data. Submit each field as a single value and try again.';
+    } elseif (!in_array($action, $homepageActions, true)) {
+        $error = 'Unsupported homepage action. Reload the page and try again.';
+    } else {
+        $homepageActionAuthorized = match ($action) {
+            'create_section' => $homepageCanCreate && $homepageCanPublish,
+            'update_section' => $homepageCanEdit,
+            'toggle_active' => $homepageCanPublish,
+            'save_orders' => $homepageCanEdit,
+        };
+
+        if (!$homepageActionAuthorized) {
             http_response_code(403);
-            $error = 'Publishing permission is required to change homepage section visibility.';
-        } else {
-            $id = (int)($_POST['id'] ?? 0);
+            $error = 'Your account does not have permission to make this homepage change.';
+        } elseif ($action === 'create_section') {
+            $rawActive = $_POST['is_active'] ?? '1';
+            $displayOrder = $parseHomepageOrder($_POST['display_order'] ?? null);
             $data = [
+                'section_key' => trim((string)($_POST['section_key'] ?? '')),
                 'title' => trim((string)($_POST['title'] ?? '')),
                 'subtitle' => trim((string)($_POST['subtitle'] ?? '')),
-                'display_order' => (int)($_POST['display_order'] ?? 0),
+                'section_type' => trim((string)($_POST['section_type'] ?? 'product_carousel')),
+                'display_order' => $displayOrder ?? 0,
+                'is_active' => is_string($rawActive) && in_array($rawActive, $homepageActiveValues, true) ? (int)$rawActive : -1,
             ];
-            if (array_key_exists('is_active', $_POST)) $data['is_active'] = (int)$_POST['is_active'];
 
-            if ($id > 0) {
-                if (ContentManager::updateHomepageSection($id, $data)) $message = "Section #{$id} updated successfully.";
-                else $error = "Section #{$id} could not be updated.";
-            }
-        }
-    } elseif ($action === 'toggle_active') {
-        $id = (int)($_POST['id'] ?? 0);
-        $current = (int)($_POST['current_active'] ?? 1);
-        $newActive = ($current === 1) ? 0 : 1;
-        if ($id > 0) {
-            if (ContentManager::updateHomepageSection($id, ['is_active' => $newActive])) $message = "Section status toggled.";
-            else $error = "Section status could not be changed.";
-        }
-    } elseif ($action === 'save_orders') {
-        $orders = $_POST['order'] ?? [];
-        if (is_array($orders) && count($orders) <= 500) {
-            $orderMap = [];
-            $validOrderMap = true;
-            foreach ($orders as $secId => $ordVal) {
-                $sectionId = (string)$secId;
-                if (!preg_match('/^[1-9][0-9]*$/D', $sectionId)
-                    || !is_string($ordVal) && !is_int($ordVal)
-                    || !preg_match('/^(?:0|[1-9][0-9]?)$/D', (string)$ordVal)) {
-                    $validOrderMap = false;
-                    break;
+            if ($displayOrder === null) {
+                $error = 'Display order must be a whole number from 0 to 99.';
+            } elseif (!in_array($rawActive, $homepageActiveValues, true)) {
+                $error = 'Choose a supported section status.';
+            } elseif (!HomepageSectionLayout::supports($data['section_key'], $data['section_type'])) {
+                $error = 'Choose a supported storefront section template.';
+            } elseif ($data['section_key'] === '' || $data['title'] === '') {
+                $error = 'Section key and title are required.';
+            } else {
+                $newId = ContentManager::createHomepageSection($data);
+                if ($newId > 0) {
+                    $message = "Homepage section '{$data['title']}' created successfully!";
+                } else {
+                    $error = 'Homepage section was not created. Choose an available storefront template and reload if another administrator changed the layout.';
                 }
-                $orderMap[(int)$sectionId] = (int)$ordVal;
             }
-            if ($validOrderMap && ContentManager::reorderHomepageSections($orderMap)) $message = "Homepage section layout order saved!";
-            else $error = "Homepage section layout order could not be saved. Check the order values and try again.";
-        } else {
-            $error = "Homepage section layout order could not be saved. Reload the page and try again.";
+        } elseif ($action === 'update_section') {
+            if (array_key_exists('is_active', $_POST) && !$homepageCanPublish) {
+                http_response_code(403);
+                $error = 'Publishing permission is required to change homepage section visibility.';
+            } else {
+                $id = AdminInput::positiveId($_POST['id'] ?? null);
+                $displayOrder = $parseHomepageOrder($_POST['display_order'] ?? null);
+                $data = [
+                    'title' => trim((string)($_POST['title'] ?? '')),
+                    'subtitle' => trim((string)($_POST['subtitle'] ?? '')),
+                    'display_order' => $displayOrder ?? 0,
+                ];
+                $rawActive = $_POST['is_active'] ?? null;
+                if ($rawActive !== null && in_array($rawActive, $homepageActiveValues, true)) $data['is_active'] = (int)$rawActive;
+
+                if ($id === null) {
+                    $error = 'A valid homepage section ID is required before updating it.';
+                } elseif ($displayOrder === null) {
+                    $error = 'Display order must be a whole number from 0 to 99.';
+                } elseif ($rawActive !== null && !in_array($rawActive, $homepageActiveValues, true)) {
+                    $error = 'Choose a supported section status.';
+                } elseif (array_key_exists('is_active', $_POST) && !array_key_exists('is_active', $data)) {
+                    $error = 'Choose a supported section status.';
+                } elseif (ContentManager::updateHomepageSection($id, $data)) {
+                    $message = "Section #{$id} updated successfully.";
+                } else {
+                    $error = "Section #{$id} could not be updated.";
+                }
+            }
+        } elseif ($action === 'toggle_active') {
+            $id = AdminInput::positiveId($_POST['id'] ?? null);
+            $current = $_POST['current_active'] ?? '1';
+            if ($id === null) {
+                $error = 'A valid homepage section ID is required before changing its status.';
+            } elseif (!in_array($current, $homepageActiveValues, true)) {
+                $error = 'Choose a supported section status before changing it.';
+            } else {
+                $newActive = ($current === '1') ? 0 : 1;
+                if (ContentManager::updateHomepageSection($id, ['is_active' => $newActive])) $message = 'Section status toggled.';
+                else $error = 'Section status could not be changed.';
+            }
+        } elseif ($action === 'save_orders') {
+            $orders = $_POST['order'] ?? [];
+            if (is_array($orders) && count($orders) <= 500) {
+                $orderMap = [];
+                $validOrderMap = true;
+                foreach ($orders as $secId => $ordVal) {
+                    $sectionId = (string)$secId;
+                    if (!preg_match('/^[1-9][0-9]*$/D', $sectionId)
+                        || (!is_string($ordVal) && !is_int($ordVal))
+                        || !preg_match('/^(?:0|[1-9][0-9]?)$/D', (string)$ordVal)) {
+                        $validOrderMap = false;
+                        break;
+                    }
+                    $orderMap[(int)$sectionId] = (int)$ordVal;
+                }
+                if ($validOrderMap && ContentManager::reorderHomepageSections($orderMap)) $message = 'Homepage section layout order saved!';
+                else $error = 'Homepage section layout order could not be saved. Check the order values and try again.';
+            } else {
+                $error = 'Homepage section layout order could not be saved. Reload the page and try again.';
+            }
         }
     }
 }
@@ -233,6 +281,9 @@ $availableHomepageSections = array_diff_key(HomepageSectionLayout::definitions()
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
                     <span><?php echo htmlspecialchars($message); ?></span>
                 </div>
+            <?php endif; ?>
+            <?php if (!empty($error)): ?>
+                <div role="alert" style="background:#FEF2F2;border:1px solid #FCA5A5;color:#B91C1C;padding:10px 14px;border-radius:8px;margin-bottom:14px;font-weight:700;font-size:13px;"><?php echo htmlspecialchars($error, ENT_QUOTES, 'UTF-8'); ?></div>
             <?php endif; ?>
 
             <div class="adm-page-head" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">

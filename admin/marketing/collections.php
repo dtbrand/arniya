@@ -16,9 +16,11 @@ require_once $__dtg;
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/ContentManager.php';
 require_once __DIR__ . '/_require_live_content_storage.php';
+require_once __DIR__ . '/../../src/AdminInput.php';
 
 use DTBrand\Database;
 use DTBrand\ContentManager;
+use DTBrand\AdminInput;
 
 $page_title = "Curated Collections Studio";
 $active_nav = "marketing";
@@ -26,11 +28,18 @@ $active_subnav = "collections";
 
 $message = '';
 $error = '';
+$collectionActions = ['create_collection', 'update_collection', 'delete_collection', 'toggle_status'];
+$collectionStatuses = ['active', 'inactive'];
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $action = trim((string)($_POST['action'] ?? ''));
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && array_filter($_POST, static fn($value): bool => !is_string($value)) !== []) {
+    $error = 'Invalid form data. Submit each field as a single value and try again.';
+} elseif ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $rawAction = $_POST['action'] ?? null;
+    $action = is_string($rawAction) ? trim($rawAction) : '';
 
-    if ($action === 'create_collection') {
+    if (!in_array($action, $collectionActions, true)) {
+        $error = 'Unsupported collection action. Reload the page and try again.';
+    } elseif ($action === 'create_collection') {
         $data = [
             'title' => trim((string)($_POST['title'] ?? '')),
             'slug' => trim((string)($_POST['slug'] ?? '')),
@@ -41,7 +50,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'status' => trim((string)($_POST['status'] ?? 'active')),
         ];
 
-        if ($data['title'] === '') {
+        if (!in_array($data['status'], $collectionStatuses, true)) {
+            $error = 'Choose a supported collection status.';
+        } elseif ($data['title'] === '') {
             $error = "Collection title is required.";
         } else {
             $newId = ContentManager::createCuratedCollection($data);
@@ -52,7 +63,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
     } elseif ($action === 'update_collection') {
-        $id = (int)($_POST['id'] ?? 0);
+        $id = AdminInput::positiveId($_POST['id'] ?? null);
         $data = [
             'title' => trim((string)($_POST['title'] ?? '')),
             'slug' => trim((string)($_POST['slug'] ?? '')),
@@ -63,21 +74,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'status' => trim((string)($_POST['status'] ?? 'active')),
         ];
 
-        if ($id > 0 && $data['title'] !== '') {
+        if ($id === null) {
+            $error = 'A valid collection ID is required before updating it.';
+        } elseif (!in_array($data['status'], $collectionStatuses, true)) {
+            $error = 'Choose a supported collection status.';
+        } elseif ($data['title'] !== '') {
             if (ContentManager::updateCuratedCollection($id, $data)) $message = "Collection #{$id} updated successfully!";
             else $error = "Collection #{$id} could not be updated.";
+        } else {
+            $error = 'Collection title is required before saving.';
         }
     } elseif ($action === 'delete_collection') {
-        $id = (int)($_POST['id'] ?? 0);
-        if ($id > 0) {
+        $id = AdminInput::positiveId($_POST['id'] ?? null);
+        if ($id !== null) {
             if (ContentManager::deleteCuratedCollection($id)) $message = "Collection #{$id} deleted.";
             else $error = "Collection #{$id} could not be deleted.";
+        } else {
+            $error = 'A valid collection ID is required before deleting it.';
         }
     } elseif ($action === 'toggle_status') {
-        $id = (int)($_POST['id'] ?? 0);
-        $current = trim((string)($_POST['current_status'] ?? 'active'));
-        $newStatus = ($current === 'active') ? 'inactive' : 'active';
-        if ($id > 0) {
+        $id = AdminInput::positiveId($_POST['id'] ?? null);
+        $rawCurrentStatus = $_POST['current_status'] ?? null;
+        $current = is_string($rawCurrentStatus) ? trim($rawCurrentStatus) : '';
+        if ($id === null) {
+            $error = 'A valid collection ID is required before changing its status.';
+        } elseif (!in_array($current, $collectionStatuses, true)) {
+            $error = 'Choose a supported collection status before changing it.';
+        } else {
+            $newStatus = ($current === 'active') ? 'inactive' : 'active';
             if (ContentManager::updateCuratedCollection($id, ['status' => $newStatus])) $message = "Collection #{$id} status changed to {$newStatus}.";
             else $error = "Collection #{$id} status could not be changed.";
         }
@@ -210,6 +234,9 @@ $activeCollections = count(array_filter($collections, fn($c) => ($c['status'] ??
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
                     <span><?php echo htmlspecialchars($message); ?></span>
                 </div>
+            <?php endif; ?>
+            <?php if (!empty($error)): ?>
+                <div role="alert" style="background:#FEF2F2;border:1px solid #FCA5A5;color:#B91C1C;padding:10px 14px;border-radius:8px;margin-bottom:14px;font-weight:700;font-size:13px;"><?php echo htmlspecialchars($error, ENT_QUOTES, 'UTF-8'); ?></div>
             <?php endif; ?>
 
             <div class="adm-page-head" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">

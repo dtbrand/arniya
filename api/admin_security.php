@@ -72,6 +72,58 @@ foreach ($adminSecurityTextFilters as $field => $maxLength) {
     }
 }
 
+// These filters are interpolated into manager query parameters and pagination
+// is converted to integers there. Validate the scalar form and useful bounds
+// here so array-shaped or absurd values never reach those casts.
+$adminSecurityNumericFilters = [
+    'limit' => ['max_digits' => 3, 'min' => 1, 'max' => 500],
+    'offset' => ['max_digits' => 10, 'min' => 0, 'max' => 1000000000],
+];
+foreach ($adminSecurityNumericFilters as $field => $bounds) {
+    if (!array_key_exists($field, $_GET)) continue;
+    $rawValue = $_GET[$field];
+    if (!is_string($rawValue) || !preg_match('/^[0-9]{1,' . $bounds['max_digits'] . '}$/D', $rawValue)) {
+        http_response_code(400);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['success' => false, 'error' => 'invalid_query', 'field' => $field, 'message' => 'Admin security pagination must be a bounded whole number.']);
+        exit;
+    }
+    $numericValue = (int)$rawValue;
+    if ($numericValue < $bounds['min'] || $numericValue > $bounds['max']) {
+        http_response_code(400);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['success' => false, 'error' => 'invalid_query', 'field' => $field, 'message' => 'Admin security pagination is outside the supported range.']);
+        exit;
+    }
+    $_GET[$field] = $numericValue;
+}
+
+$adminSecurityEnumFilters = [
+    'login_audit' => [
+        'status' => ['', 'all', 'success', 'failed_password', 'account_inactive', 'user_not_found', 'session_revoked', 'rate_limited'],
+    ],
+    'security_events' => [
+        'category' => ['', 'all', 'auth', 'permission_denied', 'session_revoked', 'role_changed', 'password_changed', 'account_created', 'account_deactivated', 'brute_force_alert', 'sensitive_export', 'security_policy'],
+        'severity' => ['', 'all', 'info', 'warning', 'critical'],
+    ],
+    'export_logs' => [
+        'status' => ['', 'all', 'success', 'failed_password', 'account_inactive', 'user_not_found', 'session_revoked', 'rate_limited'],
+        'category' => ['', 'all', 'auth', 'permission_denied', 'session_revoked', 'role_changed', 'password_changed', 'account_created', 'account_deactivated', 'brute_force_alert', 'sensitive_export', 'security_policy'],
+        'severity' => ['', 'all', 'info', 'warning', 'critical'],
+    ],
+];
+foreach ($adminSecurityEnumFilters[$action] ?? [] as $field => $allowedValues) {
+    if (!isset($_GET[$field])) continue;
+    $normalizedValue = strtolower(trim($_GET[$field]));
+    if (!in_array($normalizedValue, $allowedValues, true)) {
+        http_response_code(400);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['success' => false, 'error' => 'invalid_query', 'field' => $field, 'message' => 'Choose a supported admin security filter value.']);
+        exit;
+    }
+    $_GET[$field] = $normalizedValue;
+}
+
 $superAdminOnlyActions = ['export_logs', 'sessions', 'login_audit', 'security_events', 'revoke_session', 'revoke_all_other_sessions'];
 if (in_array($action, $superAdminOnlyActions, true) && $sessionRole !== 'super_admin') {
     http_response_code(403);

@@ -1052,3 +1052,57 @@
 - Payment detail looked up transaction IDs and order references after raw integer/string casts. Price history passed raw filters and page values to its manager, accepted unsupported tier/type values, and built export URLs from the unnormalized browser query. Its shared pagination links also discarded the active filters.
 - Payment details now use bounded scalar lookup readers. Price history validates search, tier, type, page, and export inputs, checks the page count before loading a requested later page, and builds CSV URLs from normalized values. Pagination now preserves safe filters, and demo/unavailable history is labelled clearly.
 - Validation: Payment Admin suite (193/193), price history suite (53/53), PHP syntax checks for changed files, and `git diff --check` passed.
+
+## 498. Reject malformed catalogue IDs and query flags
+
+- Product, category, brand, attribute, variant, and subcategory screens coerced query IDs directly. Array-shaped IDs could warn or collapse to an unintended record, and legacy attribute/variant routes could silently open record 1 when their ID was absent. Catalogue preview, merchandising, collection state, and export tabs also accepted raw query values.
+- Added a shared scalar-safe admin input reader and applied it across product/catalogue detail routes and embedded components. Missing or malformed legacy IDs no longer select record 1, and boolean/tab query flags now require exact scalar values.
+- Validation: content/marketing suite (201/201), comprehensive admin suite (181/181), API Security suite (382/382), changed PHP syntax checks, and `git diff --check` passed.
+
+## 499. Validate admin API pagination, enums, and custom audit fields
+
+- Admin-security and pricing APIs converted pagination and IDs without useful range checks and passed unsupported enum values toward manager filters. Audit pagination and detail IDs were only shape-checked, custom audit writes accepted arbitrary field shapes, and payment method lookup coerced array-shaped channels.
+- Added bounded numeric validation and allowlists to the affected APIs. Custom audit text now has schema-aligned limits, snapshots must be arrays, JSON object values are recursively normalized without losing nested data, and payment channels require a supported scalar value.
+- Validation: Admin Security suite (1,314/1,314), Audit suite (143/143), Payment Admin suite (195/195), price history suite (55/55), API Security suite (382/382), changed PHP syntax checks, and `git diff --check` passed.
+
+## 500. Reject malformed marketing write fields before CRUD
+
+- Banner and curation pages validated some IDs but still cast other submitted fields directly. Array-shaped titles, URLs, placements, statuses, actions, or display-order values could trigger warnings or be coerced before a write.
+- Both pages now require scalar POST fields before reading form values or invoking CRUD operations and display an invalid-form error for malformed submissions.
+- Validation: content/marketing suite (201/201), PHP syntax checks for both pages and the suite, and `git diff --check` passed.
+
+## 501. Bound integration log and product report filters
+
+- Integration log filters passed raw gateway/status values into a typed manager method, so array-shaped queries could fail at runtime. Product report `limit` used only a lower bound and could request an unbounded SQL result size.
+- Integration logs now accept only gateway and status options present in their controls, validate the result limit, and show a visible fallback notice. Product reports restrict their limit to 25, 50, or 100 and safely use 50 for malformed or unsupported values.
+- Validation: Integrations suite (166/166), Reports suite (280/280), changed PHP syntax checks, and `git diff --check` passed.
+
+## 502. Reject malformed customer and legacy delete IDs
+
+- Customer dossier routes removed all non-digits before lookup, so unrelated text such as `abc42` could resolve customer 42 and array-shaped IDs could warn. Legacy category and product delete pages cast submitted IDs before mutation, allowing malformed values to target an unintended record.
+- Added a strict customer reference parser that accepts canonical positive IDs and exact `CUST-<id>` references only. Dossier/detail/edit routes and all six embedded customer panes use it, and category/product deletes reject malformed IDs before calling SQL or ProductCatalog.
+- Validation: Customer Management suite (99/99), Admin Security suite (1,316/1,316), changed PHP syntax checks, and `git diff --check` passed.
+
+## 503. Validate marketing slider, template, and collection form shapes
+
+- Slider, share-template, and collection forms cast IDs and passed submitted text/numeric values into CRUD logic without checking their shapes. Array-valued actions or fields could warn, and invalid IDs could target the wrong record after coercion.
+- These pages now reject non-scalar POST fields before reading or mutating data, use positive IDs, allowlist actions/statuses/channels, and validate slider display order between 0 and 99. Invalid forms show a visible message.
+- Validation: content/marketing suite (204/204), PHP syntax checks for the three pages and suite, and `git diff --check` passed.
+
+## 504. Reject malformed admin login credentials and CSRF tokens
+
+- Both the primary admin login route and its legacy alias passed raw email/password values to `trim()` and passed a raw CSRF value to a `?string` validator. Array-shaped input could therefore throw before the normal login failure path.
+- Both routes now verify the CSRF value is null or a string before validation, and require scalar email/password values before trimming. Malformed credentials receive the same generic error as invalid credentials.
+- Validation: Admin Security suite (1,320/1,320), PHP syntax checks for both login routes and the suite, and `git diff --check` passed.
+
+## 505. Validate coupon and homepage CMS form shapes
+
+- Coupon and homepage CMS writes passed raw submitted fields into `trim()`, numeric casts, and CRUD methods. The homepage's saved order map is intentionally nested, so it needed explicit per-entry validation while preserving the valid reorder form.
+- Coupon writes now validate scalar fields, action names, and delete IDs before database operations. Homepage writes validate scalar fields, supported actions/visibility values, section IDs/templates/order, while accepting only a valid `order[...]` map for reorder requests.
+- Validation: content/marketing suite (206/206), PHP syntax checks for both pages and suite, and `git diff --check` passed.
+
+## 506. Reject malformed legacy category and product create forms
+
+- Legacy category and product forms still read submitted fields directly. Array-shaped names, descriptions, images, or product attributes could reach `trim()` or the catalog manager after the delete IDs had already been hardened.
+- Both forms now reject non-scalar POST values before reading action fields or calling CRUD, and display an error while preserving the existing scalar-only form submissions.
+- Validation: Admin Security suite (1,320/1,320), PHP syntax checks for both pages and suite, and `git diff --check` passed.

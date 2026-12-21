@@ -11,9 +11,11 @@ putenv('APP_ENV=testing');
 require_once __DIR__ . '/../src/Database.php';
 require_once __DIR__ . '/../src/ContentManager.php';
 require_once __DIR__ . '/../src/ProductCatalog.php';
+require_once __DIR__ . '/../src/AdminInput.php';
 
 use DTBrand\Database;
 use DTBrand\ContentManager;
+use DTBrand\AdminInput;
 use DTBrand\HomepageSectionLayout;
 use DTBrand\ProductCatalog;
 
@@ -30,6 +32,19 @@ function assertTest(bool $condition, string $description): void {
         echo "  [FAIL] {$description}\n";
     }
 }
+
+assertTest(AdminInput::positiveIdFromQuery(['id' => '42'], 'id') === 42, 'Admin query ID reader preserves a canonical positive ID');
+assertTest(AdminInput::positiveIdFromQuery(['id' => ['42']], 'id') === null, 'Admin query ID reader rejects array values without coercion');
+assertTest(AdminInput::positiveIdFromQuery(['id' => '0'], 'id') === null
+    && AdminInput::positiveIdFromQuery(['id' => '01'], 'id') === null
+    && AdminInput::positiveIdFromQuery(['id' => '99999999999'], 'id') === null,
+    'Admin query ID reader rejects zero, non-canonical, and oversized values');
+assertTest(AdminInput::choiceFromQuery(['tab' => ['history']], 'tab', ['', 'history']) === ''
+    && AdminInput::choiceFromQuery(['tab' => 'history'], 'tab', ['', 'history']) === 'history',
+    'Admin query choice reader falls back for arrays and preserves supported tabs');
+assertTest(!AdminInput::queryEquals(['saved' => ['1']], 'saved', '1')
+    && AdminInput::queryEquals(['saved' => '1'], 'saved', '1'),
+    'Admin query flag reader rejects arrays and accepts the exact scalar flag');
 
 echo "\n=======================================================\n";
 echo "   DT BRAND'S SECTION 29 MARKETING ADMIN TEST SUITE   \n";
@@ -126,6 +141,44 @@ assertTest(str_contains($marketingHomepageSource, "checkCurrentPermission('marke
     && str_contains($marketingHomepageSource, "document.getElementById('secActive').disabled = true")
     && str_contains($marketingHomepageSource, 'http_response_code(403)'),
     'Direct marketing homepage writes enforce create, edit, and publish permissions server-side');
+
+$adminIdRoutes = [
+    '../admin/products/view.php', '../admin/products/edit.php', '../admin/products/add.php', '../admin/products/duplicate.php',
+    '../admin/products/categories/view.php', '../admin/products/categories/edit.php', '../admin/products/brands/edit.php',
+    '../admin/products/attributes/values.php', '../admin/products/attributes/edit.php', '../admin/products/subcategories/edit.php',
+    '../admin/products/variants/view.php', '../admin/products/variants/edit.php',
+    '../admin/catalogue/subcategories/view.php', '../admin/catalogue/subcategories/edit.php',
+];
+foreach ($adminIdRoutes as $routePath) {
+    $routeSource = (string)file_get_contents(__DIR__ . '/' . $routePath);
+    assertTest(str_contains($routeSource, 'AdminInput::positiveIdFromQuery')
+        && !str_contains($routeSource, 'intval($_GET[')
+        && !str_contains($routeSource, '(int)$_GET['),
+        "Admin route {$routePath} reads positive IDs without array coercion");
+}
+$variantAliasSource = (string)file_get_contents(__DIR__ . '/../admin/products/variants/view.php')
+    . (string)file_get_contents(__DIR__ . '/../admin/products/variants/edit.php');
+$attributeAliasSource = (string)file_get_contents(__DIR__ . '/../admin/products/attributes/edit.php');
+assertTest(str_contains($variantAliasSource, "'/admin/products/variants/index.php'")
+    && str_contains($attributeAliasSource, "'/admin/products/attributes/index.php'")
+    && str_contains($variantAliasSource, '$id !== null')
+    && str_contains($attributeAliasSource, '$id !== null')
+    && !str_contains($variantAliasSource, ' : 1;')
+    && !str_contains($attributeAliasSource, ' : 1;'),
+    'Invalid or missing legacy variant and attribute IDs return to their list without defaulting to record 1');
+
+$categoryPreviewSource = (string)file_get_contents(__DIR__ . '/../admin/catalogue/components/category-preview.php');
+$subcategoryFormSource = (string)file_get_contents(__DIR__ . '/../admin/catalogue/components/subcategory-form.php');
+$merchandisingPanelSource = (string)file_get_contents(__DIR__ . '/../admin/catalogue/components/merchandising-panel.php');
+$collectionFormSource = (string)file_get_contents(__DIR__ . '/../admin/catalogue/components/collection-form.php');
+$productExportSource = (string)file_get_contents(__DIR__ . '/../admin/products/exports/index.php');
+assertTest(str_contains($categoryPreviewSource, "positiveIdFromQuery(\$_GET, 'preview_category_id')")
+    && str_contains($subcategoryFormSource, "positiveIdFromQuery(\$_GET, 'category_id')")
+    && str_contains($merchandisingPanelSource, "positiveIdFromQuery(\$_GET, 'category_id')"),
+    'Category preview, subcategory form, and merchandising component validate category IDs as scalars');
+assertTest(str_contains($collectionFormSource, "queryEquals(\$_GET, 'saved', '1')")
+    && str_contains($productExportSource, "choiceFromQuery(\$_GET, 'tab', ['', 'history'])"),
+    'Collection saved state and product export tabs reject malformed array flags');
 
 $subcategoryView = (string)file_get_contents(__DIR__ . '/../admin/catalogue/subcategories/view.php');
 $merchIncludePosition = strpos($subcategoryView, "include_once __DIR__ . '/../components/merchandising-panel.php'");
@@ -989,6 +1042,13 @@ foreach ($adminFiles as $af) {
 
 $contentStorageGuardSource = (string)file_get_contents(__DIR__ . '/../admin/marketing/_require_live_content_storage.php');
 $seoAdminSource = (string)file_get_contents(__DIR__ . '/../admin/marketing/seo.php');
+$curationAdminSource = (string)file_get_contents(__DIR__ . '/../admin/marketing/curation.php');
+$bannerAdminSource = (string)file_get_contents(__DIR__ . '/../admin/marketing/banners.php');
+$sliderAdminSource = (string)file_get_contents(__DIR__ . '/../admin/marketing/sliders.php');
+$shareTemplatesAdminSource = (string)file_get_contents(__DIR__ . '/../admin/marketing/share-templates.php');
+$collectionsAdminSource = (string)file_get_contents(__DIR__ . '/../admin/marketing/collections.php');
+$marketingIndexSource = (string)file_get_contents(__DIR__ . '/../admin/marketing/index.php');
+$homepageAdminSource = (string)file_get_contents(__DIR__ . '/../admin/marketing/homepage.php');
 assertTest(str_contains($contentStorageGuardSource, 'changes are disabled')
     && str_contains($contentStorageGuardSource, 'form[method="post" i]')
     && str_contains($contentStorageGuardSource, 'aria-disabled')
@@ -998,6 +1058,77 @@ assertTest(str_contains($seoAdminSource, "\$metaTitle = trim((string)(\$seo['met
     && str_contains($seoAdminSource, 'No saved title for this route')
     && !str_contains($seoAdminSource, 'Direct Loom Pure Silk Sarees Wholesale'),
     'SEO editor does not prefill unsaved SEO defaults as if they were persisted metadata');
+
+assertTest(str_contains($curationAdminSource, "AdminInput::choiceFromQuery(\$_GET, 'type', \$curationTypes, 'featured')")
+    && str_contains($curationAdminSource, 'The requested reel type is invalid. Showing Featured products.')
+    && substr_count($curationAdminSource, "AdminInput::positiveId(\$_POST['product_id'] ?? null)") === 2
+    && !str_contains($curationAdminSource, "(int)(\$_POST['product_id'] ?? 0)"),
+    'Curation uses an allowlisted scalar reel filter and rejects malformed product IDs before add or remove');
+assertTest(str_contains($seoAdminSource, "AdminInput::choiceFromQuery(\$_GET, 'route', \$routeChoices, '/')")
+    && str_contains($seoAdminSource, 'The requested SEO route is unsupported. Showing homepage metadata.')
+    && !str_contains($seoAdminSource, "(string)(\$_GET['route'] ?? '/')"),
+    'SEO route filter accepts only supported scalar routes and explains its homepage fallback');
+assertTest(str_contains($bannerAdminSource, "AdminInput::choiceFromQuery(\$_GET, 'placement', \$placementChoices, '')")
+    && str_contains($bannerAdminSource, 'The requested banner placement is unsupported. Showing all placements.')
+    && substr_count($bannerAdminSource, "AdminInput::positiveId(\$_POST['id'] ?? null)") === 3
+    && !str_contains($bannerAdminSource, "(int)(\$_POST['id'] ?? 0)"),
+    'Banner placement filters are allowlisted and all mutation IDs reject malformed array values');
+$curationPostShapeGuard = strpos($curationAdminSource, "array_filter(\$_POST, static fn(\$value): bool => !is_string(\$value)) !== []");
+$curationPostActionRead = strpos($curationAdminSource, "\$rawAction = \$_POST['action'] ?? null;");
+assertTest($curationPostShapeGuard !== false && $curationPostActionRead !== false && $curationPostShapeGuard < $curationPostActionRead
+    && str_contains($curationAdminSource, 'Invalid form data. Submit each field as a single value and try again.')
+    && str_contains($curationAdminSource, "AdminInput::positiveId(\$_POST['product_id'] ?? null)"),
+    'Curation rejects every non-scalar POST field before reading action or product ID and displays an error');
+$bannerPostShapeGuard = strpos($bannerAdminSource, "array_filter(\$_POST, static fn(\$value): bool => !is_string(\$value)) !== []");
+$bannerPostTitleRead = strpos($bannerAdminSource, "\$_POST['title'] ?? ''");
+$bannerCreateCall = strpos($bannerAdminSource, 'ContentManager::createBanner($data)');
+$bannerUpdateCall = strpos($bannerAdminSource, 'ContentManager::updateBanner($id, $data)');
+$bannerDeleteCall = strpos($bannerAdminSource, 'ContentManager::deleteBanner($id)');
+assertTest($bannerPostShapeGuard !== false && $bannerPostTitleRead !== false && $bannerPostShapeGuard < $bannerPostTitleRead
+    && $bannerCreateCall !== false && $bannerUpdateCall !== false && $bannerDeleteCall !== false
+    && $bannerPostShapeGuard < $bannerCreateCall && $bannerPostShapeGuard < $bannerUpdateCall && $bannerPostShapeGuard < $bannerDeleteCall
+    && str_contains($bannerAdminSource, 'Invalid form data. Submit each field as a single value and try again.'),
+    'Banner POST arrays in action, content, status, placement, order, IDs, or current status are rejected before every mutation');
+$sliderPostShapeGuard = strpos($sliderAdminSource, "array_filter(\$_POST, static fn(\$value): bool => !is_string(\$value)) !== []");
+assertTest($sliderPostShapeGuard !== false
+    && str_contains($sliderAdminSource, "\$sliderActions = ['create_slide', 'reorder_slide', 'toggle_status', 'delete_slide']")
+    && str_contains($sliderAdminSource, "\$sliderStatuses = ['active', 'inactive']")
+    && substr_count($sliderAdminSource, "AdminInput::positiveId(\$_POST['id'] ?? null)") === 3
+    && str_contains($sliderAdminSource, '$parseSliderOrder'),
+    'Slider writes reject non-scalar fields, validate action/status choices and IDs, and bound numeric order values');
+$shareTemplatePostShapeGuard = strpos($shareTemplatesAdminSource, "array_filter(\$_POST, static fn(\$value): bool => !is_string(\$value)) !== []");
+assertTest($shareTemplatePostShapeGuard !== false
+    && str_contains($shareTemplatesAdminSource, "\$templateActions = ['create_template', 'update_template', 'delete_template']")
+    && str_contains($shareTemplatesAdminSource, "\$templateChannels = ['whatsapp', 'telegram', 'catalog', 'sms']")
+    && substr_count($shareTemplatesAdminSource, "AdminInput::positiveId(\$_POST['id'] ?? null)") === 2
+    && str_contains($shareTemplatesAdminSource, 'A valid share template ID is required'),
+    'Share template mutations reject non-scalar fields and use allowlisted actions/channels with safe IDs');
+$collectionPostShapeGuard = strpos($collectionsAdminSource, "array_filter(\$_POST, static fn(\$value): bool => !is_string(\$value)) !== []");
+assertTest($collectionPostShapeGuard !== false
+    && str_contains($collectionsAdminSource, "\$collectionActions = ['create_collection', 'update_collection', 'delete_collection', 'toggle_status']")
+    && str_contains($collectionsAdminSource, "\$collectionStatuses = ['active', 'inactive']")
+    && substr_count($collectionsAdminSource, "AdminInput::positiveId(\$_POST['id'] ?? null)") === 3
+    && str_contains($collectionsAdminSource, 'A valid collection ID is required'),
+    'Collection mutations reject non-scalar fields and restrict actions/statuses while validating IDs');
+assertTest(str_contains($marketingIndexSource, "AdminInput::choiceFromQuery(\$_GET, 'result', array_keys(\$couponNoticeOptions), '')")
+    && !str_contains($marketingIndexSource, "(string)(\$_GET['result'] ?? '')"),
+    'Coupon result notices ignore unsupported or non-scalar query values safely');
+assertTest(str_contains($marketingIndexSource, "array_filter(\$_POST, static fn(\$value): bool => !is_string(\$value)) !== []")
+    && str_contains($marketingIndexSource, "\$couponPostActions = ['create_coupon', 'delete_coupon']")
+    && strpos($marketingIndexSource, 'hasMalformedCouponField') < strpos($marketingIndexSource, "trim(\$_POST['code'] ?? '')")
+    && str_contains($marketingIndexSource, "AdminInput::positiveId(\$_POST['id'] ?? null)")
+    && !str_contains($marketingIndexSource, "(int)(\$_POST['id'] ?? 0)"),
+    'Coupon mutations reject non-scalar fields before trim or numeric conversion and safely validate delete IDs');
+assertTest(str_contains($homepageAdminSource, "\$homepageActions = ['create_section', 'update_section', 'toggle_active', 'save_orders']")
+    && str_contains($homepageAdminSource, "if (\$field === 'order' && \$action === 'save_orders') continue;")
+    && str_contains($homepageAdminSource, "AdminInput::positiveId(\$_POST['id'] ?? null)")
+    && substr_count($homepageAdminSource, "AdminInput::positiveId(\$_POST['id'] ?? null)") === 2
+    && str_contains($homepageAdminSource, "\$homepageActiveValues = ['0', '1']")
+    && str_contains($homepageAdminSource, 'array_key_exists(\'is_active\', $_POST)')
+    && str_contains($homepageAdminSource, 'Invalid form data. Submit each field as a single value and try again.'),
+    'Homepage actions reject malformed scalar fields before casts while retaining the validated order array and safe visibility values');
+assertTest(AdminInput::positiveId(['1']) === null && AdminInput::positiveId('1') === 1,
+    'Marketing POST ID validation rejects array input instead of coercing it into record one');
 
 $couponUsagePage = (string)file_get_contents(__DIR__ . '/../admin/marketing/usage.php');
 assertTest(str_contains($couponUsagePage, 'window.dtDownloadCsv(') && !str_contains($couponUsagePage, 'href="/admin/marketing/usage.php?export=csv'), 'Coupon usage CSV uses the shared downloader to show server errors in the page');

@@ -8,6 +8,7 @@ if (!is_file($__dtg)) {
 require_once $__dtg;
 require_once __DIR__ . '/../../../src/Database.php';
 require_once __DIR__ . '/../../../src/ProductCatalog.php';
+require_once __DIR__ . '/../../../src/AdminInput.php';
 
 use DTBrand\Database;
 use DTBrand\ProductCatalog;
@@ -20,7 +21,7 @@ use DTBrand\ProductCatalog;
 $page_title = "Product Export Studio";
 $active_nav = "products";
 $active_subnav = "exports";
-$historyView = strtolower(trim((string)($_GET['tab'] ?? ''))) === 'history';
+$historyView = \DTBrand\AdminInput::choiceFromQuery($_GET, 'tab', ['', 'history']) === 'history';
 $catalogAvailable = Database::getConnection() !== null && !Database::isMockMode();
 $catalogProducts = [];
 $catalogCount = null;

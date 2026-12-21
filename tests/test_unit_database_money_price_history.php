@@ -331,6 +331,9 @@ assertTest('adminsidebar.php contains link to /admin/pricing/history.php', str_c
 
 $apiPricing = __DIR__ . '/../api/pricing.php';
 assertTest('api/pricing.php exists', file_exists($apiPricing));
+$pricingApiSource = (string)file_get_contents($apiPricing);
+assertTest('Pricing pagination and product IDs are range checked after scalar shape checks', str_contains($pricingApiSource, "'page' => [1, 1000000]") && str_contains($pricingApiSource, "'limit' => [1, 100]") && str_contains($pricingApiSource, "'product_id' => [0, 4294967295]"));
+assertTest('Pricing role and product type filters normalize only documented enum values', str_contains($pricingApiSource, "'role_tier' => ['', 'all', 'wholesale', 'reseller', 'retailer', 'customer']") && str_contains($pricingApiSource, "'product_type' => ['', 'all', 'single_piece', 'full_set']") && str_contains($pricingApiSource, 'in_array($normalizedValue, $allowedValues, true)'));
 
 // -------------------------------------------------------------
 // Summary

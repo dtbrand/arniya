@@ -18,13 +18,15 @@ require_once $__dtg;
  * says so honestly.
  */
 require_once __DIR__ . '/../../../src/Database.php';
+require_once __DIR__ . '/../../../src/AdminInput.php';
 
+use DTBrand\AdminInput;
 use DTBrand\Database;
 
 $page_title = "Subcategory View";
 $active_nav = "catalogue";
 $active_subnav = "subcategories";
-$subcat_id = isset($_GET['id']) ? intval($_GET['id']) : 0;
+$subcat_id = AdminInput::positiveIdFromQuery($_GET, 'id') ?? 0;
 
 $subcat = null;
 $pdoSc = Database::getConnection();

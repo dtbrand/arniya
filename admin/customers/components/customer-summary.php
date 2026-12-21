@@ -17,12 +17,14 @@ require_once $__dtg;
  * now come from the customer row and the loaded order list.
  */
 require_once __DIR__ . '/../../../src/CustomerManager.php';
+require_once __DIR__ . '/../../../src/AdminInput.php';
 
+use DTBrand\AdminInput;
 use DTBrand\CustomerManager;
 
 $sumCust = isset($dossierCustomer) ? $dossierCustomer : null;
 if ($sumCust === null) {
-    $sid = (int)preg_replace('/[^0-9]/', '', isset($_GET['id']) ? (string)$_GET['id'] : '');
+    $sid = AdminInput::customerIdFromQuery($_GET, 'id') ?? 0;
     $sumCust = $sid > 0 ? CustomerManager::getById($sid) : null;
 }
 $sumOrders = (isset($dossierOrders) && is_array($dossierOrders)) ? $dossierOrders : [];

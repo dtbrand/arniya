@@ -8,7 +8,9 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../src/IntegrationManager.php';
+require_once __DIR__ . '/../src/AdminInput.php';
 use DT\Services\IntegrationManager;
+use DTBrand\AdminInput;
 
 class IntegrationsAdminTest
 {
@@ -312,6 +314,12 @@ class IntegrationsAdminTest
         $this->assert(str_contains($integrationJs, 'control.checked = !isChecked') && str_contains($integrationJs, 'finally(() => { if (control) control.disabled = false; })'), 'Failed toggles restore switch state and release the control');
         $logPage = (string)file_get_contents(__DIR__ . '/../admin/integrations/logs.php');
         $this->assert(str_contains($logPage, 'getLogsReadStatus') && str_contains($logPage, 'Demo integration log examples'), 'Integration log page identifies demo and unavailable sources');
+        $this->assert(str_contains($logPage, "choiceFromQuery(\$_GET, 'slug', \$slugChoices, 'all')")
+            && str_contains($logPage, "choiceFromQuery(\$_GET, 'status', \$statusChoices, 'all')")
+            && str_contains($logPage, "choiceFromQuery(\$_GET, 'limit', \$limitChoices, '50')"), 'Integration log filters are scalar-safe and allowlisted before manager reads');
+        $this->assert(AdminInput::choiceFromQuery(['slug' => ['razorpay']], 'slug', ['all', 'razorpay'], 'all') === 'all'
+            && AdminInput::choiceFromQuery(['status' => 'unknown'], 'status', ['all', 'success', 'failed', 'warning'], 'all') === 'all'
+            && AdminInput::choiceFromQuery(['limit' => '100'], 'limit', ['25', '50', '100'], '50') === '100', 'Integration log filters reject arrays and unsupported options while preserving valid values');
         foreach (['index.php', 'payment.php', 'shipping.php', 'messaging.php', 'diagnostics.php', 'webhooks.php'] as $page) {
             $source = (string)file_get_contents(__DIR__ . '/../admin/integrations/' . $page);
             $this->assert(!str_contains($source, 'Database::isMockMode()') && str_contains($source, "'unavailable'"), "Integration page {$page} distinguishes outages from demo data");

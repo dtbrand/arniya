@@ -18,10 +18,12 @@ require_once $__dtg;
  * exist. The rows now come from the orders table.
  */
 require_once __DIR__ . '/../../../src/Database.php';
+require_once __DIR__ . '/../../../src/AdminInput.php';
 
+use DTBrand\AdminInput;
 use DTBrand\Database;
 
-$ordCustId = (int)preg_replace('/[^0-9]/', '', isset($_GET['id']) ? (string)$_GET['id'] : '');
+$ordCustId = AdminInput::customerIdFromQuery($_GET, 'id') ?? 0;
 
 if (isset($dossierOrders) && is_array($dossierOrders)) {
     $ordRows = $dossierOrders;

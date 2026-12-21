@@ -15,8 +15,10 @@ $page_title = "Edit Subcategory";
 $active_nav = "catalogue";
 $active_subnav = "subcategories";
 
-$subcat_id = isset($_GET['id']) && preg_match('/^[1-9][0-9]{0,9}$/D', (string)$_GET['id']) ? (int)$_GET['id'] : 0;
 require_once __DIR__ . '/../../../src/Database.php';
+require_once __DIR__ . '/../../../src/AdminInput.php';
+use DTBrand\AdminInput;
+$subcat_id = AdminInput::positiveIdFromQuery($_GET, 'id') ?? 0;
 $subcategory_data = [];
 $subcategory_form_error = '';
 if ($subcat_id > 0 && \DTBrand\Database::getConnection() !== null && !\DTBrand\Database::isMockMode()) {

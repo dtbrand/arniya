@@ -14,17 +14,21 @@ require_once $__dtg;
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/Auth.php';
 require_once __DIR__ . '/../../src/CustomerManager.php';
+require_once __DIR__ . '/../../src/AdminInput.php';
 
 use DTBrand\Database;
 use DTBrand\Auth;
 use DTBrand\CustomerManager;
+use DTBrand\AdminInput;
 
 // Accept "42" or "CUST-42". This used to default to the string 'CUST-1042',
 // which no row can match, and then every pane below rendered a hardcoded
 // dossier for it -- so /view.php with no id showed a complete purchase history
 // for a customer who does not exist.
-$customer_id_raw = isset($_GET['id']) ? trim((string)$_GET['id']) : '';
-$customer_id = (int)preg_replace('/[^0-9]/', '', $customer_id_raw);
+$customer_id_supplied = array_key_exists('id', $_GET);
+$customer_id_raw = $_GET['id'] ?? null;
+$customer_id_display = is_string($customer_id_raw) ? $customer_id_raw : ($customer_id_supplied ? 'the supplied ID' : '');
+$customer_id = AdminInput::customerId($customer_id_raw) ?? 0;
 
 // Loaded once here and read by the included panes, so a single page view does
 // not run the same three queries four times.
@@ -147,10 +151,10 @@ $active_subnav = "view";
                                 </div>
                                 <h4 class="dt-cust-empty-title">Nothing to show</h4>
                                 <p class="dt-cust-empty-sub">
-                                    <?php if ($customer_id_raw === ''): ?>
+                                    <?php if (!$customer_id_supplied): ?>
                                         This page needs a customer id, for example <code>view.php?id=12</code>.
                                     <?php else: ?>
-                                        No account matches <strong><?php echo htmlspecialchars($customer_id_raw); ?></strong>. It may have been deleted.
+                                        No account matches <strong><?php echo htmlspecialchars($customer_id_display, ENT_QUOTES, 'UTF-8'); ?></strong>. It may have been deleted.
                                     <?php endif; ?>
                                 </p>
                                 <a href="/admin/customers/index.php" class="dt-btn dt-btn-pale">Browse Customers</a>

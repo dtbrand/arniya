@@ -17,7 +17,9 @@ require_once __DIR__ . '/../../src/Database.php';
 $pdo = \DTBrand\Database::getConnection();
 
 require_once __DIR__ . '/../../src/IntegrationManager.php';
+require_once __DIR__ . '/../../src/AdminInput.php';
 use DT\Services\IntegrationManager;
+use DTBrand\AdminInput;
 
 $manager = IntegrationManager::getInstance($pdo);
 
@@ -25,9 +27,21 @@ $page_title = "Integration Request Ledger";
 $active_nav = "integrations";
 $active_subnav = "logs";
 
-$filterSlug = $_GET['slug'] ?? 'all';
-$filterStatus = $_GET['status'] ?? 'all';
-$limit = isset($_GET['limit']) ? (int)$_GET['limit'] : 50;
+$slugChoices = ['all', 'razorpay', 'cashfree', 'delhivery', 'bluedart', 'tci', 'whatsapp', 'email', 'sms'];
+$statusChoices = ['all', 'success', 'failed', 'warning'];
+$limitChoices = ['25', '50', '100'];
+$rawSlug = $_GET['slug'] ?? null;
+$rawStatus = $_GET['status'] ?? null;
+$rawLimit = $_GET['limit'] ?? null;
+$invalidLogFilter = (array_key_exists('slug', $_GET)
+        && (!is_string($rawSlug) || !in_array($rawSlug, $slugChoices, true)))
+    || (array_key_exists('status', $_GET)
+        && (!is_string($rawStatus) || !in_array($rawStatus, $statusChoices, true)))
+    || (array_key_exists('limit', $_GET)
+        && (!is_string($rawLimit) || !in_array($rawLimit, $limitChoices, true)));
+$filterSlug = AdminInput::choiceFromQuery($_GET, 'slug', $slugChoices, 'all');
+$filterStatus = AdminInput::choiceFromQuery($_GET, 'status', $statusChoices, 'all');
+$limit = (int)AdminInput::choiceFromQuery($_GET, 'limit', $limitChoices, '50');
 
 $logs = $manager->getLogs($filterSlug, $filterStatus, $limit);
 $logsReadStatus = $manager->getLogsReadStatus();
@@ -50,6 +64,9 @@ $logsReadStatus = $manager->getLogsReadStatus();
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php if ($invalidLogFilter): ?>
+            <div role="status" style="margin:0 0 16px;padding:11px 14px;border:1px solid #FCD34D;border-radius:8px;background:#FFFBEB;color:#92400E;font-size:13px;font-weight:700;">One or more integration log filters were unsupported. Showing the closest safe default values.</div>
+            <?php endif; ?>
             
             <div class="adm-page-head" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:24px;">
                 <div class="adm-page-title-group">

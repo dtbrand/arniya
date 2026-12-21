@@ -26,8 +26,14 @@ if (isset($_GET['logged_out'])) {
 
 // Handle Form Submission
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    if (!dt_csrf_validate($_POST['csrf_token'] ?? null)) {
+    $csrfCandidate = $_POST['csrf_token'] ?? null;
+    $csrfValid = is_string($csrfCandidate) && dt_csrf_validate($csrfCandidate);
+    if (!$csrfValid) {
         $error = 'Your sign-in form expired. Refresh the page and try again.';
+    } elseif (!is_string($_POST['email'] ?? null) || !is_string($_POST['password'] ?? null)) {
+        // Treat malformed form shapes like ordinary bad credentials. Do not
+        // identify which field was malformed or pass arrays into trim().
+        $error = 'Invalid credentials. Please verify your admin email and password.';
     } else {
         $email = strtolower(trim($_POST['email'] ?? ''));
         $password = trim($_POST['password'] ?? '');

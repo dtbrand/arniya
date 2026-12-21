@@ -14,13 +14,16 @@ require_once $__dtg;
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/Auth.php';
 require_once __DIR__ . '/../../src/CustomerManager.php';
+require_once __DIR__ . '/../../src/AdminInput.php';
 
 use DTBrand\Database;
 use DTBrand\Auth;
 use DTBrand\CustomerManager;
+use DTBrand\AdminInput;
 
-$customer_id_raw = isset($_GET['id']) ? trim((string)$_GET['id']) : '';
-$customer_id = (int)preg_replace('/[^0-9]/', '', $customer_id_raw);
+$customer_id_raw = $_GET['id'] ?? null;
+$customer_id = AdminInput::customerId($customer_id_raw) ?? 0;
+$customer_id_redirect = is_string($customer_id_raw) ? $customer_id_raw : '';
 
 $dbCust = $customer_id > 0 ? CustomerManager::getById($customer_id) : null;
 
@@ -28,7 +31,8 @@ $dbCust = $customer_id > 0 ? CustomerManager::getById($customer_id) : null;
 // ("Pooja Sharma", a Rohini address, a date of birth) in an editable form. Hand
 // the error to view.php, which states plainly that nothing matches the link.
 if ($dbCust === null) {
-    header('Location: /admin/customers/view.php?id=' . urlencode($customer_id_raw));
+    $redirectQuery = array_key_exists('id', $_GET) ? '?id=' . urlencode($customer_id_redirect) : '';
+    header('Location: /admin/customers/view.php' . $redirectQuery);
     exit;
 }
 

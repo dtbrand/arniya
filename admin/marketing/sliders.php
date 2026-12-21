@@ -16,9 +16,11 @@ require_once $__dtg;
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/ContentManager.php';
 require_once __DIR__ . '/_require_live_content_storage.php';
+require_once __DIR__ . '/../../src/AdminInput.php';
 
 use DTBrand\Database;
 use DTBrand\ContentManager;
+use DTBrand\AdminInput;
 
 $page_title = "Hero Slider Studio & Simulator";
 $active_nav = "marketing";
@@ -26,11 +28,25 @@ $active_subnav = "sliders";
 
 $message = '';
 $error = '';
+$sliderActions = ['create_slide', 'reorder_slide', 'toggle_status', 'delete_slide'];
+$sliderStatuses = ['active', 'inactive'];
+$parseSliderOrder = static function (mixed $value): ?int {
+    if ($value === null || $value === '') return 0;
+    if (!is_string($value) || !preg_match('/^(0|[1-9][0-9]*)$/D', $value)) return null;
+    $order = filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 99]]);
+    return is_int($order) ? $order : null;
+};
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $action = trim((string)($_POST['action'] ?? ''));
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && array_filter($_POST, static fn($value): bool => !is_string($value)) !== []) {
+    $error = 'Invalid form data. Submit each field as a single value and try again.';
+} elseif ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $rawAction = $_POST['action'] ?? null;
+    $action = is_string($rawAction) ? trim($rawAction) : '';
 
-    if ($action === 'create_slide') {
+    if (!in_array($action, $sliderActions, true)) {
+        $error = 'Unsupported slider action. Reload the page and try again.';
+    } elseif ($action === 'create_slide') {
+        $displayOrder = $parseSliderOrder($_POST['display_order'] ?? null);
         $data = [
             'title' => trim((string)($_POST['title'] ?? '')),
             'subtitle' => trim((string)($_POST['subtitle'] ?? '')),
@@ -41,11 +57,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'button_text' => trim((string)($_POST['button_text'] ?? 'Explore Now')),
             'badge_text' => trim((string)($_POST['badge_text'] ?? '')),
             'bg_color' => trim((string)($_POST['bg_color'] ?? '#181512')),
-            'display_order' => (int)($_POST['display_order'] ?? 0),
+            'display_order' => $displayOrder ?? 0,
             'status' => 'active',
         ];
 
-        if ($data['title'] === '' || $data['image_url'] === '') {
+        if ($displayOrder === null) {
+            $error = 'Display order must be a whole number from 0 to 99.';
+        } elseif ($data['title'] === '' || $data['image_url'] === '') {
             $error = "Slide headline and image URL are required.";
         } else {
             $newId = ContentManager::createBanner($data);
@@ -56,25 +74,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
     } elseif ($action === 'reorder_slide') {
-        $id = (int)($_POST['id'] ?? 0);
-        $newOrder = (int)($_POST['display_order'] ?? 0);
-        if ($id > 0) {
+        $id = AdminInput::positiveId($_POST['id'] ?? null);
+        $newOrder = $parseSliderOrder($_POST['display_order'] ?? null);
+        if ($id === null) {
+            $error = 'A valid slide ID is required before reordering.';
+        } elseif ($newOrder === null) {
+            $error = 'Display order must be a whole number from 0 to 99.';
+        } else {
             ContentManager::updateBanner($id, ['display_order' => $newOrder]);
             $message = "Slide #{$id} display order set to {$newOrder}.";
         }
     } elseif ($action === 'toggle_status') {
-        $id = (int)($_POST['id'] ?? 0);
-        $current = trim((string)($_POST['current_status'] ?? 'active'));
-        $newStatus = ($current === 'active') ? 'inactive' : 'active';
-        if ($id > 0) {
+        $id = AdminInput::positiveId($_POST['id'] ?? null);
+        $rawCurrentStatus = $_POST['current_status'] ?? null;
+        $current = is_string($rawCurrentStatus) ? trim($rawCurrentStatus) : '';
+        if ($id === null) {
+            $error = 'A valid slide ID is required before changing its status.';
+        } elseif (!in_array($current, $sliderStatuses, true)) {
+            $error = 'Choose a supported slide status before changing it.';
+        } else {
+            $newStatus = ($current === 'active') ? 'inactive' : 'active';
             ContentManager::updateBanner($id, ['status' => $newStatus]);
             $message = "Slide #{$id} status updated to {$newStatus}.";
         }
     } elseif ($action === 'delete_slide') {
-        $id = (int)($_POST['id'] ?? 0);
-        if ($id > 0) {
+        $id = AdminInput::positiveId($_POST['id'] ?? null);
+        if ($id !== null) {
             ContentManager::deleteBanner($id);
             $message = "Slide #{$id} deleted.";
+        } else {
+            $error = 'A valid slide ID is required before deleting it.';
         }
     }
 }
@@ -269,6 +298,9 @@ $activeSlides = array_filter($heroSlides, fn($s) => ($s['status'] ?? 'active') =
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
                     <span><?php echo htmlspecialchars($message); ?></span>
                 </div>
+            <?php endif; ?>
+            <?php if (!empty($error)): ?>
+                <div role="alert" style="background:#FEF2F2;border:1px solid #FCA5A5;color:#B91C1C;padding:10px 14px;border-radius:8px;margin-bottom:14px;font-weight:700;font-size:13px;"><?php echo htmlspecialchars($error, ENT_QUOTES, 'UTF-8'); ?></div>
             <?php endif; ?>
 
             <div class="adm-page-head" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">

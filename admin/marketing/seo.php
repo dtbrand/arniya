@@ -16,9 +16,11 @@ require_once $__dtg;
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/ContentManager.php';
 require_once __DIR__ . '/_require_live_content_storage.php';
+require_once __DIR__ . '/../../src/AdminInput.php';
 
 use DTBrand\Database;
 use DTBrand\ContentManager;
+use DTBrand\AdminInput;
 
 $page_title = "SEO & OpenGraph Studio";
 $active_nav = "marketing";
@@ -29,10 +31,11 @@ $routes = [
     '/shop.php' => 'Shop Catalog (/shop.php)'
 ];
 
-$currentRoute = trim((string)($_GET['route'] ?? '/'));
-if (!array_key_exists($currentRoute, $routes)) {
-    $currentRoute = '/';
-}
+$routeChoices = array_keys($routes);
+$rawRoute = $_GET['route'] ?? null;
+$invalidRouteFilter = array_key_exists('route', $_GET)
+    && (!is_string($rawRoute) || strlen($rawRoute) > 64 || !in_array($rawRoute, $routeChoices, true));
+$currentRoute = AdminInput::choiceFromQuery($_GET, 'route', $routeChoices, '/');
 
 $message = '';
 $error = '';
@@ -183,6 +186,9 @@ $ogImage = trim((string)($seo['og_image_url'] ?? ''));
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+            <?php if ($invalidRouteFilter): ?>
+                <div role="status" style="background:#FFFBEB;border:1px solid #FCD34D;color:#92400E;padding:10px 14px;border-radius:8px;margin-bottom:14px;font-weight:600;">The requested SEO route is unsupported. Showing homepage metadata.</div>
+            <?php endif; ?>
             <?php dt_content_read_status_notice('SEO metadata for this route', $contentReadStatus); ?>
             <?php if (!empty($message)): ?>
                 <div style="background:#DCFCE7; border:1px solid #86EFAC; color:#15803D; padding:10px 14px; border-radius:8px; margin-bottom:14px; font-weight:700; font-size:13px; display:flex; align-items:center; gap:8px;">

@@ -40,11 +40,17 @@ try {
 
     // ── 1. GET PAYMENT METHODS ──
     if ($action === 'get_methods' || ($method === 'GET' && empty($_GET['action']))) {
-        $channel = strtolower(trim((string)($_GET['channel'] ?? 'retail')));
         $allowedChannels = ['retail', 'wholesale', 'reseller', 'retailer'];
+        $rawChannel = $_GET['channel'] ?? 'retail';
+        if (!is_string($rawChannel) || strlen($rawChannel) > 20) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_channel', 'message' => 'Payment channel must be bounded plain text.']);
+            exit;
+        }
+        $channel = strtolower(trim($rawChannel));
         if (!in_array($channel, $allowedChannels, true)) {
             http_response_code(400);
-            echo json_encode(['success' => false, 'error' => 'invalid_channel']);
+            echo json_encode(['success' => false, 'error' => 'invalid_channel', 'message' => 'Choose a supported payment channel.']);
             exit;
         }
 

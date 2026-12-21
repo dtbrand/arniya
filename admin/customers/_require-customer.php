@@ -23,9 +23,12 @@ require_once $__dtg;
  * Usage:  $dtPaneCustomer = null; $dtPaneOk = include __DIR__ . '/_require-customer.php';
  */
 require_once __DIR__ . '/../../src/CustomerManager.php';
+require_once __DIR__ . '/../../src/AdminInput.php';
 
-$dtPaneIdRaw = isset($_GET['id']) ? trim((string)$_GET['id']) : '';
-$dtPaneId    = (int)preg_replace('/[^0-9]/', '', $dtPaneIdRaw);
+$dtPaneIdSupplied = array_key_exists('id', $_GET);
+$dtPaneIdRaw = $_GET['id'] ?? null;
+$dtPaneIdDisplay = is_string($dtPaneIdRaw) ? $dtPaneIdRaw : ($dtPaneIdSupplied ? 'the supplied ID' : '');
+$dtPaneId    = \DTBrand\AdminInput::customerId($dtPaneIdRaw) ?? 0;
 $dtPaneCustomer = $dtPaneId > 0 ? \DTBrand\CustomerManager::getById($dtPaneId) : null;
 $dtPaneLookupStatus = $dtPaneId > 0 ? \DTBrand\CustomerManager::getLookupStatus() : 'not_found';
 
@@ -40,16 +43,16 @@ if ($dtPaneCustomer !== null) {
         </svg>
     </div>
     <h4 class="dt-cust-empty-title">
-        <?php echo $dtPaneIdRaw === '' ? 'Choose a Customer' : (in_array($dtPaneLookupStatus, ['unavailable', 'query_error'], true) ? 'Customer Data Unavailable' : 'Customer Not Found'); ?>
+        <?php echo !$dtPaneIdSupplied ? 'Choose a Customer' : (in_array($dtPaneLookupStatus, ['unavailable', 'query_error'], true) ? 'Customer Data Unavailable' : 'Customer Not Found'); ?>
     </h4>
     <p class="dt-cust-empty-sub">
-        <?php if ($dtPaneIdRaw === ''): ?>
+        <?php if (!$dtPaneIdSupplied): ?>
             This view shows one customer at a time. Open it from a customer's record, or add
             <code>?id=&lt;customer id&gt;</code> to the address.
         <?php elseif (in_array($dtPaneLookupStatus, ['unavailable', 'query_error'], true)): ?>
             Customer data could not be confirmed because the database is unavailable or returned an error. Try again later.
         <?php else: ?>
-            No account matches <strong><?php echo htmlspecialchars($dtPaneIdRaw); ?></strong>.
+            No account matches <strong><?php echo htmlspecialchars($dtPaneIdDisplay, ENT_QUOTES, 'UTF-8'); ?></strong>.
         <?php endif; ?>
     </p>
     <a href="/admin/customers/index.php" class="dt-btn dt-btn-pale">Browse Customers</a>

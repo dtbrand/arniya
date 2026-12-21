@@ -12,15 +12,26 @@ require_once $__dtg;
  * DT Brand's & Jai Hanuman Tex
  */
 require_once __DIR__ . '/../../src/Database.php';
+require_once __DIR__ . '/../../src/AdminInput.php';
 
 use DTBrand\Database;
+use DTBrand\AdminInput;
 
 $pdo = Database::getConnection();
 $couponActionResult = 'failed';
+$couponPostActions = ['create_coupon', 'delete_coupon'];
 
 // Handle Coupon CRUD
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
-    if ($_POST['action'] === 'create_coupon') {
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $hasMalformedCouponField = array_filter($_POST, static fn($value): bool => !is_string($value)) !== [];
+    $rawCouponAction = $_POST['action'] ?? null;
+    $couponAction = is_string($rawCouponAction) ? trim($rawCouponAction) : '';
+    if ($hasMalformedCouponField || !in_array($couponAction, $couponPostActions, true)) {
+        header('Location: /admin/marketing/?result=invalid');
+        exit;
+    }
+
+    if ($couponAction === 'create_coupon') {
         $code = strtoupper(trim($_POST['code'] ?? ''));
         // Live coupons.discount_type is ENUM('percentage','flat'); the form
         // submits 'fixed' for a flat-amount coupon, so normalise it here.
@@ -50,9 +61,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         header('Location: /admin/marketing/?result=' . $couponActionResult);
         exit;
     }
-    if ($_POST['action'] === 'delete_coupon') {
-        $id = (int)($_POST['id'] ?? 0);
-        if ($id > 0 && $pdo !== null && !Database::isMockMode()) {
+    if ($couponAction === 'delete_coupon') {
+        $id = AdminInput::positiveId($_POST['id'] ?? null);
+        if ($id !== null && $pdo !== null && !Database::isMockMode()) {
             try {
                 $stmt = $pdo->prepare("DELETE FROM coupons WHERE id = ?");
                 $stmt->execute([$id]);
@@ -60,7 +71,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             } catch (\Throwable $e) {
                 $couponActionResult = 'failed';
             }
-        } elseif ($id <= 0) {
+        } elseif ($id === null) {
             $couponActionResult = 'invalid';
         } else {
             $couponActionResult = 'unavailable';
@@ -130,14 +141,16 @@ if (Database::isDemoMode()) {
 $activeCouponsCount = count(array_filter($couponsList, static function (array $coupon): bool {
     return strtolower((string)($coupon['status'] ?? 'active')) === 'active';
 }));
-$couponNotice = [
+$couponNoticeOptions = [
     'saved' => ['Coupon saved successfully.', 'success'],
     'deleted' => ['Coupon deleted successfully.', 'success'],
     'not_found' => ['That coupon was not found; it may already have been removed.', 'warning'],
     'invalid' => ['Check the coupon code and discount values, then try again.', 'warning'],
     'unavailable' => ['Coupon changes require a live database connection.', 'error'],
     'failed' => ['The coupon change failed. Check the database connection and coupon table, then try again.', 'error'],
-][(string)($_GET['result'] ?? '')] ?? null;
+];
+$couponActionResultFromQuery = AdminInput::choiceFromQuery($_GET, 'result', array_keys($couponNoticeOptions), '');
+$couponNotice = $couponNoticeOptions[$couponActionResultFromQuery] ?? null;
 ?>
 <!DOCTYPE html>
 <html lang="en">

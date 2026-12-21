@@ -3391,7 +3391,7 @@ run_test("Sec55.4x4f1: Customer and admin recovery screens never claim an unsent
             return false;
         }
     }
-    if (!str_contains($adminSources[0], 'dt_csrf_validate($_POST[\'csrf_token\'] ?? null)')
+    if (!str_contains($adminSources[0], 'is_string($csrfCandidate) && dt_csrf_validate($csrfCandidate)')
         || !str_contains($adminSources[0], 'name="csrf_token" value="<?php echo htmlspecialchars($loginCsrfToken')
         || !str_contains($adminSources[1], 'name="csrf_token" value="<?php echo htmlspecialchars($loginCsrfToken')) {
         return false;

@@ -6,11 +6,13 @@
 require_once __DIR__ . '/../src/Database.php';
 require_once __DIR__ . '/../src/CustomerManager.php';
 require_once __DIR__ . '/../src/Auth.php';
+require_once __DIR__ . '/../src/AdminInput.php';
 require_once __DIR__ . '/_sqlite_compat.php';
 
 use DTBrand\Database;
 use DTBrand\CustomerManager;
 use DTBrand\Auth;
+use DTBrand\AdminInput;
 
 $passed = 0;
 $failed = 0;
@@ -27,6 +29,21 @@ function assert_test($condition, $name) {
 }
 
 echo "=== DT BRAND'S CUSTOMER MANAGEMENT TEST SUITE (SECTION 25) ===\n\n";
+
+assert_test(AdminInput::customerId('42') === 42 && AdminInput::customerId('CUST-42') === 42,
+    "Customer dossier ID parser accepts plain and documented CUST-ID references");
+assert_test(AdminInput::customerId(['42']) === null
+    && AdminInput::customerId(42) === null
+    && AdminInput::customerId('abc42') === null
+    && AdminInput::customerId('CUST 42') === null
+    && AdminInput::customerId(' 42') === null
+    && AdminInput::customerId('cust-42') === null
+    && AdminInput::customerId('042') === null
+    && AdminInput::customerId('CUST-0') === null,
+    "Customer dossier ID parser rejects arrays, unrelated text, and non-canonical reference variants");
+assert_test(AdminInput::customerIdFromQuery(['id' => ['42']], 'id') === null
+    && AdminInput::customerIdFromQuery(['id' => 'CUST-42'], 'id') === 42,
+    "Customer dossier query reader rejects array IDs and resolves exact CUST-ID references");
 
 // 1. Setup in-memory SQLite schema for customer testing
 $sqlite = dt_test_sqlite_pdo();
@@ -229,6 +246,26 @@ assert_test(str_contains($customerExportSource, 'customerExportInProgress') && s
 $customerViewSource = (string)file_get_contents(__DIR__ . '/../admin/customers/view.php');
 $requireCustomerSource = (string)file_get_contents(__DIR__ . '/../admin/customers/_require-customer.php');
 assert_test(str_contains($customerViewSource, 'Customer Data Unavailable') && str_contains($customerViewSource, 'http_response_code(in_array($dossierLookupStatus') && str_contains($requireCustomerSource, 'Customer data could not be confirmed'), "Customer detail and pane views distinguish database failures from missing accounts");
+assert_test(str_contains($customerViewSource, 'AdminInput::customerId($customer_id_raw)')
+    && str_contains($requireCustomerSource, 'AdminInput::customerId($dtPaneIdRaw)')
+    && !str_contains($customerViewSource, "preg_replace('/[^0-9]/', '', \$customer_id_raw)")
+    && !str_contains($requireCustomerSource, "preg_replace('/[^0-9]/', '', \$dtPaneIdRaw)"),
+    "Customer dossier routes parse only documented scalar IDs instead of stripping arbitrary text");
+$customerIdComponentNames = ['customer-summary.php', 'customer-profile.php', 'customer-addresses.php', 'customer-orders.php', 'customer-activity.php', 'customer-notes.php'];
+$customerIdComponentsSafe = true;
+foreach ($customerIdComponentNames as $componentName) {
+    $componentSource = (string)file_get_contents(__DIR__ . '/../admin/customers/components/' . $componentName);
+    if (!str_contains($componentSource, 'AdminInput::customerId')
+        || str_contains($componentSource, "preg_replace('/[^0-9]/', '', isset(\$_GET['id'])")) {
+        $customerIdComponentsSafe = false;
+        break;
+    }
+}
+assert_test($customerIdComponentsSafe, "All six customer dossier components use the strict shared customer ID parser");
+$customerAddressComponentSource = (string)file_get_contents(__DIR__ . '/../admin/customers/components/customer-addresses.php');
+assert_test(str_contains($customerAddressComponentSource, "AdminInput::customerIdFromQuery(\$_GET, 'id')")
+    && str_contains($customerAddressComponentSource, 'AdminInput::positiveId($customer_id)'),
+    "Customer address component uses strict parsing for URL IDs and positive-ID validation for its trusted parent ID");
 $orderPaneSource = (string)file_get_contents(__DIR__ . '/../admin/customers/components/customer-orders.php');
 $addressPaneSource = (string)file_get_contents(__DIR__ . '/../admin/customers/components/customer-addresses.php');
 assert_test(str_contains($orderPaneSource, 'Order History Unavailable') && str_contains($addressPaneSource, 'Address Book Unavailable') && str_contains($addressPaneSource, 'getCustomerAddresses($addrCustId, $addrReadStatus)'), "Customer dossier order and address panes distinguish empty from unavailable data");
@@ -245,6 +282,9 @@ assert_test(str_contains($customerNewSource, "\$customerSelectedState = 'Gujarat
     && str_contains($customerStateOptionsSource, "['Andhra Pradesh', 'Andhra Pradesh (37)'")
     && str_contains($addressUiSource, "include __DIR__ . '/state-options.php'"), "Customer creation and address editing share full state names, cover all Indian states and union territories, and map legacy state codes on edit");
 $customerEditSource = (string)file_get_contents(__DIR__ . '/../admin/customers/edit.php');
+assert_test(str_contains($customerEditSource, 'AdminInput::customerId($customer_id_raw)')
+    && !str_contains($customerEditSource, "preg_replace('/[^0-9]/', '', \$customer_id_raw)"),
+    "Customer edit route rejects malformed ID text instead of resolving digits embedded in it");
 assert_test(str_contains($customerEditSource, 'getCustomerAddresses($customer_id, $addressReadStatus)') && str_contains($customerEditSource, 'if ($addressReadStatus !==') && str_contains($customerEditSource, 'Saved address could not be verified'), "Customer edit screen distinguishes an empty address book from an unavailable address store");
 $customerEditTypeStart = strpos($customerEditSource, '<select id="custEditType"');
 $customerEditTypeEnd = strpos($customerEditSource, '</select>', $customerEditTypeStart ?: 0);
