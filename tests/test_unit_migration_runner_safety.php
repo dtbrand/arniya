@@ -59,6 +59,37 @@ try {
     $assert(is_string($balanceAdjustmentMigration) && str_contains($balanceAdjustmentMigration, 'CREATE TABLE IF NOT EXISTS `customer_balance_adjustments`') && str_contains($balanceAdjustmentMigration, '`adjustment_amount` DECIMAL(12,2)') && str_contains($balanceAdjustmentMigration, '`balance_before` DECIMAL(12,2)') && str_contains($balanceAdjustmentMigration, '`balance_after` DECIMAL(12,2)') && str_contains($balanceAdjustmentMigration, '`reason` VARCHAR(500) NOT NULL') && str_contains($balanceAdjustmentMigration, 'ON DELETE RESTRICT'), 'Historical balance adjustment migration must create a reasoned append-only ledger that preserves customer accounting history');
     $assert(is_string($balancePermissionMigration) && str_contains($balancePermissionMigration, "SELECT 'admin', 'customers', 'adjust_balance'") && !str_contains($balancePermissionMigration, "SELECT 'manager'") && !str_contains($balancePermissionMigration, "SELECT 'support'") && str_contains($balancePermissionMigration, 'WHERE NOT EXISTS'), 'Balance adjustment permission migration must idempotently grant only the standard Admin role');
     $assert(is_string($schemaReference) && str_contains($schemaReference, 'CREATE TABLE IF NOT EXISTS `customer_balance_adjustments`') && is_string($masterBaseline) && str_contains($masterBaseline, 'CREATE TABLE IF NOT EXISTS `customer_balance_adjustments`'), 'Fresh schema references must include the same adjustment ledger as the forward migration');
+    $customerNotesMigration = file_get_contents(__DIR__ . '/../database/migrations/2026_12_21_000001_create_customer_notes.sql');
+    $customerNotesDdlFragments = [
+        'CREATE TABLE IF NOT EXISTS `customer_notes`',
+        '`id` INT AUTO_INCREMENT PRIMARY KEY',
+        '`customer_id` INT NOT NULL',
+        '`author_id` INT DEFAULT NULL',
+        '`author_name` VARCHAR(150) NOT NULL',
+        '`note_text` TEXT NOT NULL',
+        '`is_important` TINYINT(1) NOT NULL DEFAULT 0',
+        '`created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP',
+        'INDEX `idx_customer_notes_customer_order` (`customer_id`, `is_important`, `created_at`, `id`)',
+        'FOREIGN KEY (`customer_id`) REFERENCES `customers` (`id`) ON DELETE CASCADE',
+    ];
+    $customerNotesMigrationComplete = is_string($customerNotesMigration);
+    foreach ($customerNotesDdlFragments as $fragment) {
+        $customerNotesMigrationComplete = $customerNotesMigrationComplete && str_contains((string)$customerNotesMigration, $fragment);
+    }
+    $assert($customerNotesMigrationComplete, 'Customer notes migration must create every API column, query index, and cascading customer foreign key.');
+    $assert(is_string($schemaReference) && is_string($masterBaseline)
+        && str_contains($schemaReference, 'CREATE TABLE IF NOT EXISTS `customer_notes`')
+        && str_contains($masterBaseline, 'CREATE TABLE IF NOT EXISTS `customer_notes`')
+        && str_contains($schemaReference, 'idx_customer_notes_customer_order')
+        && str_contains($masterBaseline, 'idx_customer_notes_customer_order')
+        && str_contains($schemaReference, 'fk_customer_notes_customer')
+        && str_contains($masterBaseline, 'fk_customer_notes_customer'), 'Both canonical SQL snapshots must contain the customer notes table, ordering index, and foreign key.');
+    $customerNotesIntegration = file_get_contents(__DIR__ . '/integration/mysql_customer_notes_migration.php');
+    $assert(is_string($customerNotesIntegration)
+        && str_contains($customerNotesIntegration, "getenv('CANDIDATE_MYSQL') !== '1'")
+        && str_contains($customerNotesIntegration, 'ON DELETE CASCADE')
+        && str_contains($customerNotesIntegration, 'Repeated migration SQL changed')
+        && str_contains($customerNotesIntegration, 'ORDER BY `is_important` DESC'), 'Customer notes MySQL integration check must be candidate-only and cover migration reruns plus API query shape.');
     $adminSeedMigration = file_get_contents(__DIR__ . '/../database/migrations/2026_09_16_000001_schema_sync_variants_sizes_and_content.sql');
     $assert(is_string($adminSeedMigration) && !str_contains($adminSeedMigration, 'TKh8H1.PfQx37YgCzwiKb.Kj') && !str_contains($adminSeedMigration, 'sess_dtbrand_') && !str_contains($adminSeedMigration, 'INSERT INTO `users`'), 'Schema migration must not create reusable admin credentials or fabricated active sessions');
     $assert(is_string($adminSeedMigration) && !str_contains($adminSeedMigration, 'INSERT INTO `reviews`') && !str_contains($adminSeedMigration, 'Priya Sharma') && !str_contains($adminSeedMigration, 'verified_buyer'), 'Schema migration must not inject fictional reviews or mark fabricated purchases verified');

@@ -1118,3 +1118,10 @@
 - Reports accepted unsupported status/channel/role values after checking only their shape. An unknown order status could make the manager omit its status predicate and return every order status. Coupon list filters also accepted unsupported values and returned a misleading empty result.
 - Added per-action report filter allowlists and supported coupon status/channel allowlists. Blank coupon filters continue to mean “all”; matching is normalized case-insensitively before querying.
 - Validation: API Security suite (384/384), PHP syntax checks for both APIs and suite, and `git diff --check` passed.
+
+## 509. Add migration-backed customer dossier notes
+
+- The customer notes API queried, inserted, and deleted `customer_notes`, but no migration or canonical SQL snapshot defined the table. Customer note operations therefore failed on databases installed from the current migration ledger.
+- Added an idempotent customer-notes migration and aligned both canonical SQL snapshots with the API's seven columns. A single `(customer_id, is_important, created_at, id)` index supports the dossier list ordering, and the customer foreign key cascades note cleanup when `CustomerManager` removes an eligible customer.
+- Added a candidate-only MySQL integration check for migration-ledger recording, schema columns/index/FK, repeated migration execution, API-shaped insert/read/delete, and customer cascade cleanup. Wired it into Candidate Quality with an explicit `CANDIDATE_MYSQL=1` guard.
+- Validation: Migration Runner Safety suite (52/52), Customer Management suite (99/99), changed PHP syntax checks, and `git diff --check` passed. The disposable-MySQL integration check was added to CI but not run locally because no explicitly marked `APP_ENV=testing` candidate database is configured; its guard blocks before connecting.

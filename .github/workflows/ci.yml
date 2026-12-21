@@ -164,6 +164,7 @@ jobs:
       DB_USERNAME: arniya_ci
       DB_PASS: candidate-only-password
       DB_PASSWORD: candidate-only-password
+      CANDIDATE_MYSQL: '1'
     steps:
       - name: Checkout Code
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
@@ -189,6 +190,9 @@ jobs:
 
       - name: Verify Order Idempotency Unique-Key Migration
         run: php tests/integration/mysql_order_idempotency_migration.php
+
+      - name: Verify Customer Notes Migration and CRUD Shape
+        run: php tests/integration/mysql_customer_notes_migration.php
 
       - name: Seed Disposable Browser Fixtures
         run: php .github/scripts/seed-e2e-candidate.php
