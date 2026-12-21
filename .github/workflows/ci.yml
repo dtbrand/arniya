@@ -96,7 +96,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if rg -n --glob '*.js' --pcre2 '(?<![\w.$])(?:(?:window|globalThis)\s*\.\s*)?(?:alert|confirm)\s*\(' admin; then
+          if grep -RInE --include='*.js' '(^|[^[:alnum:]_.$])((window|globalThis)[[:space:]]*\.[[:space:]]*)?(alert|confirm)[[:space:]]*\(' admin; then
             echo '::error::Use the styled admin toast and confirmation components instead of native alert() or confirm().'
             exit 1
           else

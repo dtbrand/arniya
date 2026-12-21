@@ -1142,5 +1142,5 @@
 ## 512. Keep native browser dialogs out of admin JavaScript
 
 - Admin JavaScript currently uses the styled confirmation wrapper, but CI did not prevent a future direct `alert()` or `confirm()` call from reintroducing browser-native dialogs.
-- Added a Candidate Quality gate that scans nested admin JavaScript for direct native dialog calls while allowing namespaced wrappers such as `_confirm()`.
-- Validation: no direct native dialog calls were found in admin JavaScript; the workflow guard was checked against both allowed wrapper names and forbidden native calls, and `git diff --check` passed.
+- Added a Candidate Quality gate that scans nested admin JavaScript for direct native dialog calls while allowing namespaced wrappers such as `_confirm()`. The check uses standard `grep` so it runs on GitHub-hosted runners without extra packages.
+- Validation: no direct native dialog calls were found in admin JavaScript; five guard-pattern cases passed, including bare and namespaced native calls plus the `_confirm()` wrapper, and `git diff --check` passed.
