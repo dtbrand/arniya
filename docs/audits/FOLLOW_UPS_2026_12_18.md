@@ -1132,3 +1132,9 @@
 - Payment initialization now checks the saved transaction ledger after confirming order ownership and pending state. Any captured transaction blocks a new intent across all gateways with `409 payment_reconciliation_required`. If the ledger cannot be checked, initialization fails closed with `503 payment_history_unavailable`.
 - Added an endpoint regression that seeds captured Razorpay and Cashfree transactions on pending orders and verifies cross-gateway retries are rejected without adding another ledger row.
 - Validation: API Security suite (385/385), PaymentManager suite (20 tests / 121 assertions), Payment Admin suite (195/195), PHP syntax checks for changed files, and `git diff --check` passed.
+
+## 511. Make operating-expense regression fixtures use the business timezone
+
+- Candidate CI runs PHP in UTC, while reversals are dated in the store's `Asia/Kolkata` timezone. Around local midnight, the expense fixtures used UTC's date and their reversal used the next Indian business date, so the same-day report assertion counted only part of the ledger.
+- The regression fixture now derives its date from `Asia/Kolkata`, matching the production reversal rule and removing the UTC/IST boundary flake.
+- Validation: Operating Expense Ledger suite (18/18), PHP syntax checks for the changed test, and `git diff --check` passed.

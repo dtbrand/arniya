@@ -26,7 +26,7 @@ $assert = static function (bool $condition, string $message) use (&$passed, &$fa
 $pdo = new PDO('sqlite::memory:');
 $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
 $pdo->exec('PRAGMA foreign_keys = ON');
-$today = date('Y-m-d');
+$today = (new DateTimeImmutable('now', new DateTimeZone('Asia/Kolkata')))->format('Y-m-d');
 $pdo->exec("CREATE TABLE operating_expense_ledger (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     entry_type TEXT NOT NULL,
