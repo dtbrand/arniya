@@ -1138,3 +1138,9 @@
 - Candidate CI runs PHP in UTC, while reversals are dated in the store's `Asia/Kolkata` timezone. Around local midnight, the expense fixtures used UTC's date and their reversal used the next Indian business date, so the same-day report assertion counted only part of the ledger.
 - The regression fixture now derives its date from `Asia/Kolkata`, matching the production reversal rule and removing the UTC/IST boundary flake.
 - Validation: Operating Expense Ledger suite (18/18), PHP syntax checks for the changed test, and `git diff --check` passed.
+
+## 512. Keep native browser dialogs out of admin JavaScript
+
+- Admin JavaScript currently uses the styled confirmation wrapper, but CI did not prevent a future direct `alert()` or `confirm()` call from reintroducing browser-native dialogs.
+- Added a Candidate Quality gate that scans nested admin JavaScript for direct native dialog calls while allowing namespaced wrappers such as `_confirm()`.
+- Validation: no direct native dialog calls were found in admin JavaScript; the workflow guard was checked against both allowed wrapper names and forbidden native calls, and `git diff --check` passed.

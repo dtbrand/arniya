@@ -92,6 +92,20 @@ jobs:
       - name: Run JavaScript Unit Tests
         run: npm run test:unit
 
+      - name: Reject native browser dialogs in admin JavaScript
+        shell: bash
+        run: |
+          set -euo pipefail
+          if rg -n --glob '*.js' --pcre2 '(?<![\w.$])(?:(?:window|globalThis)\s*\.\s*)?(?:alert|confirm)\s*\(' admin; then
+            echo '::error::Use the styled admin toast and confirmation components instead of native alert() or confirm().'
+            exit 1
+          else
+            status=$?
+            if [[ "$status" -ne 1 ]]; then
+              exit "$status"
+            fi
+          fi
+
       - name: Check Changed Frontend Files
         env:
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
