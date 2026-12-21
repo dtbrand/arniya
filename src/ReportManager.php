@@ -1769,7 +1769,7 @@ class ReportManager
             case 'pnl':
                 $rep = $revenueExport ?? self::getRevenueReport($dateRange);
                 fputcsv($out, ['Financial Item', 'Percentage (%)', 'Amount (INR)', 'Notes']);
-                fputcsv($out, [self::sanitizeCsvValue('Gross Billed Revenue'), $rep['gross_revenue'] === null ? 'N/A' : '100.0%', $rep['gross_revenue'] === null ? 'N/A' : number_format($rep['gross_revenue'], 2, '.', ''), self::sanitizeCsvValue('Recorded order revenue')]);
+                fputcsv($out, [self::sanitizeCsvValue('Recorded Order Value'), $rep['gross_revenue'] === null ? 'N/A' : '100.0%', $rep['gross_revenue'] === null ? 'N/A' : number_format($rep['gross_revenue'], 2, '.', ''), self::sanitizeCsvValue('Non-cancelled saved order totals; payment collection and refund reconciliation are not implied')]);
                 foreach ($rep['cogs_items'] as $ci) {
                     fputcsv($out, [
                         self::sanitizeCsvValue($ci['name']),

@@ -226,7 +226,7 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                 </div>
                                 <div>
                                     <div class="dt-report-nav-title">Revenue &amp; P&amp;L Statement</div>
-                                    <div class="dt-report-nav-desc">Recorded order revenue and app-entered operating expenses; gross and net profit stay unavailable until sales can be matched to purchase costs.</div>
+                                    <div class="dt-report-nav-desc">Non-cancelled saved order totals and app-entered operating expenses; payment collection and profit recognition are not asserted.</div>
                                 </div>
                             </div>
                             <div class="dt-report-nav-bottom">

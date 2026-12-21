@@ -37,7 +37,7 @@ if (isset($_GET['download']) && in_array($_GET['download'], ['pnl', 'csv', 'exce
 $revData = ReportManager::getRevenueReport($range);
 $revenueUnavailable = in_array($revData['data_status'] ?? 'unavailable', ['unavailable', 'query_error'], true);
 
-$page_title = "Revenue & Net Profit Statement";
+$page_title = "Recorded Order Value & P&L Statement";
 $active_nav = "reports";
 $current_subnav = "revenue";
 
@@ -81,10 +81,10 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
             <div class="adm-page-head">
                 <div class="adm-page-title-group">
                     <h1 class="adm-page-title">
-                        <span>Revenue &amp; Net Profit Statement</span>
+                        <span>Recorded Order Value &amp; P&amp;L Statement</span>
                         <span class="dt-badge emerald">P&amp;L Ledger</span>
                     </h1>
-                    <p class="adm-page-subtitle">Billed order revenue and app-recorded expense entries are available from their ledgers. Profit and margin remain unavailable until sold quantities can be matched to purchase costs.</p>
+                    <p class="adm-page-subtitle">This report sums saved orders that are not marked cancelled; the total can include unpaid or refunded orders and does not represent collected cash. Profit and margin remain unavailable until sold quantities can be matched to recorded purchase costs.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:10px; align-items:center;">
                     <a href="/admin/reports/" class="dt-btn dt-btn-pale">
@@ -125,14 +125,14 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
             <div class="dt-report-kpi-grid">
                 <div class="dt-report-kpi-card">
                     <div class="dt-report-kpi-top">
-                        <span class="dt-report-kpi-label">Gross Billed Sales</span>
+                        <span class="dt-report-kpi-label">Recorded Order Value</span>
                         <div class="dt-report-kpi-icon">
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
                         </div>
                     </div>
                     <div class="dt-report-kpi-val"><?= $revenueUnavailable || $revData['gross_revenue'] === null ? 'N/A' : $rupeeSvg . ' ' . number_format($revData['gross_revenue']) ?></div>
                     <div class="dt-report-kpi-sub">
-                        <span class="dt-badge emerald"><?= $revenueUnavailable ? 'Unavailable' : 'Recorded order revenue' ?></span>
+                        <span class="dt-badge emerald"><?= $revenueUnavailable ? 'Unavailable' : 'Non-cancelled saved orders' ?></span>
                     </div>
                 </div>
 
@@ -191,14 +191,14 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                 <th>Ledger Account / Expense Category</th>
                                 <th>Operational Description</th>
                                 <th style="text-align:right;">Amount (INR)</th>
-                                <th style="text-align:center;">Share of Revenue</th>
+                                <th style="text-align:center;">Share of Order Value</th>
                                 <th style="text-align:center;">Accounting Status</th>
                             </tr>
                         </thead>
                         <tbody>
                             <tr style="background:#F8FAFC; font-weight:800;">
-                                <td style="color:#111827;">GROSS BILLED REVENUE</td>
-                                <td style="color:#64748B;">B2B Wholesale + D2C Retail Invoiced Volume</td>
+                                <td style="color:#111827;">RECORDED ORDER VALUE</td>
+                                <td style="color:#64748B;">Saved B2B and D2C order totals before collection or refund reconciliation</td>
                                 <td style="text-align:right; color:#111827;"><?= $revenueUnavailable || $revData['gross_revenue'] === null ? 'N/A' : $rupeeSvg . ' ' . number_format($revData['gross_revenue'], 2) ?></td>
                                 <td style="text-align:center;"><span class="dt-badge gold"><?= $revenueUnavailable ? 'N/A' : '100.0%' ?></span></td>
                                 <td style="text-align:center;"><span class="dt-badge emerald"><?= $revenueUnavailable ? 'Unavailable' : 'Order records' ?></span></td>

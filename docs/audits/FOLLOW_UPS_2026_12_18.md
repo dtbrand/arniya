@@ -1150,3 +1150,9 @@
 - The revenue report labeled net retained profit as EBITDA, although the report does not capture depreciation or amortization and its demo expense rows are illustrative. That label overstated what the displayed calculation represented.
 - Removed EBITDA from the revenue KPI and statement row; the existing CSV already used the more accurate “NET RETAINED PROFIT” label.
 - Validation: Reports Admin suite 281/281, including an assertion that the page contains no EBITDA claim; changed-file PHP syntax checks and `git diff --check` pass.
+
+## 514. Label saved order totals without claiming cash collection
+
+- The revenue query sums every order not marked cancelled, so its total can include unpaid and refunded orders. The page and CSV previously called that value billed revenue, which implied invoice or payment status the query does not verify.
+- Renamed the figure to recorded order value and disclosed that cash collection and refund reconciliation are not represented; the report continues to keep profit unavailable without matched purchase costs.
+- Validation: the Reports Admin suite checks the page and CSV wording; changed-file PHP syntax checks and `git diff --check` pass.

@@ -325,6 +325,7 @@ assertTest(str_contains($productsPage, 'Recorded Order Item Total') && !str_cont
 assertTest(str_contains($productsPage, 'Lifetime Volume Band') && str_contains($productsPage, 'Recorded Purchase Cost') && !str_contains($productsPage, 'stock turn velocity'), "Product report labels lifetime unit bands and does not claim an unavailable stock turn or cost");
 assertTest(str_contains($revenuePage, 'Revenue records could not be loaded') && str_contains($revenuePage, '$revenueUnavailable'), "Revenue report exposes failed and unavailable source states");
 assertTest(!str_contains($revenuePage, 'EBITDA') && str_contains($revenuePage, 'NET RETAINED PROFIT'), "Revenue report does not label profit as EBITDA without recorded depreciation and amortization inputs");
+assertTest(str_contains($revenuePage, 'Recorded Order Value') && str_contains($revenuePage, 'does not represent collected cash') && !str_contains($revenuePage, 'GROSS BILLED REVENUE') && str_contains($reportManagerSource, 'payment collection and refund reconciliation are not implied'), "Revenue report and CSV describe non-cancelled order totals without claiming collected or recognized revenue");
 $extractReportRanges = static function (string $source) use ($rangeSourcePrefix): array {
     $supportedRanges = [];
     $visibleRanges = [];
