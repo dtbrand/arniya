@@ -403,7 +403,8 @@ try {
                                 <?php else: ?>
                                     <?php foreach ($refundOrders as $ro): 
                                         $refId = (string)($ro['order_number'] ?: ('DTB-' . $ro['id']));
-                                        $ordNum = htmlspecialchars($refId, ENT_QUOTES, 'UTF-8');
+                                        $ordNum = $refId;
+                                        $ordNumHtml = htmlspecialchars($refId, ENT_QUOTES, 'UTF-8');
                                         $custName = htmlspecialchars($ro['customer_name'] ?: ($ro['buyer_name'] ?: 'Direct Customer'));
                                         $custPhone = htmlspecialchars($ro['customer_phone'] ?: ($ro['buyer_phone'] ?: ''));
                                         $custCity = htmlspecialchars($ro['buyer_city'] ?: 'Location not recorded', ENT_QUOTES, 'UTF-8');
@@ -469,7 +470,7 @@ try {
                                         data-status="<?php echo $evidenceUnavailable ? 'unavailable' : ($isSettled ? 'settled' : 'pending'); ?>"
                                         data-refund-required="<?php echo $refundRequired ? 'true' : 'false'; ?>">
                                         <td class="col-ref-id" style="white-space:nowrap; font-weight:800; color:#8A681F;"><?php echo htmlspecialchars($refId, ENT_QUOTES, 'UTF-8'); ?></td>
-                                        <td class="col-ref-order" style="white-space:nowrap;"><a href="/admin/orders/view.php?id=<?php echo $ordNum; ?>" class="dt-order-id-link"><?php echo $ordNum; ?></a></td>
+                                        <td class="col-ref-order" style="white-space:nowrap;"><a href="/admin/orders/view.php?id=<?php echo rawurlencode($refId); ?>" class="dt-order-id-link"><?php echo $ordNumHtml; ?></a></td>
                                         <td class="col-ref-customer">
                                             <div style="font-weight:750; color:#181512; font-size:12px; line-height:1.3;"><?php echo $custName; ?></div>
                                             <div style="font-size:11px; color:#64748B; margin-top:2px;"><?php echo $custCity; ?><?php echo $custPhone ? ' • Ph: ' . $custPhone : ''; ?></div>

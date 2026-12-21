@@ -986,3 +986,9 @@
 - Payment transaction details and coupon usage rows linked to `/admin/orders/view.php?order_number=...`, but the order detail page accepts `id` or `db_id`. Both “View Order” actions therefore opened the missing-order state.
 - Changed both links to pass the saved order number through `id` and added a regression assertion that rejects the unsupported `order_number` query parameter in these admin views.
 - Validation: Order status progression suite, Payment Admin suite (190/190), Marketing Admin suite (172/172), changed PHP lint, and `git diff --check` passed.
+
+## 487. Encode refund order references for links and preserve their raw value in scripts
+
+- The Refunds table used an HTML-escaped order number as a query-string value and also passed that display-escaped version into JavaScript. HTML escaping protects markup but does not percent-encode query delimiters, and the JavaScript argument could show entity text for unusual legacy references.
+- The order link now URL-encodes the raw saved reference, the visible text remains HTML-escaped, and the JavaScript payload receives the raw value through script-safe JSON encoding.
+- Validation: Payment Admin suite (190/190), changed PHP lint, and `git diff --check` passed.

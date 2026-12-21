@@ -1089,6 +1089,8 @@ class PaymentAdminTestSuite
         $this->assert(
             'Refund rows show actual ledger amounts separately from order totals and use the real order reference',
             str_contains($refundPage, '$refId = (string)($ro[\'order_number\'] ?: (\'DTB-\' . $ro[\'id\']));')
+                && str_contains($refundPage, 'rawurlencode($refId)')
+                && str_contains($refundPage, '$ordNumHtml = htmlspecialchars($refId, ENT_QUOTES, \'UTF-8\');')
                 && str_contains($refundPage, 'Refund ledger:')
                 && str_contains($refundPage, "'Not recorded'")
                 && !str_contains($refundPage, '\'REF-\' . (4000 + (int)$ro[\'id\'])')
