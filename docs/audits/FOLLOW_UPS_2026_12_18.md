@@ -1144,3 +1144,9 @@
 - Admin JavaScript currently uses the styled confirmation wrapper, but CI did not prevent a future direct `alert()` or `confirm()` call from reintroducing browser-native dialogs.
 - Added a Candidate Quality gate that scans nested admin JavaScript for direct native dialog calls while allowing namespaced wrappers such as `_confirm()`. The check uses standard `grep` so it runs on GitHub-hosted runners without extra packages.
 - Validation: no direct native dialog calls were found in admin JavaScript; five guard-pattern cases passed, including bare and namespaced native calls plus the `_confirm()` wrapper, and `git diff --check` passed.
+
+## 513. Remove unsupported EBITDA claims from the revenue report
+
+- The revenue report labeled net retained profit as EBITDA, although the report does not capture depreciation or amortization and its demo expense rows are illustrative. That label overstated what the displayed calculation represented.
+- Removed EBITDA from the revenue KPI and statement row; the existing CSV already used the more accurate “NET RETAINED PROFIT” label.
+- Validation: Reports Admin suite 281/281, including an assertion that the page contains no EBITDA claim; changed-file PHP syntax checks and `git diff --check` pass.

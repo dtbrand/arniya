@@ -164,7 +164,7 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
 
                 <div class="dt-report-kpi-card">
                     <div class="dt-report-kpi-top">
-                        <span class="dt-report-kpi-label">EBITDA Net Retained Profit</span>
+                        <span class="dt-report-kpi-label">Net Retained Profit</span>
                         <div class="dt-report-kpi-icon">
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="8" r="7"></circle><polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88"></polyline></svg>
                         </div>
@@ -234,7 +234,7 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                 <td style="text-align:center;"><span class="dt-badge blue"><?= ($revData['data_mode'] ?? '') === 'demo' ? 'Demo estimate' : (($revData['expense_data_status'] ?? '') === 'unavailable' || ($revData['expense_data_status'] ?? '') === 'query_error' ? 'Unavailable' : 'App ledger entries') ?></span></td>
                             </tr>
                             <tr style="background:#ECFDF5; font-weight:800; font-size:0.95rem; border-top:2px solid #15803D;">
-                                <td style="color:#111827;">NET RETAINED PROFIT (EBITDA)</td>
+                                <td style="color:#111827;">NET RETAINED PROFIT</td>
                                 <td style="color:#64748B;">Post-Operational Retained Net Earnings</td>
                                 <td style="text-align:right; color:#15803D;"><?= $revData['net_profit'] === null ? 'N/A' : $rupeeSvg . ' ' . number_format($revData['net_profit'], 2) ?></td>
                                 <td style="text-align:center;"><span class="dt-badge emerald"><?= $revData['net_margin_pct'] === null ? 'N/A' : $revData['net_margin_pct'] . '%' ?></span></td>
