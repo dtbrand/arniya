@@ -21,7 +21,10 @@ use DTBrand\Database;
 use DTBrand\ProductCatalog;
 use DTBrand\InventoryManager;
 
-$exportType = trim($_GET['type'] ?? 'stock');
+$rawExportType = $_GET['type'] ?? 'stock';
+$exportType = is_string($rawExportType) && in_array($rawExportType, ['stock', 'ledger'], true)
+    ? $rawExportType
+    : 'stock';
 
 $sanitizeCsv = static function ($val) {
     $str = (string)$val;

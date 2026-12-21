@@ -15,7 +15,10 @@ require_once $__dtg;
 require_once __DIR__ . '/../../src/ReportManager.php';
 use DTBrand\ReportManager;
 
-$roleFilter = isset($_GET['role']) ? trim($_GET['role']) : 'all';
+$rawRoleFilter = $_GET['role'] ?? 'all';
+$roleFilter = is_string($rawRoleFilter) && in_array($rawRoleFilter, ['all', 'wholesaler', 'retailer', 'reseller', 'customer'], true)
+    ? $rawRoleFilter
+    : 'all';
 $custData = ReportManager::getCustomersReport($roleFilter);
 $reportUnavailable = in_array($custData['data_status'] ?? 'unavailable', ['unavailable', 'query_error'], true);
 

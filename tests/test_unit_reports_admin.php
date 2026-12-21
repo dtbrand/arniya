@@ -249,6 +249,11 @@ $paymentsPage = file_get_contents(__DIR__ . '/../admin/reports/payments.php');
 $couponsPage = file_get_contents(__DIR__ . '/../admin/reports/coupons.php');
 $categoriesPage = file_get_contents(__DIR__ . '/../admin/reports/categories.php');
 $shippingPage = file_get_contents(__DIR__ . '/../admin/reports/shipping.php');
+$customerRoleFilterIsValidated = str_contains($customersPage, 'is_string($rawRoleFilter)')
+    && str_contains($customersPage, "['all', 'wholesaler', 'retailer', 'reseller', 'customer']");
+$roleViewFilterIsValidated = str_contains($rolesPage, 'is_string($rawActiveRole)')
+    && str_contains($rolesPage, "['all', 'wholesaler', 'retailer', 'reseller']");
+assertTest($customerRoleFilterIsValidated && $roleViewFilterIsValidated, "Customer and role reports constrain URL filters to supported scalar roles");
 $reportEntryPages = ['index', 'sales', 'orders', 'revenue', 'products', 'categories', 'inventory', 'customers', 'roles', 'payments', 'shipping', 'coupons', 'returns', 'gst', 'export'];
 $reportGuardsFailClosed = true;
 foreach ($reportEntryPages as $reportEntryPage) {

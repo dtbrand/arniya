@@ -396,6 +396,11 @@ assert_test(
         && str_contains($inventoryLedgerPage, 'window.dtDownloadCsv('),
     "Inventory export buttons surface server errors through the shared CSV handler"
 );
+assert_test(
+    str_contains($inventoryExportPage, 'is_string($rawExportType)')
+        && str_contains($inventoryExportPage, "['stock', 'ledger']"),
+    "Inventory export accepts only supported scalar export types"
+);
 
 $catalogReadDb = new \PDO('sqlite::memory:');
 $catalogReadDb->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);

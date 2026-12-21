@@ -1004,3 +1004,9 @@
 - Notification template/log and review list/audit pages passed raw query values into `trim()`, integer casts, or manager filters. Array-shaped query values such as `search[]=x` could raise PHP errors or warnings, while unsupported filter values were still forwarded to the data layer.
 - The affected pages now accept scalar search fields with explicit length bounds, validate IDs and ratings, and restrict channel/category/status/tab filters to options supported by each screen. Invalid inputs safely fall back to the unfiltered view.
 - Validation: Notifications Admin suite (96/96), Reviews Admin suite (95/95), PHPUnit (289 tests / 1,769 assertions), comprehensive admin suite (181/181), PHP syntax checks for changed pages and test files, and `git diff --check` passed.
+
+## 490. Validate inventory export and report role query values
+
+- The Inventory Export page called `trim()` on the raw `type` query value, and the customer/role report pages passed raw role values into report logic. Array-shaped type or role queries could raise PHP errors, and unsupported strings could leave the UI in an invalid filter state.
+- Inventory export now accepts only `stock` or `ledger`. Customer and role reports validate scalar role choices and fall back to All when a value is malformed or unsupported.
+- Validation: Inventory Ledger suite (58/58), Reports Admin suite (278/278), PHP syntax checks for changed pages and tests, and `git diff --check` passed.

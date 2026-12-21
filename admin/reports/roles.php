@@ -15,7 +15,11 @@ require_once $__dtg;
 require_once __DIR__ . '/../../src/ReportManager.php';
 use DTBrand\ReportManager;
 
-$activeRole = isset($_GET['view']) ? strtolower(trim($_GET['view'])) : 'all';
+$rawActiveRole = $_GET['view'] ?? 'all';
+$activeRole = is_string($rawActiveRole) ? strtolower(trim($rawActiveRole)) : 'all';
+if (!in_array($activeRole, ['all', 'wholesaler', 'retailer', 'reseller'], true)) {
+    $activeRole = 'all';
+}
 
 $roleDist = ReportManager::getRoleDistributionReport();
 $roleDetail = null;
