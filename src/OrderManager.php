@@ -1701,6 +1701,7 @@ class OrderManager
                         $result[] = [
                             'id' => $r['order_number'] ?? ('DTB-' . str_pad($r['id'], 6, '0', STR_PAD_LEFT)),
                             'db_id' => (int)$r['id'],
+                            'customer_id' => (int)($r['customer_id'] ?? 0),
                             'customer' => $r['display_name'],
                             'customer_type' => ucfirst($r['display_type']),
                             'phone' => $r['display_phone'],

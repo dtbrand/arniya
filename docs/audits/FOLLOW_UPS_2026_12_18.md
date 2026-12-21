@@ -992,3 +992,9 @@
 - The Refunds table used an HTML-escaped order number as a query-string value and also passed that display-escaped version into JavaScript. HTML escaping protects markup but does not percent-encode query delimiters, and the JavaScript argument could show entity text for unusual legacy references.
 - The order link now URL-encodes the raw saved reference, the visible text remains HTML-escaped, and the JavaScript payload receives the raw value through script-safe JSON encoding.
 - Validation: Payment Admin suite (190/190), changed PHP lint, and `git diff --check` passed.
+
+## 488. Make the customer dossier's full order stream filter work
+
+- The Customer Dossier passed a customer ID in the Orders page's `search` query value, but the search input ignored URL values and client-side order rows did not include customer IDs. The action therefore opened the unfiltered order stream.
+- The Orders search now safely pre-fills from the query string and applies the initial value on load. Order rows expose their saved customer ID, and a `Customer #ID` search matches only that exact customer even if another order reference contains those digits. The clear-search control appears for a pre-filled query.
+- Validation: JavaScript unit suite (40/40), Customer Management suite (92/92), Order status progression suite, PHPUnit (289 tests / 1,769 assertions), comprehensive admin suite (181/181), changed-file PHP lint, targeted ESLint, and `git diff --check` passed.

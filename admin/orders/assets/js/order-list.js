@@ -42,6 +42,7 @@
                     return;
                 }
                 const orderId = (row.dataset.id || '').toLowerCase();
+                const customerId = (row.dataset.customerId || '').trim();
                 const customer = (row.dataset.customer || '').toLowerCase();
                 const phone = (row.dataset.phone || '').toLowerCase();
                 const sku = (row.dataset.sku || '').toLowerCase();
@@ -54,8 +55,18 @@
                 const courier = (row.dataset.courier || '').toLowerCase();
                 const orderDate = row.dataset.orderDate || '';
 
-                const matchesQuery = !query || orderId.includes(query) || customer.includes(query) || phone.includes(query)
-                    || sku.includes(query) || tracking.includes(query) || itemSummary.includes(query);
+                const customerIdQuery = /^customer #([1-9]\d*)$/i.exec(query);
+                const matchesQuery =
+                    !query ||
+                    (customerIdQuery
+                        ? customerId === customerIdQuery[1]
+                        : orderId.includes(query) ||
+                          customerId === query ||
+                          customer.includes(query) ||
+                          phone.includes(query) ||
+                          sku.includes(query) ||
+                          tracking.includes(query) ||
+                          itemSummary.includes(query));
                 const matchesStatus = !statusFilter || statusFilter === 'all' || status === statusFilter;
                 const matchesPayment = !paymentFilter || paymentFilter === 'all' || payment === paymentFilter
                     || (paymentFilter === 'refunded' && payment === 'partially_refunded');
@@ -308,6 +319,9 @@
     });
 
     const initializeOrderList = function() {
+        const searchInput = document.getElementById('orderSearchInput');
+        const clearSearchButton = document.getElementById('orderSearchClear');
+        if (clearSearchButton) clearSearchButton.classList.toggle('visible', Boolean(searchInput?.value));
         window.DT_ORDER_LIST.initColumnPreferences();
         window.DT_ORDER_LIST.filterTable();
         const paginationControls = document.getElementById('ordersPaginationControls');

@@ -8,10 +8,23 @@ const orderFiltersMarkup = readFileSync(
     new URL('../../admin/orders/components/order-filters.php', import.meta.url),
     'utf8'
 );
+const orderSearchMarkup = readFileSync(
+    new URL('../../admin/orders/components/order-search.php', import.meta.url),
+    'utf8'
+);
+const orderTableMarkup = readFileSync(
+    new URL('../../admin/orders/components/order-table.php', import.meta.url),
+    'utf8'
+);
+const orderManagerSource = readFileSync(new URL('../../src/OrderManager.php', import.meta.url), 'utf8');
+const customerOrdersMarkup = readFileSync(
+    new URL('../../admin/customers/components/customer-orders.php', import.meta.url),
+    'utf8'
+);
 
-function filterOrders({ segment = 'all', method = 'all', rows = [] } = {}) {
+function filterOrders({ search = '', segment = 'all', method = 'all', rows = [] } = {}) {
     const controls = new Map([
-        ['orderSearchInput', { value: '' }],
+        ['orderSearchInput', { value: search }],
         ['statusFilterSelect', { value: 'all' }],
         ['paymentFilterSelect', { value: 'all' }],
         ['advancedCustomerSegment', { value: segment }],
@@ -38,9 +51,9 @@ function filterOrders({ segment = 'all', method = 'all', rows = [] } = {}) {
     return rows.filter((row) => row.dataset.filterMatch === 'true');
 }
 
-function makeOrder({ id, method, channel }) {
+function makeOrder({ id, customerId = '', method, channel }) {
     return {
-        dataset: { id, method, channel, status: 'pending', payment: 'pending', orderDate: '2026-12-20' },
+        dataset: { id, customerId, method, channel, status: 'pending', payment: 'pending', orderDate: '2026-12-20' },
         querySelector() {
             return { textContent: 'Fabric order' };
         },
@@ -62,6 +75,19 @@ test('WhatsApp segment and payment filters include saved WhatsApp orders', () =>
 
     assert.deepEqual(filterOrders({ segment: 'whatsapp', rows: [whatsappOrder, retailOrder] }), [whatsappOrder]);
     assert.deepEqual(filterOrders({ method: 'whatsapp', rows: [whatsappOrder, retailOrder] }), [whatsappOrder]);
+});
+
+test('customer dossier order stream pre-fills an exact customer ID filter', () => {
+    const targetCustomer = makeOrder({ id: 'ORD-A', customerId: '7', method: 'upi', channel: 'retail' });
+    const similarCustomer = makeOrder({ id: 'ORD-7-B', customerId: '17', method: 'upi', channel: 'retail' });
+
+    assert.deepEqual(filterOrders({ search: 'Customer #7', rows: [targetCustomer, similarCustomer] }), [
+        targetCustomer,
+    ]);
+    assert.match(customerOrdersMarkup, /orders\/index\.php\?search=<\?php echo rawurlencode\('Customer #' \./);
+    assert.match(orderSearchMarkup, /value="<\?= htmlspecialchars\(\$initialOrderSearch/);
+    assert.match(orderTableMarkup, /data-customer-id="<\?= \(int\)\(\$o\['customer_id'\] \?\? 0\) \?>"/);
+    assert.match(orderManagerSource, /'customer_id' => \(int\)\(\$r\['customer_id'\] \?\? 0\)/);
 });
 
 test('advanced filter options describe stored payment methods and WhatsApp channel', () => {
