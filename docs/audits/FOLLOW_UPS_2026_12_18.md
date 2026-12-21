@@ -1125,3 +1125,10 @@
 - Added an idempotent customer-notes migration and aligned both canonical SQL snapshots with the API's seven columns. A single `(customer_id, is_important, created_at, id)` index supports the dossier list ordering, and the customer foreign key cascades note cleanup when `CustomerManager` removes an eligible customer.
 - Added a candidate-only MySQL integration check for migration-ledger recording, schema columns/index/FK, repeated migration execution, API-shaped insert/read/delete, and customer cascade cleanup. Wired it into Candidate Quality with an explicit `CANDIDATE_MYSQL=1` guard.
 - Validation: Migration Runner Safety suite (52/52), Customer Management suite (99/99), changed PHP syntax checks, and `git diff --check` passed. The disposable-MySQL integration check was added to CI but not run locally because no explicitly marked `APP_ENV=testing` candidate database is configured; its guard blocks before connecting.
+
+## 510. Block new payment intents while a capture awaits reconciliation
+
+- Razorpay and Cashfree webhooks save verified capture evidence before inventory reconciliation. If reconciliation fails, the payment remains captured while the order can still show `pending`; payment initialization previously checked only the order state and could create a second payable gateway order.
+- Payment initialization now checks the saved transaction ledger after confirming order ownership and pending state. Any captured transaction blocks a new intent across all gateways with `409 payment_reconciliation_required`. If the ledger cannot be checked, initialization fails closed with `503 payment_history_unavailable`.
+- Added an endpoint regression that seeds captured Razorpay and Cashfree transactions on pending orders and verifies cross-gateway retries are rejected without adding another ledger row.
+- Validation: API Security suite (385/385), PaymentManager suite (20 tests / 121 assertions), Payment Admin suite (195/195), PHP syntax checks for changed files, and `git diff --check` passed.

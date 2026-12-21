@@ -129,6 +129,37 @@ if (strtolower((string)($order['payment_status'] ?? '')) !== 'pending') {
     echo json_encode(['success' => false, 'error' => 'This order is not awaiting payment.']);
     exit;
 }
+
+// A provider can confirm payment before order/inventory reconciliation finishes.
+// In that state the order remains pending, but the captured payment is already
+// real. Never open another payable provider order while that capture is saved.
+try {
+    $capturedPaymentStmt = $db->prepare(
+        "SELECT `id` FROM `payment_transactions`
+         WHERE `order_number` = ? AND `status` = 'captured'
+         ORDER BY `id` DESC LIMIT 1"
+    );
+    $capturedPaymentStmt->execute([$orderNumber]);
+    if ($capturedPaymentStmt->fetchColumn() !== false) {
+        http_response_code(409);
+        echo json_encode([
+            'success' => false,
+            'error' => 'payment_reconciliation_required',
+            'message' => 'A captured payment is already recorded for this order. Payment reconciliation is pending; do not retry payment. Contact support if the order does not update.'
+        ]);
+        exit;
+    }
+} catch (\Throwable $e) {
+    error_log('Captured payment guard failed: ' . $e->getMessage());
+    http_response_code(503);
+    echo json_encode([
+        'success' => false,
+        'error' => 'payment_history_unavailable',
+        'message' => 'Payment history could not be checked. Do not retry payment; please contact support.'
+    ]);
+    exit;
+}
+
 $storedMethod = strtolower(trim((string)($order['payment_method'] ?? '')));
 if ($storedMethod !== '' && !in_array($storedMethod, $gatewayMethods[$gateway], true)) {
     http_response_code(409);

@@ -6691,6 +6691,37 @@ run_test("Sec61.9: Payment creation and verification bound order and gateway fie
         && $verifyLong['status'] === 400 && ($verifyLong['json']['field'] ?? '') === 'razorpay_payment_id';
 });
 
+run_test("Sec61.9a: Captured payment evidence blocks a second gateway intent while reconciliation is pending", function() {
+    $sessionFor = static fn(string $orderNumber): array => [
+        'csrf_token' => 'captured-retry-csrf',
+        '_checkout_order_access' => [$orderNumber => time()],
+    ];
+    $createCapturedFixture = static function (string $orderNumber, string $capturedGateway, string $requestedGateway) use ($sessionFor): array {
+        $setup = [
+            "CREATE TABLE orders (id INTEGER PRIMARY KEY, order_number TEXT UNIQUE, customer_id INTEGER NULL, total_amount NUMERIC NOT NULL, payment_fee NUMERIC NOT NULL DEFAULT 0, payment_status TEXT NOT NULL, payment_method TEXT NOT NULL, payment_gateway TEXT NULL, gateway_payment_id TEXT NULL, customer_name TEXT, customer_phone TEXT)",
+            "INSERT INTO orders (id, order_number, total_amount, payment_status, payment_method, customer_name, customer_phone) VALUES (1, '{$orderNumber}', 250.00, 'pending', 'online', 'Guest Buyer', '9876543210')",
+            "CREATE TABLE payment_transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, order_number TEXT NOT NULL, gateway TEXT NOT NULL, status TEXT NOT NULL, amount NUMERIC NOT NULL, currency TEXT NOT NULL, gateway_order_id TEXT, gateway_payment_id TEXT)",
+            "INSERT INTO payment_transactions (order_number, gateway, status, amount, currency, gateway_order_id, gateway_payment_id) VALUES ('{$orderNumber}', '{$capturedGateway}', 'captured', 250.00, 'INR', 'provider-order-{$capturedGateway}', 'provider-payment-{$capturedGateway}')",
+        ];
+        return invoke_endpoint('api/payment/create_order.php', $sessionFor($orderNumber), [], [
+            'gateway' => $requestedGateway,
+            'order_number' => $orderNumber,
+            'csrf_token' => 'captured-retry-csrf',
+        ], [], $setup,
+            "SELECT payment_status, (SELECT COUNT(*) FROM payment_transactions WHERE order_number = '{$orderNumber}') AS transaction_count FROM orders WHERE order_number = '{$orderNumber}'");
+    };
+
+    $razorpayCapture = $createCapturedFixture('ORDER-RZP-CAPTURE-PENDING', 'razorpay', 'cashfree');
+    $cashfreeCapture = $createCapturedFixture('ORDER-CF-CAPTURE-PENDING', 'cashfree', 'razorpay');
+    foreach ([$razorpayCapture, $cashfreeCapture] as $result) {
+        if ($result['status'] !== 409
+            || ($result['json']['error'] ?? '') !== 'payment_reconciliation_required'
+            || ($result['inspect'][0]['payment_status'] ?? '') !== 'pending'
+            || (int)($result['inspect'][0]['transaction_count'] ?? 0) !== 1) return false;
+    }
+    return true;
+});
+
 run_test("Sec61.10: Shipping API validates action, tracking, zone, shipment, and exception inputs", function() {
     $action = invoke_endpoint('api/shipping.php', null, [], ['action' => ['save_zone']]);
     $pin = invoke_endpoint('api/shipping.php', null, [], ['action' => 'check_pincode', 'pincode' => ['395003']]);
