@@ -30,6 +30,7 @@ class ReviewsAdminUnitTest
         $this->testFilterByStatus();
         $this->testFilterByProductAndRating();
         $this->testFilterBySearchTerm();
+        $this->testAdminQueryFilterValidation();
         $this->testReviewStats();
         $this->testModerationStateTransitions();
         $this->testStoreReplyPublishing();
@@ -141,6 +142,24 @@ class ReviewsAdminUnitTest
 
         $searchZari = ReviewManager::getReviews(['search' => 'zari']);
         $this->assert(!empty($searchZari), "Search for 'zari' finds reviews mentioning zari in review text or title");
+    }
+
+    private function testAdminQueryFilterValidation(): void
+    {
+        echo "\n5a. Testing Admin Query Filter Validation...\n";
+        $indexSource = (string)file_get_contents(__DIR__ . '/../admin/reviews/index.php');
+        $rejectedSource = (string)file_get_contents(__DIR__ . '/../admin/reviews/rejected.php');
+        $auditSource = (string)file_get_contents(__DIR__ . '/../admin/reviews/audit.php');
+
+        $this->assert(str_contains($indexSource, 'is_string($rawFilterStatus)')
+            && str_contains($indexSource, 'is_string($rawFilterProductId)')
+            && str_contains($indexSource, 'is_string($rawFilterRating)')
+            && str_contains($indexSource, 'is_string($rawFilterSearch)')
+            && str_contains($indexSource, 'substr(trim($rawFilterSearch), 0, 200)'), "Review list normalizes malformed filters and bounds free-text search");
+        $this->assert(str_contains($rejectedSource, 'is_string($rawSubFilter)')
+            && str_contains($rejectedSource, "['all', 'rejected', 'flagged']"), "Rejected-review tabs allow only supported scalar values");
+        $this->assert(str_contains($auditSource, 'is_string($rawActionFilter)')
+            && str_contains($auditSource, 'substr(trim($rawActionFilter), 0, 100)'), "Review audit filter rejects arrays and bounds the action query");
     }
 
     private function testReviewStats(): void

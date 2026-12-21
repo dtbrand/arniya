@@ -25,11 +25,21 @@ $page_title = "Customer Reviews & Moderation Hub";
 $active_nav = "reviews";
 $active_subnav = "all";
 
-// Filters from Query Parameters
-$filterStatus = trim($_GET['status'] ?? 'all');
-$filterProductId = (int)($_GET['product_id'] ?? 0);
-$filterRating = (int)($_GET['rating'] ?? 0);
-$filterSearch = trim($_GET['search'] ?? '');
+// Filters from query parameters are bounded to the options exposed by this screen.
+$rawFilterStatus = $_GET['status'] ?? 'all';
+$filterStatus = is_string($rawFilterStatus) && in_array($rawFilterStatus, ['all', 'pending', 'approved', 'flagged', 'rejected'], true)
+    ? $rawFilterStatus
+    : 'all';
+$rawFilterProductId = $_GET['product_id'] ?? '0';
+$filterProductId = is_string($rawFilterProductId) && preg_match('/^(?:0|[1-9][0-9]{0,9})$/D', $rawFilterProductId)
+    ? (int)$rawFilterProductId
+    : 0;
+$rawFilterRating = $_GET['rating'] ?? '0';
+$filterRating = is_string($rawFilterRating) && preg_match('/^[0-5]$/D', $rawFilterRating)
+    ? (int)$rawFilterRating
+    : 0;
+$rawFilterSearch = $_GET['search'] ?? '';
+$filterSearch = is_string($rawFilterSearch) ? substr(trim($rawFilterSearch), 0, 200) : '';
 
 $filterParams = [
     'limit' => 150

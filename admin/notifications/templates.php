@@ -24,9 +24,16 @@ $active_nav = "notifications";
 $active_subnav = "templates";
 $notificationDemoMode = Database::isDemoMode();
 
-$channelFilter = $_GET['channel'] ?? 'all';
-$categoryFilter = $_GET['category'] ?? 'all';
-$search = trim($_GET['search'] ?? '');
+$rawChannelFilter = $_GET['channel'] ?? 'all';
+$channelFilter = is_string($rawChannelFilter) && in_array($rawChannelFilter, ['all', 'whatsapp', 'email', 'sms', 'push', 'in_app'], true)
+    ? $rawChannelFilter
+    : 'all';
+$rawCategoryFilter = $_GET['category'] ?? 'all';
+$categoryFilter = is_string($rawCategoryFilter) && in_array($rawCategoryFilter, ['all', 'Transactional', 'Utility', 'Marketing'], true)
+    ? $rawCategoryFilter
+    : 'all';
+$rawTemplateSearch = $_GET['search'] ?? '';
+$search = is_string($rawTemplateSearch) ? substr(trim($rawTemplateSearch), 0, 200) : '';
 
 $templates = NotificationManager::getTemplates([
     'channel' => $channelFilter,

@@ -23,7 +23,10 @@ $page_title = "Rejected & Flagged Customer Feedback";
 $active_nav = "reviews";
 $active_subnav = "rejected";
 
-$subFilter = trim($_GET['tab'] ?? 'all');
+$rawSubFilter = $_GET['tab'] ?? 'all';
+$subFilter = is_string($rawSubFilter) && in_array($rawSubFilter, ['all', 'rejected', 'flagged'], true)
+    ? $rawSubFilter
+    : 'all';
 $filterStatuses = ['rejected', 'flagged'];
 if ($subFilter === 'rejected') {
     $filterStatuses = ['rejected'];

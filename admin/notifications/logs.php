@@ -24,9 +24,16 @@ $active_nav = "notifications";
 $active_subnav = "logs";
 $notificationDemoMode = Database::isDemoMode();
 
-$channel = $_GET['channel'] ?? 'all';
-$status = $_GET['status'] ?? 'all';
-$search = trim($_GET['search'] ?? '');
+$rawChannelFilter = $_GET['channel'] ?? 'all';
+$channel = is_string($rawChannelFilter) && in_array($rawChannelFilter, ['all', 'whatsapp', 'email', 'sms', 'push'], true)
+    ? $rawChannelFilter
+    : 'all';
+$rawStatusFilter = $_GET['status'] ?? 'all';
+$status = is_string($rawStatusFilter) && in_array($rawStatusFilter, ['all', 'delivered', 'sent', 'failed'], true)
+    ? $rawStatusFilter
+    : 'all';
+$rawLogSearch = $_GET['search'] ?? '';
+$search = is_string($rawLogSearch) ? substr(trim($rawLogSearch), 0, 200) : '';
 
 $logs = NotificationManager::getLogs([
     'channel' => $channel,

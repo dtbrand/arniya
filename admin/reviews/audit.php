@@ -23,7 +23,8 @@ $page_title = "Review Moderation Audit Ledger";
 $active_nav = "reviews";
 $active_subnav = "audit";
 
-$actionFilter = trim($_GET['action'] ?? 'all');
+$rawActionFilter = $_GET['action'] ?? 'all';
+$actionFilter = is_string($rawActionFilter) ? substr(trim($rawActionFilter), 0, 100) : 'all';
 $auditLogs = ReviewManager::getAuditLogs(100);
 
 if ($actionFilter !== 'all' && $actionFilter !== '') {

@@ -998,3 +998,9 @@
 - The Customer Dossier passed a customer ID in the Orders page's `search` query value, but the search input ignored URL values and client-side order rows did not include customer IDs. The action therefore opened the unfiltered order stream.
 - The Orders search now safely pre-fills from the query string and applies the initial value on load. Order rows expose their saved customer ID, and a `Customer #ID` search matches only that exact customer even if another order reference contains those digits. The clear-search control appears for a pre-filled query.
 - Validation: JavaScript unit suite (40/40), Customer Management suite (92/92), Order status progression suite, PHPUnit (289 tests / 1,769 assertions), comprehensive admin suite (181/181), changed-file PHP lint, targeted ESLint, and `git diff --check` passed.
+
+## 489. Reject malformed and unsupported notification/review page filters
+
+- Notification template/log and review list/audit pages passed raw query values into `trim()`, integer casts, or manager filters. Array-shaped query values such as `search[]=x` could raise PHP errors or warnings, while unsupported filter values were still forwarded to the data layer.
+- The affected pages now accept scalar search fields with explicit length bounds, validate IDs and ratings, and restrict channel/category/status/tab filters to options supported by each screen. Invalid inputs safely fall back to the unfiltered view.
+- Validation: Notifications Admin suite (96/96), Reviews Admin suite (95/95), PHPUnit (289 tests / 1,769 assertions), comprehensive admin suite (181/181), PHP syntax checks for changed pages and test files, and `git diff --check` passed.
