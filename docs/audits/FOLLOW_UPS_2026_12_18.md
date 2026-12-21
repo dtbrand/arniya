@@ -1046,3 +1046,9 @@
 - The forensic detail page converted the raw `id` query value directly to an integer. Array-shaped IDs could emit an integer-conversion warning, and malformed scalar IDs were indistinguishable from a normal missing record.
 - Added a positive bounded record-ID reader, a visible invalid-ID notice, and regression coverage for array-shaped and valid IDs.
 - Validation: Audit suite (139/139), PHP syntax checks, and `git diff --check` passed.
+
+## 497. Harden payment detail and price history query filters
+
+- Payment detail looked up transaction IDs and order references after raw integer/string casts. Price history passed raw filters and page values to its manager, accepted unsupported tier/type values, and built export URLs from the unnormalized browser query. Its shared pagination links also discarded the active filters.
+- Payment details now use bounded scalar lookup readers. Price history validates search, tier, type, page, and export inputs, checks the page count before loading a requested later page, and builds CSV URLs from normalized values. Pagination now preserves safe filters, and demo/unavailable history is labelled clearly.
+- Validation: Payment Admin suite (193/193), price history suite (53/53), PHP syntax checks for changed files, and `git diff --check` passed.

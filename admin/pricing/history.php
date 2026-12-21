@@ -20,6 +20,7 @@ require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/PriceHistoryManager.php';
 require_once __DIR__ . '/../../src/Money.php';
 require_once __DIR__ . '/../../src/UIComponent.php';
+require_once __DIR__ . '/../../src/AdminAuditFilters.php';
 
 use DTBrand\PriceHistoryManager;
 use DTBrand\Money;
@@ -31,11 +32,20 @@ $page_title = 'Price History & Audit Ledger — DT Brand\'s';
 
 $manager = PriceHistoryManager::getInstance();
 
-// Parse query filters
-$search = trim((string)($_GET['search'] ?? ''));
-$roleTier = trim((string)($_GET['role_tier'] ?? 'all'));
-$productType = trim((string)($_GET['product_type'] ?? 'all'));
-$page = max(1, (int)($_GET['page'] ?? 1));
+$invalidFilters = false;
+$search = dt_audit_filter_text($_GET, 'search', 200, $invalidFilters);
+$roleTier = dt_audit_filter_enum($_GET, 'role_tier', ['', 'all', 'wholesale', 'reseller', 'retailer', 'customer'], $invalidFilters);
+$roleTier = $roleTier === '' ? 'all' : $roleTier;
+$productType = dt_audit_filter_enum($_GET, 'product_type', ['', 'all', 'single_piece', 'full_set'], $invalidFilters);
+$productType = $productType === '' ? 'all' : $productType;
+$requestedPage = dt_audit_filter_page($_GET, 'page', $invalidFilters);
+$rawExport = $_GET['export'] ?? '';
+if (!is_string($rawExport) || !in_array($rawExport, ['', 'csv'], true)) {
+    $invalidFilters = true;
+    $rawExport = '';
+}
+$exportRequested = $rawExport === 'csv';
+$page = 1;
 $limit = 20;
 
 $filters = [
@@ -44,10 +54,19 @@ $filters = [
     'product_type' => $productType
 ];
 
-$historyData = $manager->getAllHistory($filters, $page, $limit);
+$historyData = $manager->getAllHistory($filters, 1, $limit);
+$historySource = (string)($historyData['source'] ?? 'unavailable');
+$historyUnavailable = empty($historyData['available']) && $historySource !== 'mock';
+$totalPages = max(1, (int)($historyData['total_pages'] ?? 1));
+$page = $historyUnavailable ? 1 : min($requestedPage, $totalPages);
+if (!$historyUnavailable && $page > 1) {
+    $historyData = $manager->getAllHistory($filters, $page, $limit);
+    $historySource = (string)($historyData['source'] ?? 'unavailable');
+    $historyUnavailable = empty($historyData['available']) && $historySource !== 'mock';
+}
 $stats = $manager->getSummaryStats();
 
-if ((string)($_GET['export'] ?? '') === 'csv') {
+if ($exportRequested) {
     require_once __DIR__ . '/../../src/AdminSecurityManager.php';
     $batch = $manager->getAllHistory($filters, 1, 100);
     if (empty($batch['available']) || ($batch['source'] ?? '') !== 'database') {
@@ -276,6 +295,15 @@ $totalPages = $historyData['total_pages'];
                     </div>
                 </div>
 
+                <?php if ($invalidFilters): ?>
+                    <?= dt_audit_invalid_filter_notice(true) ?>
+                <?php endif; ?>
+                <?php if ($historySource === 'mock'): ?>
+                    <div role="status" style="margin:0 0 16px;padding:12px 14px;border:1px solid #FDE68A;border-radius:8px;background:#FFFBEB;color:#713F12;font-weight:600;">Demo mode: displayed price history is example data and is not confirmed as saved database history.</div>
+                <?php elseif ($historyUnavailable): ?>
+                    <div role="status" style="margin:0 0 16px;padding:12px 14px;border:1px solid #FDE68A;border-radius:8px;background:#FFFBEB;color:#713F12;font-weight:600;">Price history storage could not be read. No empty or complete history is being reported.</div>
+                <?php endif; ?>
+
                 <!-- KPI Metric Ribbon -->
                 <div class="ph-stats-grid">
                     <div class="ph-stat-card">
@@ -383,7 +411,9 @@ $totalPages = $historyData['total_pages'];
                             </tr>
                         </thead>
                         <tbody>
-                            <?php if (empty($records)): ?>
+                            <?php if ($historyUnavailable): ?>
+                                <tr><td colspan="10" style="text-align:center; padding:48px 24px; color:#64748B;">Price history records are unavailable.</td></tr>
+                            <?php elseif (empty($records)): ?>
                                 <tr>
                                     <td colspan="10" style="text-align:center; padding:48px 24px; color:#64748B;">
                                         <div style="font-size:1.1rem; font-weight:700; color:#111827; margin-bottom:6px;">No Price Adjustments Found</div>
@@ -487,7 +517,7 @@ $totalPages = $historyData['total_pages'];
                 <!-- Pagination Component -->
                 <?php if ($totalPages > 1): ?>
                     <div style="margin-top:20px;">
-                        <?= UIComponent::pagination($page, $totalPages, $totalItems, $limit) ?>
+                        <?= UIComponent::pagination($page, $totalPages, $totalItems, $limit, $filters) ?>
                     </div>
                 <?php endif; ?>
 
@@ -501,7 +531,7 @@ $totalPages = $historyData['total_pages'];
 <script src="/admin/assets/js/admin.js?v=<?= @filemtime(__DIR__ . '/../assets/js/admin.js') ?: '3.2.1' ?>"></script>
 <script>
 function exportPriceHistoryCsv() {
-    const params = new URLSearchParams(window.location.search);
+    const params = new URLSearchParams(<?= json_encode(http_build_query($filters), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>);
     params.set('export', 'csv');
     window.dtDownloadCsv(window.location.pathname + '?' + params.toString(), 'dt-price-history.csv');
 }

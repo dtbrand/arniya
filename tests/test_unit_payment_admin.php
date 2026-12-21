@@ -975,6 +975,9 @@ class PaymentAdminTestSuite
             $this->assert("Fail-closed admin guard in {$baseName}", $hasFailClosedGuard);
         }
 
+        $paymentDetailsSource = (string)file_get_contents(__DIR__ . '/../admin/payments/view.php');
+        $this->assert('Payment detail lookups reject malformed transaction IDs and order references without raw casts', str_contains($paymentDetailsSource, 'dt_audit_filter_id($_GET, \'id\'') && str_contains($paymentDetailsSource, "dt_audit_filter_text(\$_GET, 'order_number', 100") && str_contains($paymentDetailsSource, '$invalidLookup') && !str_contains($paymentDetailsSource, '(int)($_GET[\'id\']') && !str_contains($paymentDetailsSource, "trim((string)(\$_GET['order_number']"));
+
         $pendingSource = (string)file_get_contents(__DIR__ . '/../admin/payments/pending.php');
         $emptyQueuePosition = strpos($pendingSource, 'No pending or recoverable transaction rows were found in the live queue.');
         $databaseStatusPosition = strpos($pendingSource, "if (\$pendingReadStatus === 'database' && \$pendingCount === 0)", $emptyQueuePosition === false ? 0 : $emptyQueuePosition - 180);

@@ -14,6 +14,7 @@ require_once $__dtg;
  */
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/PaymentManager.php';
+require_once __DIR__ . '/../../src/AdminAuditFilters.php';
 
 use DTBrand\Database;
 use DTBrand\PaymentManager;
@@ -24,8 +25,9 @@ $active_subnav = "index";
 
 $pdo = Database::getConnection();
 
-$txId = (int)($_GET['id'] ?? 0);
-$orderNum = trim((string)($_GET['order_number'] ?? ''));
+$invalidLookup = false;
+$txId = dt_audit_filter_id($_GET, 'id', $invalidLookup);
+$orderNum = dt_audit_filter_text($_GET, 'order_number', 100, $invalidLookup);
 
 $tx = null;
 $order = null;
@@ -127,6 +129,8 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+
+            <?php echo dt_audit_invalid_filter_notice($invalidLookup); ?>
 
             <div class="adm-page-head">
                 <div class="adm-page-title-group">

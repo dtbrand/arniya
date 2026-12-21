@@ -17,11 +17,13 @@ require_once __DIR__ . '/../src/Database.php';
 require_once __DIR__ . '/../src/Money.php';
 require_once __DIR__ . '/../src/PriceHistoryManager.php';
 require_once __DIR__ . '/../src/PricingCalculator.php';
+require_once __DIR__ . '/../src/UIComponent.php';
 
 use DTBrand\Database;
 use DTBrand\Money;
 use DTBrand\PriceHistoryManager;
 use DTBrand\PricingCalculator;
+use DTBrand\UIComponent;
 
 echo "═══════════════════════════════════════════════════════════════════\n";
 echo "🧪 DT Brand's — Sections 40-43: DB Audit, Money & Price History\n";
@@ -231,6 +233,20 @@ assertTest('Price history CSV requires live data and verifies complete buffered 
     str_contains($priceHistoryPage, 'php://temp/maxmemory:5242880') &&
     str_contains($priceHistoryPage, '$exportedCount !== $expectedCount') &&
     str_contains($priceHistoryPage, 'window.dtDownloadCsv(')
+);
+assertTest('Price history filters are scalar-safe, allowlisted, bounded, and use normalized export query values',
+    str_contains($priceHistoryPage, 'dt_audit_filter_text($_GET, \'search\', 200') &&
+    str_contains($priceHistoryPage, "['', 'all', 'wholesale', 'reseller', 'retailer', 'customer']") &&
+    str_contains($priceHistoryPage, "['', 'all', 'single_piece', 'full_set']") &&
+    str_contains($priceHistoryPage, '$exportRequested') &&
+    str_contains($priceHistoryPage, 'http_build_query($filters)') &&
+    !str_contains($priceHistoryPage, "(string)\$_GET[")
+);
+$filteredPricePagination = UIComponent::pagination(2, 4, 80, 20, ['search' => 'silk saree', 'role_tier' => 'wholesale', 'bad' => ['array']]);
+assertTest('Price history pagination preserves normalized search and role filters while omitting array values',
+    str_contains($filteredPricePagination, '?search=silk%20saree&amp;role_tier=wholesale&amp;page=1') &&
+    str_contains($filteredPricePagination, '?search=silk%20saree&amp;role_tier=wholesale&amp;page=3') &&
+    !str_contains($filteredPricePagination, 'bad%5B')
 );
 
 // KPI stats

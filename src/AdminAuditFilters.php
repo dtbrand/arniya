@@ -125,5 +125,5 @@ function dt_audit_invalid_filter_notice(bool $invalid): string
         return '';
     }
 
-    return '<div role="status" style="margin:0 0 16px;padding:12px 14px;border:1px solid #FDE68A;border-radius:8px;background:#FFFBEB;color:#713F12;font-weight:600;">One or more audit filters were invalid or too long and have been cleared.</div>';
+    return '<div role="status" style="margin:0 0 16px;padding:12px 14px;border:1px solid #FDE68A;border-radius:8px;background:#FFFBEB;color:#713F12;font-weight:600;">One or more filter values were invalid or too long and have been cleared.</div>';
 }

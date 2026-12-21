@@ -148,7 +148,7 @@ class UIComponent
     /**
      * 5. Pagination Component
      */
-    public static function pagination(int $currentPage, int $totalPages, int $totalItems, int $limit = 25): string
+    public static function pagination(int $currentPage, int $totalPages, int $totalItems, int $limit = 25, array $queryParams = []): string
     {
         $startItem = max(1, ($currentPage - 1) * $limit + 1);
         $endItem = min($totalItems, $currentPage * $limit);
@@ -157,17 +157,28 @@ class UIComponent
         $html .= '<div class="dt-pagination-info">Showing <strong>' . $startItem . '-' . $endItem . '</strong> of <strong>' . $totalItems . '</strong> records</div>';
         $html .= '<div class="dt-pagination-pages">';
 
+        $buildPageHref = static function (int $targetPage) use ($queryParams): string {
+            $params = [];
+            foreach ($queryParams as $key => $value) {
+                if (is_string($key) && $key !== 'page' && (is_string($value) || is_int($value))) {
+                    $params[$key] = $value;
+                }
+            }
+            $params['page'] = $targetPage;
+            return htmlspecialchars('?' . http_build_query($params, '', '&', PHP_QUERY_RFC3986), ENT_QUOTES, 'UTF-8');
+        };
+
         if ($currentPage > 1) {
-            $html .= '<a href="?page=' . ($currentPage - 1) . '" class="dt-page-btn">&laquo; Prev</a>';
+            $html .= '<a href="' . $buildPageHref($currentPage - 1) . '" class="dt-page-btn">&laquo; Prev</a>';
         }
 
         for ($i = max(1, $currentPage - 2); $i <= min($totalPages, $currentPage + 2); $i++) {
             $activeClass = ($i === $currentPage) ? ' active' : '';
-            $html .= '<a href="?page=' . $i . '" class="dt-page-btn' . $activeClass . '">' . $i . '</a>';
+            $html .= '<a href="' . $buildPageHref($i) . '" class="dt-page-btn' . $activeClass . '">' . $i . '</a>';
         }
 
         if ($currentPage < $totalPages) {
-            $html .= '<a href="?page=' . ($currentPage + 1) . '" class="dt-page-btn">Next &raquo;</a>';
+            $html .= '<a href="' . $buildPageHref($currentPage + 1) . '" class="dt-page-btn">Next &raquo;</a>';
         }
 
         $html .= '</div></div>';
