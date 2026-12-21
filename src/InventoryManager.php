@@ -23,6 +23,64 @@ class InventoryManager
         return self::$lastLedgerCountStatus;
     }
 
+    /**
+     * Summarize cost evidence on positive inward receipts only. This is a
+     * receipt-history metric, not current inventory valuation or sales COGS.
+     */
+    public static function getReceiptCostSummary(): array
+    {
+        $unavailable = [
+            'data_status' => 'unavailable',
+            'movement_count' => null,
+            'costed_movement_count' => null,
+            'uncosted_movement_count' => null,
+            'received_units' => null,
+            'costed_units' => null,
+            'uncosted_units' => null,
+            'recorded_cost' => null,
+            'coverage_pct' => null,
+        ];
+        $db = Database::getConnection();
+        if ($db === null || Database::isMockMode()) {
+            return $unavailable;
+        }
+
+        try {
+            $stmt = $db->query("SELECT
+                COUNT(*) AS movement_count,
+                COUNT(CASE WHEN receipt_unit_cost IS NOT NULL THEN 1 END) AS costed_movement_count,
+                COUNT(CASE WHEN receipt_unit_cost IS NULL THEN 1 END) AS uncosted_movement_count,
+                COALESCE(SUM(adjustment_qty), 0) AS received_units,
+                COALESCE(SUM(CASE WHEN receipt_unit_cost IS NOT NULL THEN adjustment_qty ELSE 0 END), 0) AS costed_units,
+                COALESCE(SUM(CASE WHEN receipt_unit_cost IS NULL THEN adjustment_qty ELSE 0 END), 0) AS uncosted_units,
+                COALESCE(SUM(CASE WHEN receipt_unit_cost IS NOT NULL THEN adjustment_qty * receipt_unit_cost ELSE 0 END), 0) AS recorded_cost
+                FROM inventory_ledger
+                WHERE movement_type = 'inward' AND adjustment_qty > 0");
+            $row = $stmt ? $stmt->fetch(PDO::FETCH_ASSOC) : false;
+            if (!is_array($row)) {
+                throw new \RuntimeException('Receipt cost summary returned no aggregate row.');
+            }
+
+            $receivedUnits = max(0, (int)($row['received_units'] ?? 0));
+            $costedUnits = max(0, (int)($row['costed_units'] ?? 0));
+            return [
+                'data_status' => 'database',
+                'movement_count' => max(0, (int)($row['movement_count'] ?? 0)),
+                'costed_movement_count' => max(0, (int)($row['costed_movement_count'] ?? 0)),
+                'uncosted_movement_count' => max(0, (int)($row['uncosted_movement_count'] ?? 0)),
+                'received_units' => $receivedUnits,
+                'costed_units' => $costedUnits,
+                'uncosted_units' => max(0, (int)($row['uncosted_units'] ?? 0)),
+                'recorded_cost' => round((float)($row['recorded_cost'] ?? 0), 2),
+                'coverage_pct' => $receivedUnits > 0 ? round(($costedUnits / $receivedUnits) * 100, 1) : null,
+            ];
+        } catch (\Throwable $e) {
+            error_log('InventoryManager::getReceiptCostSummary error: ' . $e->getMessage());
+            $unavailable['data_status'] = 'query_error';
+            return $unavailable;
+        }
+    }
+
     /** Check that the ledger and its product join are readable. */
     public static function isLedgerAvailable(): bool
     {

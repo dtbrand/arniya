@@ -397,6 +397,15 @@ assert_test(
     "Inventory export buttons surface server errors through the shared CSV handler"
 );
 assert_test(
+    str_contains($inventoryIndexPage, 'Purchase Receipt Cost Coverage')
+        && str_contains($inventoryIndexPage, 'getReceiptCostSummary()')
+        && str_contains($inventoryIndexPage, 'do not represent current stock valuation or sales COGS')
+        && str_contains($inventoryIndexPage, 'stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path>')
+        && !str_contains($inventoryIndexPage, '₹<?= number_format((float)$receiptCostSummary[\'recorded_cost\']')
+        && str_contains($inventoryIndexPage, 'Receipt-cost coverage could not be loaded'),
+    "Inventory overview shows recorded receipt-cost coverage without claiming current valuation or COGS"
+);
+assert_test(
     str_contains($inventoryExportPage, 'is_string($rawExportType)')
         && str_contains($inventoryExportPage, "['stock', 'ledger']"),
     "Inventory export accepts only supported scalar export types"
@@ -433,6 +442,51 @@ ProductCatalog::invalidateCache();
 $unavailableCatalog = dt_inventory_read_catalog();
 assert_test(!($unavailableCatalog['available'] ?? true) && ($unavailableCatalog['products'] ?? []) === [],
     "Inventory catalog reader does not present sample rows as live stock when storage is unavailable");
+
+$receiptCostDb = new \PDO('sqlite::memory:');
+$receiptCostDb->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
+$receiptCostDb->exec("CREATE TABLE inventory_ledger (
+        id INTEGER PRIMARY KEY,
+        movement_type TEXT NOT NULL,
+        adjustment_qty INTEGER NOT NULL,
+        receipt_unit_cost DECIMAL(12,2) NULL
+    );
+    INSERT INTO inventory_ledger VALUES
+        (1, 'inward', 5, 2500.50),
+        (2, 'inward', 3, NULL),
+        (3, 'inward', 2, 10.00),
+        (4, 'order_deduction', -4, NULL),
+        (5, 'inward', -1, NULL);");
+Database::setPdo($receiptCostDb, false);
+$receiptCostSummary = InventoryManager::getReceiptCostSummary();
+assert_test(($receiptCostSummary['data_status'] ?? '') === 'database'
+    && (int)$receiptCostSummary['movement_count'] === 3
+    && (int)$receiptCostSummary['costed_movement_count'] === 2
+    && (int)$receiptCostSummary['uncosted_movement_count'] === 1
+    && (int)$receiptCostSummary['received_units'] === 10
+    && (int)$receiptCostSummary['costed_units'] === 7
+    && (int)$receiptCostSummary['uncosted_units'] === 3
+    && abs((float)$receiptCostSummary['recorded_cost'] - 12522.50) < 0.001
+    && abs((float)$receiptCostSummary['coverage_pct'] - 70.0) < 0.001,
+    "Receipt-cost coverage counts only positive inward units and preserves recorded cost totals");
+$receiptCostDb->exec('DELETE FROM inventory_ledger');
+$emptyReceiptCostSummary = InventoryManager::getReceiptCostSummary();
+assert_test(($emptyReceiptCostSummary['data_status'] ?? '') === 'database'
+    && (int)$emptyReceiptCostSummary['received_units'] === 0
+    && (float)$emptyReceiptCostSummary['recorded_cost'] === 0.0
+    && $emptyReceiptCostSummary['coverage_pct'] === null,
+    "A readable empty receipt ledger is distinct from unavailable storage and has no fabricated coverage percentage");
+$receiptCostDb->exec('DROP TABLE inventory_ledger');
+$receiptCostUnavailable = InventoryManager::getReceiptCostSummary();
+assert_test(($receiptCostUnavailable['data_status'] ?? '') === 'query_error'
+    && $receiptCostUnavailable['received_units'] === null
+    && $receiptCostUnavailable['recorded_cost'] === null,
+    "Receipt-cost coverage reports a query failure as unavailable instead of zero");
+Database::reset();
+$noDatabaseReceiptCost = InventoryManager::getReceiptCostSummary();
+assert_test(($noDatabaseReceiptCost['data_status'] ?? '') === 'unavailable'
+    && $noDatabaseReceiptCost['received_units'] === null,
+    "Receipt-cost coverage reports a missing database as unavailable rather than an empty ledger");
 
 // Test 5: Check movement type determination logic
 $reasonInward = 'Consignment received at Surat Central';

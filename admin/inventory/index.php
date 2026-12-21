@@ -13,9 +13,11 @@ require_once $__dtg;
  */
 require_once __DIR__ . '/../../src/ProductCatalog.php';
 require_once __DIR__ . '/../../src/Database.php';
+require_once __DIR__ . '/../../src/InventoryManager.php';
 require_once __DIR__ . '/components/catalog-read.php';
 
 $inventoryCatalog = dt_inventory_read_catalog();
+$receiptCostSummary = \DTBrand\InventoryManager::getReceiptCostSummary();
 $inventoryAvailable = $inventoryCatalog['available'];
 $allProds = $inventoryCatalog['products'];
 $totalSkus = count($allProds);
@@ -140,6 +142,43 @@ $active_subnav = "overview";
                     </div>
                 </div>
             </div>
+
+            <section class="adm-table-card" aria-labelledby="receipt-cost-coverage-title" style="padding:18px 20px; margin-bottom:24px;">
+                <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:12px;">
+                    <div>
+                        <h2 id="receipt-cost-coverage-title" style="margin:0 0 5px;color:#111827;font-size:1rem;font-weight:800;">Purchase Receipt Cost Coverage</h2>
+                        <p style="margin:0;color:#64748B;font-size:0.8rem;">Positive inward ledger entries only; these totals do not represent current stock valuation or sales COGS.</p>
+                    </div>
+                    <a href="/admin/inventory/ledger.php?movement_type=inward" class="dt-btn dt-btn-pale" style="text-decoration:none;min-height:38px;display:inline-flex;align-items:center;">Review Inward Ledger</a>
+                </div>
+                <?php if (in_array($receiptCostSummary['data_status'] ?? 'unavailable', ['unavailable', 'query_error'], true)): ?>
+                    <div role="alert" style="padding:12px;border:1px solid #FECACA;border-radius:9px;background:#FEF2F2;color:#991B1B;">Receipt-cost coverage could not be loaded. Missing ledger data is not being counted as zero.</div>
+                <?php else: ?>
+                    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;">
+                        <div style="padding:12px;border:1px solid #EAE5D9;border-radius:9px;background:#FFFEFC;">
+                            <div style="color:#64748B;font-size:0.72rem;font-weight:700;text-transform:uppercase;">Received Units with Cost</div>
+                            <div style="margin-top:5px;color:#111827;font-size:1.08rem;font-weight:800;"><?= $receiptCostSummary['coverage_pct'] === null ? 'N/A' : number_format((float)$receiptCostSummary['coverage_pct'], 1) . '%' ?></div>
+                            <div style="margin-top:3px;color:#64748B;font-size:0.76rem;"><?= number_format((int)$receiptCostSummary['costed_units']) ?> of <?= number_format((int)$receiptCostSummary['received_units']) ?> inward units</div>
+                        </div>
+                        <div style="padding:12px;border:1px solid #EAE5D9;border-radius:9px;background:#FFFEFC;">
+                            <div style="color:#64748B;font-size:0.72rem;font-weight:700;text-transform:uppercase;">Inward Units Missing Cost</div>
+                            <div style="margin-top:5px;color:#8A681F;font-size:1.08rem;font-weight:800;"><?= number_format((int)$receiptCostSummary['uncosted_units']) ?></div>
+                            <div style="margin-top:3px;color:#64748B;font-size:0.76rem;"><?= number_format((int)$receiptCostSummary['uncosted_movement_count']) ?> receipt rows without a unit cost</div>
+                        </div>
+                        <div style="padding:12px;border:1px solid #EAE5D9;border-radius:9px;background:#FFFEFC;">
+                            <div style="color:#64748B;font-size:0.72rem;font-weight:700;text-transform:uppercase;">Recorded Receipt Cost</div>
+                            <div style="margin-top:5px;color:#111827;font-size:1.08rem;font-weight:800;display:inline-flex;align-items:center;gap:5px;">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
+                                <?= number_format((float)$receiptCostSummary['recorded_cost'], 2) ?>
+                            </div>
+                            <div style="margin-top:3px;color:#64748B;font-size:0.76rem;"><?= number_format((int)$receiptCostSummary['costed_movement_count']) ?> costed inward rows</div>
+                        </div>
+                    </div>
+                    <?php if ((int)$receiptCostSummary['movement_count'] === 0): ?>
+                        <p style="margin:10px 0 0;color:#705114;font-size:0.78rem;">No positive inward receipt movements are recorded yet.</p>
+                    <?php endif; ?>
+                <?php endif; ?>
+            </section>
 
             <!-- Module Specific Interactive Content -->
             <div class="adm-table-card">

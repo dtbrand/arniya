@@ -1156,3 +1156,9 @@
 - The revenue query sums every order not marked cancelled, so its total can include unpaid and refunded orders. The page and CSV previously called that value billed revenue, which implied invoice or payment status the query does not verify.
 - Renamed the figure to recorded order value and disclosed that cash collection and refund reconciliation are not represented; the report continues to keep profit unavailable without matched purchase costs.
 - Validation: the Reports Admin suite checks the page and CSV wording; changed-file PHP syntax checks and `git diff --check` pass.
+
+## 515. Surface purchase-receipt cost coverage without implying COGS
+
+- Inward stock rows can save an optional unit receipt cost, but operators had no inventory overview showing how many received units had a cost entry or how many remained uncosted.
+- Added a read-only summary for positive inward movements with costed/uncosted unit counts, movement counts, recorded receipt amount, and unit-weighted coverage. It explicitly states that receipt totals are not current-stock valuation or sales COGS. Missing schema/query data displays unavailable rather than zero.
+- Validation: Inventory Ledger suite 63/63, including SQLite costed/uncosted totals, exclusion of order deductions and negative movements, readable-empty vs unavailable states, and query-error handling; full PHP lint passed 2,244/2,244, and final changed-file lint plus `git diff --check` pass. No inventory rows were changed.
