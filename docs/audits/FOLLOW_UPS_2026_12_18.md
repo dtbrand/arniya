@@ -980,3 +980,9 @@
 - Internal order notes checked the numeric database ID before the order number, so a numeric business reference could save notes against another row. The shipping summary also built address-sheet and packing-slip links from `db_id`, although those document routes now resolve business references first.
 - Order-note lookup now checks the exact order number before a bounded database-ID fallback. Shipping-summary actions pass the saved order reference, and the Orders regression suite verifies the lookup order and link identifier.
 - Validation: Order status progression suite, API Security suite (382/382), comprehensive admin suite (181/181), changed PHP lint, and `git diff --check` passed.
+
+## 486. Use the order-detail route parameter in payment and coupon ledgers
+
+- Payment transaction details and coupon usage rows linked to `/admin/orders/view.php?order_number=...`, but the order detail page accepts `id` or `db_id`. Both “View Order” actions therefore opened the missing-order state.
+- Changed both links to pass the saved order number through `id` and added a regression assertion that rejects the unsupported `order_number` query parameter in these admin views.
+- Validation: Order status progression suite, Payment Admin suite (190/190), Marketing Admin suite (172/172), changed PHP lint, and `git diff --check` passed.

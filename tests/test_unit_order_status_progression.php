@@ -304,6 +304,8 @@ $shippingSheetPage = file_get_contents(__DIR__ . '/../admin/orders/shipping-labe
 $shippingSheetPreview = file_get_contents(__DIR__ . '/../admin/orders/components/shipping-label-preview.php') ?: '';
 $packingPage = file_get_contents(__DIR__ . '/../admin/orders/packing-slip.php') ?: '';
 $orderViewClient = file_get_contents(__DIR__ . '/../admin/orders/assets/js/order-view.js') ?: '';
+$paymentOrderView = (string)file_get_contents(__DIR__ . '/../admin/payments/view.php');
+$marketingUsageView = (string)file_get_contents(__DIR__ . '/../admin/marketing/usage.php');
 $orderActivity = file_get_contents(__DIR__ . '/../admin/orders/components/order-activity.php') ?: '';
 $orderStatusTimeline = file_get_contents(__DIR__ . '/../admin/orders/components/order-status-timeline.php') ?: '';
 $bulkActions = file_get_contents(__DIR__ . '/../admin/orders/assets/js/bulk-actions.js') ?: '';
@@ -378,6 +380,12 @@ if (!str_contains($ordersApi, 'count($notesRaw) > 100')
     || str_contains($noteJs, "Gautam Sethi")
     || !str_contains($noteJs, 'response.ok')) {
     $failures[] = 'Order notes must have bounded writes, retain system markers, attribute new entries, and persist add/delete changes safely.';
+}
+if (str_contains($paymentOrderView, 'orders/view.php?order_number=')
+    || str_contains($marketingUsageView, 'orders/view.php?order_number=')
+    || !str_contains($paymentOrderView, 'orders/view.php?id=')
+    || !str_contains($marketingUsageView, 'orders/view.php?id=')) {
+    $failures[] = 'Payment and coupon usage order links must use the order detail route parameter it supports.';
 }
 if (!str_contains($orderTable, "\$orderRowId = (int)(\$o['db_id'] ?? 0)")
     || !str_contains($orderTable, 'data-id="<?= htmlspecialchars($orderReference')

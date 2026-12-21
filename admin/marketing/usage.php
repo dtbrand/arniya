@@ -252,7 +252,7 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                                         </code>
                                     </td>
                                     <td>
-                                        <a href="/admin/orders/view.php?order_number=<?= urlencode((string)($u['order_number'] ?? '')) ?>" style="font-weight:700; color:#181512; text-decoration:none;">
+                                        <a href="/admin/orders/view.php?id=<?= urlencode((string)($u['order_number'] ?? '')) ?>" style="font-weight:700; color:#181512; text-decoration:none;">
                                             <?= htmlspecialchars((string)($u['order_number'] ?? '—')) ?>
                                         </a>
                                     </td>
