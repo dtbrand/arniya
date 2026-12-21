@@ -887,8 +887,10 @@ class PaymentAdminTestSuite
         $this->assert('Payment ledger export uses the shared CSV handler for readable server errors', str_contains($ledgerPage, 'window.dtDownloadCsv(window.location.pathname') && !str_contains($ledgerPage, 'window.location.href = window.location.pathname'));
         $failedPage = (string)file_get_contents(__DIR__ . '/../admin/payments/failed.php');
         $this->assert('Failed payment page distinguishes unavailable data from an empty result', str_contains($failedPage, 'Failed-payment data unavailable') && str_contains($failedPage, 'results are unavailable') && !str_contains($failedPage, 'All checkouts successfully captured'));
+        $this->assert('Failed payment filters validate gateway and scalar search inputs and disclose cleared values', str_contains($failedPage, 'is_string($rawGatewayFilter)') && str_contains($failedPage, '$allowedFailedGateways') && str_contains($failedPage, 'substr(trim($rawFailedSearch), 0, 200)') && str_contains($failedPage, 'Invalid payment filters were cleared'));
         $webhookPage = (string)file_get_contents(__DIR__ . '/../admin/payments/webhooks.php');
         $this->assert('Webhook page marks unavailable database results explicitly', str_contains($webhookPage, 'Webhook event data unavailable') && str_contains($webhookPage, 'DATA UNAVAILABLE'));
+        $this->assert('Webhook filters validate gateway, status, and scalar search inputs and disclose cleared values', str_contains($webhookPage, 'is_string($rawGatewayFilter)') && str_contains($webhookPage, '$allowedWebhookGateways') && str_contains($webhookPage, '$allowedWebhookStatuses') && str_contains($webhookPage, 'substr(trim($rawWebhookSearch), 0, 200)') && str_contains($webhookPage, 'Invalid webhook filters were cleared'));
         $auditPage = (string)file_get_contents(__DIR__ . '/../admin/payments/audit.php');
         $this->assert('Payment audit UI identifies its checklist as non-runtime code review', str_contains($auditPage, 'Not a runtime test') && str_contains($auditPage, 'does not run a live security test'));
         $razorpayPage = (string)file_get_contents(__DIR__ . '/../admin/payments/razorpay.php');

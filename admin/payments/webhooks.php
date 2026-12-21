@@ -31,9 +31,26 @@ $replayIgnoredCount = 0;
 $failedCount = 0;
 $webhookDataAvailable = $pdo !== null && !Database::isMockMode();
 
-$filterGateway = trim((string)($_GET['gateway'] ?? ''));
-$filterStatus = trim((string)($_GET['status'] ?? ''));
-$searchQuery = trim((string)($_GET['q'] ?? ''));
+$rawGatewayFilter = $_GET['gateway'] ?? '';
+$rawStatusFilter = $_GET['status'] ?? '';
+$rawWebhookSearch = $_GET['q'] ?? '';
+$invalidWebhookFilter = !is_string($rawGatewayFilter) || !is_string($rawStatusFilter) || !is_string($rawWebhookSearch);
+$filterGateway = is_string($rawGatewayFilter) ? strtolower(trim($rawGatewayFilter)) : '';
+$filterStatus = is_string($rawStatusFilter) ? strtoupper(trim($rawStatusFilter)) : '';
+$searchQuery = is_string($rawWebhookSearch) ? substr(trim($rawWebhookSearch), 0, 200) : '';
+$allowedWebhookGateways = ['razorpay', 'cashfree'];
+$allowedWebhookStatuses = ['PROCESSED', 'REPLAY_IGNORED', 'FAILED'];
+if ($filterGateway !== '' && !in_array($filterGateway, $allowedWebhookGateways, true)) {
+    $filterGateway = '';
+    $invalidWebhookFilter = true;
+}
+if ($filterStatus !== '' && !in_array($filterStatus, $allowedWebhookStatuses, true)) {
+    $filterStatus = '';
+    $invalidWebhookFilter = true;
+}
+if (is_string($rawWebhookSearch) && strlen(trim($rawWebhookSearch)) > 200) {
+    $invalidWebhookFilter = true;
+}
 
 if ($pdo !== null && !Database::isMockMode()) {
     try {
@@ -239,6 +256,10 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                     </div>
                 </div>
             </div>
+
+            <?php if ($invalidWebhookFilter): ?>
+            <div role="status" style="margin:0 0 10px;padding:9px 12px;border:1px solid #FDE68A;border-radius:6px;background:#FFFBEB;color:#713F12;font-size:12px;">Invalid webhook filters were cleared. Choose a listed gateway or status and try again.</div>
+            <?php endif; ?>
 
             <!-- Filter Bar -->
             <form method="GET" class="dt-filter-bar">

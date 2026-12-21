@@ -30,8 +30,19 @@ $totalFailedCount = 0;
 $recoveredCount = 0;
 $failedDataAvailable = $pdo !== null && !Database::isMockMode();
 
-$filterGateway = trim((string)($_GET['gateway'] ?? ''));
-$searchQuery = trim((string)($_GET['q'] ?? ''));
+$rawGatewayFilter = $_GET['gateway'] ?? '';
+$rawFailedSearch = $_GET['q'] ?? '';
+$invalidFailedFilter = !is_string($rawGatewayFilter) || !is_string($rawFailedSearch);
+$filterGateway = is_string($rawGatewayFilter) ? strtolower(trim($rawGatewayFilter)) : '';
+$searchQuery = is_string($rawFailedSearch) ? substr(trim($rawFailedSearch), 0, 200) : '';
+$allowedFailedGateways = ['razorpay', 'cashfree', 'direct_upi'];
+if ($filterGateway !== '' && !in_array($filterGateway, $allowedFailedGateways, true)) {
+    $filterGateway = '';
+    $invalidFailedFilter = true;
+}
+if (is_string($rawFailedSearch) && strlen(trim($rawFailedSearch)) > 200) {
+    $invalidFailedFilter = true;
+}
 
 if ($pdo !== null && !Database::isMockMode()) {
     try {
@@ -180,6 +191,10 @@ $rupeeSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke=
                     </div>
                 </div>
             </div>
+
+            <?php if ($invalidFailedFilter): ?>
+            <div role="status" style="margin:0 0 10px;padding:9px 12px;border:1px solid #FDE68A;border-radius:6px;background:#FFFBEB;color:#713F12;font-size:12px;">Invalid payment filters were cleared. Choose a listed gateway and try again.</div>
+            <?php endif; ?>
 
             <!-- Filter Bar -->
             <form method="GET" class="dt-filter-bar">

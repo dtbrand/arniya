@@ -1010,3 +1010,9 @@
 - The Inventory Export page called `trim()` on the raw `type` query value, and the customer/role report pages passed raw role values into report logic. Array-shaped type or role queries could raise PHP errors, and unsupported strings could leave the UI in an invalid filter state.
 - Inventory export now accepts only `stock` or `ledger`. Customer and role reports validate scalar role choices and fall back to All when a value is malformed or unsupported.
 - Validation: Inventory Ledger suite (58/58), Reports Admin suite (278/278), PHP syntax checks for changed pages and tests, and `git diff --check` passed.
+
+## 491. Validate failed-payment and webhook filters
+
+- Failed-payment and webhook pages cast URL query values to strings before filtering saved ledger rows. Array-shaped queries generated PHP warnings, while unsupported gateways/statuses could remain selected even though the filter UI offered different values.
+- Both pages now accept scalar searches capped at 200 characters and allowlist their gateway/status filters. Malformed or unsupported values are cleared and shown in a visible notice.
+- Validation: Payment Admin suite (192/192), PHP syntax checks for changed pages and tests, and `git diff --check` passed.
