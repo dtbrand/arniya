@@ -14,6 +14,7 @@ if (!is_file($__dtg)) {
 require_once $__dtg;
 
 require_once __DIR__ . '/../../src/AuditManager.php';
+require_once __DIR__ . '/../../src/AdminAuditFilters.php';
 
 use DTBrand\AuditManager;
 
@@ -23,16 +24,23 @@ $page_title = "Enterprise Audit Logs";
 $active_nav = "audit";
 $current_subnav = "index";
 
-// Query filters
-$search         = trim((string)($_GET['search'] ?? ''));
-$entityType     = trim((string)($_GET['entity_type'] ?? ''));
-$actionFilter   = trim((string)($_GET['action_filter'] ?? ''));
-$status         = trim((string)($_GET['status'] ?? ''));
-$actor          = trim((string)($_GET['actor'] ?? ''));
-$correlationId  = trim((string)($_GET['correlation_id'] ?? ''));
-$dateFrom       = trim((string)($_GET['date_from'] ?? ''));
-$dateTo         = trim((string)($_GET['date_to'] ?? ''));
-$page           = max(1, (int)($_GET['page'] ?? 1));
+$invalidFilters = false;
+$search         = dt_audit_filter_text($_GET, 'search', 200, $invalidFilters);
+$entityType     = dt_audit_filter_enum($_GET, 'entity_type', array_merge([''], AuditManager::ALL_CATEGORIES, ['customer']), $invalidFilters);
+$actionFilter   = dt_audit_filter_text($_GET, 'action_filter', 120, $invalidFilters);
+$status         = dt_audit_filter_enum($_GET, 'status', ['', 'success', 'warning', 'failure'], $invalidFilters);
+$actor          = dt_audit_filter_text($_GET, 'actor', 120, $invalidFilters);
+$correlationId  = dt_audit_filter_text($_GET, 'correlation_id', 120, $invalidFilters);
+$dateFrom       = dt_audit_filter_date($_GET, 'date_from', $invalidFilters);
+$dateTo         = dt_audit_filter_date($_GET, 'date_to', $invalidFilters);
+$page           = dt_audit_filter_page($_GET, 'page', $invalidFilters);
+if ($dateFrom !== '' && $dateTo !== '' && $dateFrom > $dateTo) {
+    $dateFrom = '';
+    $dateTo = '';
+    $invalidFilters = true;
+}
+$requestedPage  = $page;
+$page           = 1;
 $limit          = 25;
 
 $filters = [
@@ -52,15 +60,28 @@ $result = $auditManager->getLogs($filters);
 $logs   = $result['items'];
 $total  = $result['total'];
 $pages  = $result['pages'];
+if (!empty($result['available']) && $pages > 0 && $requestedPage > 1) {
+    $page = min($requestedPage, $pages);
+    $filters['page'] = $page;
+    $result = $auditManager->getLogs($filters);
+    $logs = $result['items'];
+    $total = $result['total'];
+    $pages = $result['pages'];
+}
+
+$auditQueryFilters = [
+    'search' => $search,
+    'entity_type' => $entityType,
+    'action_filter' => $actionFilter,
+    'status' => $status,
+    'actor' => $actor,
+    'correlation_id' => $correlationId,
+    'date_from' => $dateFrom,
+    'date_to' => $dateTo,
+];
 
 $stats = $auditManager->getAuditStats();
 
-// Helper for query strings
-function buildAuditQuery(array $overrides = []): string
-{
-    $params = array_merge($_GET, $overrides);
-    return '?' . http_build_query($params);
-}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -86,6 +107,7 @@ function buildAuditQuery(array $overrides = []): string
                 <strong>Persistent audit storage is unavailable.</strong> This page cannot confirm saved audit events. It will not show sample records as real history.
             </div>
             <?php endif; ?>
+            <?php echo dt_audit_invalid_filter_notice($invalidFilters); ?>
 
             <!-- Page Header -->
             <div class="adm-page-head">
@@ -225,7 +247,11 @@ function buildAuditQuery(array $overrides = []): string
                             </tr>
                         </thead>
                         <tbody>
-                            <?php if (empty($logs)): ?>
+                            <?php if (empty($result['available'])): ?>
+                                <tr>
+                                    <td colspan="9" style="text-align:center; padding:40px; color:#64748B;">Audit records are unavailable.</td>
+                                </tr>
+                            <?php elseif (empty($logs)): ?>
                                 <tr>
                                     <td colspan="9" style="text-align:center; padding: 40px; color: #64748B;">
                                         No audit log events found matching the specified filter criteria.
@@ -297,17 +323,17 @@ function buildAuditQuery(array $overrides = []): string
                         </div>
                         <div style="display: flex; gap: 6px;">
                             <?php if ($page > 1): ?>
-                                <a href="<?php echo buildAuditQuery(['page' => $page - 1]); ?>" class="dt-btn-pale" style="height:32px; padding:0 10px;">&laquo; Prev</a>
+                                <a href="<?php echo htmlspecialchars(dt_audit_build_query($auditQueryFilters, ['page' => $page - 1]), ENT_QUOTES, 'UTF-8'); ?>" class="dt-btn-pale" style="height:32px; padding:0 10px;">&laquo; Prev</a>
                             <?php endif; ?>
 
                             <?php for ($p = max(1, $page - 2); $p <= min($pages, $page + 2); $p++): ?>
-                                <a href="<?php echo buildAuditQuery(['page' => $p]); ?>" class="<?php echo $p === $page ? 'dt-btn-gold' : 'dt-btn-pale'; ?>" style="height:32px; padding:0 10px;">
+                                <a href="<?php echo htmlspecialchars(dt_audit_build_query($auditQueryFilters, ['page' => $p]), ENT_QUOTES, 'UTF-8'); ?>" class="<?php echo $p === $page ? 'dt-btn-gold' : 'dt-btn-pale'; ?>" style="height:32px; padding:0 10px;">
                                     <?php echo $p; ?>
                                 </a>
                             <?php endfor; ?>
 
                             <?php if ($page < $pages): ?>
-                                <a href="<?php echo buildAuditQuery(['page' => $page + 1]); ?>" class="dt-btn-pale" style="height:32px; padding:0 10px;">Next &raquo;</a>
+                                <a href="<?php echo htmlspecialchars(dt_audit_build_query($auditQueryFilters, ['page' => $page + 1]), ENT_QUOTES, 'UTF-8'); ?>" class="dt-btn-pale" style="height:32px; padding:0 10px;">Next &raquo;</a>
                             <?php endif; ?>
                         </div>
                     </div>
@@ -365,7 +391,7 @@ function buildAuditQuery(array $overrides = []): string
 <script src="/admin/assets/js/admin.js?v=<?php echo time(); ?>"></script>
 <script>
 function exportAuditCsv() {
-    const params = new URLSearchParams(window.location.search);
+    const params = new URLSearchParams(<?php echo json_encode(http_build_query($auditQueryFilters), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>);
     params.set('action', 'export');
     window.dtDownloadCsv('/api/audit.php?' + params.toString(), 'audit_log_export.csv');
 }

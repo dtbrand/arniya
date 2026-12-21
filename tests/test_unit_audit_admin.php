@@ -7,6 +7,7 @@ declare(strict_types=1);
  */
 
 require_once __DIR__ . '/../src/AuditManager.php';
+require_once __DIR__ . '/../src/AdminAuditFilters.php';
 
 use DTBrand\AuditManager;
 
@@ -165,6 +166,24 @@ foreach ($commerceFiltered['items'] as $item) {
 $filteredStatus = $manager->getLogs(['status' => 'warning']);
 assertCondition(!empty($filteredStatus['items']), "Filtering by status='warning' returns records");
 
+// ── 5b. Audit Admin Query Input Normalization ──
+echo "\n--- 5b. Audit Admin Query Input Normalization ---\n";
+$invalidAuditFilter = false;
+assertCondition(dt_audit_filter_text(['search' => ['unexpected']], 'search', 200, $invalidAuditFilter) === '' && $invalidAuditFilter, 'Array-shaped text filters are cleared without string coercion');
+$invalidAuditFilter = false;
+assertCondition(dt_audit_filter_text(['search' => str_repeat('x', 201)], 'search', 200, $invalidAuditFilter) === '' && $invalidAuditFilter, 'Oversized audit search filters are cleared');
+$invalidAuditFilter = false;
+assertCondition(dt_audit_filter_enum(['status' => 'unknown'], 'status', ['', 'success', 'warning', 'failure'], $invalidAuditFilter) === '' && $invalidAuditFilter, 'Unsupported audit status filters fall back to All');
+$invalidAuditFilter = false;
+assertCondition(dt_audit_filter_date(['date' => '2026-02-30'], 'date', $invalidAuditFilter) === '' && $invalidAuditFilter, 'Impossible calendar dates are rejected');
+$invalidAuditFilter = false;
+assertCondition(dt_audit_filter_date(['date' => '2026-12-21'], 'date', $invalidAuditFilter) === '2026-12-21' && !$invalidAuditFilter, 'Valid ISO calendar dates are preserved');
+$invalidAuditFilter = false;
+assertCondition(dt_audit_filter_page(['page' => ['3']], 'page', $invalidAuditFilter) === 1 && $invalidAuditFilter, 'Array-shaped page numbers fall back to the first page');
+$invalidAuditFilter = false;
+assertCondition(dt_audit_filter_page(['page' => '3'], 'page', $invalidAuditFilter) === 3 && !$invalidAuditFilter, 'Positive scalar page numbers are preserved');
+assertCondition(dt_audit_build_query(['search' => 'SKU #1', 'ignored' => ['array']], ['page' => 2]) === '?search=SKU%20%231&page=2', 'Audit pagination links include normalized scalar values and omit arrays');
+
 // ── 6. State Diff Computation ──
 echo "\n--- 6. State Diff Computation ---\n";
 $oldState = ['title' => 'Silk Saree', 'mrp' => 3000, 'tags' => ['ethnic', 'traditional'], 'deleted_key' => true];
@@ -222,7 +241,7 @@ $auditManagerSource = (string)file_get_contents(__DIR__ . '/../src/AuditManager.
 $auditApiSource = (string)file_get_contents(__DIR__ . '/../api/audit.php');
 $auditPageSource = (string)file_get_contents(__DIR__ . '/../admin/audit/index.php');
 assertCondition(str_contains($auditManagerSource, "\$filters['limit'] = 500") && str_contains($auditManagerSource, "\$pageFilters['offset'] = \$offset") && str_contains($auditManagerSource, 'EXPORT INCOMPLETE'), "Audit CSV export paginates through all matching records and marks incomplete reads");
-assertCondition(str_contains($auditApiSource, "\$csv === ''") && str_contains($auditApiSource, "'audit_export_unavailable'") && str_contains($auditPageSource, "!empty(\$result['available'])") && str_contains($auditPageSource, 'window.dtDownloadCsv(') && str_contains($auditPageSource, "params.set('action', 'export')"), "Audit export returns unavailable errors and the page uses the shared downloader with safe filter parameters");
+assertCondition(str_contains($auditApiSource, "\$csv === ''") && str_contains($auditApiSource, "'audit_export_unavailable'") && str_contains($auditPageSource, "!empty(\$result['available'])") && str_contains($auditPageSource, 'window.dtDownloadCsv(') && str_contains($auditPageSource, "params.set('action', 'export')") && str_contains($auditPageSource, 'http_build_query($auditQueryFilters)') && !str_contains($auditPageSource, 'window.location.search'), "Audit export returns unavailable errors and the page uses the shared downloader with normalized filter parameters");
 
 // ── 10. Log Retention & Self-Auditing Purge ──
 echo "\n--- 10. Log Retention & Self-Auditing Purge ---\n";
@@ -261,6 +280,11 @@ foreach ($auditPages as $pagePath) {
         "Page {$pagePath} includes relative adminguard check"
     );
 
+    if (in_array($pagePath, ['admin/audit/index.php', 'admin/audit/security.php', 'admin/audit/products.php', 'admin/audit/orders.php'], true)) {
+        assertCondition(str_contains($content, 'src/AdminAuditFilters.php') && str_contains($content, 'dt_audit_invalid_filter_notice'), "Page {$pagePath} uses shared safe query filters and reports cleared invalid values");
+        assertCondition(!str_contains($content, "(string)\$_GET["), "Page {$pagePath} does not directly cast raw GET filters to strings");
+    }
+
     // Zero emojis in button tags or navigation links
     preg_match_all('/<(button|a)[^>]*>(.*?)<\/(button|a)>/is', $content, $matches);
     $hasEmojiInBtn = false;
@@ -286,6 +310,11 @@ assertCondition(str_contains($commerceAuditPage, "'entity_types' => \$domain !==
 $auditFeedPage = (string)file_get_contents(__DIR__ . '/../admin/audit/index.php');
 $auditEventDetails = (string)file_get_contents(__DIR__ . '/../admin/audit/details.php');
 assertCondition(str_contains($auditFeedPage, 'value="customer"') && str_contains($auditEventDetails, 'Open Customer Dossier'), 'Central audit feed filters customer events and links them back to the customer dossier');
+$catalogAuditPage = (string)file_get_contents(__DIR__ . '/../admin/audit/products.php');
+$securityAuditPage = (string)file_get_contents(__DIR__ . '/../admin/audit/security.php');
+assertCondition(str_contains($catalogAuditPage, "'entity_types' => \$catalogCategories") && str_contains($catalogAuditPage, 'Catalog audit pages') && str_contains($catalogAuditPage, '$logsUnavailable'), 'Catalog audit filters in storage, paginates all matches, and distinguishes unavailable records');
+assertCondition(str_contains($securityAuditPage, "'entity_types' => \$securityDomains") && str_contains($securityAuditPage, 'Security audit pages') && str_contains($securityAuditPage, '$logsUnavailable'), 'Security audit filters in storage, paginates all matches, and distinguishes unavailable records');
+assertCondition(!str_contains($catalogAuditPage, "'limit'  => 500") && !str_contains($securityAuditPage, "'limit'  => 500"), 'Catalog and security audit feeds no longer cap themselves at the newest 500 records');
 $approvalQueue = (string)file_get_contents(__DIR__ . '/../admin/customers/pending.php');
 $customerApi = (string)file_get_contents(__DIR__ . '/../api/customers.php');
 assertCondition(str_contains($approvalQueue, 'Required for rejection.') && str_contains($customerApi, "' Review note: ' . \$reviewNote"), 'KYC rejection requires and records a reviewer explanation');

@@ -29,9 +29,35 @@ $page_title = "Admin Login Audit Ledger";
 $active_nav = "users";
 $current_subnav = "login-audit";
 
-$statusFilter = trim((string)($_GET['status'] ?? 'all'));
-$searchQuery = trim((string)($_GET['search'] ?? ''));
-$auditPage = max(1, (int)($_GET['page'] ?? 1));
+$readFilter = static function (string $key, string $fallback, int $maxLength, array $allowedValues = []): string {
+    $value = $_GET[$key] ?? $fallback;
+    if (!is_string($value)) {
+        return $fallback;
+    }
+
+    $value = trim($value);
+    if (function_exists('mb_substr')) {
+        $value = mb_substr($value, 0, $maxLength, 'UTF-8');
+    } elseif (preg_match('/^.{0,' . $maxLength . '}/us', $value, $matches) === 1) {
+        $value = $matches[0];
+    } else {
+        $value = substr($value, 0, $maxLength);
+    }
+
+    return $allowedValues !== [] && !in_array($value, $allowedValues, true) ? $fallback : $value;
+};
+$statusFilter = $readFilter('status', 'all', 32, [
+    'all', 'success', 'failed_password', 'account_inactive', 'user_not_found', 'rate_limited',
+]);
+$searchQuery = $readFilter('search', '', 200);
+$readPage = static function (string $key): int {
+    $value = $_GET[$key] ?? '1';
+    if (!is_string($value) || $value === '' || !ctype_digit($value)) return 1;
+    $value = ltrim($value, '0');
+    if ($value === '') return 1;
+    return strlen($value) > 18 ? PHP_INT_MAX : (int)$value;
+};
+$auditPage = $readPage('page');
 $auditPageSize = 100;
 
 $filters = [
@@ -136,6 +162,7 @@ $auditExportQuery = http_build_query(['action' => 'export_logs', 'type' => 'logi
                             <option value="failed_password" <?php echo $statusFilter === 'failed_password' ? 'selected' : ''; ?>>Failed Password</option>
                             <option value="account_inactive" <?php echo $statusFilter === 'account_inactive' ? 'selected' : ''; ?>>Account Inactive</option>
                             <option value="user_not_found" <?php echo $statusFilter === 'user_not_found' ? 'selected' : ''; ?>>User Not Found</option>
+                            <option value="rate_limited" <?php echo $statusFilter === 'rate_limited' ? 'selected' : ''; ?>>Rate Limited</option>
                         </select>
                     </div>
                     <button type="submit" class="dt-btn-gold">Filter</button>

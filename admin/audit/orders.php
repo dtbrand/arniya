@@ -14,6 +14,7 @@ if (!is_file($__dtg)) {
 require_once $__dtg;
 
 require_once __DIR__ . '/../../src/AuditManager.php';
+require_once __DIR__ . '/../../src/AdminAuditFilters.php';
 
 use DTBrand\AuditManager;
 
@@ -23,12 +24,13 @@ $page_title = "Orders & Payment Audit";
 $active_nav = "audit";
 $current_subnav = "orders";
 
-$search = trim((string)($_GET['search'] ?? ''));
-$domain = trim((string)($_GET['domain'] ?? ''));
-$page   = max(1, (int)($_GET['page'] ?? 1));
-$limit  = 25;
+$invalidFilters = false;
+$search = dt_audit_filter_text($_GET, 'search', 200, $invalidFilters);
 $commerceDomains = ['order', 'payment', 'export', 'import'];
-if (!in_array($domain, $commerceDomains, true)) $domain = '';
+$domain = dt_audit_filter_enum($_GET, 'domain', array_merge([''], $commerceDomains), $invalidFilters);
+$requestedPage = dt_audit_filter_page($_GET, 'page', $invalidFilters);
+$page = 1;
+$limit  = 25;
 
 $res = $auditManager->getLogs([
     'search' => $search,
@@ -40,8 +42,8 @@ $logs = $res['items'] ?? [];
 $total = (int)($res['total'] ?? 0);
 $pages = max(1, (int)($res['pages'] ?? 1));
 $logsUnavailable = empty($res['available']);
-if (!$logsUnavailable && $page > $pages) {
-    $page = $pages;
+$page = $logsUnavailable ? 1 : min($requestedPage, $pages);
+if (!$logsUnavailable && $page > 1) {
     $res = $auditManager->getLogs([
         'search' => $search,
         'entity_types' => $domain !== '' ? [$domain] : $commerceDomains,
@@ -49,6 +51,7 @@ if (!$logsUnavailable && $page > $pages) {
         'page' => $page,
     ]);
     $logs = $res['items'] ?? [];
+    $logsUnavailable = empty($res['available']);
 }
 $queryBase = ['search' => $search, 'domain' => $domain];
 ?>
@@ -92,6 +95,7 @@ $queryBase = ['search' => $search, 'domain' => $domain];
                 Commerce audit storage could not be read. No records are shown as confirmed empty.
             </div>
             <?php endif; ?>
+            <?php echo dt_audit_invalid_filter_notice($invalidFilters); ?>
 
             <!-- Filter Toolbar -->
             <div class="audit-filter-bar">

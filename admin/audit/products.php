@@ -14,6 +14,7 @@ if (!is_file($__dtg)) {
 require_once $__dtg;
 
 require_once __DIR__ . '/../../src/AuditManager.php';
+require_once __DIR__ . '/../../src/AdminAuditFilters.php';
 
 use DTBrand\AuditManager;
 
@@ -23,27 +24,36 @@ $page_title = "Catalog & Pricing Audit";
 $active_nav = "audit";
 $current_subnav = "products";
 
-$search = trim((string)($_GET['search'] ?? ''));
-$catFilter = trim((string)($_GET['cat'] ?? ''));
-$page   = max(1, (int)($_GET['page'] ?? 1));
+$invalidFilters = false;
+$search = dt_audit_filter_text($_GET, 'search', 200, $invalidFilters);
+$catalogCategories = ['product', 'price_matrix', 'inventory', 'bulk_job'];
+$catFilter = dt_audit_filter_enum($_GET, 'cat', array_merge([''], $catalogCategories), $invalidFilters);
+$requestedPage = dt_audit_filter_page($_GET, 'page', $invalidFilters);
+$page = 1;
 $limit  = 25;
 
 $res = $auditManager->getLogs([
     'search' => $search,
-    'limit'  => 500,
+    'entity_types' => $catalogCategories,
+    'entity_type' => $catFilter,
+    'limit' => $limit,
+    'page' => 1,
 ]);
-
-$all = $res['items'];
-$productLogs = array_values(array_filter($all, function ($item) use ($catFilter) {
-    $isCatalog = in_array($item['entity_type'] ?? '', ['product', 'price_matrix', 'inventory', 'bulk_job'], true);
-    if (!$isCatalog) return false;
-    if ($catFilter !== '' && ($item['entity_type'] ?? '') !== $catFilter) return false;
-    return true;
-}));
-
-$total = count($productLogs);
-$pages = (int)ceil($total / $limit);
-$logs = array_slice($productLogs, ($page - 1) * $limit, $limit);
+$logsUnavailable = empty($res['available']);
+$total = (int)($res['total'] ?? 0);
+$pages = max(1, (int)($res['pages'] ?? 1));
+$page = $logsUnavailable ? 1 : min($requestedPage, $pages);
+if (!$logsUnavailable && $page > 1) {
+    $res = $auditManager->getLogs([
+        'search' => $search,
+        'entity_types' => $catalogCategories,
+        'entity_type' => $catFilter,
+        'limit' => $limit,
+        'page' => $page,
+    ]);
+    $logsUnavailable = empty($res['available']);
+}
+$logs = $res['items'] ?? [];
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -63,6 +73,8 @@ $logs = array_slice($productLogs, ($page - 1) * $limit, $limit);
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+
+            <?php echo dt_audit_invalid_filter_notice($invalidFilters); ?>
 
             <div class="adm-page-head">
                 <div class="adm-page-title-group">
@@ -125,7 +137,9 @@ $logs = array_slice($productLogs, ($page - 1) * $limit, $limit);
                             </tr>
                         </thead>
                         <tbody>
-                            <?php if (empty($logs)): ?>
+                            <?php if ($logsUnavailable): ?>
+                                <tr><td colspan="9" style="text-align:center; padding:40px; color:#64748B;">Audit records are unavailable.</td></tr>
+                            <?php elseif (empty($logs)): ?>
                                 <tr>
                                     <td colspan="9" style="text-align:center; padding: 40px; color: #64748B;">No catalog or pricing audit logs found.</td>
                                 </tr>
@@ -178,6 +192,14 @@ $logs = array_slice($productLogs, ($page - 1) * $limit, $limit);
                     </table>
                 </div>
             </div>
+
+            <?php if (!$logsUnavailable && $pages > 1): ?>
+            <nav aria-label="Catalog audit pages" style="display:flex;justify-content:center;align-items:center;gap:12px;padding:16px;">
+                <?php if ($page > 1): ?><a class="dt-btn-pale" href="<?= htmlspecialchars(dt_audit_build_query(['search' => $search, 'cat' => $catFilter], ['page' => $page - 1]), ENT_QUOTES, 'UTF-8') ?>">Previous</a><?php endif; ?>
+                <span style="color:#64748B;font-weight:600;">Page <?= $page ?> of <?= $pages ?></span>
+                <?php if ($page < $pages): ?><a class="dt-btn-pale" href="<?= htmlspecialchars(dt_audit_build_query(['search' => $search, 'cat' => $catFilter], ['page' => $page + 1]), ENT_QUOTES, 'UTF-8') ?>">Next</a><?php endif; ?>
+            </nav>
+            <?php endif; ?>
 
         </main>
     </div>

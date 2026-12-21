@@ -1016,3 +1016,21 @@
 - Failed-payment and webhook pages cast URL query values to strings before filtering saved ledger rows. Array-shaped queries generated PHP warnings, while unsupported gateways/statuses could remain selected even though the filter UI offered different values.
 - Both pages now accept scalar searches capped at 200 characters and allowlist their gateway/status filters. Malformed or unsupported values are cleared and shown in a visible notice.
 - Validation: Payment Admin suite (192/192), PHP syntax checks for changed pages and tests, and `git diff --check` passed.
+
+## 492. Normalize central audit filters and export only the selected normalized values
+
+- Central, commerce, catalog, and security audit pages cast query values directly or allowed unsupported dropdown values. Arrays could trigger PHP warnings, impossible dates could reach the manager, and pagination links retained malformed parameters. CSV export also copied the raw browser query even after the page had cleared invalid filters.
+- Added shared audit query readers for scalar bounded text, allowlisted values, real ISO calendar dates, and positive page numbers. Invalid values now clear with a visible notice; inverted date ranges clear together. Pagination links and CSV export are built from normalized filters. Audit pages validate the requested page against the result count before asking the manager for a later page.
+- Validation: Audit suite (135/135), Admin Security suite (1,308/1,308), syntax checks for all changed PHP files, and `git diff --check` passed.
+
+## 493. Expose every saved login outcome in user audit filters
+
+- User security-event and login-audit screens accepted query arrays and unknown filter values. Login search had no length bound, and persisted `rate_limited` attempts were absent from the status selector.
+- Added scalar-safe, bounded normalizers and server-side category, severity, and status allowlists. Added the saved rate-limited outcome to the login filter and verified that the manager can retrieve it. Existing count-based page clamping remains in place.
+- Validation: Admin Security suite (1,308/1,308), syntax checks for both pages and the regression suite, and `git diff --check` passed.
+
+## 494. Paginate complete catalog and security audit histories
+
+- Catalog and security audit pages fetched only the latest 500 events and then filtered them in memory. Older matching entries were hidden once newer unrelated events exceeded that cap. Neither page had navigation to reach all matching records, and storage failures appeared as empty histories.
+- Moved catalog and security-domain filtering into `AuditManager::getLogs()`, use the full matching total and 25-row pages, added Previous/Next navigation, and show a distinct unavailable state. The security and catalog filters now preserve their selection as users navigate.
+- Validation: Audit suite (135/135), Admin Security suite (1,308/1,308), syntax checks for all changed PHP files, and `git diff --check` passed.

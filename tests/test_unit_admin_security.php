@@ -485,9 +485,12 @@ if (in_array('sqlite', PDO::getAvailableDrivers(), true)) {
         $extraLogin->execute([$i, 'blocked-' . $i . '@example.test']);
         $extraEvent->execute([$i, 'Blocked login probe ' . $i]);
     }
+    $rateLimitedLogin = $exportPdo->prepare("INSERT INTO admin_login_audit VALUES (108, NULL, 'limited@example.test', '192.0.2.108', 'curl', 'rate_limited', 'Too many attempts', '2026-12-02 10:05:00')");
+    $rateLimitedLogin->execute();
     Database::setPdo($exportPdo, false);
     $exportManager = new AdminSecurityManager($exportPdo);
     it('Filtered login record count supports complete-history pagination', $exportManager->countAuditRecords('login', ['status' => 'failed_password']) === 106);
+    it('Rate-limited login attempts are queryable by their persisted status', $exportManager->countAuditRecords('login', ['status' => 'rate_limited']) === 1 && ($exportManager->getLoginAudit(['status' => 'rate_limited'])[0]['status'] ?? '') === 'rate_limited');
     it('Filtered security event count supports complete-history pagination', $exportManager->countAuditRecords('events', ['category' => 'brute_force_alert']) === 106);
     it('Security event page offset returns records beyond the first 100', count($exportManager->getSecurityEvents(['category' => 'brute_force_alert', 'limit' => 100, 'offset' => 100])) === 6);
     $filteredLoginCsv = $exportManager->exportAuditCsv('login', ['status' => 'failed_password', 'limit' => 100]);
@@ -507,6 +510,50 @@ it("Formula injection sanitization prefixes '@' with quote", AdminSecurityManage
 it('Formula injection sanitization catches formulas after leading whitespace', AdminSecurityManager::sanitizeCsvValue("  =1+1") === "'  =1+1");
 it('Formula injection sanitization catches formulas after leading control characters', AdminSecurityManager::sanitizeCsvValue("\n@SUM(A1:A10)") === "'\n@SUM(A1:A10)");
 it("Formula injection sanitization leaves normal text unchanged", AdminSecurityManager::sanitizeCsvValue('Rajesh Mehta') === 'Rajesh Mehta');
+
+// ── TEST GROUP 7B: ADMIN AUDIT FILTER INPUT NORMALIZATION ──
+echo "\n--- 7B. Admin Audit Filter Input Normalization ---\n";
+$securityEventsPath = dirname(__DIR__) . '/admin/users/security-events.php';
+$loginAuditPath = dirname(__DIR__) . '/admin/users/login-audit.php';
+$securityEventsSource = (string)file_get_contents($securityEventsPath);
+$loginAuditSource = (string)file_get_contents($loginAuditPath);
+$extractClosure = static function (string $source, string $assignment): ?Closure {
+    $start = strpos($source, $assignment . ' = static function');
+    if ($start === false) return null;
+    $functionStart = strpos($source, 'static function', $start);
+    $end = strpos($source, "\n};", $functionStart);
+    if ($functionStart === false || $end === false) return null;
+    try {
+        $closure = eval('return ' . substr($source, $functionStart, $end + 2 - $functionStart) . ';');
+        return $closure instanceof Closure ? $closure : null;
+    } catch (Throwable $e) {
+        return null;
+    }
+};
+$securityReadFilter = $extractClosure($securityEventsSource, '$readFilter');
+$securityReadPage = $extractClosure($securityEventsSource, '$readPage');
+$loginReadFilter = $extractClosure($loginAuditSource, '$readFilter');
+$loginReadPage = $extractClosure($loginAuditSource, '$readPage');
+it('Both user audit pages expose executable scalar-safe filter and page normalizers', $securityReadFilter instanceof Closure && $securityReadPage instanceof Closure && $loginReadFilter instanceof Closure && $loginReadPage instanceof Closure);
+if ($securityReadFilter instanceof Closure && $securityReadPage instanceof Closure && $loginReadFilter instanceof Closure && $loginReadPage instanceof Closure) {
+    $_GET = ['category' => ['auth'], 'severity' => ['warning'], 'status' => ['success'], 'page' => ['3']];
+    it('Security-event filter arrays fall back to All without coercion', $securityReadFilter('category', 'all', 40, ['all', 'auth']) === 'all' && $securityReadFilter('severity', 'all', 16, ['all', 'warning']) === 'all');
+    it('Login-audit status and page arrays fall back safely', $loginReadFilter('status', 'all', 32, ['all', 'success']) === 'all' && $loginReadPage('page') === 1);
+
+    $_GET = ['status' => 'unknown-status', 'category' => 'unknown-category', 'page' => '9999999999'];
+    it('Unknown audit filter values fall back and large numeric pages remain clampable', $loginReadFilter('status', 'all', 32, ['all', 'success']) === 'all' && $securityReadFilter('category', 'all', 40, ['all', 'auth']) === 'all' && $securityReadPage('page') === 9999999999);
+
+    $_GET = ['search' => str_repeat('x', 205), 'page' => '3'];
+    it('Login audit search is capped at 200 characters and valid pages remain usable', strlen($loginReadFilter('search', '', 200)) === 200 && $loginReadPage('page') === 3);
+    $_GET = ['search' => str_repeat('é', 205)];
+    $boundedUnicodeSearch = $loginReadFilter('search', '', 200);
+    preg_match_all('/./us', $boundedUnicodeSearch, $boundedUnicodeChars);
+    it('Unicode login search is capped at 200 characters', count($boundedUnicodeChars[0]) === 200);
+}
+$_GET = [];
+it('Login audit exposes the persisted rate_limited status in its allowlist and selector', str_contains($loginAuditSource, "'user_not_found', 'rate_limited'") && str_contains($loginAuditSource, 'option value="rate_limited"'));
+it('Security event filters are server-side allowlisted', str_contains($securityEventsSource, "'all', 'auth', 'security_policy'") && str_contains($securityEventsSource, "['all', 'info', 'warning', 'critical']"));
+it('Both user audit pages clamp valid page numbers to the available page count', str_contains($securityEventsSource, '$eventPage = min($eventPage, $eventPages)') && str_contains($loginAuditSource, '$auditPage = min($auditPage, $loginPages)'));
 
 // ── TEST GROUP 8: ADMIN UI PAGES INTEGRITY & LINT CHECK ──
 echo "\n--- 8. Admin UI Pages Integrity & Guard Verification ---\n";

@@ -29,9 +29,36 @@ $page_title = "Security Events & Threat Intelligence";
 $active_nav = "users";
 $current_subnav = "security-events";
 
-$categoryFilter = trim((string)($_GET['category'] ?? 'all'));
-$severityFilter = trim((string)($_GET['severity'] ?? 'all'));
-$eventPage = max(1, (int)($_GET['page'] ?? 1));
+$readFilter = static function (string $key, string $fallback, int $maxLength, array $allowedValues = []): string {
+    $value = $_GET[$key] ?? $fallback;
+    if (!is_string($value)) {
+        return $fallback;
+    }
+
+    $value = trim($value);
+    if (function_exists('mb_substr')) {
+        $value = mb_substr($value, 0, $maxLength, 'UTF-8');
+    } elseif (preg_match('/^.{0,' . $maxLength . '}/us', $value, $matches) === 1) {
+        $value = $matches[0];
+    } else {
+        $value = substr($value, 0, $maxLength);
+    }
+
+    return $allowedValues !== [] && !in_array($value, $allowedValues, true) ? $fallback : $value;
+};
+$categoryFilter = $readFilter('category', 'all', 40, [
+    'all', 'auth', 'security_policy', 'session_revoked', 'role_changed',
+    'password_changed', 'account_created', 'account_deactivated', 'brute_force_alert', 'sensitive_export',
+]);
+$severityFilter = $readFilter('severity', 'all', 16, ['all', 'info', 'warning', 'critical']);
+$readPage = static function (string $key): int {
+    $value = $_GET[$key] ?? '1';
+    if (!is_string($value) || $value === '' || !ctype_digit($value)) return 1;
+    $value = ltrim($value, '0');
+    if ($value === '') return 1;
+    return strlen($value) > 18 ? PHP_INT_MAX : (int)$value;
+};
+$eventPage = $readPage('page');
 $eventPageSize = 100;
 
 $filters = [
