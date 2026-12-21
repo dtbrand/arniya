@@ -464,11 +464,25 @@ try {
                 echo json_encode(['success' => false, 'error' => 'invalid_variant_id', 'message' => 'Variant ID must be a positive integer.'], JSON_PRETTY_PRINT);
                 exit;
             }
-            $res = ProductCatalog::adjustStock($targetId, $delta, $reason, $operator, $variantId, $ref, $movementType, $receiptUnitCost);
+            $idempotencyKey = null;
+            if ($movementType === 'inward') {
+                $rawIdempotencyKey = $data['idempotency_key'] ?? null;
+                if (!is_string($rawIdempotencyKey) || !preg_match('/^[a-fA-F0-9]{64}$/D', trim($rawIdempotencyKey))) {
+                    http_response_code(400);
+                    echo json_encode(['success' => false, 'error' => 'idempotency_key_required', 'message' => 'A valid retry-safe request key is required for inward stock receipts.'], JSON_PRETTY_PRINT);
+                    exit;
+                }
+                $idempotencyKey = trim($rawIdempotencyKey);
+            }
+            $res = ProductCatalog::adjustStock($targetId, $delta, $reason, $operator, $variantId, $ref, $movementType, $receiptUnitCost, $idempotencyKey);
             if (($res['error'] ?? '') === 'invalid_movement_direction') {
                 http_response_code(400);
             } elseif (($res['error'] ?? '') === 'receipt_cost_schema_unavailable') {
                 http_response_code(503);
+            } elseif (($res['error'] ?? '') === 'idempotency_schema_unavailable') {
+                http_response_code(503);
+            } elseif (($res['error'] ?? '') === 'idempotency_key_reused') {
+                http_response_code(409);
             }
             echo json_encode($res, JSON_PRETTY_PRINT);
             exit;

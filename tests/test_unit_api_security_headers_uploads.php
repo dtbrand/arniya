@@ -4847,6 +4847,19 @@ run_test("Sec55.4fc1: Stock API validates receipt unit cost and restricts it to 
         'action' => 'adjust_stock', 'id' => 1, 'delta' => 1, 'movement_type' => 'inward',
         'reference_id' => str_repeat('R', 101), 'csrf_token' => 'test-csrf'
     ]);
+    $missingIdempotencyKey = invoke_endpoint('api/products.php', $session, [], [
+        'action' => 'adjust_stock', 'id' => 1, 'delta' => 1, 'movement_type' => 'inward',
+        'csrf_token' => 'test-csrf'
+    ]);
+    $legacySchema = [
+        'CREATE TABLE products (id INTEGER PRIMARY KEY, stock_qty INTEGER NOT NULL, title TEXT, sku TEXT)',
+        "INSERT INTO products VALUES (1,10,'Inventory test item','INV-TEST-1')",
+        'CREATE TABLE inventory_ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER, variant_id INTEGER NULL, sku TEXT, movement_type TEXT, previous_qty INTEGER, adjustment_qty INTEGER, receipt_unit_cost DECIMAL(12,2) NULL, new_qty INTEGER, reason TEXT, reference_id TEXT, operator TEXT, created_at TEXT)',
+    ];
+    $missingIdempotencySchema = invoke_endpoint('api/products.php', $session, [], [
+        'action' => 'adjust_stock', 'id' => 1, 'delta' => 1, 'movement_type' => 'inward',
+        'idempotency_key' => str_repeat('a', 64), 'csrf_token' => 'test-csrf'
+    ], [], $legacySchema, 'SELECT stock_qty FROM products WHERE id = 1');
     return $malformedCost['status'] === 400
         && str_contains($malformedCost['json']['message'] ?? '', 'decimal amount')
         && $booleanCost['status'] === 400
@@ -4854,7 +4867,12 @@ run_test("Sec55.4fc1: Stock API validates receipt unit cost and restricts it to 
         && $costOnOutward['status'] === 400
         && str_contains($costOnOutward['json']['message'] ?? '', 'only be used for inward stock')
         && $oversizedReference['status'] === 400
-        && ($oversizedReference['json']['field'] ?? '') === 'reference_id';
+        && ($oversizedReference['json']['field'] ?? '') === 'reference_id'
+        && $missingIdempotencyKey['status'] === 400
+        && ($missingIdempotencyKey['json']['error'] ?? '') === 'idempotency_key_required'
+        && $missingIdempotencySchema['status'] === 503
+        && ($missingIdempotencySchema['json']['error'] ?? '') === 'idempotency_schema_unavailable'
+        && (int)($missingIdempotencySchema['inspect'][0]['stock_qty'] ?? -1) === 10;
 });
 
 run_test("Sec55.4fd: Stock adjustment API rejects malformed variant IDs", function() {

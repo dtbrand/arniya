@@ -196,6 +196,9 @@ jobs:
       - name: Verify Receipt-Cost Migration Is Idempotent
         run: php tests/integration/mysql_inventory_receipt_cost_migration.php
 
+      - name: Verify Inventory Idempotency Migration Is Idempotent
+        run: php tests/integration/mysql_inventory_idempotency_migration.php
+
       - name: Verify Operating Expense Migration Is Idempotent
         run: php tests/integration/mysql_operating_expense_migration.php
 

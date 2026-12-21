@@ -28,6 +28,7 @@ $requestedProductId = ($requestedProductId !== false && $requestedProductId > 0)
 $rawRequestedVariantId = $_GET['variant_id'] ?? '';
 $requestedVariantId = is_string($rawRequestedVariantId) && preg_match('/^[1-9][0-9]{0,9}$/D', $rawRequestedVariantId)
     ? $rawRequestedVariantId : '';
+$initialIdempotencyKey = bin2hex(random_bytes(32));
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -90,6 +91,7 @@ $requestedVariantId = is_string($rawRequestedVariantId) && preg_match('/^[1-9][0
                     <span class="adm-badge" style="background:#DCFCE7; color:#15803D; font-weight:700; font-size:11.5px;">Ledger Recorded On Success</span>
                 </div>
                 <form id="stockInwardForm" onsubmit="handleStockInward(event)" style="padding:18px 20px;">
+                    <input type="hidden" id="inwardIdempotencyKey" value="<?= htmlspecialchars($initialIdempotencyKey, ENT_QUOTES, 'UTF-8') ?>">
                     <div class="dt-stock-grid">
                         <div class="adm-form-group">
                             <label class="adm-form-label" style="font-weight:700; font-size:0.75rem; color:#181512; margin-bottom:4px; display:block;">Select Saree SKU / Product *</label>
@@ -146,6 +148,24 @@ $requestedVariantId = is_string($rawRequestedVariantId) && preg_match('/^[1-9][0
 </div>
 
 <script>
+let inwardIdempotencyStorageReady = false;
+(() => {
+    const keyInput = document.getElementById('inwardIdempotencyKey');
+    if (!keyInput) return;
+    try {
+        const storageKey = 'dt:inventory:inward:idempotency:v1';
+        const savedKey = sessionStorage.getItem(storageKey);
+        if (/^[a-f0-9]{64}$/i.test(savedKey || '')) {
+            keyInput.value = savedKey;
+        } else if (/^[a-f0-9]{64}$/i.test(keyInput.value)) {
+            sessionStorage.setItem(storageKey, keyInput.value);
+        }
+        inwardIdempotencyStorageReady = sessionStorage.getItem(storageKey) === keyInput.value;
+    } catch (error) {
+        inwardIdempotencyStorageReady = false;
+    }
+})();
+
 function handleStockInward(e) {
     e.preventDefault();
     const select = document.getElementById('inwardProductSelect');
@@ -163,6 +183,7 @@ function handleStockInward(e) {
     const location = document.getElementById('inwardDepotSelect').value.trim();
     const unitCost = document.getElementById('inwardUnitCost').value.trim();
     const reference = document.getElementById('inwardReferenceInput').value.trim();
+    const idempotencyKey = document.getElementById('inwardIdempotencyKey')?.value || '';
     const notes = [supplier && `Supplier: ${supplier}`, location && `Location note: ${location}`].filter(Boolean).join(' | ');
     const reason = notes ? `Received stock — ${notes}` : 'Received stock';
     const button = e.submitter;
@@ -175,6 +196,14 @@ function handleStockInward(e) {
         if (typeof window.showToast === 'function') window.showToast('Enter a non-negative unit cost with no more than two decimal places.', 'error');
         return;
     }
+    if (!/^[a-f0-9]{64}$/i.test(idempotencyKey)) {
+        if (typeof window.showToast === 'function') window.showToast('The safe receipt retry key is unavailable. Reload the form before trying again.', 'error');
+        return;
+    }
+    if (!inwardIdempotencyStorageReady) {
+        if (typeof window.showToast === 'function') window.showToast('This browser cannot preserve the safe receipt retry key. Enable site storage and reload before saving stock.', 'error');
+        return;
+    }
     if (button) { button.disabled = true; button.textContent = 'Saving inward stock...'; }
 
     const params = new URLSearchParams();
@@ -183,6 +212,7 @@ function handleStockInward(e) {
     params.append('adjustment', qty);
     params.append('reason', reason);
     params.append('movement_type', 'inward');
+    params.append('idempotency_key', idempotencyKey);
     if (reference) params.append('reference_id', reference);
     if (unitCost !== '') params.append('receipt_unit_cost', unitCost);
     if (variantId) params.append('variant_id', variantId);
@@ -191,6 +221,18 @@ function handleStockInward(e) {
         .then(async res => ({ res, data: await res.json() }))
         .then(({ res, data }) => {
             if (!res.ok || !data.success) throw new Error(data.message || 'Inward stock was not saved.');
+            try {
+                const storageKey = 'dt:inventory:inward:idempotency:v1';
+                const nextKeyBytes = new Uint8Array(32);
+                crypto.getRandomValues(nextKeyBytes);
+                const nextKey = Array.from(nextKeyBytes, byte => byte.toString(16).padStart(2, '0')).join('');
+                document.getElementById('inwardIdempotencyKey').value = nextKey;
+                sessionStorage.setItem(storageKey, nextKey);
+                inwardIdempotencyStorageReady = true;
+            } catch (error) {
+                document.getElementById('inwardIdempotencyKey').value = '';
+                try { sessionStorage.removeItem('dt:inventory:inward:idempotency:v1'); } catch (storageError) {}
+            }
             if (typeof window.showToast === 'function') window.showToast(data.message || `Recorded +${qty} pcs for "${title}".`, 'success');
             setTimeout(() => { window.location.href = '/admin/inventory/ledger.php'; }, 600);
         })

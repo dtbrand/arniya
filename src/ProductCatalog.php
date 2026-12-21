@@ -2904,13 +2904,23 @@ class ProductCatalog
         ?int $variantId = null, 
         string $ref = '', 
         string $movementType = '',
-        ?string $receiptUnitCost = null
+        ?string $receiptUnitCost = null,
+        ?string $idempotencyKey = null
     ): array {
         if ($id <= 0) {
             return ['success' => false, 'message' => 'Invalid product ID.'];
         }
         if ($delta === 0) {
             return ['success' => false, 'message' => 'Stock adjustment must be a non-zero quantity.'];
+        }
+        $reason = trim($reason);
+        $operator = trim($operator) ?: 'Admin';
+        $ref = trim($ref);
+        if ($idempotencyKey !== null) {
+            $idempotencyKey = trim($idempotencyKey);
+            if (!preg_match('/^[a-fA-F0-9]{64}$/D', $idempotencyKey)) {
+                return ['success' => false, 'error' => 'invalid_idempotency_key', 'message' => 'Stock idempotency key must be a 64-character hexadecimal request key.'];
+            }
         }
         $movementType = trim($movementType);
         if ($movementType === '') {
@@ -2946,6 +2956,22 @@ class ProductCatalog
             $costParts = explode('.', $receiptUnitCost, 2);
             $receiptUnitCost = $costParts[0] . '.' . str_pad($costParts[1] ?? '', 2, '0');
         }
+        $ledgerReason = $reason ?: ($delta >= 0 ? "Stock increment (+{$delta})" : "Stock decrement ({$delta})");
+        $idempotencyHash = null;
+        $requestFingerprint = null;
+        if ($idempotencyKey !== null) {
+            $idempotencyHash = hash('sha256', $idempotencyKey);
+            $requestFingerprint = hash('sha256', (string)json_encode([
+                'product_id' => $id,
+                'variant_id' => $variantId,
+                'delta' => $delta,
+                'movement_type' => $movementType,
+                'reason' => $ledgerReason,
+                'reference_id' => $ref,
+                'receipt_unit_cost' => $receiptUnitCost,
+                'operator' => $operator,
+            ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
+        }
         $pdo = Database::getConnection();
         if ($pdo === null || Database::isMockMode()) {
             return ['success' => false, 'message' => 'The database is not reachable, so stock was not changed.'];
@@ -2975,6 +3001,41 @@ class ProductCatalog
                 $rollbackAdjustment();
                 return ['success' => false, 'error' => 'receipt_cost_schema_unavailable', 'message' => 'Receipt cost cannot be recorded until the inventory cost migration is applied. No stock was changed.'];
             }
+            if ($idempotencyKey !== null
+                && (!self::tableHasColumn($pdo, 'inventory_ledger', 'idempotency_hash')
+                    || !self::tableHasColumn($pdo, 'inventory_ledger', 'request_fingerprint'))) {
+                $rollbackAdjustment();
+                return ['success' => false, 'error' => 'idempotency_schema_unavailable', 'message' => 'Retry-safe stock receipt storage is not ready. No stock was changed.'];
+            }
+
+            $resolveReplay = static function (array $priorMovement) use ($requestFingerprint): array {
+                if (!hash_equals((string)($priorMovement['request_fingerprint'] ?? ''), (string)$requestFingerprint)) {
+                    return ['success' => false, 'error' => 'idempotency_key_reused', 'message' => 'This retry key belongs to a different stock request. No additional stock was changed.'];
+                }
+                return [
+                    'success' => true,
+                    'idempotent_replay' => true,
+                    'id' => (int)$priorMovement['id'],
+                    'variant_id' => $priorMovement['variant_id'] !== null ? (int)$priorMovement['variant_id'] : null,
+                    'previous_stock' => (int)$priorMovement['previous_qty'],
+                    'adjustment' => (int)$priorMovement['adjustment_qty'],
+                    'new_stock' => (int)$priorMovement['new_qty'],
+                    'message' => 'This stock receipt was already recorded. No additional quantity was added.'
+                ];
+            };
+
+            // Fast path for a completed request. This must precede current stock
+            // validation because later movements may change the quantity limits.
+            if ($idempotencyHash !== null) {
+                $priorLookup = $pdo->prepare('SELECT id, product_id, variant_id, request_fingerprint, previous_qty, adjustment_qty, new_qty
+                    FROM inventory_ledger WHERE idempotency_hash = ? LIMIT 1');
+                $priorLookup->execute([$idempotencyHash]);
+                $priorMovement = $priorLookup->fetch(\PDO::FETCH_ASSOC) ?: null;
+                if ($priorMovement !== null) {
+                    $rollbackAdjustment();
+                    return $resolveReplay($priorMovement);
+                }
+            }
 
             // Keep lock ordering aligned with order placement: product, then variant.
             $lockSuffix = $isSqlite ? '' : ' FOR UPDATE';
@@ -2987,6 +3048,31 @@ class ProductCatalog
             }
 
             $previousProductQty = (int)($row['stock_qty'] ?? 0);
+            $variantRow = null;
+            $previousVariantQty = null;
+            $newVariantQty = null;
+            if ($idempotencyHash !== null) {
+                $idempotencyLock = $pdo->prepare("SELECT id, variant_id, request_fingerprint, previous_qty, adjustment_qty, new_qty
+                    FROM inventory_ledger WHERE idempotency_hash = ? LIMIT 1{$lockSuffix}");
+                $idempotencyLock->execute([$idempotencyHash]);
+                $priorMovement = $idempotencyLock->fetch(\PDO::FETCH_ASSOC) ?: null;
+                if ($priorMovement !== null) {
+                    $rollbackAdjustment();
+                    return $resolveReplay($priorMovement);
+                }
+            }
+
+            if ($variantId !== null) {
+                $variantStmt = $pdo->prepare("SELECT id, product_id, sku, color_name, size_name, stock_qty FROM product_variants WHERE id = ? AND product_id = ? LIMIT 1{$lockSuffix}");
+                $variantStmt->execute([$variantId, $id]);
+                $variantRow = $variantStmt->fetch(\PDO::FETCH_ASSOC) ?: null;
+                if (!$variantRow) {
+                    $rollbackAdjustment();
+                    return ['success' => false, 'message' => 'Selected variant does not belong to this product; no stock was changed.'];
+                }
+                $previousVariantQty = (int)($variantRow['stock_qty'] ?? 0);
+            }
+
             $newProductQty = $previousProductQty + $delta;
             if ($newProductQty < 0) {
                 $rollbackAdjustment();
@@ -3010,20 +3096,8 @@ class ProductCatalog
                     ];
                 }
             }
-
-            $variantRow = null;
-            $previousVariantQty = null;
-            $newVariantQty = null;
-            if ($variantId !== null) {
-                $variantStmt = $pdo->prepare("SELECT id, product_id, sku, color_name, size_name, stock_qty FROM product_variants WHERE id = ? AND product_id = ? LIMIT 1{$lockSuffix}");
-                $variantStmt->execute([$variantId, $id]);
-                $variantRow = $variantStmt->fetch(\PDO::FETCH_ASSOC) ?: null;
-                if (!$variantRow) {
-                    $rollbackAdjustment();
-                    return ['success' => false, 'message' => 'Selected variant does not belong to this product; no stock was changed.'];
-                }
-                $previousVariantQty = (int)($variantRow['stock_qty'] ?? 0);
-                $newVariantQty = $previousVariantQty + $delta;
+            if ($variantRow !== null) {
+                $newVariantQty = (int)$previousVariantQty + $delta;
                 if ($newVariantQty < 0) {
                     $rollbackAdjustment();
                     return ['success' => false, 'message' => 'Adjustment exceeds this variant\'s available stock; no stock or ledger changes were saved.'];
@@ -3058,14 +3132,20 @@ class ProductCatalog
                 $previousQty,
                 $delta,
                 $newQty,
-                $reason ?: ($delta >= 0 ? "Stock increment (+{$delta})" : "Stock decrement ({$delta})"),
+                $ledgerReason,
                 $ref ?: null,
-                $operator ?: 'Admin'
+                $operator
             ];
             if ($receiptUnitCost !== null) {
                 $ledgerColumns .= ', receipt_unit_cost';
                 $ledgerValues .= ', ?';
                 $ledgerParams[] = $receiptUnitCost;
+            }
+            if ($idempotencyKey !== null) {
+                $ledgerColumns .= ', idempotency_hash, request_fingerprint';
+                $ledgerValues .= ', ?, ?';
+                $ledgerParams[] = $idempotencyHash;
+                $ledgerParams[] = $requestFingerprint;
             }
             $insLedger = $pdo->prepare("INSERT INTO inventory_ledger ({$ledgerColumns}) VALUES ({$ledgerValues})");
             $insLedger->execute($ledgerParams);

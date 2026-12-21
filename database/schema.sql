@@ -509,12 +509,15 @@ CREATE TABLE IF NOT EXISTS `inventory_ledger` (
     `new_qty` INT NOT NULL DEFAULT 0,
     `reason` VARCHAR(255) NULL,
     `reference_id` VARCHAR(100) NULL,
+    `idempotency_hash` CHAR(64) NULL DEFAULT NULL,
+    `request_fingerprint` CHAR(64) NULL DEFAULT NULL,
     `operator` VARCHAR(100) NULL DEFAULT 'Admin',
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     INDEX `idx_inv_product` (`product_id`),
     INDEX `idx_inv_variant` (`variant_id`),
     INDEX `idx_inv_movement` (`movement_type`),
-    INDEX `idx_inv_created` (`created_at`)
+    INDEX `idx_inv_created` (`created_at`),
+    UNIQUE KEY `uq_inv_ledger_idempotency` (`idempotency_hash`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ── 20. OPERATING EXPENSE LEDGER ──

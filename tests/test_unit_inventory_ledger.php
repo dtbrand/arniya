@@ -348,6 +348,7 @@ assert_test(
     "Stock receipt form does not prefill fictional quantities, suppliers, or warehouse balances"
 );
 $receiptCostMigration = (string)file_get_contents(__DIR__ . '/../database/migrations/2026_12_20_000003_add_receipt_unit_cost_to_inventory_ledger.sql');
+$inventoryIdempotencyMigration = (string)file_get_contents(__DIR__ . '/../database/migrations/2026_12_22_000001_add_inventory_ledger_idempotency.sql');
 $schemaSql = (string)file_get_contents(__DIR__ . '/../database/schema.sql');
 $ledgerPage = (string)file_get_contents(__DIR__ . '/../admin/inventory/ledger.php');
 assert_test(
@@ -363,6 +364,20 @@ assert_test(
         && str_contains($receiptCostMigration, 'DECIMAL(12,2) NULL DEFAULT NULL')
         && str_contains($schemaSql, '`receipt_unit_cost` DECIMAL(12,2) NULL DEFAULT NULL'),
     "Receipt costs and invoice references flow through stock entry, append-only ledger, CSV export, and rerunnable schema migration"
+);
+assert_test(
+    str_contains($stockInPage, 'id="inwardIdempotencyKey"')
+        && str_contains($stockInPage, "params.append('idempotency_key', idempotencyKey)")
+        && str_contains($stockInPage, "sessionStorage.getItem(storageKey)")
+        && str_contains($stockInPage, 'if (!inwardIdempotencyStorageReady)')
+        && str_contains($stockInPage, "sessionStorage.removeItem('dt:inventory:inward:idempotency:v1')")
+        && str_contains($productApi, 'idempotency_key_required')
+        && str_contains($productApi, '$idempotencyKey);')
+        && str_contains($inventoryIdempotencyMigration, 'information_schema.COLUMNS')
+        && str_contains($inventoryIdempotencyMigration, 'request_fingerprint')
+        && str_contains($inventoryIdempotencyMigration, 'uq_inv_ledger_idempotency')
+        && str_contains($schemaSql, '`request_fingerprint` CHAR(64) NULL DEFAULT NULL'),
+    "Stock receipt form, API, product manager, and schema share retry-safe receipt keys"
 );
 $ledgerPage = (string)file_get_contents(__DIR__ . '/../admin/inventory/ledger.php');
 assert_test(
@@ -487,6 +502,67 @@ $noDatabaseReceiptCost = InventoryManager::getReceiptCostSummary();
 assert_test(($noDatabaseReceiptCost['data_status'] ?? '') === 'unavailable'
     && $noDatabaseReceiptCost['received_units'] === null,
     "Receipt-cost coverage reports a missing database as unavailable rather than an empty ledger");
+
+$idempotentStockDb = new \PDO('sqlite::memory:');
+$idempotentStockDb->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
+$idempotentStockDb->exec("CREATE TABLE products (id INTEGER PRIMARY KEY, stock_qty INTEGER NOT NULL, title TEXT, sku TEXT);
+    CREATE TABLE product_variants (id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL, stock_qty INTEGER NOT NULL, sku TEXT);
+    CREATE TABLE inventory_ledger (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER, variant_id INTEGER NULL, sku TEXT,
+        movement_type TEXT, previous_qty INTEGER, adjustment_qty INTEGER, receipt_unit_cost DECIMAL(12,2) NULL,
+        new_qty INTEGER, reason TEXT, reference_id TEXT, idempotency_hash CHAR(64) NULL UNIQUE,
+        request_fingerprint CHAR(64) NULL, operator TEXT, created_at TEXT
+    );
+    INSERT INTO products VALUES (1, 10, 'Retry-safe stock item', 'RETRY-1');");
+Database::setPdo($idempotentStockDb, false);
+$receiptKey = str_repeat('a', 64);
+$firstReceipt = ProductCatalog::adjustStock(1, 3, 'Retry-safe receipt', 'Unit Test', null, 'RECEIPT-RETRY-1', 'inward', '15.25', $receiptKey);
+$replayedReceipt = ProductCatalog::adjustStock(1, 3, 'Retry-safe receipt', 'Unit Test', null, 'RECEIPT-RETRY-1', 'inward', '15.25', $receiptKey);
+$conflictingReceipt = ProductCatalog::adjustStock(1, 4, 'Retry-safe receipt', 'Unit Test', null, 'RECEIPT-RETRY-1', 'inward', '15.25', $receiptKey);
+assert_test(($firstReceipt['success'] ?? false)
+    && ($replayedReceipt['success'] ?? false)
+    && ($replayedReceipt['idempotent_replay'] ?? false)
+    && ($conflictingReceipt['error'] ?? '') === 'idempotency_key_reused'
+    && (int)$idempotentStockDb->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn() === 13
+    && (int)$idempotentStockDb->query('SELECT COUNT(*) FROM inventory_ledger')->fetchColumn() === 1,
+    "Duplicate receipt retries return the saved success, while reused keys with changed quantities cannot adjust stock");
+
+$limitReplayDb = new \PDO('sqlite::memory:');
+$limitReplayDb->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
+$limitReplayDb->exec("CREATE TABLE products (id INTEGER PRIMARY KEY, stock_qty INTEGER NOT NULL, title TEXT, sku TEXT);
+    CREATE TABLE product_variants (id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL, stock_qty INTEGER NOT NULL, sku TEXT);
+    CREATE TABLE inventory_ledger (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER, variant_id INTEGER NULL, sku TEXT,
+        movement_type TEXT, previous_qty INTEGER, adjustment_qty INTEGER, receipt_unit_cost DECIMAL(12,2) NULL,
+        new_qty INTEGER, reason TEXT, reference_id TEXT, idempotency_hash CHAR(64) NULL UNIQUE,
+        request_fingerprint CHAR(64) NULL, operator TEXT, created_at TEXT
+    );
+    INSERT INTO products VALUES (1, 999999999, 'At-limit retry item', 'RETRY-LIMIT-1');");
+Database::setPdo($limitReplayDb, false);
+$limitReceiptKey = str_repeat('c', 64);
+$limitReceipt = ProductCatalog::adjustStock(1, 1, 'At-limit receipt', 'Unit Test', null, 'RECEIPT-LIMIT-1', 'inward', null, $limitReceiptKey);
+$limitReplayDb->exec('UPDATE products SET stock_qty = 1000000000 WHERE id = 1');
+$limitReplay = ProductCatalog::adjustStock(1, 1, 'At-limit receipt', 'Unit Test', null, 'RECEIPT-LIMIT-1', 'inward', null, $limitReceiptKey);
+$limitConflict = ProductCatalog::adjustStock(1, 2, 'At-limit receipt', 'Unit Test', null, 'RECEIPT-LIMIT-1', 'inward', null, $limitReceiptKey);
+assert_test(($limitReceipt['success'] ?? false)
+    && ($limitReplay['idempotent_replay'] ?? false)
+    && ($limitConflict['error'] ?? '') === 'idempotency_key_reused'
+    && (int)$limitReplayDb->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn() === 1000000000
+    && (int)$limitReplayDb->query('SELECT COUNT(*) FROM inventory_ledger')->fetchColumn() === 1,
+    "Receipt replay and key-reuse checks run before current stock-limit validation");
+
+$legacyIdempotentDb = new \PDO('sqlite::memory:');
+$legacyIdempotentDb->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
+$legacyIdempotentDb->exec("CREATE TABLE products (id INTEGER PRIMARY KEY, stock_qty INTEGER NOT NULL, title TEXT, sku TEXT);
+    CREATE TABLE inventory_ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER, variant_id INTEGER NULL, sku TEXT, movement_type TEXT, previous_qty INTEGER, adjustment_qty INTEGER, receipt_unit_cost DECIMAL(12,2) NULL, new_qty INTEGER, reason TEXT, reference_id TEXT, operator TEXT, created_at TEXT);
+    INSERT INTO products VALUES (1, 10, 'Legacy stock item', 'LEGACY-RETRY-1');");
+Database::setPdo($legacyIdempotentDb, false);
+$legacyIdempotentReceipt = ProductCatalog::adjustStock(1, 3, 'Legacy retry test', 'Unit Test', null, '', 'inward', null, str_repeat('b', 64));
+assert_test(($legacyIdempotentReceipt['error'] ?? '') === 'idempotency_schema_unavailable'
+    && (int)$legacyIdempotentDb->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn() === 10
+    && (int)$legacyIdempotentDb->query('SELECT COUNT(*) FROM inventory_ledger')->fetchColumn() === 0,
+    "Inward retry protection fails closed before stock changes when the key migration is missing");
+Database::reset();
 
 // Test 5: Check movement type determination logic
 $reasonInward = 'Consignment received at Surat Central';

@@ -1162,3 +1162,10 @@
 - Inward stock rows can save an optional unit receipt cost, but operators had no inventory overview showing how many received units had a cost entry or how many remained uncosted.
 - Added a read-only summary for positive inward movements with costed/uncosted unit counts, movement counts, recorded receipt amount, and unit-weighted coverage. It explicitly states that receipt totals are not current-stock valuation or sales COGS. Missing schema/query data displays unavailable rather than zero.
 - Validation: Inventory Ledger suite 63/63, including SQLite costed/uncosted totals, exclusion of order deductions and negative movements, readable-empty vs unavailable states, and query-error handling; full PHP lint passed 2,244/2,244, and final changed-file lint plus `git diff --check` pass. No inventory rows were changed.
+
+## 516. Make inward stock receipt retries idempotent
+
+- The stock-in page disabled its button while a request was pending, but a lost response followed by a retry could still increment product and variant stock twice and add duplicate receipt-cost evidence.
+- Inward receipt submissions now carry a session-persisted random key, and the form fails closed if browser storage cannot preserve it across retries. The API requires a well-formed key; `ProductCatalog::adjustStock()` stores its hash and a request fingerprint in the same transaction as stock and ledger changes. Matching retries return the original result without another adjustment; changed payloads return 409, and missing migration storage fails closed with 503. Existing rows remain untouched.
+- Added a metadata-guarded migration and isolated MySQL CI check for both columns, the unique key, reruns, and unchanged movement history.
+- Validation: Inventory Ledger suite 67/67, API Security suite 385/385, full PHP lint 2,245/2,245, inline JavaScript syntax check, and `git diff --check` pass. No production inventory rows or databases were changed.
