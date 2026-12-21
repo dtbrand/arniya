@@ -14,12 +14,14 @@ if (!is_file($__dtg)) {
 require_once $__dtg;
 
 require_once __DIR__ . '/../../src/AuditManager.php';
+require_once __DIR__ . '/../../src/AdminAuditFilters.php';
 
 use DTBrand\AuditManager;
 
 $auditManager = AuditManager::getInstance();
 
-$id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
+$invalidIdentifier = false;
+$id = dt_audit_filter_id($_GET, 'id', $invalidIdentifier);
 $log = $id > 0 ? $auditManager->getLogById($id) : null;
 
 $page_title = $log ? "Audit Forensic #{$id}" : "Audit Event Not Found";
@@ -44,6 +46,10 @@ $current_subnav = "details";
     <div class="adm-main">
         <?php include_once __DIR__ . '/../includes/adminheader.php'; ?>
         <main class="adm-content">
+
+            <?php if ($invalidIdentifier): ?>
+            <div role="status" style="margin:0 0 16px;padding:12px 14px;border:1px solid #FDE68A;border-radius:8px;background:#FFFBEB;color:#713F12;font-weight:600;">The audit event ID is invalid. Choose a record from the audit feed.</div>
+            <?php endif; ?>
 
             <?php if (!$log): ?>
                 <div class="adm-page-head">

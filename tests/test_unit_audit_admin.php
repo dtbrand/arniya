@@ -182,6 +182,10 @@ $invalidAuditFilter = false;
 assertCondition(dt_audit_filter_page(['page' => ['3']], 'page', $invalidAuditFilter) === 1 && $invalidAuditFilter, 'Array-shaped page numbers fall back to the first page');
 $invalidAuditFilter = false;
 assertCondition(dt_audit_filter_page(['page' => '3'], 'page', $invalidAuditFilter) === 3 && !$invalidAuditFilter, 'Positive scalar page numbers are preserved');
+$invalidAuditFilter = false;
+assertCondition(dt_audit_filter_id(['id' => ['3']], 'id', $invalidAuditFilter) === 0 && $invalidAuditFilter, 'Array-shaped audit record IDs are rejected without integer coercion');
+$invalidAuditFilter = false;
+assertCondition(dt_audit_filter_id(['id' => '314'], 'id', $invalidAuditFilter) === 314 && !$invalidAuditFilter, 'Positive scalar audit record IDs are preserved');
 assertCondition(dt_audit_build_query(['search' => 'SKU #1', 'ignored' => ['array']], ['page' => 2]) === '?search=SKU%20%231&page=2', 'Audit pagination links include normalized scalar values and omit arrays');
 
 // ── 6. State Diff Computation ──
@@ -283,6 +287,10 @@ foreach ($auditPages as $pagePath) {
     if (in_array($pagePath, ['admin/audit/index.php', 'admin/audit/security.php', 'admin/audit/products.php', 'admin/audit/orders.php'], true)) {
         assertCondition(str_contains($content, 'src/AdminAuditFilters.php') && str_contains($content, 'dt_audit_invalid_filter_notice'), "Page {$pagePath} uses shared safe query filters and reports cleared invalid values");
         assertCondition(!str_contains($content, "(string)\$_GET["), "Page {$pagePath} does not directly cast raw GET filters to strings");
+    }
+    if ($pagePath === 'admin/audit/details.php') {
+        assertCondition(str_contains($content, 'dt_audit_filter_id') && str_contains($content, '$invalidIdentifier'), 'Audit detail page validates record IDs and reports malformed values');
+        assertCondition(!str_contains($content, '(int)$_GET'), 'Audit detail page does not cast raw query IDs to integers');
     }
 
     // Zero emojis in button tags or navigation links

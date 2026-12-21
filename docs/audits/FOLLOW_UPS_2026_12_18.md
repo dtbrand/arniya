@@ -1040,3 +1040,9 @@
 - The role-permission page cast `role` directly to a string. A request such as `role[]=admin` could emit an array-to-string warning, while an unsupported role silently displayed the Admin matrix.
 - Role selection now accepts only bounded scalar slugs present in the loaded role list. Invalid values fall back safely to Admin and show a visible notice. Added executable regression checks for array, unsupported, and valid role values.
 - Validation: Admin Security suite (1,312/1,312), syntax checks for the permissions page and test, and `git diff --check` passed.
+
+## 496. Validate audit detail record identifiers
+
+- The forensic detail page converted the raw `id` query value directly to an integer. Array-shaped IDs could emit an integer-conversion warning, and malformed scalar IDs were indistinguishable from a normal missing record.
+- Added a positive bounded record-ID reader, a visible invalid-ID notice, and regression coverage for array-shaped and valid IDs.
+- Validation: Audit suite (139/139), PHP syntax checks, and `git diff --check` passed.

@@ -79,6 +79,24 @@ function dt_audit_filter_page(array $query, string $key, bool &$invalid): int
 }
 
 /**
+ * Read a positive integer identifier suitable for an audit record lookup.
+ */
+function dt_audit_filter_id(array $query, string $key, bool &$invalid): int
+{
+    if (!array_key_exists($key, $query) || $query[$key] === null || $query[$key] === '') {
+        return 0;
+    }
+
+    $raw = $query[$key];
+    if (!is_string($raw) || !preg_match('/^[1-9]\d{0,9}$/D', $raw)) {
+        $invalid = true;
+        return 0;
+    }
+
+    return (int)$raw;
+}
+
+/**
  * Build a pagination link from already-normalized values only.
  *
  * @param array<string, mixed> $filters
