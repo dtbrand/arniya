@@ -2449,3 +2449,15 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - The shared `7d` and `30d` report ranges subtracted seven or thirty dates and then included the current date through end-of-day, so the displayed “Last 7 Days” and “Last 30 Days” filters actually spanned eight and thirty-one calendar dates.
 - Start dates now subtract six and twenty-nine dates, respectively. Added a regression assertion that both filters include exactly the advertised number of calendar dates; this also corrects shared order, payment, shipping, and expense report windows.
 - Validation: Reports Admin suite, changed-file PHP syntax, and `git diff --check` passed. Tests use the local application timezone and synthetic fixtures; no production data was accessed or changed.
+
+## 366. Follow-up — preserve date ranges in channel CSV exports
+
+- The Sales report’s on-screen data followed the selected date range, but each per-channel CSV link omitted it. The export API defaults an omitted range to `all`, so a filtered report could download all-time data.
+- Channel CSV links now carry the active validated range. Added a regression assertion that prevents the selected filter from being dropped.
+- Validation: Reports Admin suite, changed-file PHP syntax, and `git diff --check` passed. Synthetic fixtures only; no production report data was exported.
+
+## 367. Follow-up — paginate the failed-notification queue
+
+- The failed-message console showed only the manager's default 100 rows, but used that page length as the queue total. Queues with more than 100 failed records were silently truncated, and the API offered no offset, total, or continuation metadata.
+- Added a filtered failed-record count, bounded 100-row admin pages, visible page totals and navigation, and API `total_count`, `offset`, `limit`, and `has_more` fields. Demo batch retry now describes the rows visible on the current page.
+- Validation: Notification Admin suite (104/104), Reports Admin suite (285/285), API security suite (397/397), changed-file PHP syntax, and `git diff --check` passed. A 205-row SQLite fixture verifies full coverage across three manager and API pages; no production notification data or providers were touched.

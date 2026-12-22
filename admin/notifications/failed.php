@@ -24,8 +24,27 @@ $active_nav = "notifications";
 $active_subnav = "failed";
 $notificationDemoMode = Database::isDemoMode();
 
-$failedMessages = NotificationManager::getFailedMessages();
+$failedPageSize = 100;
+$rawFailedPage = $_GET['page'] ?? 1;
+$failedPage = (is_int($rawFailedPage) && $rawFailedPage > 0)
+    || (is_string($rawFailedPage) && preg_match('/^[1-9][0-9]{0,9}$/D', $rawFailedPage))
+    ? max(1, min(1000000000, (int)$rawFailedPage))
+    : 1;
+$failedTotal = NotificationManager::getFailedMessageCount();
+$failedCountStatus = NotificationManager::getLastLogsDataStatus();
+$failedPageCount = $failedTotal === null ? 1 : max(1, (int)ceil($failedTotal / $failedPageSize));
+$failedPage = min($failedPage, $failedPageCount);
+$failedOffset = ($failedPage - 1) * $failedPageSize;
+$failedMessages = NotificationManager::getFailedMessages([
+    'limit' => $failedPageSize,
+    'offset' => $failedOffset,
+]);
 $failedMessagesStatus = NotificationManager::getLastLogsDataStatus();
+$failedDataUnavailable = $failedTotal === null || in_array($failedCountStatus, ['unavailable', 'query_error'], true)
+    || in_array($failedMessagesStatus, ['unavailable', 'query_error'], true);
+$failedDisplayTotal = $failedDataUnavailable ? null : $failedTotal;
+$failedRangeStart = empty($failedMessages) ? 0 : $failedOffset + 1;
+$failedRangeEnd = $failedOffset + count($failedMessages);
 $failedIds = array_map(fn($m) => (int)$m['id'], $failedMessages);
 ?>
 <!DOCTYPE html>
@@ -56,7 +75,7 @@ $failedIds = array_map(fn($m) => (int)$m['id'], $failedMessages);
                     <h1 class="adm-page-title" style="display:flex; align-items:center; gap:10px; margin:0;">
                         <span>Failed Messages &amp; Dead-Letter Queue (DLQ)</span>
                         <span class="adm-badge" style="background:#FEF2F2; color:#DC2626; border:1px solid #FECACA; font-weight:800; font-size:0.7rem;">
-                            <?= in_array($failedMessagesStatus, ['unavailable', 'query_error'], true) ? 'N/A' : count($failedMessages) ?> FAILED
+                            <?= $failedDataUnavailable ? 'N/A' : (int)$failedDisplayTotal ?> FAILED
                         </span>
                     </h1>
                     <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">
@@ -68,12 +87,12 @@ $failedIds = array_map(fn($m) => (int)$m['id'], $failedMessages);
                     <?php if (!empty($failedMessages)): ?>
                         <button type="button" id="btnBatchRetry" class="dt-btn <?= $notificationDemoMode ? 'dt-btn-gold' : 'dt-btn-pale' ?>" style="height:34px; font-size:12px; font-weight:800; display:inline-flex; align-items:center; gap:6px;" <?= $notificationDemoMode ? 'onclick="triggerBatchRetry()"' : 'disabled title="Live notification retry is not implemented"' ?>>
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#111827" stroke-width="2.8"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
-                            <span><?= $notificationDemoMode ? 'Batch retry demo rows' : 'Retry unavailable' ?> (<?= count($failedMessages) ?>)</span>
+                            <span><?= $notificationDemoMode ? 'Batch retry demo rows' : 'Retry unavailable' ?> (this page: <?= count($failedMessages) ?>)</span>
                         </button>
                     <?php endif; ?>
                 </div>
             </div>
-            <?php if (in_array($failedMessagesStatus, ['unavailable', 'query_error'], true)): ?>
+            <?php if ($failedDataUnavailable): ?>
             <div role="alert" class="adm-alert" style="margin:0 0 18px;padding:12px 16px;border:1px solid #FECACA;border-radius:10px;background:#FEF2F2;color:#991B1B;font-weight:600;">Failed notification data could not be read. An empty queue cannot be confirmed.</div>
             <?php endif; ?>
 
@@ -114,8 +133,8 @@ $failedIds = array_map(fn($m) => (int)$m['id'], $failedMessages);
                                 <tr>
                                     <td colspan="7" style="text-align:center; padding:36px; color:#15803D;">
                                         <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="2" style="margin-bottom:8px;"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
-                                        <div style="font-size:0.95rem; font-weight:800; color:<?= in_array($failedMessagesStatus, ['unavailable', 'query_error'], true) ? '#991B1B' : '#15803D' ?>;"><?= in_array($failedMessagesStatus, ['unavailable', 'query_error'], true) ? 'Failed message data unavailable' : 'No failed messages found' ?></div>
-                                        <div style="font-size:0.78rem; color:#64748B; margin-top:2px;"><?= in_array($failedMessagesStatus, ['unavailable', 'query_error'], true) ? 'Reconnect the notification database and refresh this queue.' : 'No failed notification records match this queue.' ?></div>
+                                        <div style="font-size:0.95rem; font-weight:800; color:<?= $failedDataUnavailable ? '#991B1B' : '#15803D' ?>;"><?= $failedDataUnavailable ? 'Failed message data unavailable' : 'No failed messages found' ?></div>
+                                        <div style="font-size:0.78rem; color:#64748B; margin-top:2px;"><?= $failedDataUnavailable ? 'Reconnect the notification database and refresh this queue.' : 'No failed notification records match this queue.' ?></div>
                                     </td>
                                 </tr>
                             <?php else: ?>
@@ -166,6 +185,17 @@ $failedIds = array_map(fn($m) => (int)$m['id'], $failedMessages);
                             <?php endif; ?>
                         </tbody>
                     </table>
+                </div>
+                <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;padding:12px 16px;border-top:1px solid #E2E8F0;">
+                    <span style="font-size:0.78rem;color:#64748B;">
+                        <?php if ($failedDataUnavailable): ?>Queue total unavailable<?php else: ?>Showing <?= (int)$failedRangeStart ?>–<?= (int)$failedRangeEnd ?> of <?= (int)$failedDisplayTotal ?> failed records · Page <?= (int)$failedPage ?> of <?= (int)$failedPageCount ?><?php endif; ?>
+                    </span>
+                    <?php if (!$failedDataUnavailable && $failedPageCount > 1): ?>
+                    <nav aria-label="Failed message pages" style="display:flex;gap:8px;align-items:center;">
+                        <?php if ($failedPage > 1): ?><a class="dt-btn dt-btn-pale" rel="prev" href="?page=<?= (int)($failedPage - 1) ?>" style="text-decoration:none;">Previous</a><?php endif; ?>
+                        <?php if ($failedPage < $failedPageCount): ?><a class="dt-btn dt-btn-pale" rel="next" href="?page=<?= (int)($failedPage + 1) ?>" style="text-decoration:none;">Next</a><?php endif; ?>
+                    </nav>
+                    <?php endif; ?>
                 </div>
             </div>
 

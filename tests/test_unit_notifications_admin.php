@@ -258,6 +258,7 @@ assertCondition(str_contains($hubPageSource, 'Provider delivery and live health 
 assertCondition(str_contains($hubPageSource, "'failed' && \$notificationsDemoMode") && str_contains($hubPageSource, 'Demo retry') && str_contains($hubPageSource, 'disabled title="Live notification retry is not implemented"') && str_contains($hubPageSource, 'Retry unavailable'), "Notification hub retries only demo rows and disables impossible live retries");
 assertCondition(str_contains($logsPageSource, 'Saved notification log entries') && str_contains($logsPageSource, 'provider receipt and latency data may be unavailable'), "Notification logs page distinguishes saved status from live provider receipt");
 assertCondition(str_contains($failedPageSource, 'Batch retry demo rows') && str_contains($failedPageSource, 'Live notification retry is not implemented') && !str_contains($failedPageSource, 'primary fallback cluster'), "Failed queue page limits retry UI to demo data and removes unsupported fallback claims");
+assertCondition(str_contains($failedPageSource, 'getFailedMessageCount()') && str_contains($failedPageSource, 'Showing <?= (int)$failedRangeStart ?>') && str_contains($failedPageSource, 'rel="next"'), "Failed queue reports the real total and exposes bounded paging controls");
 assertCondition(str_contains($logsPageSource, 'Live notification retry is not implemented'), "Notification logs page disables retry when provider dispatch is unavailable");
 assertCondition(str_contains($emailPageSource, 'SMTP delivery and provider health checks are not implemented') && str_contains($emailPageSource, 'Live SMTP delivery is not implemented') && !str_contains($emailPageSource, '58ms'), "Email console disables unsupported live delivery and removes fake relay health");
 assertCondition(str_contains($emailPageSource, 'No provider reference recorded') && str_contains($emailPageSource, 'Audit unavailable') && !str_contains($emailPageSource, 'smtp-ref') && !str_contains($emailPageSource, 'Message verified via Hostinger SMTP relay'), "Email logs show missing provider receipts honestly and do not claim verification");
@@ -297,10 +298,12 @@ $unavailableNotificationDb->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTI
 Database::setPdo($unavailableNotificationDb, false);
 $unavailableNotificationStats = NotificationManager::getNotificationStats();
 $unavailableNotificationLogs = NotificationManager::getLogs();
+$unavailableFailedCount = NotificationManager::getFailedMessageCount();
 $unavailableNotificationTemplates = NotificationManager::getTemplates();
 $unavailableNotificationProviders = NotificationManager::getProviders();
 assertCondition(($unavailableNotificationStats['data_status'] ?? '') === 'query_error', "Notification statistics mark failed database reads as query errors");
 assertCondition($unavailableNotificationLogs === [] && NotificationManager::getLastLogsDataStatus() === 'query_error', "Notification log reader distinguishes a failed query from a real empty result");
+assertCondition($unavailableFailedCount === null && NotificationManager::getLastLogsDataStatus() === 'query_error', "Failed queue count distinguishes a failed query from a real empty queue");
 assertCondition($unavailableNotificationTemplates === [] && NotificationManager::getLastTemplatesDataStatus() === 'query_error', "Notification template reader distinguishes a failed query from a real empty result");
 assertCondition($unavailableNotificationProviders === [] && NotificationManager::getLastProvidersDataStatus() === 'query_error', "Notification provider reader distinguishes a failed query from a real empty result");
 Database::reset();
@@ -350,6 +353,35 @@ assertCondition(str_contains($notificationApiSource, 'dt_api_require_csrf();'), 
 assertCondition(str_contains($notificationApiSource, 'Persistent database storage is required to change templates.'), "Notification template writes fail clearly when persistence is unavailable");
 assertCondition(str_contains($notificationApiSource, "'demo' => Database::isDemoMode()") && str_contains($notificationApiSource, "'data_status' => Database::getConnectionStatus()"), "Notification API identifies explicit demo data separately from database outages");
 assertCondition(str_contains($notificationApiSource, "'Notification record not found'") && str_contains($notificationApiSource, "'A positive notification ID is required.'"), "Notification delete API rejects invalid IDs and reports missing records instead of false success");
+assertCondition(str_contains($notificationApiSource, "'total_count' => \$totalCount") && str_contains($notificationApiSource, "'has_more' =>") && str_contains($notificationApiSource, "'offset' => \$filters['offset']"), "Failed notification API returns pagination metadata and continuation state");
+assertCondition(str_contains($notificationApiSource, "!in_array(\$action, ['logs', 'failed'], true)"), "Failed notification API validates offset pagination inputs");
+
+$failedQueueDb = new PDO('sqlite::memory:');
+$failedQueueDb->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$failedQueueDb->exec('CREATE TABLE notification_logs (
+    id INTEGER PRIMARY KEY, channel TEXT, recipient TEXT, recipient_name TEXT,
+    message TEXT, subject TEXT, status TEXT
+)');
+$failedQueueInsert = $failedQueueDb->prepare('INSERT INTO notification_logs (id, channel, recipient, recipient_name, message, subject, status) VALUES (?, ?, ?, ?, ?, ?, ?)');
+for ($failedQueueId = 1; $failedQueueId <= 205; $failedQueueId++) {
+    $failedQueueInsert->execute([$failedQueueId, 'email', 'buyer' . $failedQueueId . '@example.test', 'Buyer ' . $failedQueueId, 'Order update', 'Order update', 'failed']);
+}
+Database::setPdo($failedQueueDb, false);
+$failedQueueTotal = NotificationManager::getFailedMessageCount();
+$failedQueueFilteredTotal = NotificationManager::getFailedMessageCount(['channel' => 'email', 'search' => 'buyer199@example.test']);
+$failedQueuePageOne = NotificationManager::getFailedMessages(['limit' => 100, 'offset' => 0]);
+$failedQueuePageTwo = NotificationManager::getFailedMessages(['limit' => 100, 'offset' => 100]);
+$failedQueuePageThree = NotificationManager::getFailedMessages(['limit' => 100, 'offset' => 200]);
+$failedQueueAllIds = array_merge(
+    array_column($failedQueuePageOne, 'id'),
+    array_column($failedQueuePageTwo, 'id'),
+    array_column($failedQueuePageThree, 'id')
+);
+assertCondition($failedQueueTotal === 205, 'Failed queue count includes records beyond the previous 100-row display cap');
+assertCondition($failedQueueFilteredTotal === 1, 'Failed queue total honors channel and search filters');
+assertCondition(count($failedQueuePageOne) === 100 && count($failedQueuePageTwo) === 100 && count($failedQueuePageThree) === 5, 'Failed queue pagination returns complete pages and the final partial page');
+assertCondition(count(array_unique($failedQueueAllIds)) === 205, 'Failed queue pages cover every record exactly once without overlap');
+Database::reset();
 
 echo "\n============================================================\n";
 echo "  SECTION 31 TEST RESULTS: {$testsPassed} PASSED, {$testsFailed} FAILED\n";

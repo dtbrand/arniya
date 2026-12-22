@@ -60,7 +60,7 @@ foreach ([
 }
 foreach (['limit', 'offset'] as $field) {
     if ($field === 'limit' && !in_array($action, ['logs', 'failed'], true)) continue;
-    if ($field === 'offset' && $action !== 'logs') continue;
+    if ($field === 'offset' && !in_array($action, ['logs', 'failed'], true)) continue;
     if (!array_key_exists($field, $validationData)) continue;
     $value = $validationData[$field];
     if (!(is_int($value) && $value >= 0) && !(is_string($value) && preg_match('/^[0-9]{1,10}$/D', $value))) {
@@ -266,13 +266,31 @@ try {
 
     // FAILED MESSAGES (DEAD-LETTER QUEUE)
     if ($action === 'failed') {
+        $failedLimit = max(1, min(200, (int)($data['limit'] ?? ($_GET['limit'] ?? 50))));
+        $failedOffset = max(0, (int)($data['offset'] ?? ($_GET['offset'] ?? 0)));
         $filters = [
             'channel' => $data['channel'] ?? ($_GET['channel'] ?? 'all'),
             'search' => $data['search'] ?? ($_GET['search'] ?? ''),
-            'limit' => (int)($data['limit'] ?? ($_GET['limit'] ?? 50)),
+            'limit' => $failedLimit,
+            'offset' => $failedOffset,
         ];
         $failed = NotificationManager::getFailedMessages($filters);
-        echo json_encode(['success' => true, 'demo' => Database::isDemoMode(), 'data_status' => NotificationManager::getLastLogsDataStatus(), 'failed_messages' => $failed]);
+        $listStatus = NotificationManager::getLastLogsDataStatus();
+        $totalCount = NotificationManager::getFailedMessageCount($filters);
+        $countStatus = NotificationManager::getLastLogsDataStatus();
+        $dataStatus = in_array($listStatus, ['unavailable', 'query_error'], true)
+            ? $listStatus
+            : (in_array($countStatus, ['unavailable', 'query_error'], true) ? $countStatus : $listStatus);
+        echo json_encode([
+            'success' => true,
+            'demo' => Database::isDemoMode(),
+            'data_status' => $dataStatus,
+            'failed_messages' => $failed,
+            'total_count' => $totalCount,
+            'offset' => $filters['offset'],
+            'limit' => $filters['limit'],
+            'has_more' => $totalCount === null ? null : $filters['offset'] + count($failed) < $totalCount,
+        ]);
         exit;
     }
 

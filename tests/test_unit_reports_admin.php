@@ -299,6 +299,8 @@ assertTest(str_contains($salesPage, 'Recorded order value by saved sales channel
     && !str_contains($salesPage, 'Total Invoiced Sales')
     && !str_contains($salesPage, 'Gross Sales Invoiced')
     && !str_contains($salesPage, 'Real-time revenue attribution'), "Sales report describes saved order totals without claiming invoices, real-time revenue, or collected cash");
+assertTest(str_contains($salesPage, '&amp;range=<?= rawurlencode($range) ?>&amp;format=csv'),
+    'Channel CSV exports preserve the active report date range');
 assertTest(str_contains($ordersPage, 'Order report data could not be loaded') && str_contains($ordersPage, '$reportUnavailable ? \'N/A\''), "Orders report marks failed data unavailable instead of displaying zeros");
 assertTest(str_contains($ordersPage, 'order-status-filter') && str_contains($ordersPage, 'Delivery timestamps and service level durations are not part of this report'), "Orders report exposes its status filter and avoids unsupported delivery SLA claims");
 assertTest(str_contains($reportsApiSource, "http_response_code(503)") && str_contains($reportsApiSource, 'report_data_unavailable'), "Reports API returns a service error when a status-aware report source is unavailable");

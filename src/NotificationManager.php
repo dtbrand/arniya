@@ -1126,6 +1126,74 @@ class NotificationManager
     }
 
     /**
+     * Count failed notification logs using the same filters as the DLQ list.
+     * Returns null when persistent data cannot be read, so callers do not
+     * mistake a database error for an empty queue.
+     */
+    public static function getFailedMessageCount(array $filters = []): ?int
+    {
+        $db = Database::getConnection();
+        if (Database::isDemoMode()) {
+            self::initMockDataIfNeeded();
+            $items = array_values(self::$mockLogs);
+            $items = array_filter($items, fn($log) => ($log['status'] ?? '') === 'failed');
+
+            if (!empty($filters['channel']) && $filters['channel'] !== 'all') {
+                $channel = $filters['channel'];
+                $items = array_filter($items, fn($log) => ($log['channel'] ?? '') === $channel);
+            }
+            if (!empty($filters['recipient'])) {
+                $recipient = mb_strtolower(trim($filters['recipient']));
+                $items = array_filter($items, fn($log) => str_contains(mb_strtolower($log['recipient'] ?? ''), $recipient));
+            }
+            if (!empty($filters['search'])) {
+                $term = mb_strtolower(trim($filters['search']));
+                $items = array_filter($items, function ($log) use ($term) {
+                    return str_contains(mb_strtolower($log['recipient'] ?? ''), $term)
+                        || str_contains(mb_strtolower($log['recipient_name'] ?? ''), $term)
+                        || str_contains(mb_strtolower($log['message'] ?? ''), $term)
+                        || str_contains(mb_strtolower($log['subject'] ?? ''), $term);
+                });
+            }
+
+            self::$lastLogsDataStatus = 'demo';
+            return count($items);
+        }
+        if ($db === null) {
+            self::$lastLogsDataStatus = 'unavailable';
+            return null;
+        }
+
+        try {
+            $where = ['status = ?'];
+            $params = ['failed'];
+            if (!empty($filters['channel']) && $filters['channel'] !== 'all') {
+                $where[] = 'channel = ?';
+                $params[] = $filters['channel'];
+            }
+            if (!empty($filters['recipient'])) {
+                $where[] = 'recipient LIKE ?';
+                $params[] = '%' . trim($filters['recipient']) . '%';
+            }
+            if (!empty($filters['search'])) {
+                $term = '%' . trim($filters['search']) . '%';
+                $where[] = '(recipient LIKE ? OR recipient_name LIKE ? OR message LIKE ? OR subject LIKE ?)';
+                array_push($params, $term, $term, $term, $term);
+            }
+
+            $stmt = $db->prepare('SELECT COUNT(*) FROM notification_logs WHERE ' . implode(' AND ', $where));
+            $stmt->execute($params);
+            $count = $stmt->fetchColumn();
+            self::$lastLogsDataStatus = 'database';
+            return (int)$count;
+        } catch (\Throwable $e) {
+            error_log('NotificationManager::getFailedMessageCount error: ' . $e->getMessage());
+            self::$lastLogsDataStatus = 'query_error';
+            return null;
+        }
+    }
+
+    /**
      * Retry a single failed message
      */
     public static function retryMessage(int $logId): array

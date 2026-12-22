@@ -197,7 +197,7 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                                     </div>
                                 </td>
                                 <td style="text-align:center;">
-                                    <button type="button" onclick="window.dtDownloadCsv('/api/reports.php?action=export&amp;type=sales&amp;channel=<?= rawurlencode($code) ?>&amp;format=csv', 'dtbrand-sales-<?= htmlspecialchars($code, ENT_QUOTES, 'UTF-8') ?>.csv')" class="dt-btn dt-btn-pale" style="padding:4px 8px; font-size:0.72rem;">CSV</button>
+                                    <button type="button" onclick="window.dtDownloadCsv('/api/reports.php?action=export&amp;type=sales&amp;channel=<?= rawurlencode($code) ?>&amp;range=<?= rawurlencode($range) ?>&amp;format=csv', 'dtbrand-sales-<?= htmlspecialchars($code, ENT_QUOTES, 'UTF-8') ?>.csv')" class="dt-btn dt-btn-pale" style="padding:4px 8px; font-size:0.72rem;">CSV</button>
                                 </td>
                             </tr>
                             <?php endforeach; ?>

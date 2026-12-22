@@ -245,6 +245,36 @@ run_test("Sec55.2e: Notification actions reject malformed IDs, text, pagination,
         && $logIds['status'] === 400;
 });
 
+run_test("Sec55.2g: Failed notification API paginates beyond the first 100 records", function() {
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin']];
+    $setup = [
+        'CREATE TABLE notification_logs (id INTEGER PRIMARY KEY, channel TEXT, recipient TEXT, recipient_name TEXT, message TEXT, subject TEXT, status TEXT)',
+    ];
+    $rows = [];
+    for ($id = 1; $id <= 205; $id++) {
+        $rows[] = "($id, 'email', 'buyer$id@example.test', 'Buyer $id', 'Order update', 'Order update', 'failed')";
+    }
+    $setup[] = 'INSERT INTO notification_logs (id, channel, recipient, recipient_name, message, subject, status) VALUES ' . implode(',', $rows);
+
+    $pageOne = invoke_endpoint('api/notifications.php', $session, ['action' => 'failed', 'limit' => '100', 'offset' => '0'], [], [], $setup);
+    $pageTwo = invoke_endpoint('api/notifications.php', $session, ['action' => 'failed', 'limit' => '100', 'offset' => '100'], [], [], $setup);
+    $pageThree = invoke_endpoint('api/notifications.php', $session, ['action' => 'failed', 'limit' => '100', 'offset' => '200'], [], [], $setup);
+    return $pageOne['status'] === 200
+        && $pageTwo['status'] === 200
+        && $pageThree['status'] === 200
+        && ($pageOne['json']['total_count'] ?? 0) === 205
+        && ($pageOne['json']['offset'] ?? -1) === 0
+        && ($pageOne['json']['limit'] ?? 0) === 100
+        && ($pageOne['json']['has_more'] ?? false) === true
+        && count($pageOne['json']['failed_messages'] ?? []) === 100
+        && ($pageTwo['json']['offset'] ?? -1) === 100
+        && ($pageTwo['json']['has_more'] ?? false) === true
+        && count($pageTwo['json']['failed_messages'] ?? []) === 100
+        && ($pageThree['json']['offset'] ?? -1) === 200
+        && ($pageThree['json']['has_more'] ?? true) === false
+        && count($pageThree['json']['failed_messages'] ?? []) === 5;
+});
+
 run_test("Sec55.2f: Notification feed and mark-read are scoped to the signed-in admin recipient", function() {
     $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 2, 'role' => 'admin'], 'csrf_token' => 'test-csrf'];
     $setup = [
