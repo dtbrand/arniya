@@ -393,6 +393,16 @@ assertTest('Developer HMAC API accepts the Custom gateway exposed by its UI',
     ($apiCustomHmac['status'] ?? '') === 'success'
         && ($apiCustomHmac['data']['gateway'] ?? '') === 'custom'
         && str_contains((string)($apiCustomHmac['data']['headers_format'] ?? ''), 'X-Signature:'));
+$apiCashfreeHmacNewline = $invokeDeveloperApi([
+    'action' => 'hmac_test',
+    'gateway' => 'cashfree',
+    'payload' => '{}',
+    'secret' => 'cashfree_test_secret',
+    'timestamp' => "1712345678\n",
+]);
+assertTest('Developer HMAC API rejects Cashfree timestamps with trailing newline characters',
+    ($apiCashfreeHmacNewline['status'] ?? '') === 'error'
+        && str_contains((string)($apiCashfreeHmacNewline['message'] ?? ''), 'numeric Cashfree webhook timestamp'));
 $apiUnknownHmac = $invokeDeveloperApi([
     'action' => 'hmac_test',
     'gateway' => 'unknown',

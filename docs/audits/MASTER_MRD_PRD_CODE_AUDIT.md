@@ -2371,3 +2371,9 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - The shipping registry advertised `calculate` as its action default, but the route accepts `check_pincode` and requires a pincode. The public GET cURL command omitted those values and returned HTTP 400.
 - Generated examples now include required parameters only when safe scalar sample defaults are registered. Shipping metadata now matches the route and provides the sample pincode. Required-parameter endpoints without safe examples are not offered a cURL command.
 - Validation: Developer & API Admin suite (79/79), changed-file PHP syntax, Prettier, and `git diff --check`. No live shipping request or production data was used.
+
+## 353. Follow-up — reject trailing data in Cashfree HMAC timestamps
+
+- The Developer HMAC sandbox validated Cashfree timestamps with a pattern whose `$` anchor can match before a final newline in PHP. That could produce a header sample containing extra timestamp data.
+- Timestamp validation now uses an absolute end anchor. The API regression confirms a trailing newline is rejected as an invalid timestamp.
+- Validation: Developer & API Admin suite (80/80), changed-file PHP syntax, Prettier, and `git diff --check`; no webhook or provider request was sent.

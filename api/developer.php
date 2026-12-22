@@ -264,7 +264,7 @@ try {
                 echo json_encode(['status' => 'error', 'message' => 'Enter a test signing secret.'], JSON_UNESCAPED_SLASHES);
                 exit;
             }
-            if ($gateway === 'cashfree' && !preg_match('/^[0-9]{1,20}$/', $timestamp)) {
+            if ($gateway === 'cashfree' && !preg_match('/^[0-9]{1,20}$/D', $timestamp)) {
                 http_response_code(400);
                 echo json_encode(['status' => 'error', 'message' => 'Enter a numeric Cashfree webhook timestamp.'], JSON_UNESCAPED_SLASHES);
                 exit;
