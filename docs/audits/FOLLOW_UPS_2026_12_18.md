@@ -1271,3 +1271,9 @@
 - The client-return verification path fetched Cashfree payment details and checked the amount, but ignored the provider's `payment_currency` and passed a hardcoded `INR` value into the capture commit. A non-INR provider response could therefore be recorded as an INR capture if its numeric amount matched.
 - Cashfree API verification now reads the currency from the saved intent, requires the provider response currency to match it, and passes the verified currency through capture reconciliation. Missing, malformed, whitespace-padded, or different currencies fail closed. Added helper regressions for valid INR, USD, missing, and malformed values.
 - Validation: PaymentManager PHPUnit (20 tests/134 assertions), Payment Admin suite (198/198), PHP syntax for changed files, Prettier, and `git diff --check`; provider calls used no live credentials.
+
+## 533. Scan all Cashfree attempts for the saved successful payment
+
+- Cashfree's order-payment lookup returns transaction attempts for the order. Client-return verification stopped at the first `SUCCESS` row even if its amount or currency did not match the saved intent, so a later successful attempt matching the exact saved amount and currency could be missed.
+- Verification now scans successful attempts and accepts only one with the saved amount and currency; a supplied payment ID remains pinned to that exact attempt. Failed attempts, partial captures, malformed money values, and currency mismatches cannot satisfy the full payment intent.
+- Validation: PaymentManager PHPUnit (20 tests/142 assertions), full PHPUnit (289 tests/1,802 assertions), Payment Admin suite (198/198), Cashfree webhook integration (8/8), changed-file PHP syntax, Prettier, and `git diff --check`; no live provider or production data was used.

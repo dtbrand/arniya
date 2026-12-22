@@ -339,9 +339,36 @@ class PaymentManagerTest extends TestCase
         $this->assertFalse(PaymentManager::cashfreePaymentCurrencyMatchesSavedIntent(['payment_currency' => 'USD'], 'INR'));
         $this->assertFalse(PaymentManager::cashfreePaymentCurrencyMatchesSavedIntent([], 'INR'));
         $this->assertFalse(PaymentManager::cashfreePaymentCurrencyMatchesSavedIntent(['payment_currency' => "INR\n"], 'INR'));
+
+        $paymentList = [
+            ['cf_payment_id' => 'cf-failed', 'payment_status' => 'FAILED', 'payment_amount' => 2.00, 'payment_currency' => 'INR'],
+            ['cf_payment_id' => 'cf-partial', 'payment_status' => 'SUCCESS', 'payment_amount' => 1.00, 'payment_currency' => 'INR'],
+            ['cf_payment_id' => 'cf-full', 'payment_status' => 'SUCCESS', 'payment_amount' => 2.00, 'payment_currency' => 'INR'],
+        ];
+        $selectedPayment = PaymentManager::findCashfreePaymentMatchingSavedIntent($paymentList, '', 2.00, 'INR');
+        $this->assertTrue($selectedPayment['success']);
+        $this->assertSame('cf-full', $selectedPayment['payment']['cf_payment_id']);
+        $selectedAfterCurrencyMismatch = PaymentManager::findCashfreePaymentMatchingSavedIntent([
+            ['cf_payment_id' => 'cf-usd', 'payment_status' => 'SUCCESS', 'payment_amount' => 2.00, 'payment_currency' => 'USD'],
+            $paymentList[2],
+        ], '', 2.00, 'INR');
+        $this->assertTrue($selectedAfterCurrencyMismatch['success']);
+        $explicitPartialPayment = PaymentManager::findCashfreePaymentMatchingSavedIntent($paymentList, 'cf-partial', 2.00, 'INR');
+        $this->assertFalse($explicitPartialPayment['success']);
+        $this->assertSame('Cashfree payment amount mismatch.', $explicitPartialPayment['error']);
+        $malformedPayment = PaymentManager::findCashfreePaymentMatchingSavedIntent([
+            ['cf_payment_id' => 'cf-bad', 'payment_status' => 'SUCCESS', 'payment_amount' => '2.000', 'payment_currency' => 'INR'],
+        ], '', 2.00, 'INR');
+        $this->assertFalse($malformedPayment['success']);
+        $subPaisePayment = PaymentManager::findCashfreePaymentMatchingSavedIntent([
+            ['cf_payment_id' => 'cf-subpaise', 'payment_status' => 'SUCCESS', 'payment_amount' => 2.001, 'payment_currency' => 'INR'],
+        ], '', 2.00, 'INR');
+        $this->assertFalse($subPaisePayment['success']);
         $verifyEndpoint = (string)file_get_contents(__DIR__ . '/../../api/payment/verify.php');
+        $paymentManagerSource = (string)file_get_contents(__DIR__ . '/../../src/PaymentManager.php');
         $this->assertStringContainsString('$verifiedCurrency = strtoupper(trim((string)($cfCheck[\'payment_currency\'] ?? \'\')));', $verifyEndpoint);
         $this->assertStringContainsString("(float)\$cfCheck['payment_amount'], \$verifiedCurrency)", $verifyEndpoint);
+        $this->assertStringContainsString('findCashfreePaymentMatchingSavedIntent($payments, $cfPaymentId, $expectedAmount, $expectedCurrency)', $paymentManagerSource);
     }
 
     public function testVerifyRazorpayWebhookSignature(): void

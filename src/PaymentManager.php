@@ -404,6 +404,50 @@ class PaymentManager
             && $currency === $expected;
     }
 
+    /** Select a successful Cashfree transaction that matches this saved payment intent. */
+    public static function findCashfreePaymentMatchingSavedIntent(array $payments, string $expectedPaymentId, float $expectedAmount, string $expectedCurrency): array
+    {
+        if (!is_finite($expectedAmount) || $expectedAmount <= 0
+            || preg_match('/^[A-Z]{3}$/D', strtoupper(trim($expectedCurrency))) !== 1) {
+            return ['success' => false, 'error' => 'No valid saved Cashfree payment intent exists for this order.'];
+        }
+
+        $expectedPaise = (int)round($expectedAmount * 100);
+        $lastError = 'Cashfree payment not confirmed as SUCCESS.';
+        foreach ($payments as $payment) {
+            if (!is_array($payment) || !is_string($payment['payment_status'] ?? null)
+                || strtoupper($payment['payment_status']) !== 'SUCCESS') {
+                continue;
+            }
+
+            $paymentId = $payment['cf_payment_id'] ?? null;
+            if (!is_string($paymentId) || $paymentId === ''
+                || ($expectedPaymentId !== '' && !hash_equals($expectedPaymentId, $paymentId))) {
+                continue;
+            }
+
+            if (!self::cashfreePaymentCurrencyMatchesSavedIntent($payment, $expectedCurrency)) {
+                $lastError = 'Cashfree payment currency does not match the saved order.';
+                continue;
+            }
+
+            $rawAmount = $payment['payment_amount'] ?? null;
+            $amount = is_int($rawAmount) || is_float($rawAmount) || is_string($rawAmount) ? (float)$rawAmount : NAN;
+            if ((!is_int($rawAmount) && !is_float($rawAmount) && !is_string($rawAmount))
+                || (is_string($rawAmount) && (!preg_match('/^(?:0|[1-9][0-9]*)(?:\.[0-9]{1,2})?$/D', $rawAmount) || trim($rawAmount) !== $rawAmount))
+                || !is_numeric($rawAmount) || !is_finite($amount) || $amount <= 0
+                || abs($amount - round($amount, 2)) > 0.0000001
+                || (int)round($amount * 100) !== $expectedPaise) {
+                $lastError = 'Cashfree payment amount mismatch.';
+                continue;
+            }
+
+            return ['success' => true, 'payment' => $payment, 'amount' => $amount];
+        }
+
+        return ['success' => false, 'error' => $lastError];
+    }
+
     /**
      * Server-side verification of a Cashfree PG order payment via Cashfree /pg/orders/{order_id}/payments
      */
@@ -490,50 +534,35 @@ class PaymentManager
             return ['success' => false, 'verified' => false, 'error' => 'Invalid Cashfree verification response.'];
         }
 
-        foreach ($payments as $p) {
-            if (!is_array($p)) continue;
-            $status = strtoupper((string)($p['payment_status'] ?? ''));
-            $pid = (string)($p['cf_payment_id'] ?? '');
-            $amt = (float)($p['payment_amount'] ?? 0);
-            if ($status === 'SUCCESS' && ($cfPaymentId === '' || $pid === $cfPaymentId)) {
-                $currency = $p['payment_currency'] ?? null;
-                if (!is_string($currency) || !self::cashfreePaymentCurrencyMatchesSavedIntent($p, $expectedCurrency)) {
-                    return [
-                        'success' => false,
-                        'verified' => false,
-                        'error' => 'Cashfree payment currency does not match the saved order.'
-                    ];
-                }
-                if ((int)round($amt * 100) !== (int)round($expectedAmount * 100)) {
-                    return [
-                        'success'  => false,
-                        'verified' => false,
-                        'error'    => 'Cashfree payment amount mismatch.'
-                    ];
-                }
-                if (!self::verifyStoredCapture($orderNumber, 'cashfree', $lookupOrderId, $amt, $currency)
-                    && !self::verifyStoredDuplicateCapture($orderNumber, 'cashfree', $lookupOrderId, $amt, $currency)) {
-                    return [
-                        'success' => false,
-                        'verified' => false,
-                        'error' => 'Cashfree payment does not match the saved order.'
-                    ];
-                }
-                return [
-                    'success'       => true,
-                    'verified'      => true,
-                    'cf_payment_id' => $pid ?: $cfPaymentId,
-                    'payment_amount' => $amt,
-                    'payment_currency' => strtoupper(trim($currency)),
-                    'cf_order_id'    => $lookupOrderId
-                ];
-            }
+        $matchedPayment = self::findCashfreePaymentMatchingSavedIntent($payments, $cfPaymentId, $expectedAmount, $expectedCurrency);
+        if (empty($matchedPayment['success']) || !is_array($matchedPayment['payment'] ?? null)) {
+            return [
+                'success' => false,
+                'verified' => false,
+                'error' => $matchedPayment['error'] ?? 'Cashfree payment not confirmed as SUCCESS.'
+            ];
+        }
+
+        $payment = $matchedPayment['payment'];
+        $paymentId = (string)$payment['cf_payment_id'];
+        $amount = (float)$matchedPayment['amount'];
+        $currency = (string)$payment['payment_currency'];
+        if (!self::verifyStoredCapture($orderNumber, 'cashfree', $lookupOrderId, $amount, $currency)
+            && !self::verifyStoredDuplicateCapture($orderNumber, 'cashfree', $lookupOrderId, $amount, $currency)) {
+            return [
+                'success' => false,
+                'verified' => false,
+                'error' => 'Cashfree payment does not match the saved order.'
+            ];
         }
 
         return [
-            'success'  => false,
-            'verified' => false,
-            'error'    => 'Cashfree payment not confirmed as SUCCESS.'
+            'success' => true,
+            'verified' => true,
+            'cf_payment_id' => $paymentId,
+            'payment_amount' => $amount,
+            'payment_currency' => strtoupper(trim($currency)),
+            'cf_order_id' => $lookupOrderId
         ];
     }
 
