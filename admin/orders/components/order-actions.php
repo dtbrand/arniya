@@ -6,6 +6,22 @@ if (!is_file($__dtg)) {
     exit('Admin access guard is unavailable.');
 }
 require_once $__dtg;
+require_once __DIR__ . '/../../../src/Database.php';
+
+$preferredCourier = '';
+$statusSettingsPdo = \DTBrand\Database::getConnection();
+if ($statusSettingsPdo !== null && !\DTBrand\Database::isMockMode()) {
+    try {
+        $preferredCourierStmt = $statusSettingsPdo->prepare(
+            'SELECT `value` FROM settings WHERE key_name = ? LIMIT 1'
+        );
+        $preferredCourierStmt->execute(['default_courier']);
+        $preferredCourierValue = $preferredCourierStmt->fetchColumn();
+        $preferredCourier = is_string($preferredCourierValue) ? trim($preferredCourierValue) : '';
+    } catch (\Throwable $e) {
+        error_log('Preferred courier suggestion could not be loaded.');
+    }
+}
 
 /**
  * order-actions.php — Update Status, Cancel, Invoice & Packing Slip Popup Modals
@@ -102,6 +118,14 @@ require_once $__dtg;
                     </label>
                     <input type="text" id="modalTrackingInput" maxlength="100" placeholder="Enter carrier-issued AWB / tracking number" value="" class="dt-order-search-input" style="height:38px; border-radius:6px; border:1px solid #D4AF37; font-weight:750; padding:0 10px; width:100%; box-sizing:border-box;">
                 </div>
+            </div>
+
+            <div id="modalPreferredCourierNote" role="note" style="background:#FFFBEB;border:1px solid #FDE68A;border-radius:8px;padding:9px 12px;color:#713F12;font-size:11px;">
+                <?php if ($preferredCourier !== ''): ?>
+                    Preferred courier suggestion: <strong><?= htmlspecialchars($preferredCourier, ENT_QUOTES, 'UTF-8') ?></strong>. Confirm the carrier that actually issued the AWB; this app does not book shipments.
+                <?php else: ?>
+                    Enter the actual carrier after manual booking; this app does not book shipments.
+                <?php endif; ?>
             </div>
 
             <div role="note" style="background:#FFFBEB;border:1px solid #FDE68A;border-radius:8px;padding:9px 12px;color:#713F12;font-size:11px;">Saving a status does not send a WhatsApp message or change payment status.</div>

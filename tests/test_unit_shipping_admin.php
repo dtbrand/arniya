@@ -153,6 +153,12 @@ dt_assert("methods.php marks carrier test action unavailable without a live conn
 echo "\n4. Testing Internal Address Sheet Data Integrity...\n";
 
 $labelsContent = file_get_contents(__DIR__ . '/../admin/shipping/labels.php');
+$shippingSettingsContent = file_get_contents(__DIR__ . '/../admin/settings/shipping.php');
+$orderActionsContent = file_get_contents(__DIR__ . '/../admin/orders/components/order-actions.php');
+$carrierInputMatches = [];
+preg_match('/<input\b(?=[^>]*\bid="modalCarrierSelect")[^>]*>/s', $orderActionsContent, $carrierInputMatches);
+$carrierInputMarkup = $carrierInputMatches[0] ?? '';
+$carrierInputHasValue = $carrierInputMarkup !== '' && preg_match('/\bvalue\s*=/', $carrierInputMarkup) === 1;
 dt_assert("labels.php renders the saved dispatch origin through the shared settings loader",
     strpos($labelsContent, 'DispatchOriginSettings::load') !== false
         && strpos($labelsContent, 'htmlspecialchars($sellerAddress, ENT_QUOTES, \'UTF-8\')') !== false
@@ -190,6 +196,14 @@ $dispatchSettingsPdo->exec("INSERT INTO settings (key_name, value) VALUES
 $invalidPinDispatchOrigin = DispatchOriginSettings::load($dispatchSettingsPdo);
 dt_assert('An invalid saved PIN is omitted from the printed dispatch address',
     $invalidPinDispatchOrigin['address'] === 'Unit 8, Textile Market'
+);
+dt_assert('Preferred courier setting is shown only as an escaped admin suggestion, not as an actual booking',
+    str_contains($shippingSettingsContent, 'Preferred Courier Suggestion')
+        && str_contains($shippingSettingsContent, 'no shipment is booked automatically')
+        && str_contains($orderActionsContent, "execute(['default_courier'])")
+        && str_contains($orderActionsContent, 'htmlspecialchars($preferredCourier, ENT_QUOTES, \'UTF-8\')')
+        && str_contains($orderActionsContent, 'this app does not book shipments')
+        && !$carrierInputHasValue
 );
 dt_assert("labels.php identifies an internal sheet, not a carrier label",
     strpos($labelsContent, 'NOT A CARRIER LABEL') !== false

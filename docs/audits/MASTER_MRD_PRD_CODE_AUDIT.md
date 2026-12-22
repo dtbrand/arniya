@@ -2493,3 +2493,9 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - Shipping settings saved the warehouse street, city, state, and PIN, but the printable internal shipment address sheet read only `BUSINESS_ADDRESS` from the environment. Admin edits therefore did not appear on the sheet.
 - Added a shared dispatch-origin loader that reads the saved settings, formats the address, includes only a valid six-digit Indian PIN, and falls back to the environment address when no saved origin is available. The label continues to escape all displayed values and remains clearly identified as an internal address sheet, not a carrier label.
 - Validation: Shipping Admin suite (119/119), PHP syntax checks, PHPStan on the changed service and pages, PHP CS Fixer on the new service, and `git diff --check` passed. Fixtures used local SQLite data; no production settings or shipment data were read or modified.
+
+## 373. Follow-up — make the preferred courier setting visible without implying a booking
+
+- `default_courier` was editable in Shipping Settings but had no current consumer, while its label claimed it was printed on dispatch notices. This could make an admin setting appear saved and operational when it was not.
+- The setting is now described as an optional preference and shown as an escaped suggestion in the order-status dialog. The actual carrier field remains empty until staff enters the carrier that issued the AWB; neither the saved preference nor the dialog books a shipment.
+- Validation: Shipping Admin suite (120/120), order status regression suite, PHP syntax checks, PHPStan, and `git diff --check` passed. Tests use local fixtures; no shipment or carrier API was used.

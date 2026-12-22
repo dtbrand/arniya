@@ -85,8 +85,9 @@ echo dt_set_save_button(); ?>
                         <input type="text" class="adm-form-input" id="dtSet-warehouse_pincode" maxlength="6" value="<?= htmlspecialchars(dt_set('warehouse_pincode', '')) ?>">
                     </div>
                     <div class="adm-form-group">
-                        <label class="adm-form-label">Default Courier (printed on dispatch notices)</label>
-                        <input type="text" class="adm-form-input" id="dtSet-default_courier" placeholder="Not configured; no live carrier connector" value="<?= htmlspecialchars(dt_set('default_courier', '')) ?>">
+                        <label class="adm-form-label">Preferred Courier Suggestion</label>
+                        <input type="text" class="adm-form-input" id="dtSet-default_courier" maxlength="100" placeholder="Optional staff reference" value="<?= htmlspecialchars(dt_set('default_courier', '')) ?>">
+                        <small style="display:block; margin-top:5px; color:#64748B;">Shown as a suggestion in order status. The actual carrier and carrier-issued AWB must still be confirmed; no shipment is booked automatically.</small>
                     </div>
                 </div>
                 <?php echo dt_db_unavailable_banner('Shipping settings database unavailable'); ?>
