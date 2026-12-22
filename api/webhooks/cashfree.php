@@ -192,28 +192,66 @@ $paymentMethod = is_array($pmRaw) ? (string)(array_key_first($pmRaw) ?? 'cashfre
 if ($orderNumber !== '') {
     try {
         if (in_array($paymentStatus, ['SUCCESS', 'PAYMENT_SUCCESS_WEBHOOK', 'ORDER_PAID'], true)) {
-            if (!PaymentManager::verifyStoredCapture($orderNumber, 'cashfree', $cfOrderId, $amount, $currency)) {
-                error_log("Cashfree compatibility webhook rejected: order or amount mismatch for {$orderNumber}");
-                PaymentManager::updateWebhookEventStatus('cashfree', $eventId, 'FAILED');
-                http_response_code(202);
-                echo json_encode(['status' => 'error', 'message' => 'Payment does not match the saved order.']);
-                exit;
-            }
-            if (PaymentManager::recordTransaction([
-                'order_number'       => $orderNumber,
-                'gateway'            => 'cashfree',
-                'payment_method'     => $paymentMethod,
-                'amount'             => $amount,
-                'currency'           => $currency,
-                'status'             => 'captured',
-                'gateway_order_id'   => $cfOrderId,
-                'gateway_payment_id' => $cfPaymentId,
-                'gateway_event_id'   => $eventId,
-                'webhook_payload'    => $event,
-                'notes'              => "Cashfree webhook: {$paymentStatus}"
-            ]) <= 0) throw new RuntimeException('Payment transaction could not be recorded.');
-            if (!PaymentManager::markOrderPaidAndAdjustStock($orderNumber, 'cashfree', $cfPaymentId, $event)) {
-                throw new RuntimeException('Payment capture is recorded, but order payment and stock reconciliation failed.');
+            $ownsCaptureTransaction = !$db->inTransaction();
+            try {
+                if ($ownsCaptureTransaction) $db->beginTransaction();
+                $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
+                $lockClause = $driver === 'mysql' ? ' FOR UPDATE' : '';
+                $orderLock = $db->prepare('SELECT id FROM orders WHERE order_number = ? LIMIT 1' . $lockClause);
+                $orderLock->execute([$orderNumber]);
+                if (!$orderLock->fetchColumn()) throw new RuntimeException('Saved Cashfree order could not be locked.');
+
+                $storedOrderMatches = PaymentManager::verifyStoredCapture(
+                    $orderNumber,
+                    'cashfree',
+                    $cfOrderId,
+                    (float)$rawOrderAmount,
+                    $rawOrderCurrency
+                );
+                if (!$storedOrderMatches) {
+                    if ($ownsCaptureTransaction && $db->inTransaction()) $db->rollBack();
+                    error_log("Cashfree compatibility webhook rejected: saved order mismatch for {$orderNumber}");
+                    PaymentManager::updateWebhookEventStatus('cashfree', $eventId, 'FAILED');
+                    http_response_code(202);
+                    echo json_encode(['status' => 'error', 'message' => 'Cashfree order does not match the saved order.']);
+                    exit;
+                }
+
+                $captureMatchesOrder = PaymentManager::verifyStoredCapture($orderNumber, 'cashfree', $cfOrderId, $amount, $currency);
+                $otherCaptureStmt = $db->prepare("SELECT COUNT(*) FROM payment_transactions
+                    WHERE order_number = ? AND status = 'captured'
+                    AND (gateway <> 'cashfree' OR gateway_payment_id IS NULL OR gateway_payment_id = '' OR gateway_payment_id <> ?)");
+                $otherCaptureStmt->execute([$orderNumber, $cfPaymentId]);
+                $hasOtherCapture = (int)$otherCaptureStmt->fetchColumn() > 0;
+                $shouldSettleOrder = $captureMatchesOrder && !$hasOtherCapture;
+
+                $captureNotes = !$captureMatchesOrder
+                    ? 'Cashfree capture amount/currency mismatch; payment reconciliation review required.'
+                    : ($hasOtherCapture
+                        ? 'Multiple provider captures; payment reconciliation review required.'
+                        : "Cashfree webhook: {$paymentStatus}");
+                if (PaymentManager::recordTransaction([
+                    'order_number'       => $orderNumber,
+                    'gateway'            => 'cashfree',
+                    'payment_method'     => $paymentMethod,
+                    'amount'             => $amount,
+                    'currency'           => $currency,
+                    'status'             => 'captured',
+                    'gateway_order_id'   => $cfOrderId,
+                    'gateway_payment_id' => $cfPaymentId,
+                    'gateway_event_id'   => $eventId,
+                    'webhook_payload'    => $event,
+                    'notes'              => $captureNotes
+                ]) <= 0) throw new RuntimeException('Payment transaction could not be recorded.');
+                if ($shouldSettleOrder && !PaymentManager::markOrderPaidAndAdjustStock($orderNumber, 'cashfree', $cfPaymentId, $event)) {
+                    throw new RuntimeException('Payment capture is recorded, but order payment and stock reconciliation failed.');
+                }
+                if ($ownsCaptureTransaction && $db->inTransaction()) $db->commit();
+            } catch (\Throwable $captureError) {
+                if ($ownsCaptureTransaction && $db->inTransaction()) {
+                    try { $db->rollBack(); } catch (\Throwable $rollbackError) {}
+                }
+                throw $captureError;
             }
         } elseif (in_array($paymentStatus, ['FAILED', 'USER_DROPPED', 'ORDER_FAILED', 'ORDER_EXPIRED', 'PAYMENT_FAILED_WEBHOOK'], true)) {
             if (!PaymentManager::verifyStoredCapture($orderNumber, 'cashfree', $cfOrderId, (float)$rawOrderAmount, $rawOrderCurrency)) {

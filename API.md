@@ -69,13 +69,13 @@ private customer and operational reads require the appropriate session, owner, r
 
 ### Health & webhooks
 
-| Endpoint                                                         | Guard                                                              | Purpose                                                                                         |
-| ---------------------------------------------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
-| `api/health.php`, `api/db_health.php`                            | Admin; DB health is read-only                                      | Liveness + schema diagnostics                                                                   |
-| `api/webhooks/razorpay.php`                                      | HMAC-SHA256 vs `RAZORPAY_WEBHOOK_SECRET`, idempotent on event id   | Payment capture → stock decrement                                                               |
-| `api/webhooks/cashfree.php`, `api/payments/cashfree_webhook.php` | Raw-body HMAC-SHA256/Base64 signature; timestamp and replay ledger | Capture uses the signed payment amount/currency and matches the saved order and gateway attempt |
-| `api/webhooks/delhivery.php`, `bluedart.php`, `tci.php`          | Signature/secret verify                                            | Courier status ingest                                                                           |
-| `api/webhooks/whatsapp.php`                                      | Meta signature verify                                              | WhatsApp status ingest                                                                          |
+| Endpoint                                                         | Guard                                                              | Purpose                                                                                                                |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `api/health.php`, `api/db_health.php`                            | Admin; DB health is read-only                                      | Liveness + schema diagnostics                                                                                          |
+| `api/webhooks/razorpay.php`                                      | HMAC-SHA256 vs `RAZORPAY_WEBHOOK_SECRET`, idempotent on event id   | Payment capture → stock decrement                                                                                      |
+| `api/webhooks/cashfree.php`, `api/payments/cashfree_webhook.php` | Raw-body HMAC-SHA256/Base64 signature; timestamp and replay ledger | Matching capture settles once; mismatched or additional captures are recorded for reconciliation without stock changes |
+| `api/webhooks/delhivery.php`, `bluedart.php`, `tci.php`          | Signature/secret verify                                            | Courier status ingest                                                                                                  |
+| `api/webhooks/whatsapp.php`                                      | Meta signature verify                                              | WhatsApp status ingest                                                                                                 |
 
 ## Rate Limits (`api/auth/index.php`)
 

@@ -764,15 +764,22 @@ class PaymentManager
             $order = $orderStmt->fetch(PDO::FETCH_ASSOC);
             if (!$order || !in_array(strtolower((string)$order['payment_status']), ['pending', 'paid'], true)) return false;
 
-            $txStmt = $db->prepare("SELECT amount, currency FROM payment_transactions WHERE order_number = ? AND gateway = ? AND gateway_order_id = ? ORDER BY id DESC LIMIT 1");
+            $txStmt = $db->prepare("SELECT amount, currency FROM payment_transactions WHERE order_number = ? AND gateway = ? AND gateway_order_id = ? ORDER BY id DESC");
             $txStmt->execute([$orderNumber, $gateway, $gatewayOrderId]);
-            $transaction = $txStmt->fetch(PDO::FETCH_ASSOC);
-            if (!$transaction || strtoupper((string)($transaction['currency'] ?? 'INR')) !== 'INR') return false;
+            $transactions = $txStmt->fetchAll(PDO::FETCH_ASSOC);
+            if ($transactions === []) return false;
 
             $expectedPaise = (int)round((float)$order['total_amount'] * 100);
-            $ledgerPaise = (int)round((float)$transaction['amount'] * 100);
             $capturedPaise = (int)round($capturedAmount * 100);
-            return $expectedPaise > 0 && $ledgerPaise === $expectedPaise && $capturedPaise === $expectedPaise;
+            $savedOrderAttemptExists = false;
+            foreach ($transactions as $transaction) {
+                if (strtoupper((string)($transaction['currency'] ?? 'INR')) !== 'INR') continue;
+                if ((int)round((float)$transaction['amount'] * 100) === $expectedPaise) {
+                    $savedOrderAttemptExists = true;
+                    break;
+                }
+            }
+            return $expectedPaise > 0 && $savedOrderAttemptExists && $capturedPaise === $expectedPaise;
         } catch (\Throwable $e) {
             error_log('Stored payment capture verification failed: ' . $e->getMessage());
             return false;

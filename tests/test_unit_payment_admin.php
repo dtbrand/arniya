@@ -255,6 +255,9 @@ class PaymentAdminTestSuite
 
         $this->assert("Exact saved order and Razorpay capture are accepted", PaymentManager::verifyStoredCapture('TEST-PAY-1', 'razorpay', 'order_rzp_1', 2500.00, 'INR'));
         $this->assert("Capture amount mismatch is rejected", !PaymentManager::verifyStoredCapture('TEST-PAY-1', 'razorpay', 'order_rzp_1', 2499.00, 'INR'));
+        $db->exec("INSERT INTO payment_transactions VALUES (2, 'TEST-PAY-1', 'razorpay', 'order_rzp_1', 500.00, 'INR')");
+        $this->assert("Saved full-order attempt remains matchable after a partial capture is recorded", PaymentManager::verifyStoredCapture('TEST-PAY-1', 'razorpay', 'order_rzp_1', 2500.00, 'INR'));
+        $this->assert("Recorded partial capture cannot satisfy full-order capture verification", !PaymentManager::verifyStoredCapture('TEST-PAY-1', 'razorpay', 'order_rzp_1', 500.00, 'INR'));
         $this->assert("Unlinked gateway order ID is rejected", !PaymentManager::verifyStoredCapture('TEST-PAY-1', 'razorpay', 'order_other', 2500.00, 'INR'));
         $this->assert("Non-INR capture is rejected", !PaymentManager::verifyStoredCapture('TEST-PAY-1', 'razorpay', 'order_rzp_1', 2500.00, 'USD'));
         $db->exec("UPDATE orders SET total_amount = 2600.00 WHERE order_number = 'TEST-PAY-1'");

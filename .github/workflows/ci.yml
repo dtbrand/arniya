@@ -21,7 +21,7 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.2'
-          extensions: mbstring, intl, pdo_mysql, curl, gd
+          extensions: mbstring, intl, pdo_mysql, pdo_sqlite, curl, gd
           coverage: none
 
       - name: Validate Composer Configuration
@@ -41,6 +41,9 @@ jobs:
 
       - name: Run API Security Regression Suite
         run: php tests/test_unit_api_security_headers_uploads.php
+
+      - name: Run Cashfree Webhook Integration Regression Suite
+        run: php tests/test_cashfree_webhook_integration.php
 
       - name: Run Developer & API Admin Regression Suite
         run: php tests/test_unit_developer_admin.php

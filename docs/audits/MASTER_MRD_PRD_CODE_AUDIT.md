@@ -46,14 +46,14 @@ Operate a textile/ethnic fashion commerce business through one platform that ser
 
 ### 2.2 Customer and operator segments
 
-| Segment | Need | Product capability |
-| --- | --- | --- |
-| Retail shopper | Discover products, see retail price, buy small quantities, track orders | Storefront, search, product detail, cart, checkout, account, wishlist, tracking |
-| Retailer | Trade pricing and MOQ rules | Retailer portal, role-gated catalog/pricing, orders |
-| Wholesaler | Bulk pricing, business identity/KYC, credit visibility | Wholesale portal, CRM type, business fields, orders and ledger |
-| Reseller | Reseller pricing, referred customers, commission/wallet information | Reseller portal and customer CRM helpers |
-| Admin/operator | Maintain catalog, customers, orders, payments, shipping, content | Admin console and guarded APIs |
-| Finance/support | Reconcile transactions, refund, resolve delivery/customer issues | Payment/reconciliation, audit, order, notification, and shipping tools |
+| Segment         | Need                                                                    | Product capability                                                              |
+| --------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Retail shopper  | Discover products, see retail price, buy small quantities, track orders | Storefront, search, product detail, cart, checkout, account, wishlist, tracking |
+| Retailer        | Trade pricing and MOQ rules                                             | Retailer portal, role-gated catalog/pricing, orders                             |
+| Wholesaler      | Bulk pricing, business identity/KYC, credit visibility                  | Wholesale portal, CRM type, business fields, orders and ledger                  |
+| Reseller        | Reseller pricing, referred customers, commission/wallet information     | Reseller portal and customer CRM helpers                                        |
+| Admin/operator  | Maintain catalog, customers, orders, payments, shipping, content        | Admin console and guarded APIs                                                  |
+| Finance/support | Reconcile transactions, refund, resolve delivery/customer issues        | Payment/reconciliation, audit, order, notification, and shipping tools          |
 
 ### 2.3 Business objectives and measurable outcomes
 
@@ -76,24 +76,24 @@ Suggested launch KPIs: checkout completion rate; payment success and reconciliat
 
 ### 3.1 Core modules and expected behavior
 
-| Module | User capability | Required acceptance behavior |
-| --- | --- | --- |
-| Storefront/home | Browse campaigns, categories, curated products | Published content only; links work; responsive and keyboard usable |
-| Catalog/search | Filter/search products and categories | Server-side validation, stable pagination, truthful empty state, no hidden trade-price leakage |
-| Product detail | View media, sizes/variants, availability, role price | Variant selection affects SKU/stock/price correctly; unavailable variants cannot be ordered |
-| Account/auth | Register, sign in/out, recover password, address book | Rate limited, session regenerated, CSRF protected mutations, generic recovery response, ownership checks |
-| Cart/wishlist | Add/update/remove items, apply coupon, save products | Revalidate current stock/price/coupon server-side at checkout; idempotent mutations where retried |
-| Checkout/order | Select address/shipping/payment and place order | Transactional order + line snapshot; server-derived price and customer role; duplicate request safe |
-| Payments | UPI, Razorpay, Cashfree, COD, WhatsApp handoff | Provider signature verified; amount/currency/order match; webhook replay safe; payment and stock transaction atomic |
-| Inventory | Adjust stock and view ledger/low stock | Every adjustment has actor/reason/reference; concurrent checkout cannot oversell |
-| B2B/CRM | Create, classify, review KYC, manage notes/tags/segments | DB enum contract shared by UI/API/domain; KYC changes audited; permissions by role |
-| Order operations | Search, status, invoice, packing, shipment, return/refund | Legal state transitions only; actor/time/reason retained; refund reconciliation is explicit |
-| Shipping | Configure zones/rates/carriers and track events | Serviceability and charges deterministic; webhook authenticity and duplicate handling enforced |
-| Reviews | Submit and moderate reviews | Verified-purchase policy enforced; moderation history retained |
-| CMS/marketing | Manage banners, collections, coupons, SEO and campaigns | Publish/expiry validation; coupon limits and usage atomic; public output escaped |
-| Notifications/WhatsApp | Templates, leads, messages and delivery updates | Provider status is explicit; retry/dead-letter behavior observable; no fake “sent” status |
-| Admin/security | Manage staff, roles, sessions, audit | Deny by default; CSRF on every mutation; permission check server-side on each endpoint |
-| Reports/system | Business summaries, health, backups, feature flags | Production reports never blend mock data; health checks are read-only unless specifically protected |
+| Module                 | User capability                                           | Required acceptance behavior                                                                                        |
+| ---------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Storefront/home        | Browse campaigns, categories, curated products            | Published content only; links work; responsive and keyboard usable                                                  |
+| Catalog/search         | Filter/search products and categories                     | Server-side validation, stable pagination, truthful empty state, no hidden trade-price leakage                      |
+| Product detail         | View media, sizes/variants, availability, role price      | Variant selection affects SKU/stock/price correctly; unavailable variants cannot be ordered                         |
+| Account/auth           | Register, sign in/out, recover password, address book     | Rate limited, session regenerated, CSRF protected mutations, generic recovery response, ownership checks            |
+| Cart/wishlist          | Add/update/remove items, apply coupon, save products      | Revalidate current stock/price/coupon server-side at checkout; idempotent mutations where retried                   |
+| Checkout/order         | Select address/shipping/payment and place order           | Transactional order + line snapshot; server-derived price and customer role; duplicate request safe                 |
+| Payments               | UPI, Razorpay, Cashfree, COD, WhatsApp handoff            | Provider signature verified; amount/currency/order match; webhook replay safe; payment and stock transaction atomic |
+| Inventory              | Adjust stock and view ledger/low stock                    | Every adjustment has actor/reason/reference; concurrent checkout cannot oversell                                    |
+| B2B/CRM                | Create, classify, review KYC, manage notes/tags/segments  | DB enum contract shared by UI/API/domain; KYC changes audited; permissions by role                                  |
+| Order operations       | Search, status, invoice, packing, shipment, return/refund | Legal state transitions only; actor/time/reason retained; refund reconciliation is explicit                         |
+| Shipping               | Configure zones/rates/carriers and track events           | Serviceability and charges deterministic; webhook authenticity and duplicate handling enforced                      |
+| Reviews                | Submit and moderate reviews                               | Verified-purchase policy enforced; moderation history retained                                                      |
+| CMS/marketing          | Manage banners, collections, coupons, SEO and campaigns   | Publish/expiry validation; coupon limits and usage atomic; public output escaped                                    |
+| Notifications/WhatsApp | Templates, leads, messages and delivery updates           | Provider status is explicit; retry/dead-letter behavior observable; no fake “sent” status                           |
+| Admin/security         | Manage staff, roles, sessions, audit                      | Deny by default; CSRF on every mutation; permission check server-side on each endpoint                              |
+| Reports/system         | Business summaries, health, backups, feature flags        | Production reports never blend mock data; health checks are read-only unless specifically protected                 |
 
 ### 3.2 Roles and authorization model
 
@@ -186,13 +186,13 @@ Schema inputs include `database/schema.sql`, `database/arniya_master_production.
 28. **Address API empty/error states clarified:** address list reads now return 404 for a missing customer and 503 when the database read cannot be confirmed. Successful address writes return `addresses: null` with an explicit status if the post-write list refresh fails, instead of claiming the saved list is empty.
 29. **Customer and B2B address APIs share read-state handling:** storefront account and retailer/reseller/wholesale endpoints now expose address-list failures as unavailable, and successful writes distinguish their saved result from a failed follow-up list refresh.
 30. **Customer-owned address defaults and deletion are integrity-checked:** self-service writes now verify address ownership, reject invalid types, use the existing `address_type`/`is_default` schema instead of the nonexistent `is_billing_default` column, and run updates/deletions in transactions with post-write checks.
-5. **Stale account sessions fixed for B2B portals:** portal PHP entry points now require a live active customer row before rendering account data and clear sessions for missing/inactive accounts. The legacy session endpoint refreshes profile/role data from the database and clears pending, suspended, missing, or unavailable accounts. Verification: active and pending SQLite-backed session endpoint checks behaved as expected.
-6. **Trade price and customer access fixed for stale sessions:** product, search, wishlist, media-download APIs, and server-rendered storefront/catalog/cart/checkout pages resolve pricing role from a live active database row. Checkout now refuses an inactive signed-in account instead of silently assigning its order to that customer ID. Order history/details, payment initialization/verification, UPI status, return requests, profile/address routes, auth status responses, and the shared B2B role guard require a verified active customer for account actions. Database outages now clear page-rendered customer sessions and return 503 from the shared guard instead of authorizing from stale session data. Pending, suspended, missing, and unavailable accounts receive customer-level pricing or are denied account-specific access. API security suite: 133/133 passed; B2B authorization suite passed; direct SQLite identity checks passed.
-7. **Public test script blocked:** `test_master_spec.php` now returns 404 outside CLI; `.htaccess` also blocks spec/reset/direct-install scripts. Verify the production Apache rewrite configuration applies the root `.htaccess` rules.
-8. **README/API docs stale content corrected:** repository clone URL and `Shared/` description corrected; old rate limiter bug text replaced with current implementation detail.
-9. **Error concealment needs review:** several domain services catch database exceptions and return empty arrays/null. Add structured internal logging and an operator-visible degraded state so “no records” cannot hide “query failed.”
-10. **CORS/CSP and inline scripts:** API responses now use a restrictive no-content CSP; the former inline allowances were unnecessary on JSON/download responses. Root HTML documents still need a page-level CSP policy using nonces/hashes or external assets. Provider webhook endpoints do not include the shared browser CORS bootstrap; keep their server-to-server signature verification as the access control.
-11. **Payment/security path review:** source contains Razorpay/Cashfree signature helpers and stock-adjustment logic, but this audit did not execute real provider callback flows. Verify HMAC/base64 canonical input, timestamp/replay policy, currency/amount/order matching, transaction isolation, and repeated-event behavior against official test payloads.
+31. **Stale account sessions fixed for B2B portals:** portal PHP entry points now require a live active customer row before rendering account data and clear sessions for missing/inactive accounts. The legacy session endpoint refreshes profile/role data from the database and clears pending, suspended, missing, or unavailable accounts. Verification: active and pending SQLite-backed session endpoint checks behaved as expected.
+32. **Trade price and customer access fixed for stale sessions:** product, search, wishlist, media-download APIs, and server-rendered storefront/catalog/cart/checkout pages resolve pricing role from a live active database row. Checkout now refuses an inactive signed-in account instead of silently assigning its order to that customer ID. Order history/details, payment initialization/verification, UPI status, return requests, profile/address routes, auth status responses, and the shared B2B role guard require a verified active customer for account actions. Database outages now clear page-rendered customer sessions and return 503 from the shared guard instead of authorizing from stale session data. Pending, suspended, missing, and unavailable accounts receive customer-level pricing or are denied account-specific access. API security suite: 133/133 passed; B2B authorization suite passed; direct SQLite identity checks passed.
+33. **Public test script blocked:** `test_master_spec.php` now returns 404 outside CLI; `.htaccess` also blocks spec/reset/direct-install scripts. Verify the production Apache rewrite configuration applies the root `.htaccess` rules.
+34. **README/API docs stale content corrected:** repository clone URL and `Shared/` description corrected; old rate limiter bug text replaced with current implementation detail.
+35. **Error concealment needs review:** several domain services catch database exceptions and return empty arrays/null. Add structured internal logging and an operator-visible degraded state so “no records” cannot hide “query failed.”
+36. **CORS/CSP and inline scripts:** API responses now use a restrictive no-content CSP; the former inline allowances were unnecessary on JSON/download responses. Root HTML documents still need a page-level CSP policy using nonces/hashes or external assets. Provider webhook endpoints do not include the shared browser CORS bootstrap; keep their server-to-server signature verification as the access control.
+37. **Payment/security path review:** source contains Razorpay/Cashfree signature helpers and stock-adjustment logic, but this audit did not execute real provider callback flows. Verify HMAC/base64 canonical input, timestamp/replay policy, currency/amount/order matching, transaction isolation, and repeated-event behavior against official test payloads.
 
 ### P2 — maintainability and quality
 
@@ -223,17 +223,17 @@ The repository has 78 JS and 63 CSS files; source lint does not prove each butto
 
 ## 7. Database and integration release matrix
 
-| Area | Required staging evidence |
-| --- | --- |
+| Area               | Required staging evidence                                                                                                             |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
 | Install/migrations | Fresh DB migration; repeat migration; upgrade from scrubbed production schema; backup/restore; no public installer after provisioning |
-| Auth/roles | Anonymous/customer/admin/each B2B role; cross-account IDOR attempts; rate limit; password reset; session regeneration |
-| Catalog/pricing | Retail/trade price matrix; invalid role tampering; size/color/variant stock; price changes during cart dwell |
-| Checkout | Duplicate idempotency key, concurrent last-unit purchase, coupon limits, address/serviceability, tax/shipping rounding |
-| Payments | Provider sandbox create/return/webhook; wrong signature, wrong amount/currency/order, repeated event, timeout, refund, reconciliation |
-| Shipping | Valid/invalid pincode; label/tracking; bad signature; duplicate/out-of-order webhook; cancellation/return |
-| Admin | Every create/edit/delete/bulk/export control, role matrix, CSRF, audit actor/time, empty/error states |
-| Data/privacy | PII access boundary, logs do not leak secrets, upload/download authorization, account retention/deletion process |
-| UX | Mobile/tablet/desktop, keyboard-only, screen reader names, contrast, reduced motion, broken image/font/network states |
+| Auth/roles         | Anonymous/customer/admin/each B2B role; cross-account IDOR attempts; rate limit; password reset; session regeneration                 |
+| Catalog/pricing    | Retail/trade price matrix; invalid role tampering; size/color/variant stock; price changes during cart dwell                          |
+| Checkout           | Duplicate idempotency key, concurrent last-unit purchase, coupon limits, address/serviceability, tax/shipping rounding                |
+| Payments           | Provider sandbox create/return/webhook; wrong signature, wrong amount/currency/order, repeated event, timeout, refund, reconciliation |
+| Shipping           | Valid/invalid pincode; label/tracking; bad signature; duplicate/out-of-order webhook; cancellation/return                             |
+| Admin              | Every create/edit/delete/bulk/export control, role matrix, CSRF, audit actor/time, empty/error states                                 |
+| Data/privacy       | PII access boundary, logs do not leak secrets, upload/download authorization, account retention/deletion process                      |
+| UX                 | Mobile/tablet/desktop, keyboard-only, screen reader names, contrast, reduced motion, broken image/font/network states                 |
 
 ## 8. Recommended delivery plan
 
@@ -2307,3 +2307,10 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - The FTPS helper could include untracked files under selected deploy directories and followed file symlinks. A local secret or test artifact could therefore enter the upload manifest.
 - Deployment manifests now contain only Git-tracked regular files whose resolved path stays inside the repository. Added a regression test and a CI step for tracked/untracked and symlink cases.
 - Validation: deployment manifest safety test, Python syntax compilation, deployment dry run, changed workflow formatting, and `git diff --check` pass. No production upload was attempted because FTPS credentials are not configured.
+
+## 343. Follow-up — preserve and reconcile signed partial Cashfree captures
+
+- The real Cashfree endpoint previously rejected a correlated partial capture without retaining its signed payment evidence and returned HTTP 202, causing provider retries without changing the result.
+- The endpoint now records correlated capture evidence and acknowledges it after durable storage. It keeps the order pending and stock unchanged for mismatched amounts/currencies or any additional capture from this or another gateway; payment reconciliation surfaces the unpaid capture for operator review. The saved order check still finds the original full-order attempt after partial rows are added. Storage failures remain retryable.
+- Added a loopback endpoint regression with temporary SQLite data for partial and follow-up captures, cross-gateway capture, full capture, payment reconciliation, and replay. Candidate Quality runs the integration suite with SQLite enabled.
+- Validation: Cashfree webhook integration suite (6/6), Payment Admin suite (198/198), API Security suite (388/388), full PHPUnit (289 tests / 1,783 assertions), PHP syntax checks, Prettier, and `git diff --check` pass. No live provider or production records were accessed.
