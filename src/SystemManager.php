@@ -1647,16 +1647,77 @@ class SystemManager
     }
 
     /**
-     * Render the luxury public maintenance splash page
+     * Resolve current General Store Settings first, with the older system keys as fallbacks.
+     * @param array<string, mixed> $settings
+     * @return array{title:string,phone:string,whatsapp_display:string,whatsapp_target:string}
+     */
+    public static function resolveMaintenanceSplashSettings(array $settings): array
+    {
+        $title = '';
+        foreach (['store_title', 'site_name', 'app_name'] as $key) {
+            $candidate = $settings[$key] ?? '';
+            if (is_scalar($candidate) && trim((string)$candidate) !== '') {
+                $title = trim((string)$candidate);
+                break;
+            }
+        }
+        if ($title === '') {
+            $title = "DT Brand's (Jai Hanuman Tex)";
+        }
+
+        $phone = null;
+        foreach (['support_phone', 'store_phone'] as $key) {
+            if (array_key_exists($key, $settings)) {
+                $candidate = $settings[$key];
+                $phone = is_scalar($candidate) ? trim((string)$candidate) : '';
+                break;
+            }
+        }
+        if ($phone === null) {
+            $phone = '+91 70463 63528';
+        } elseif ($phone === '') {
+            $phone = 'Not recorded';
+        }
+
+        $whatsapp = '';
+        foreach (['contact_whatsapp_hotline', 'whatsapp_number', 'store_whatsapp'] as $key) {
+            $candidate = $settings[$key] ?? '';
+            if (!is_scalar($candidate)) {
+                continue;
+            }
+            $candidate = trim((string)$candidate);
+            $digits = preg_replace('/[^0-9]/', '', $candidate) ?? '';
+            if ($digits !== '') {
+                $whatsapp = $candidate;
+                break;
+            }
+        }
+        if ($whatsapp === '') {
+            $whatsapp = '917046363528';
+        }
+        $whatsappTarget = preg_replace('/[^0-9]/', '', $whatsapp) ?? '917046363528';
+
+        return [
+            'title' => $title,
+            'phone' => $phone,
+            'whatsapp_display' => $whatsapp,
+            'whatsapp_target' => $whatsappTarget !== '' ? $whatsappTarget : '917046363528'
+        ];
+    }
+
+    /**
+     * Render the luxury public maintenance splash page.
      */
     public function renderMaintenanceSplash(): void
     {
         http_response_code(503);
         header('Retry-After: 3600');
-        $msg = htmlspecialchars($this->getSetting('maintenance_message', 'We are currently performing scheduled platform enhancements.'));
-        $phone = htmlspecialchars($this->getSetting('store_phone', '+91 70463 63528'));
-        $wa = htmlspecialchars($this->getSetting('store_whatsapp', '917046363528'));
-        $appName = htmlspecialchars($this->getSetting('app_name', "DT Brand's &amp; Jai Hanuman Tex"));
+        $publicSettings = self::resolveMaintenanceSplashSettings($this->getSettings());
+        $escape = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $msg = $escape($this->getSetting('maintenance_message', 'We are currently performing scheduled platform enhancements.') ?? '');
+        $phone = $escape($publicSettings['phone']);
+        $wa = $publicSettings['whatsapp_target'];
+        $appName = $escape($publicSettings['title']);
 
         echo <<<HTML
 <!DOCTYPE html>
@@ -1748,7 +1809,7 @@ class SystemManager
         </div>
         <h1 class="dt-maint-title">{$appName}</h1>
         <p class="dt-maint-desc">{$msg}</p>
-        <a href="https://wa.me/{$wa}?text=Hello%20DT%20Brand%20Concierge,%20I%20need%20assistance%20during%20maintenance" target="_blank" class="dt-btn-emerald">
+        <a href="https://wa.me/{$wa}?text=Hello%20DT%20Brand%20Concierge,%20I%20need%20assistance%20during%20maintenance" target="_blank" rel="noopener noreferrer" class="dt-btn-emerald">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
             <span>Connect on Master WhatsApp</span>
         </a>
