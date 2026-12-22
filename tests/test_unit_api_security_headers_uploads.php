@@ -2654,6 +2654,35 @@ run_test("Sec55.4t1: Payment verification rejects non-POST methods", function() 
     return $res['status'] === 405 && ($res['json']['error'] ?? '') === 'method_not_allowed';
 });
 
+run_test("Sec55.4t2: Direct UPI UTR submission locks the order and rejects cancelled orders", function() {
+    $csrf = 'test-direct-upi-submit-csrf';
+    $admin = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin'], 'csrf_token' => $csrf];
+    $fixture = static function (string $fulfillmentStatus) use ($csrf, $admin): array {
+        $setup = [
+            'CREATE TABLE orders (id INTEGER PRIMARY KEY, order_number TEXT, customer_id INTEGER, customer_phone TEXT, payment_status TEXT, payment_method TEXT, payment_gateway TEXT, gateway_payment_id TEXT, fulfillment_status TEXT, order_status TEXT, status TEXT)',
+            'CREATE TABLE payment_transactions (id INTEGER PRIMARY KEY, order_number TEXT, gateway TEXT, status TEXT, utr_reference TEXT, notes TEXT, updated_at TEXT)',
+            "INSERT INTO orders VALUES (1, 'ORDER-UPI-SUBMIT', 0, '9876543210', 'pending', 'direct_upi', NULL, NULL, '{$fulfillmentStatus}', '{$fulfillmentStatus}', '{$fulfillmentStatus}')",
+            "INSERT INTO payment_transactions VALUES (10, 'ORDER-UPI-SUBMIT', 'direct_upi', 'pending', NULL, '', datetime('now'))",
+        ];
+        return invoke_endpoint('api/payment/verify.php', $admin, [], [
+            'gateway' => 'direct_upi', 'order_number' => 'ORDER-UPI-SUBMIT', 'utr_reference' => '123456789012', 'csrf_token' => $csrf,
+        ], [], $setup, 'SELECT o.fulfillment_status, p.status AS transaction_status, p.utr_reference FROM orders o JOIN payment_transactions p ON p.order_number = o.order_number', false, true);
+    };
+    $cancelled = $fixture('cancelled');
+    $cancelledRow = $cancelled['inspect'][0] ?? [];
+    $pending = $fixture('processing');
+    $pendingRow = $pending['inspect'][0] ?? [];
+    return $cancelled['status'] === 409
+        && ($cancelledRow['fulfillment_status'] ?? '') === 'cancelled'
+        && ($cancelledRow['transaction_status'] ?? '') === 'pending'
+        && ($cancelledRow['utr_reference'] ?? null) === null
+        && $pending['status'] === 200
+        && ($pending['json']['success'] ?? false) === true
+        && ($pendingRow['fulfillment_status'] ?? '') === 'processing'
+        && ($pendingRow['transaction_status'] ?? '') === 'authorized'
+        && ($pendingRow['utr_reference'] ?? '') === '123456789012';
+});
+
 run_test("Sec55.4u: Manual UPI payment verification requires CSRF for admins", function() {
     $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 2, 'role' => 'admin']];
     $res = invoke_endpoint('api/payments/upi_verify.php', $session, [], ['order_number' => 'ORD-1', 'utr_reference' => '123456789012']);
@@ -2871,6 +2900,85 @@ run_test("Sec55.4u7: Cancelled UPI orders preserve stock and explicitly require 
             || (int)($row['audit_count'] ?? -1) !== 1) return false;
     }
     return true;
+});
+
+run_test("Sec55.4u8: UPI evidence rejection cancels the unpaid order, releases stock, and commits an admin audit atomically", function() use ($manualUpiSchemaSql) {
+    $csrf = 'test-manual-upi-csrf';
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'name' => 'Test Owner', 'role' => 'super_admin'], 'csrf_token' => $csrf];
+    $auditSchema = 'CREATE TABLE audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, correlation_id TEXT NULL, user_id INTEGER NULL, user_name TEXT DEFAULT \'system\', actor_role TEXT DEFAULT \'admin\', action TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, old_values TEXT NULL, new_values TEXT NULL, status TEXT NOT NULL DEFAULT \'success\', details TEXT NULL, ip_address TEXT NULL, user_agent TEXT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP)';
+    $inspection = "SELECT o.payment_status, o.fulfillment_status, o.order_status, o.stock_decremented, o.notes, p.status AS transaction_status, p.utr_reference, pr.stock_qty, (SELECT COUNT(*) FROM inventory_ledger WHERE reference_id = 'ORD-UPI-1' AND movement_type = 'order_cancellation') AS release_count, (SELECT COUNT(*) FROM audit_logs WHERE action = 'upi_payment_evidence_rejected_order_cancelled') AS success_audit_count, (SELECT COUNT(*) FROM audit_logs WHERE action = 'upi_payment_evidence_rejection_failed') AS warning_audit_count FROM orders o JOIN payment_transactions p ON p.order_number = o.order_number JOIN products pr ON pr.id = 20 WHERE o.order_number = 'ORD-UPI-1'";
+    $admin = ['csrf_token' => $csrf, 'admin_logged_in' => true, 'admin_user' => ['id' => 1, 'name' => 'Test Owner', 'role' => 'super_admin']];
+    $payload = ['transaction_id' => '50', 'order_number' => 'ORD-UPI-1', 'utr_reference' => '123456789012', 'reason' => 'UTR not found in bank statement', 'csrf_token' => $csrf];
+    $requestFixture = static function (array $extraSetup = []) use ($manualUpiSchemaSql, $auditSchema, $admin, $payload, $inspection): array {
+        $setup = array_merge($manualUpiSchemaSql, [
+            $auditSchema,
+            "UPDATE orders SET stock_decremented = 1, notes = '[stock_reserved]' WHERE order_number = 'ORD-UPI-1'",
+            'UPDATE products SET stock_qty = 8 WHERE id = 20',
+            "INSERT INTO payment_transactions (id,order_number,gateway,payment_method,amount,currency,status,utr_reference,notes) VALUES (50,'ORD-UPI-1','direct_upi','upi',100,'INR','pending','123456789012','Customer-submitted UTR')",
+        ], $extraSetup);
+        return invoke_endpoint('api/payments/upi_reject.php', $admin, [], $payload, [], $setup, $inspection, false, true);
+    };
+
+    $unauthorized = invoke_endpoint('api/payments/upi_reject.php', null, [], $payload);
+    $missingCsrf = invoke_endpoint('api/payments/upi_reject.php', $admin, [], array_diff_key($payload, ['csrf_token' => true]));
+    $invalidReason = invoke_endpoint('api/payments/upi_reject.php', $admin, [], array_merge($payload, ['reason' => 'bad']));
+    if ($unauthorized['status'] !== 401 || $missingCsrf['status'] !== 403 || $invalidReason['status'] !== 400) return false;
+
+    $success = $requestFixture();
+    $successRow = $success['inspect'][0] ?? [];
+    if ($success['status'] !== 200 || ($success['json']['success'] ?? false) !== true
+        || ($successRow['payment_status'] ?? '') !== 'pending'
+        || ($successRow['fulfillment_status'] ?? '') !== 'cancelled'
+        || ($successRow['order_status'] ?? '') !== 'cancelled'
+        || ($successRow['transaction_status'] ?? '') !== 'failed'
+        || ($successRow['utr_reference'] ?? '') !== '123456789012'
+        || (int)($successRow['stock_qty'] ?? -1) !== 10
+        || (int)($successRow['stock_decremented'] ?? -1) !== 0
+        || !str_contains((string)($successRow['notes'] ?? ''), '[stock_released]')
+        || (int)($successRow['release_count'] ?? 0) !== 1
+        || (int)($successRow['success_audit_count'] ?? 0) !== 1) return false;
+
+    $legacyUnpaid = $requestFixture(["UPDATE orders SET payment_status = 'unpaid' WHERE order_number = 'ORD-UPI-1'"]);
+    $legacyUnpaidRow = $legacyUnpaid['inspect'][0] ?? [];
+    if ($legacyUnpaid['status'] !== 200 || ($legacyUnpaid['json']['success'] ?? false) !== true
+        || ($legacyUnpaidRow['payment_status'] ?? '') !== 'unpaid'
+        || ($legacyUnpaidRow['fulfillment_status'] ?? '') !== 'cancelled'
+        || ($legacyUnpaidRow['transaction_status'] ?? '') !== 'failed'
+        || (int)($legacyUnpaidRow['stock_qty'] ?? -1) !== 10
+        || (int)($legacyUnpaidRow['success_audit_count'] ?? 0) !== 1) return false;
+
+    $stockFailure = $requestFixture(["CREATE TRIGGER reject_upi_rejection_release BEFORE INSERT ON inventory_ledger BEGIN SELECT RAISE(FAIL, 'inventory release ledger rejected'); END"]);
+    $failureRow = $stockFailure['inspect'][0] ?? [];
+    return $stockFailure['status'] === 503
+        && ($stockFailure['json']['reconciliation_required'] ?? false) === true
+        && ($failureRow['payment_status'] ?? '') === 'pending'
+        && ($failureRow['fulfillment_status'] ?? '') === 'processing'
+        && ($failureRow['transaction_status'] ?? '') === 'pending'
+        && (int)($failureRow['stock_qty'] ?? -1) === 8
+        && (int)($failureRow['stock_decremented'] ?? -1) === 1
+        && (int)($failureRow['release_count'] ?? 0) === 0
+        && (int)($failureRow['success_audit_count'] ?? 0) === 0
+        && (int)($failureRow['warning_audit_count'] ?? 0) === 1;
+});
+
+run_test("Sec55.4u9: Legacy unpaid Direct UPI orders can be approved against their exact INR UTR", function() use ($manualUpiSchemaSql) {
+    $csrf = 'test-manual-upi-csrf';
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'name' => 'Test Owner', 'role' => 'super_admin'], 'csrf_token' => $csrf];
+    $setup = array_merge($manualUpiSchemaSql, [
+        "UPDATE orders SET payment_status = 'unpaid' WHERE order_number = 'ORD-UPI-1'",
+        "INSERT INTO payment_transactions (id,order_number,gateway,payment_method,amount,currency,status,utr_reference,notes) VALUES (50,'ORD-UPI-1','direct_upi','upi',100,'INR','pending','123456789012','Customer-submitted UTR')",
+    ]);
+    $inspect = "SELECT o.payment_status, p.status AS transaction_status, pr.stock_qty, (SELECT COUNT(*) FROM inventory_ledger WHERE reference_id = 'ORD-UPI-1') AS inventory_count, (SELECT COUNT(*) FROM audit_logs WHERE action = 'manual_upi_payment_verified') AS audit_count FROM orders o JOIN payment_transactions p ON p.order_number = o.order_number JOIN products pr ON pr.id = 20 WHERE o.order_number = 'ORD-UPI-1'";
+    $res = invoke_endpoint('api/payments/upi_verify.php', $session, [], [
+        'order_number' => 'ORD-UPI-1', 'utr_reference' => '123456789012', 'transaction_id' => '50', 'csrf_token' => $csrf,
+    ], [], $setup, $inspect, false, true);
+    $row = $res['inspect'][0] ?? [];
+    return $res['status'] === 200 && ($res['json']['success'] ?? false) === true
+        && ($row['payment_status'] ?? '') === 'paid'
+        && ($row['transaction_status'] ?? '') === 'captured'
+        && (int)($row['stock_qty'] ?? -1) === 8
+        && (int)($row['inventory_count'] ?? 0) === 1
+        && (int)($row['audit_count'] ?? 0) === 1;
 });
 
 run_test("Sec55.4v: UPI status polling is owner-gated and cannot mark orders paid", function() {

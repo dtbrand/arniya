@@ -197,9 +197,36 @@ try {
                 exit;
             }
 
+            // Take the order lock before touching its payment transaction.
+            // Cancellation and admin review use the same lock order, so a
+            // customer cannot attach evidence after an order is cancelled.
+            $db->beginTransaction();
+            $lockSuffix = $db->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+            $lockedOrderStmt = $db->prepare('SELECT * FROM orders WHERE order_number = ? LIMIT 1' . $lockSuffix);
+            $lockedOrderStmt->execute([$orderNumber]);
+            $lockedOrder = $lockedOrderStmt->fetch(\PDO::FETCH_ASSOC);
+            $lockedStatuses = array_map(
+                static fn(string $field): string => strtolower(trim((string)($lockedOrder[$field] ?? ''))),
+                ['fulfillment_status', 'order_status', 'status']
+            );
+            if (!$lockedOrder || in_array('cancelled', $lockedStatuses, true)) {
+                $db->rollBack();
+                http_response_code(409);
+                echo json_encode(['success' => false, 'error' => 'This order is cancelled and cannot accept a UPI reference.']);
+                exit;
+            }
+            if (strtolower(trim((string)($lockedOrder['payment_status'] ?? ''))) !== 'pending'
+                || !in_array(strtolower(trim((string)($lockedOrder['payment_method'] ?? ''))), ['direct_upi', 'upi'], true)) {
+                $db->rollBack();
+                http_response_code(409);
+                echo json_encode(['success' => false, 'error' => 'This order is not awaiting a Direct UPI payment reference.']);
+                exit;
+            }
+
             $utrCheck = $db->prepare("SELECT order_number FROM payment_transactions WHERE utr_reference = ? AND order_number <> ? AND status <> 'failed' LIMIT 1");
             $utrCheck->execute([$utr, $orderNumber]);
             if ($utrCheck->fetchColumn()) {
+                if ($db->inTransaction()) $db->rollBack();
                 http_response_code(409);
                 echo json_encode(['success' => false, 'error' => 'This UTR reference has already been submitted for another order.']);
                 exit;
@@ -210,6 +237,7 @@ try {
                 $pendingTx->execute([$orderNumber]);
                 $pendingTxId = (int)$pendingTx->fetchColumn();
                 if ($pendingTxId <= 0) {
+                    if ($db->inTransaction()) $db->rollBack();
                     http_response_code(409);
                     echo json_encode(['success' => false, 'error' => 'No pending Direct UPI payment attempt exists for this order.']);
                     exit;
@@ -223,6 +251,7 @@ try {
                     $stmt->execute([':utr' => $utr, ':id' => $pendingTxId, ':ord' => $orderNumber]);
                 } catch (\Throwable $utrWriteError) {
                     if ((string)$utrWriteError->getCode() === '23000') {
+                        if ($db->inTransaction()) $db->rollBack();
                         http_response_code(409);
                         echo json_encode(['success' => false, 'error' => 'This UTR reference has already been submitted for another payment.']);
                         exit;
@@ -230,6 +259,7 @@ try {
                     throw $utrWriteError;
                 }
                 if ($stmt->rowCount() < 1) {
+                    if ($db->inTransaction()) $db->rollBack();
                     http_response_code(409);
                     echo json_encode(['success' => false, 'error' => 'No pending Direct UPI payment attempt exists for this order.']);
                     exit;
@@ -244,6 +274,7 @@ try {
                     // The transaction ledger remains authoritative on older
                     // installations that have not added orders.payment_utr.
                 }
+                $db->commit();
             }
 
             echo json_encode([
@@ -314,6 +345,9 @@ try {
             echo json_encode(['success' => false, 'error' => 'Unsupported payment verification gateway: ' . $gateway]);
     }
 } catch (\Throwable $e) {
+    if (isset($db) && $db instanceof \PDO && $db->inTransaction()) {
+        try { $db->rollBack(); } catch (\Throwable $rollbackError) {}
+    }
     error_log('Payment verification API failure: ' . $e->getMessage());
     http_response_code(500);
     echo json_encode(['success' => false, 'error' => 'Payment verification could not be completed. Please contact support if payment was deducted.']);

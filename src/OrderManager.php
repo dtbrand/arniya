@@ -1762,10 +1762,15 @@ class OrderManager
         $limit = max(1, min(500, $limit));
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) {
-            return ['success' => false, 'cancelled' => 0, 'skipped' => 0, 'error' => 'Persistent order storage is unavailable.'];
+            return ['success' => false, 'cancelled' => 0, 'skipped' => 0, 'review_held' => 0, 'error' => 'Persistent order storage is unavailable.'];
         }
         if (!self::ordersHasColumn($db, 'payment_status') || !self::ordersHasColumn($db, 'created_at')) {
-            return ['success' => false, 'cancelled' => 0, 'skipped' => 0, 'error' => 'Order status or creation timestamp columns are unavailable.'];
+            return ['success' => false, 'cancelled' => 0, 'skipped' => 0, 'review_held' => 0, 'error' => 'Order status or creation timestamp columns are unavailable.'];
+        }
+        foreach (['order_number', 'gateway', 'status', 'utr_reference'] as $paymentColumn) {
+            if (!self::tableHasColumn($db, 'payment_transactions', $paymentColumn)) {
+                return ['success' => false, 'cancelled' => 0, 'skipped' => 0, 'review_held' => 0, 'error' => 'Payment review storage is unavailable; stale orders were not cancelled.'];
+            }
         }
 
         try {
@@ -1780,12 +1785,25 @@ class OrderManager
             $notCancelled = $stateColumn !== ''
                 ? " AND LOWER(COALESCE(`{$stateColumn}`, '')) <> 'cancelled'"
                 : '';
-            $stmt = $db->prepare(
-                "SELECT order_number FROM orders
-                 WHERE LOWER(COALESCE(payment_status, 'pending')) IN ('pending', 'unpaid')
+            $hasSubmittedUtr = "EXISTS (
+                SELECT 1 FROM payment_transactions AS review_payment
+                WHERE review_payment.order_number = orders.order_number
+                  AND LOWER(COALESCE(review_payment.gateway, '')) = 'direct_upi'
+                  AND LOWER(COALESCE(review_payment.status, '')) IN ('pending', 'authorized')
+                  AND review_payment.utr_reference IS NOT NULL
+                  AND TRIM(review_payment.utr_reference) <> ''
+            )";
+            $staleOrderFilter = "WHERE LOWER(COALESCE(payment_status, 'pending')) IN ('pending', 'unpaid')
                    AND LOWER(COALESCE(payment_method, '')) NOT IN ('cod', 'cash_on_delivery')
                    AND created_at <= ?
-                   {$notCancelled}
+                   {$notCancelled}";
+            $reviewCountStmt = $db->prepare("SELECT COUNT(*) FROM orders {$staleOrderFilter} AND {$hasSubmittedUtr}");
+            $reviewCountStmt->execute([$cutoff]);
+            $reviewHeld = (int)$reviewCountStmt->fetchColumn();
+            $stmt = $db->prepare(
+                "SELECT order_number FROM orders
+                 {$staleOrderFilter}
+                   AND NOT {$hasSubmittedUtr}
                  ORDER BY created_at ASC
                  LIMIT {$limit}"
             );
@@ -1793,7 +1811,7 @@ class OrderManager
             $orderNumbers = $stmt->fetchAll(\PDO::FETCH_COLUMN) ?: [];
         } catch (\Throwable $e) {
             error_log('Stale pending order query failed: ' . $e->getMessage());
-            return ['success' => false, 'cancelled' => 0, 'skipped' => 0, 'error' => 'Pending orders could not be scanned.'];
+            return ['success' => false, 'cancelled' => 0, 'skipped' => 0, 'review_held' => 0, 'error' => 'Pending orders or submitted UTR reviews could not be scanned; no stale order was cancelled.'];
         }
 
         $cancelled = 0;
@@ -1814,7 +1832,7 @@ class OrderManager
                 $skipped++;
             }
         }
-        return ['success' => true, 'cancelled' => $cancelled, 'skipped' => $skipped, 'scanned' => count($orderNumbers)];
+        return ['success' => true, 'cancelled' => $cancelled, 'skipped' => $skipped, 'review_held' => $reviewHeld, 'scanned' => count($orderNumbers)];
     }
 
     public static function updateStatus($orderIdentifier, string $status, ?string $trackingNumber = null, ?string $courier = null, string $updatedBy = 'Admin', string $reason = '', ?string $expectedCarrier = null): bool
@@ -2150,6 +2168,17 @@ class OrderManager
                 $captured->execute([(string)$order['order_number']]);
                 if ((int)$captured->fetchColumn() > 0) {
                     throw new \RuntimeException('A captured payment is awaiting reconciliation; cancellation was not applied.');
+                }
+                // The expiry query is only a best-effort prefilter. Recheck
+                // under the order transaction so a UTR submitted between the
+                // scan and this cancellation cannot lose its review window.
+                if (self::tableHasColumn($db, 'payment_transactions', 'gateway')
+                    && self::tableHasColumn($db, 'payment_transactions', 'utr_reference')) {
+                    $submittedUtr = $db->prepare("SELECT COUNT(*) FROM payment_transactions WHERE order_number = ? AND LOWER(COALESCE(gateway, '')) = 'direct_upi' AND LOWER(status) IN ('pending', 'authorized') AND utr_reference IS NOT NULL AND TRIM(utr_reference) <> ''");
+                    $submittedUtr->execute([(string)$order['order_number']]);
+                    if ((int)$submittedUtr->fetchColumn() > 0) {
+                        throw new \RuntimeException('Submitted UPI evidence needs admin review; cancellation was not applied.');
+                    }
                 }
             } catch (\RuntimeException $e) {
                 throw $e;

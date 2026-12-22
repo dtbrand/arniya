@@ -37,7 +37,7 @@ if ($validatedPage !== false) {
 $pendingReadStatus = 'unavailable';
 $canApprovePayments = AdminSecurityManager::checkCurrentPermission('payments', 'approve');
 $pageCsrfToken = function_exists('dt_csrf_token') ? dt_csrf_token() : (string)($_SESSION['csrf_token'] ?? '');
-$pendingQueueFilter = "p.`status` IN ('pending', 'authorized') OR (p.`status` = 'captured' AND p.`gateway` = 'direct_upi' AND o.`payment_status` = 'pending' AND o.`payment_method` IN ('direct_upi', 'upi') AND p.`notes` LIKE '%Manually verified via admin UPI verification%') OR (p.`status` = 'captured' AND p.`gateway` IN ('razorpay', 'cashfree') AND o.`payment_status` = 'pending')";
+$pendingQueueFilter = "p.`status` IN ('pending', 'authorized') OR (p.`status` = 'captured' AND p.`gateway` = 'direct_upi' AND o.`payment_status` IN ('pending', 'unpaid') AND o.`payment_method` IN ('direct_upi', 'upi') AND p.`notes` LIKE '%Manually verified via admin UPI verification%') OR (p.`status` = 'captured' AND p.`gateway` IN ('razorpay', 'cashfree') AND o.`payment_status` = 'pending')";
 
 if (!$canApprovePayments) {
     http_response_code(403);
@@ -152,12 +152,15 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                                     <?php
                                         $transactionStatus = strtolower((string)($tx['status'] ?? ''));
                                         $transactionGateway = strtolower((string)($tx['gateway'] ?? ''));
-                                        $hasValidUtr = preg_match('/^\d{12}$/', (string)($tx['utr_reference'] ?? '')) === 1;
+                                        $orderPaymentStatus = strtolower((string)($tx['order_payment_status'] ?? ''));
+                                        $savedUtr = trim((string)($tx['utr_reference'] ?? ''));
+                                        $hasSubmittedUtr = $savedUtr !== '';
+                                        $hasValidUtr = preg_match('/^\d{12}$/D', $savedUtr) === 1;
                                         $isCapturedRecovery = $transactionStatus === 'captured'
                                             && $transactionGateway === 'direct_upi'
                                             && strtoupper((string)($tx['currency'] ?? '')) === 'INR'
                                             && str_contains((string)($tx['notes'] ?? ''), 'Manually verified via admin UPI verification')
-                                            && strtolower((string)($tx['order_payment_status'] ?? '')) === 'pending'
+                                            && in_array($orderPaymentStatus, ['pending', 'unpaid'], true)
                                             && in_array(strtolower((string)($tx['order_payment_method'] ?? '')), ['direct_upi', 'upi'], true)
                                             && $hasValidUtr
                                             && isset($tx['order_total_amount'])
@@ -204,7 +207,7 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                                                 <span style="color:#92400E; font-size:0.75rem; font-weight:700;">Order already paid; review payment ledger</span>
                                             <?php elseif (empty($tx['order_payment_status'])): ?>
                                                 <span style="color:#B91C1C; font-size:0.75rem; font-weight:700;">Order not found; approval blocked</span>
-                                            <?php elseif (strtolower((string)$tx['order_payment_status']) !== 'pending'): ?>
+                                            <?php elseif (!in_array($orderPaymentStatus, ['pending', 'unpaid'], true)): ?>
                                                 <span style="color:#92400E; font-size:0.75rem; font-weight:700;">Order state blocks approval</span>
                                             <?php elseif (in_array($transactionGateway, ['razorpay', 'cashfree'], true) && $isCapturedGatewayRecovery): ?>
                                             <form class="gateway-reconcile-form" style="margin:0;">
@@ -220,18 +223,51 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                                                 <span style="color:#92400E; font-size:0.75rem; font-weight:700;">Captured payment needs amount, gateway, currency, or duplicate-capture review; retry is blocked</span>
                                             <?php elseif (!in_array(strtolower((string)($tx['order_payment_method'] ?? '')), ['direct_upi', 'upi'], true)): ?>
                                                 <span style="color:#92400E; font-size:0.75rem; font-weight:700;">Order payment method mismatch</span>
-                                            <?php elseif ($transactionGateway === 'direct_upi' && $hasValidUtr && (in_array($transactionStatus, ['pending', 'authorized'], true) || $isCapturedRecovery)): ?>
-                                            <form class="upi-approval-form" style="margin:0;">
-                                                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($pageCsrfToken, ENT_QUOTES, 'UTF-8') ?>">
-                                                <input type="hidden" name="transaction_id" value="<?= (int)$tx['id'] ?>">
-                                                <input type="hidden" name="order_number" value="<?= htmlspecialchars($tx['order_number']) ?>">
-                                                <input type="hidden" name="utr_reference" value="<?= htmlspecialchars($tx['utr_reference'] ?? '') ?>">
-                                                <input type="hidden" name="operation" value="<?= $isCapturedRecovery ? 'retry_reconciliation' : 'approve' ?>">
-                                                <button type="submit" class="dt-btn dt-btn-gold dt-btn-sm" style="padding:4px 10px; font-size:0.75rem; display:inline-flex; align-items:center; gap:5px;">
-                                                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                                                    <span><?= $isCapturedRecovery ? 'Retry Reconciliation' : 'Approve &amp; Mark Paid' ?></span>
-                                                </button>
-                                            </form>
+                                            <?php elseif ($transactionGateway === 'direct_upi' && in_array($transactionStatus, ['pending', 'authorized'], true) && $hasSubmittedUtr): ?>
+                                            <div style="display:grid; gap:8px; min-width:190px;">
+                                                <?php if ($hasValidUtr): ?>
+                                                    <form class="upi-approval-form" style="margin:0;">
+                                                        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($pageCsrfToken, ENT_QUOTES, 'UTF-8') ?>">
+                                                        <input type="hidden" name="transaction_id" value="<?= (int)$tx['id'] ?>">
+                                                        <input type="hidden" name="order_number" value="<?= htmlspecialchars($tx['order_number'], ENT_QUOTES, 'UTF-8') ?>">
+                                                        <input type="hidden" name="utr_reference" value="<?= htmlspecialchars($savedUtr, ENT_QUOTES, 'UTF-8') ?>">
+                                                        <input type="hidden" name="operation" value="approve">
+                                                        <button type="submit" class="dt-btn dt-btn-gold dt-btn-sm" style="padding:4px 10px; font-size:0.75rem; display:inline-flex; align-items:center; gap:5px;">
+                                                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                                                            <span>Approve &amp; Mark Paid</span>
+                                                        </button>
+                                                    </form>
+                                                <?php else: ?>
+                                                    <span style="color:#92400E; font-size:0.75rem; font-weight:700;">Submitted UTR format is invalid; rejection is available below.</span>
+                                                <?php endif; ?>
+                                                <form class="upi-reject-form" style="display:grid; gap:6px; margin:0;">
+                                                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($pageCsrfToken, ENT_QUOTES, 'UTF-8') ?>">
+                                                    <input type="hidden" name="transaction_id" value="<?= (int)$tx['id'] ?>">
+                                                    <input type="hidden" name="order_number" value="<?= htmlspecialchars($tx['order_number'], ENT_QUOTES, 'UTF-8') ?>">
+                                                    <input type="hidden" name="utr_reference" value="<?= htmlspecialchars($savedUtr, ENT_QUOTES, 'UTF-8') ?>">
+                                                    <label style="display:grid; gap:4px; color:#64748B; font-size:0.68rem; font-weight:700;">
+                                                        Rejection reason (required)
+                                                        <input type="text" name="reason" minlength="4" maxlength="300" required autocomplete="off" placeholder="e.g. UTR not found in bank statement" style="width:100%; min-height:34px; padding:6px 8px; border:1px solid #D4AF37; border-radius:6px; font-size:0.72rem;">
+                                                    </label>
+                                                    <span style="color:#92400E; font-size:0.68rem;">Use only after checking the bank record. This cancels the order and releases its stock reservation.</span>
+                                                    <button type="submit" class="dt-btn dt-btn-pale dt-btn-sm" style="justify-self:start; padding:4px 10px; font-size:0.75rem; display:inline-flex; align-items:center; gap:5px;">
+                                                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                                                        <span>Reject UTR &amp; Cancel Order</span>
+                                                    </button>
+                                                </form>
+                                            </div>
+                                            <?php elseif ($transactionGateway === 'direct_upi' && $isCapturedRecovery): ?>
+                                                <form class="upi-approval-form" style="margin:0;">
+                                                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($pageCsrfToken, ENT_QUOTES, 'UTF-8') ?>">
+                                                    <input type="hidden" name="transaction_id" value="<?= (int)$tx['id'] ?>">
+                                                    <input type="hidden" name="order_number" value="<?= htmlspecialchars($tx['order_number'], ENT_QUOTES, 'UTF-8') ?>">
+                                                    <input type="hidden" name="utr_reference" value="<?= htmlspecialchars($savedUtr, ENT_QUOTES, 'UTF-8') ?>">
+                                                    <input type="hidden" name="operation" value="retry_reconciliation">
+                                                    <button type="submit" class="dt-btn dt-btn-gold dt-btn-sm" style="padding:4px 10px; font-size:0.75rem; display:inline-flex; align-items:center; gap:5px;">
+                                                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                                                        <span>Retry Reconciliation</span>
+                                                    </button>
+                                                </form>
                                             <?php elseif ($transactionStatus === 'captured'): ?>
                                                 <span style="color:#92400E; font-size:0.75rem; font-weight:700;">Captured UPI evidence needs order, UTR, currency, or amount review; retry is blocked</span>
                                             <?php else: ?>
@@ -309,6 +345,10 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
     opacity: 0.7;
     cursor: wait;
 }
+.upi-reject-form button:disabled {
+    opacity: 0.7;
+    cursor: wait;
+}
 </style>
 <script>
 document.querySelectorAll('.upi-approval-form').forEach((form) => {
@@ -354,6 +394,52 @@ document.querySelectorAll('.upi-approval-form').forEach((form) => {
             feedback.textContent = error instanceof Error
                 ? error.message
                 : 'UPI verification could not be completed. Check the transaction ledger before retrying.';
+            button.disabled = false;
+            button.removeAttribute('aria-busy');
+            if (label) label.textContent = originalLabel;
+        }
+    });
+});
+
+document.querySelectorAll('.upi-reject-form').forEach((form) => {
+    form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const button = form.querySelector('button[type="submit"]');
+        const label = button?.querySelector('span');
+        const feedback = document.getElementById('paymentReviewFeedback');
+        if (!button || !feedback || button.disabled) return;
+        const originalLabel = label?.textContent || 'Reject UTR & Cancel Order';
+        button.disabled = true;
+        button.setAttribute('aria-busy', 'true');
+        if (label) label.textContent = 'Rejecting and releasing stock…';
+        feedback.hidden = false;
+        feedback.dataset.state = '';
+        feedback.textContent = 'Saving the rejection, cancellation, inventory release, and audit record together…';
+
+        try {
+            const fields = new FormData(form);
+            const response = await fetch('/api/payments/upi_reject.php', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                body: JSON.stringify({
+                    transaction_id: fields.get('transaction_id'),
+                    order_number: fields.get('order_number'),
+                    utr_reference: fields.get('utr_reference'),
+                    reason: fields.get('reason'),
+                    csrf_token: fields.get('csrf_token')
+                })
+            });
+            const result = await response.json().catch(() => null);
+            if (!response.ok || !result || result.success !== true) {
+                throw new Error(result?.message || 'UPI rejection and order cancellation could not be completed.');
+            }
+            feedback.dataset.state = 'success';
+            feedback.textContent = result.message || 'UPI evidence rejected and order cancellation audited.';
+            window.setTimeout(() => window.location.reload(), 600);
+        } catch (error) {
+            feedback.dataset.state = 'error';
+            feedback.textContent = error instanceof Error ? error.message : 'UPI rejection and order cancellation could not be completed.';
             button.disabled = false;
             button.removeAttribute('aria-busy');
             if (label) label.textContent = originalLabel;

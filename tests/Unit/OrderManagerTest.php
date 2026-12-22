@@ -1076,4 +1076,63 @@ class OrderManagerTest extends TestCase
         // Wholesale unit price is 3,500 -> subtotal = 14,000
         $this->assertEquals(14000.00, $order['pricing']['subtotal']);
     }
+
+    public function testStaleOrderCleanupFailsClosedWhenPaymentLedgerIsUnavailable(): void
+    {
+        $pdo = $this->createSqliteDatabase();
+        $oldCreatedAt = date('Y-m-d H:i:s', time() - (25 * 3600));
+        $insertOrder = $pdo->prepare("INSERT INTO orders (order_number, customer_name, customer_phone, subtotal, total_amount, payment_method, payment_status, fulfillment_status, order_status, created_at) VALUES (?, 'Test Buyer', '9876543210', 100, 100, ?, 'pending', 'processing', 'processing', ?)");
+        $insertOrder->execute(['DT-UTR-CLEANUP', 'direct_upi', $oldCreatedAt]);
+
+        $missingLedgerResult = OrderManager::cancelStalePendingOrders();
+        $this->assertFalse($missingLedgerResult['success']);
+        $this->assertSame('processing', $pdo->query("SELECT fulfillment_status FROM orders WHERE order_number = 'DT-UTR-CLEANUP'")->fetchColumn());
+    }
+
+    public function testOrderCancellationKeepsSubmittedUtrForAdminReview(): void
+    {
+        $pdo = $this->createSqliteDatabase();
+        $pdo->exec('CREATE TABLE payment_transactions (id INTEGER PRIMARY KEY, order_number TEXT NOT NULL, gateway TEXT NOT NULL, status TEXT NOT NULL, utr_reference TEXT NULL)');
+        $pdo->exec("INSERT INTO orders (order_number, customer_name, customer_phone, subtotal, total_amount, payment_method, payment_status, fulfillment_status, order_status, created_at) VALUES ('DT-UTR-CANCEL-GUARD', 'Test Buyer', '9876543210', 100, 100, 'direct_upi', 'pending', 'processing', 'processing', datetime('now'))");
+        $pdo->exec("INSERT INTO payment_transactions (order_number, gateway, status, utr_reference) VALUES ('DT-UTR-CANCEL-GUARD', 'direct_upi', 'authorized', '123456789012')");
+
+        $cancelled = OrderManager::updateStatus('DT-UTR-CANCEL-GUARD', 'cancelled');
+        $orderState = $pdo->query("SELECT fulfillment_status FROM orders WHERE order_number = 'DT-UTR-CANCEL-GUARD'")->fetchColumn();
+        $transactionState = $pdo->query("SELECT status FROM payment_transactions WHERE order_number = 'DT-UTR-CANCEL-GUARD'")->fetchColumn();
+
+        $this->assertFalse($cancelled, 'Pending UPI evidence must be explicitly rejected before cancellation.');
+        $this->assertSame('processing', $orderState);
+        $this->assertSame('authorized', $transactionState);
+    }
+
+    public function testStaleOrderCleanupHoldsSubmittedUtrWithoutBlockingEligibleExpiry(): void
+    {
+        $pdo = $this->createSqliteDatabase();
+        $oldCreatedAt = date('Y-m-d H:i:s', time() - (25 * 3600));
+        $pdo->exec('CREATE TABLE payment_transactions (id INTEGER PRIMARY KEY, order_number TEXT NOT NULL, gateway TEXT NOT NULL, status TEXT NOT NULL, utr_reference TEXT NULL)');
+        $insertOrder = $pdo->prepare("INSERT INTO orders (order_number, customer_name, customer_phone, subtotal, total_amount, payment_method, payment_status, fulfillment_status, order_status, created_at) VALUES (?, 'Test Buyer', '9876543210', 100, 100, ?, 'pending', 'processing', 'processing', ?)");
+
+        $insertOrder->execute(['DT-UTR-CLEANUP', 'direct_upi', $oldCreatedAt]);
+        $pdo->prepare("INSERT INTO payment_transactions (id, order_number, gateway, status, utr_reference) VALUES (?, ?, ?, ?, ?)")->execute([1, 'DT-UTR-CLEANUP', 'direct_upi', 'pending', '123456789012']);
+        $insertOrder->execute(['DT-NO-UTR-CLEANUP', 'razorpay', $oldCreatedAt]);
+        $insertOrder->execute(['DT-COD-CLEANUP', 'cod', $oldCreatedAt]);
+        $insertOrder->execute(['DT-CAPTURE-CLEANUP', 'razorpay', $oldCreatedAt]);
+        $pdo->prepare("INSERT INTO payment_transactions (id, order_number, gateway, status, utr_reference) VALUES (?, ?, ?, ?, ?)")->execute([2, 'DT-CAPTURE-CLEANUP', 'razorpay', 'captured', null]);
+
+        $cleanupResult = OrderManager::cancelStalePendingOrders();
+        $statusQuery = $pdo->prepare('SELECT fulfillment_status FROM orders WHERE order_number = ?');
+        $readStatus = static function (string $orderNumber) use ($statusQuery): string {
+            $statusQuery->execute([$orderNumber]);
+            return (string)$statusQuery->fetchColumn();
+        };
+        $this->assertTrue($cleanupResult['success']);
+        $this->assertSame(1, (int)$cleanupResult['cancelled']);
+        $this->assertSame(1, (int)$cleanupResult['skipped']);
+        $this->assertSame(1, (int)$cleanupResult['review_held']);
+        $this->assertSame(2, (int)$cleanupResult['scanned']);
+        $this->assertSame('processing', $readStatus('DT-UTR-CLEANUP'));
+        $this->assertSame('cancelled', $readStatus('DT-NO-UTR-CLEANUP'));
+        $this->assertSame('processing', $readStatus('DT-COD-CLEANUP'));
+        $this->assertSame('processing', $readStatus('DT-CAPTURE-CLEANUP'));
+    }
 }

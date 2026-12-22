@@ -1276,6 +1276,7 @@ class SystemManager
                     $success = !empty($result['success']);
                     $errorMsg = $success
                         ? ((int)($result['cancelled'] ?? 0) . ' stale unpaid orders cancelled; '
+                            . (int)($result['review_held'] ?? 0) . ' with submitted UTR held for admin review; '
                             . (int)($result['skipped'] ?? 0) . ' unchanged or awaiting reconciliation.')
                         : (string)($result['error'] ?? 'Stale pending order cleanup failed.');
                     break;

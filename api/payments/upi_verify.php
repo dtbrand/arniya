@@ -178,7 +178,7 @@ try {
         echo json_encode(['success' => false, 'message' => 'The order is already paid, but this UPI transaction is not its matching captured payment. Refresh the queue and review the payment ledger.']);
         exit;
     }
-    if ($orderPaymentStatus !== 'pending') {
+    if (!in_array($orderPaymentStatus, ['pending', 'unpaid'], true)) {
         http_response_code(409);
         echo json_encode(['success' => false, 'message' => 'Only an unpaid Direct UPI order can be verified here.']);
         exit;
@@ -292,9 +292,9 @@ try {
                 'warning',
                 'Admin verified the UPI reference, but order and inventory reconciliation did not complete.',
                 $txnId,
-                ['payment_status' => 'pending'],
+                ['payment_status' => $orderPaymentStatus],
                 [
-                    'payment_status' => 'pending',
+                    'payment_status' => $orderPaymentStatus,
                     'transaction_id' => $txnId,
                     'utr_reference' => $utrReference,
                     'amount' => (float)$order['total_amount'],
