@@ -2334,3 +2334,9 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - Added an optional supplier field on inward inventory-ledger rows, validated it in the API, included it in retry identity, and exposed it in the admin ledger and CSV. The migration is idempotent and stock changes fail closed if a supplier-bearing receipt reaches a database without the column. Existing free-text history is not transformed.
 - The field remains receipt evidence; it does not create an inventory valuation, COGS, or profit calculation.
 - Validation: Inventory Ledger and API Security suites, changed-file PHP syntax checks, migration regression wiring, and `git diff --check` pass. Tests use local fixtures; no production rows were changed.
+
+## 347. Follow-up — include structured suppliers in inventory ledger search
+
+- The inventory search covered SKU, reason, reference, and product title. An API receipt with a supplier column value but no supplier text in its reason was therefore not searchable by supplier.
+- The ledger and pagination count now search the structured supplier field when available, and the admin label states that supplier is searchable. The query remains compatible with older schemas that have not yet applied the migration.
+- Validation: Inventory Ledger suite (77/77), including supplier search/count and legacy-schema fallback, PHP syntax, and `git diff --check` pass.

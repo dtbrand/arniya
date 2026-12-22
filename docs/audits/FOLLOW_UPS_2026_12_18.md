@@ -1222,3 +1222,9 @@
 - Added an optional `receipt_supplier` column to inward inventory movements, the stock-in API, ledger display, and CSV export. Supplier identity participates in the receipt retry fingerprint, is limited to 120 characters, and is accepted only for inward movements. The migration is rerunnable and fails closed before changing stock when the column is missing. Historical reason text is not parsed or backfilled.
 - Receipt unit costs and supplier names remain receipt-level evidence. This change does not calculate current inventory valuation, COGS, or profit.
 - Validation: Inventory Ledger suite, API Security suite, PHP syntax checks, migration regression wiring, and `git diff --check` pass. Local checks use fixtures; no production inventory rows or database were changed.
+
+## 525. Include structured suppliers in inventory ledger search
+
+- Inventory search covered SKU, reason, reference, and product title. A receipt written directly through the API could have a structured supplier value without repeating that name in its reason, making it invisible to supplier searches.
+- Ledger rows and pagination counts now search `receipt_supplier` when the column exists, and the search label names supplier. Older schemas continue using the existing search fields until the supplier migration is applied.
+- Validation: Inventory Ledger suite (77/77), including structured supplier search/count and legacy-schema fallback, PHP syntax, and `git diff --check` pass.

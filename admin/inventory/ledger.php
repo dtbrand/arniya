@@ -180,8 +180,8 @@ $metrics = $inventoryAvailable ? InventoryManager::getSummaryMetrics() : null;
             <div class="adm-card" style="margin-bottom:16px;">
                 <form method="GET" action="/admin/inventory/ledger.php" style="padding:14px 16px; display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end;">
                     <div style="flex:1; min-width:200px;">
-                        <label style="font-size:11px; font-weight:750; color:#181512; display:block; margin-bottom:4px;">Search SKU / Product / Ref</label>
-                        <input type="text" name="search" value="<?= htmlspecialchars($filters['search']) ?>" placeholder="e.g. DT-SR-01 or PO-9921" class="adm-form-input" style="height:36px; border:1.5px solid #EAE5D9; border-radius:6px; font-weight:600; padding:0 10px; width:100%; box-sizing:border-box;">
+                        <label style="font-size:11px; font-weight:750; color:#181512; display:block; margin-bottom:4px;">Search SKU / Product / Supplier / Ref</label>
+                        <input type="text" name="search" value="<?= htmlspecialchars($filters['search']) ?>" placeholder="e.g. DT-SR-01, Test Mill, or PO-9921" class="adm-form-input" style="height:36px; border:1.5px solid #EAE5D9; border-radius:6px; font-weight:600; padding:0 10px; width:100%; box-sizing:border-box;">
                     </div>
 
                     <div style="width:180px;">

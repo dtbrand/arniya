@@ -144,7 +144,7 @@ assert_test(!($legacySupplier['success'] ?? true)
     && (int)$legacySqlite->query('SELECT COUNT(*) FROM inventory_ledger')->fetchColumn() === 0,
     "Receipt-supplier entry fails closed on an unmigrated database without changing stock or ledger history");
 Database::setPdo($sqlite, false);
-$adjustResult = ProductCatalog::adjustStock(1, 5, 'Test inward receipt — Supplier: Test Mill', 'Unit Test', null, 'TEST-1', 'inward', '2500.5', null, 'Test Mill');
+$adjustResult = ProductCatalog::adjustStock(1, 5, 'Test inward receipt', 'Unit Test', null, 'TEST-1', 'inward', '2500.5', null, 'Test Mill');
 $savedStock = (int)$sqlite->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn();
 $savedLedger = $sqlite->query('SELECT previous_qty, adjustment_qty, receipt_unit_cost, receipt_supplier, new_qty FROM inventory_ledger ORDER BY id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
 assert_test(($adjustResult['success'] ?? false) && $savedStock === 80, "Stock adjustment commits the changed quantity");
@@ -152,6 +152,25 @@ assert_test($savedLedger && (int)$savedLedger['previous_qty'] === 75 && (int)$sa
 InventoryManager::getLedger();
 InventoryManager::getLedgerCount();
 assert_test(InventoryManager::getLastLedgerDataStatus() === 'available' && InventoryManager::getLastLedgerCountStatus() === 'available', "Ledger readers expose successful populated reads separately from empty and failed queries");
+$supplierSearchRows = InventoryManager::getLedger(['search' => 'Test Mill']);
+$supplierSearchCount = InventoryManager::getLedgerCount(['search' => 'Test Mill']);
+assert_test(count($supplierSearchRows) === 1
+    && ($supplierSearchRows[0]['receipt_supplier'] ?? '') === 'Test Mill'
+    && $supplierSearchCount === 1,
+    "Inventory ledger search and pagination count include structured receipt suppliers");
+
+$legacySearchDb = new \PDO('sqlite::memory:');
+$legacySearchDb->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
+$legacySearchDb->exec("CREATE TABLE products (id INTEGER PRIMARY KEY, stock_qty INTEGER, title TEXT, sku TEXT, category TEXT, wholesale_price REAL);
+    CREATE TABLE inventory_ledger (id INTEGER PRIMARY KEY, product_id INTEGER, variant_id INTEGER, sku TEXT, movement_type TEXT, previous_qty INTEGER, adjustment_qty INTEGER, new_qty INTEGER, reason TEXT, reference_id TEXT, operator TEXT, created_at TEXT);
+    INSERT INTO products VALUES (1, 1, 'Legacy item', 'LEGACY-SEARCH-1', 'Test', 10);
+    INSERT INTO inventory_ledger VALUES (1, 1, NULL, 'LEGACY-SEARCH-1', 'inward', 0, 1, 1, 'Supplier: Legacy Mill', NULL, 'Test', '2026-12-22 00:00:00');");
+Database::setPdo($legacySearchDb, false);
+$legacySearchRows = InventoryManager::getLedger(['search' => 'Legacy Mill']);
+$legacySearchCount = InventoryManager::getLedgerCount(['search' => 'Legacy Mill']);
+assert_test(count($legacySearchRows) === 1 && $legacySearchCount === 1,
+    "Supplier-aware ledger search still reads legacy schemas without the supplier column");
+Database::setPdo($sqlite, false);
 
 $wrongInwardDirection = ProductCatalog::adjustStock(1, -3, 'Invalid inward test', 'Unit Test', null, '', 'inward');
 $wrongOutwardDirection = ProductCatalog::adjustStock(1, 3, 'Invalid outward test', 'Unit Test', null, '', 'outward');
@@ -454,7 +473,8 @@ assert_test(
         && str_contains($ledgerPage, 'An empty result cannot be confirmed')
         && str_contains($ledgerPage, 'is_scalar($value)')
         && str_contains($ledgerPage, '$validDate')
-        && str_contains($ledgerPage, '$allowedMovementTypes'),
+        && str_contains($ledgerPage, '$allowedMovementTypes')
+        && str_contains($ledgerPage, 'Search SKU / Product / Supplier / Ref'),
     "Ledger checks schema availability and validates untrusted filter parameters"
 );
 $inventoryExportPage = (string)file_get_contents(__DIR__ . '/../admin/inventory/export.php');

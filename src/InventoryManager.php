@@ -23,6 +23,26 @@ class InventoryManager
         return self::$lastLedgerCountStatus;
     }
 
+    /** Keep supplier search compatible with older ledgers until migration runs. */
+    private static function hasReceiptSupplierColumn(PDO $db): bool
+    {
+        try {
+            if ($db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+                $stmt = $db->query('PRAGMA table_info("inventory_ledger")');
+                foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $column) {
+                    if (strcasecmp((string)($column['name'] ?? ''), 'receipt_supplier') === 0) return true;
+                }
+                return false;
+            }
+
+            $stmt = $db->prepare('SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?');
+            $stmt->execute(['inventory_ledger', 'receipt_supplier']);
+            return (int)$stmt->fetchColumn() > 0;
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
     /**
      * Summarize cost evidence on positive inward receipts only. This is a
      * receipt-history metric, not current inventory valuation or sales COGS.
@@ -124,7 +144,8 @@ class InventoryManager
             }
 
             if (!empty($filters['search'])) {
-                $where[] = "(l.sku LIKE :q OR l.reason LIKE :q OR l.reference_id LIKE :q OR p.title LIKE :q)";
+                $supplierSearch = self::hasReceiptSupplierColumn($db) ? ' OR l.receipt_supplier LIKE :q' : '';
+                $where[] = "(l.sku LIKE :q OR l.reason LIKE :q OR l.reference_id LIKE :q OR p.title LIKE :q{$supplierSearch})";
                 $params[':q'] = '%' . trim($filters['search']) . '%';
             }
 
@@ -195,7 +216,8 @@ class InventoryManager
             }
 
             if (!empty($filters['search'])) {
-                $where[] = "(l.sku LIKE :q OR l.reason LIKE :q OR l.reference_id LIKE :q OR p.title LIKE :q)";
+                $supplierSearch = self::hasReceiptSupplierColumn($db) ? ' OR l.receipt_supplier LIKE :q' : '';
+                $where[] = "(l.sku LIKE :q OR l.reason LIKE :q OR l.reference_id LIKE :q OR p.title LIKE :q{$supplierSearch})";
                 $params[':q'] = '%' . trim($filters['search']) . '%';
             }
 
