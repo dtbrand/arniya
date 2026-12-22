@@ -120,6 +120,7 @@ $page_title = 'API Registry & Catalog — DT Brand\'s Developer Studio';
                                 foreach ($registry as $key => $api):
                                     $i++;
                                     $methods = $api['methods'] ?? ['GET'];
+                                    $curlAvailable = $dev->canGenerateCurlSnippet((string)$key);
                                 ?>
                                 <tr>
                                     <td>
@@ -155,10 +156,16 @@ $page_title = 'API Registry & Catalog — DT Brand\'s Developer Studio';
                                     </td>
                                     <td style="text-align:right;">
                                         <div style="display:inline-flex; gap:6px;">
+                                            <?php if ($curlAvailable): ?>
                                             <button class="dt-btn-pale" title="Copy cURL Command" onclick="DevStudio.copyCurl(<?php echo htmlspecialchars(json_encode((string)($key), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">
                                                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
                                                 cURL
                                             </button>
+                                            <?php else: ?>
+                                            <button type="button" class="dt-btn-pale" disabled aria-disabled="true" title="cURL examples are limited to public GET endpoints; this endpoint needs session, CSRF, or unsupported API-key authentication.">
+                                                cURL unavailable
+                                            </button>
+                                            <?php endif; ?>
                                             <button type="button" class="dt-btn-pale" disabled aria-disabled="true" title="Live HTTP probes are not implemented.">
                                                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
                                                 Probe unavailable

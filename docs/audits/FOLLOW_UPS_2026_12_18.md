@@ -1247,3 +1247,9 @@
 - MySQL filters trigger and routine metadata according to the current account's object privileges. An account could therefore see zero metadata rows while missing objects owned by other definers.
 - Snapshot creation now inspects the account's direct grants and requires schema/global `TRIGGER` and `EVENT` privileges plus a schema/global grant that exposes routines before trusting object counts. Accounts that cannot prove this visibility get an actionable failure before table enumeration or file creation. Candidate CI verifies a restricted read-only user is refused, while its fully privileged application account still detects root-created unsupported objects and completes restore verification.
 - Validation: backup safety unit and candidate-only MySQL integration; no production grants or database objects were accessed or changed.
+
+## 529. Remove fake credentials from developer cURL examples
+
+- The developer API registry generated Bearer-token snippets for admin/session endpoints even though API-key authentication and key lifecycle are unavailable. Those snippets could not authenticate and made the disabled API-key feature appear usable.
+- cURL generation is now limited to public GET endpoints without session or CSRF requirements. Other rows show a disabled cURL action, and the API returns an explicit unavailable response instead of a fake token placeholder.
+- Validation: Developer & API Admin suite, changed-file PHP syntax, Prettier, and `git diff --check`; no API key was created or used.

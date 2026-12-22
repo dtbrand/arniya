@@ -2359,3 +2359,9 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - MySQL object metadata is privilege-filtered, so a low-privilege account could otherwise receive zero trigger or routine rows despite objects existing under another definer.
 - Snapshot creation now verifies direct schema/global grants for trigger and event metadata plus routine visibility before it reads tables. Restricted accounts fail with a clear configuration message before any backup file is opened. Candidate coverage checks the denial and confirms a fully privileged account detects objects created by the candidate administrator.
 - Validation: backup safety unit and candidate-only MySQL integration. Production grants and database objects were not accessed or changed.
+
+## 351. Follow-up — remove fake authentication from cURL examples
+
+- The developer API registry generated Bearer-token cURL commands for session/admin endpoints, while the page correctly said developer API-key authentication was unavailable. These commands could not authorize requests and implied the registry's sample prefix was a working credential.
+- Snippets are now generated only for public GET endpoints with no session or CSRF requirement. Restricted endpoints display a disabled cURL action, and direct snippet API requests return `unavailable` with a clear explanation. No fake bearer token is emitted.
+- Validation: Developer & API Admin suite, PHP syntax, Prettier, and `git diff --check`. No API keys were created or used.

@@ -641,46 +641,27 @@ class DeveloperManager
         return in_array($scheme, ['http', 'https'], true) ? rtrim($baseUrl, '/') : 'https://jaihanumantex.in';
     }
 
-    /**
-     * Generate a cURL snippet for a given endpoint
-     */
+    /** Return true only for unauthenticated, CSRF-free public GET endpoints. */
+    public function canGenerateCurlSnippet(string $endpointKey): bool
+    {
+        $api = $this->mockApiRegistry[$endpointKey] ?? null;
+        if (!is_array($api)) return false;
+        $method = strtoupper((string)($api['methods'][0] ?? ''));
+        $auth = strtolower(trim((string)($api['auth'] ?? '')));
+        return $method === 'GET'
+            && empty($api['csrf'])
+            && str_starts_with($auth, 'public')
+            && !str_contains($auth, 'session');
+    }
+
+    /** Generate a cURL snippet only when the endpoint can be called without session credentials. */
     public function generateCurlSnippet(string $endpointKey): string
     {
-        $baseUrl = self::getBaseUrl();
+        if (!$this->canGenerateCurlSnippet($endpointKey)) return '';
         $api = $this->mockApiRegistry[$endpointKey] ?? null;
-        if (!$api) {
-            return 'curl -X GET "' . $baseUrl . '/' . ltrim($endpointKey, '/') . '"';
-        }
-
-        $method = $api['methods'][0] ?? 'GET';
-        $url = $baseUrl . $api['endpoint'];
-        $headers = [
-            'Accept: application/json',
-            'Content-Type: application/json'
-        ];
-
-        if ($api['auth'] !== 'Public') {
-            $headers[] = 'Authorization: Bearer dthub_live_YOUR_TOKEN';
-        }
-
-        $headerStr = implode(" \\\n  -H \"", $headers);
-        $cmd = "curl -X {$method} \"{$url}\" \\\n  -H \"{$headerStr}\"";
-
-        if ($method === 'POST') {
-            $body = [];
-            foreach ($api['params'] as $p) {
-                if ($p['required'] ?? false) {
-                    $body[$p['name']] = $p['default'] ?? 'sample_value';
-                }
-            }
-            if (empty($body)) {
-                $body['action'] = 'list';
-            }
-            $jsonBody = json_encode($body, JSON_UNESCAPED_SLASHES);
-            $cmd .= " \\\n  -d '{$jsonBody}'";
-        }
-
-        return $cmd;
+        if (!is_array($api)) return '';
+        $url = self::getBaseUrl() . (string)$api['endpoint'];
+        return 'curl -X GET ' . escapeshellarg($url) . ' -H ' . escapeshellarg('Accept: application/json');
     }
 
     /**

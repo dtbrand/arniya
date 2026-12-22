@@ -48,9 +48,17 @@ assertTest('API Registry contains payments endpoint', isset($registry['api/payme
 
 // 3. cURL Snippet Generator
 $curlHealth = $dev->generateCurlSnippet('api/health.php');
-assertTest('cURL generator produces valid GET curl command', str_starts_with($curlHealth, 'curl -X GET'));
+assertTest('cURL generator produces a credential-free snippet for public GET endpoints',
+    str_starts_with($curlHealth, 'curl -X GET')
+        && !str_contains($curlHealth, 'Authorization:')
+        && $dev->canGenerateCurlSnippet('api/products.php')
+        && str_contains($dev->generateCurlSnippet('api/products.php'), '/api/products.php'));
 $curlWhatsApp = $dev->generateCurlSnippet('api/whatsapp.php');
-assertTest('cURL generator produces valid POST curl command with body', str_starts_with($curlWhatsApp, 'curl -X POST') && str_contains($curlWhatsApp, '-d'));
+assertTest('cURL generator refuses endpoints requiring CSRF, a session, or unsupported API-key authentication',
+    $curlWhatsApp === ''
+        && !$dev->canGenerateCurlSnippet('api/whatsapp.php')
+        && !$dev->canGenerateCurlSnippet('api/cart.php')
+        && $dev->generateCurlSnippet('api/system.php') === '');
 
 // 4. API Health & Latency Monitor
 $health = $dev->getApiHealth();
@@ -142,6 +150,10 @@ assertTest('Developer API key registry does not imply authentication or expose u
         && !str_contains($developerDiagnosticsSource, "DevStudio.post('api_key_revoke'")
         && !str_contains($developerDiagnosticsSource, 'openCreateKeyModal(')
         && !str_contains($developerDiagnosticsSource, 'executeRevokeKey('));
+assertTest('Developer registry disables cURL buttons when the current endpoint cannot run without session credentials',
+    str_contains($developerRegistrySource, '$dev->canGenerateCurlSnippet((string)$key)')
+        && str_contains($developerRegistrySource, 'cURL examples are limited to public GET endpoints')
+        && !str_contains($developerManagerSource, 'dthub_live_YOUR_TOKEN'));
 
 // 5. Endpoint Live Ping
 $pingResult = $dev->pingEndpoint('/api/health.php', 'GET');
@@ -345,6 +357,15 @@ assertTest('Developer API key listing includes a database read state',
         && ($apiKeysReadResponse['read_status'] ?? '') === 'database'
         && is_array($apiKeysReadResponse['keys'] ?? null)
         && $apiKeysReadResponse['keys'] === []);
+$apiPublicCurl = $invokeDeveloperApi(['action' => 'curl_snippet', 'endpoint' => 'api/search.php']);
+$apiAdminCurl = $invokeDeveloperApi(['action' => 'curl_snippet', 'endpoint' => 'api/system.php']);
+assertTest('Developer cURL API returns a public GET snippet without a fake bearer credential',
+    ($apiPublicCurl['status'] ?? '') === 'success'
+        && str_starts_with((string)($apiPublicCurl['curl'] ?? ''), 'curl -X GET')
+        && !str_contains((string)($apiPublicCurl['curl'] ?? ''), 'Authorization:'));
+assertTest('Developer cURL API refuses an admin endpoint instead of inventing an API-key credential',
+    ($apiAdminCurl['status'] ?? '') === 'unavailable'
+        && str_contains((string)($apiAdminCurl['message'] ?? ''), 'Session, CSRF, and API-key authentication'));
 $apiTelemetryResponse = $invokeDeveloperApi(['action' => 'telemetry']);
 assertTest('Developer telemetry distinguishes unavailable lifetime total from bounded recent webhook rows',
     ($apiTelemetryResponse['status'] ?? '') === 'success'

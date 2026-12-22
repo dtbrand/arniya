@@ -159,6 +159,16 @@ try {
             if ($endpointKey === null) $rejectDeveloperField('endpoint');
             $endpointKey = ltrim($endpointKey, '/');
             if (!array_key_exists($endpointKey, $devManager->getApiRegistry())) $rejectDeveloperField('endpoint');
+            if (!$devManager->canGenerateCurlSnippet($endpointKey)) {
+                http_response_code(409);
+                echo json_encode([
+                    'status' => 'unavailable',
+                    'action' => 'curl_snippet',
+                    'endpoint' => $endpointKey,
+                    'message' => 'A cURL example is only available for public GET endpoints. Session, CSRF, and API-key authentication are not included.',
+                ], JSON_UNESCAPED_SLASHES);
+                break;
+            }
             $snippet = $devManager->generateCurlSnippet($endpointKey);
 
             echo json_encode([
