@@ -2581,7 +2581,7 @@ Offer: {Verified Offer}</textarea>
                             <div class="adm-form-grid">
                                 <div class="adm-form-group">
                                     <label class="adm-form-label" for="admSetSiteName">Store / Brand Name</label>
-                                    <input type="text" name="site_name" id="admSetSiteName" class="adm-form-input" value="<?= htmlspecialchars($admSettings['site_name'] ?? ($admSettings['store_title'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" placeholder="Not recorded" required <?= $dashboardCanSaveStoreProfile ? '' : 'disabled aria-disabled="true"' ?>>
+                                    <input type="text" name="site_name" id="admSetSiteName" class="adm-form-input" value="<?= htmlspecialchars($admSettings['store_title'] ?? ($admSettings['site_name'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" placeholder="Not recorded" required <?= $dashboardCanSaveStoreProfile ? '' : 'disabled aria-disabled="true"' ?>>
                                 </div>
                                 <div class="adm-form-group">
                                     <label class="adm-form-label" for="admSetGstin">Company GSTIN</label>

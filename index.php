@@ -18,12 +18,16 @@ require_once __DIR__ . '/src/Auth.php';
 require_once __DIR__ . '/src/ContentManager.php';
 require_once __DIR__ . '/src/HomepageSectionLayout.php';
 require_once __DIR__ . '/src/BannerRenderer.php';
+require_once __DIR__ . '/src/StorefrontBrandSettings.php';
 
 use DTBrand\ProductCatalog;
 use DTBrand\HomepageSectionLayout;
 use DTBrand\Database;
 use DTBrand\Auth;
 use DTBrand\ContentManager;
+use DTBrand\StorefrontBrandSettings;
+
+$storefrontBrand = StorefrontBrandSettings::load(Database::getConnection());
 
 // ── Dynamic Database-First Catalog Loader with Role-Based Visibility ──
 $currentUser = Auth::getVerifiedCurrentUser();
@@ -35,13 +39,13 @@ if (Auth::isAdminLoggedIn()) {
 }
 
 $products = ProductCatalog::getForRole($currentUserRole);
-$homeReelProducts = array_values(array_filter($products ?? [], static function ($rp) {
+$homeReelProducts = array_values(array_filter($products, static function ($rp) {
     return !empty($rp['has_video']) || !empty($rp['video']) || !empty($rp['videos']) || !empty($rp['embed']) || !empty($rp['embeds']);
 }));
 $dealProducts = [];
 $dealDiscounts = [];
 $dealMaxDiscount = 0;
-foreach (($products ?? []) as $dealCandidate) {
+foreach ($products as $dealCandidate) {
     $dealDisplay = ProductCatalog::getPriceDisplay($dealCandidate, $currentUserRole);
     $dealBase = (float)($dealDisplay['base_price'] ?? 0);
     $dealEffective = (float)($dealDisplay['effective_price'] ?? 0);
@@ -190,7 +194,7 @@ $total_products = count($products);
 
     <!-- ════ OPEN GRAPH & SOCIAL PREVIEW ENGINE ════ -->
     <meta property="og:type" content="website">
-    <meta property="og:site_name" content="DT Brand's &amp; Jai Hanuman Tex">
+    <meta property="og:site_name" content="<?= htmlspecialchars($storefrontBrand['title'], ENT_QUOTES, 'UTF-8') ?>">
     <meta property="og:title" content="<?= htmlspecialchars($homeOgTitle, ENT_QUOTES, 'UTF-8') ?>">
     <meta property="og:description" content="<?= htmlspecialchars($homeOgDescription, ENT_QUOTES, 'UTF-8') ?>">
     <meta property="og:url" content="https://jaihanumantex.in/">

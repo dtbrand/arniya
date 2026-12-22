@@ -154,6 +154,23 @@ if ($method === 'POST') {
         $normalizedSettings[$key] = $value;
     }
 
+    if (array_key_exists('site_name', $normalizedSettings) || array_key_exists('store_title', $normalizedSettings)) {
+        if (array_key_exists('site_name', $normalizedSettings)
+            && array_key_exists('store_title', $normalizedSettings)
+            && trim((string)$normalizedSettings['site_name']) !== trim((string)$normalizedSettings['store_title'])) {
+            http_response_code(400);
+            echo json_encode([
+                'success' => false,
+                'error' => 'brand_name_mismatch',
+                'message' => 'Store name and store title must match. Save one consistent brand name.'
+            ]);
+            exit;
+        }
+        $canonicalStoreTitle = trim((string)($normalizedSettings['store_title'] ?? $normalizedSettings['site_name']));
+        $normalizedSettings['store_title'] = $canonicalStoreTitle;
+        $normalizedSettings['site_name'] = $canonicalStoreTitle;
+    }
+
     if ($containsCmsSettings && $containsBusinessSettings) {
         http_response_code(400);
         echo json_encode(['success' => false, 'error' => 'mixed_settings_permissions', 'message' => 'Save business settings and public CMS content in separate requests.']);

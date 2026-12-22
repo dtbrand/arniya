@@ -28,6 +28,10 @@ $shippingSettingsPage = (string)file_get_contents(__DIR__ . '/../admin/settings/
 $settingsShared = (string)file_get_contents(__DIR__ . '/../admin/settings/_shared.php');
 $storefrontHeader = (string)file_get_contents(__DIR__ . '/../includes/shophader.php');
 $orderManager = (string)file_get_contents(__DIR__ . '/../src/OrderManager.php');
+$adminDashboard = (string)file_get_contents(__DIR__ . '/../admin/index.php');
+$homePage = (string)file_get_contents(__DIR__ . '/../index.php');
+$shopPage = (string)file_get_contents(__DIR__ . '/../shop.php');
+$productPage = (string)file_get_contents(__DIR__ . '/../product.php');
 $cartManagerSource = (string)file_get_contents(__DIR__ . '/../src/CartManager.php');
 $assert(!str_contains($installer, "DROP TABLE IF EXISTS `settings`"), 'installer does not drop the persisted settings table');
 $assert(str_contains($installer, "CHANGE COLUMN `key` `key_name`"), 'installer upgrades the legacy settings key column in place');
@@ -39,12 +43,15 @@ $assert(str_contains($settingsPage, '/admin/settings/general.php') && str_contai
 $assert(str_contains($settingsPage, "'Not recorded'") && !str_contains($settingsPage, 'support@jaihanumantex.in') && !str_contains($settingsPage, 'Ring Road Textile Market'), 'settings overview does not invent missing contact or dispatch values');
 $assert(str_contains($settingsApi, "'success' => false") && str_contains($settingsApi, "'error' => 'storage_unavailable'") && str_contains($settingsApi, 'Settings were not saved because persistent database storage is unavailable.'), 'settings API rejects mock-mode writes instead of reporting fake success');
 $assert(str_contains($settingsApi, '$settingsEditorKeys = [') && str_contains($settingsApi, '!in_array($key, $settingsEditorKeys, true)') && str_contains($settingsApi, 'in_array($singleKey, $settingsEditorKeys, true)') && str_contains($settingsApi, 'One or more settings fields are unsupported.'), 'settings API rejects unknown reads and writes outside the supported editors');
+$assert(str_contains($settingsApi, 'brand_name_mismatch') && str_contains($settingsApi, '$normalizedSettings[\'store_title\'] = $canonicalStoreTitle') && str_contains($settingsApi, '$normalizedSettings[\'site_name\'] = $canonicalStoreTitle'), 'store title and legacy site name are saved as one consistent brand value');
 $assert(str_contains($settingsApi, '$pdo->beginTransaction();') && str_contains($settingsApi, '$pdo->commit();') && str_contains($settingsApi, '$pdo->rollBack();'), 'multi-field settings changes commit or roll back atomically');
 $assert(str_contains($settingsApi, "dt_api_require_admin('change store settings', 'system');") && str_contains($settingsApi, "dt_api_require_admin('edit public CMS contact and about content', 'marketing');") && str_contains($settingsApi, "dt_api_require_admin('publish public CMS contact and about content', 'marketing');") && str_contains($settingsApi, 'mixed_settings_permissions') && !str_contains($settingsApi, '$sessionRole'), 'settings API separates store and public CMS writes by their RBAC permissions');
 $assert(str_contains($settingsApi, "'company_gstin' => ''") && str_contains($settingsApi, "'company_address' => ''") && !str_contains($settingsApi, '24AAACV1234F1Z5'), 'settings mock response does not invent a legal tax ID or registered address');
 $assert(str_contains($companySettingsPage, "dt_set('company_gstin', '')") && str_contains($companySettingsPage, "dt_set('company_address', '')") && str_contains($companySettingsPage, "dt_set('company_state', '')"), 'company settings leave unverified legal identity fields blank');
 $assert(str_contains($generalSettingsPage, "dt_set('support_email', '')") && !str_contains($generalSettingsPage, 'admin@jaihanumantex.in'), 'general settings do not invent a support email address');
 $assert(str_contains($generalSettingsPage, 'maxlength="30"') && str_contains($generalSettingsPage, 'Order IDs use this prefix plus a unique suffix') && str_contains($settingsApi, "require_once __DIR__ . '/../src/OrderNumberSettings.php'") && str_contains($settingsApi, 'OrderNumberSettings::isValidPrefix') && str_contains($orderManager, 'OrderNumberSettings::generate($pdo)'), 'configured order prefix is validated and used by order creation');
+$assert(str_contains($generalSettingsPage, "dt_set('store_title', dt_set('site_name'") && str_contains($adminDashboard, "\$admSettings['store_title'] ?? (\$admSettings['site_name'] ?? '')"), 'general and dashboard editors prefer the canonical store title with a legacy fallback');
+$assert(str_contains($homePage, "og:site_name\" content=\"<?= htmlspecialchars(\$storefrontBrand['title']") && str_contains($shopPage, "og:site_name\" content=\"<?= htmlspecialchars(\$storefrontBrand['title']") && str_contains($productPage, "og:site_name\" content=\"<?= htmlspecialchars(\$storefrontBrand['title']"), 'homepage, shop, and product social metadata use the saved escaped store name');
 $assert(str_contains($storefrontHeader, 'StorefrontBrandSettings::load') && str_contains($storefrontHeader, '$shopHeaderBrandTitle') && str_contains($storefrontHeader, '$shopHeaderBrandTagline') && str_contains($storefrontHeader, 'ENT_QUOTES, \'UTF-8\''), 'store title and tagline are rendered from saved settings with HTML escaping');
 $assert(str_contains($storefrontHeader, '.header-brand-copy') && str_contains($storefrontHeader, 'display: none;'), 'storefront brand copy is hidden in the compact mobile header');
 $assert(str_contains($shippingSettingsPage, "dt_set('warehouse_address', '')") && str_contains($shippingSettingsPage, "dt_set('warehouse_pincode', '')") && !str_contains($shippingSettingsPage, "dt_set('warehouse_address', 'Ring Road Textile Market"), 'shipping settings do not invent the dispatch origin');
@@ -69,6 +76,9 @@ $assert($savedBrand === ['title' => 'Saved DT Brand', 'tagline' => 'Textile made
 $pdo->exec("UPDATE settings SET value='' WHERE key_name='store_tagline'");
 $brandWithBlankTagline = StorefrontBrandSettings::load($pdo, ['tagline' => 'Default brand tagline']);
 $assert($brandWithBlankTagline['title'] === 'Saved DT Brand' && $brandWithBlankTagline['tagline'] === 'Default brand tagline', 'blank brand fields fall back to the configured storefront defaults');
+$pdo->exec("DELETE FROM settings WHERE key_name='store_title'");
+$legacyBrand = StorefrontBrandSettings::load($pdo);
+$assert($legacyBrand['title'] === 'DT Brands', 'legacy site_name remains a fallback for storefront branding');
 $pdo->exec("INSERT INTO settings (key_name, value) VALUES ('order_prefix', 'CUSTOM-')");
 $customOrderNumber = OrderNumberSettings::generate($pdo);
 $assert(preg_match('/^CUSTOM-[A-F0-9]{16}$/D', $customOrderNumber) === 1, 'new order numbers use the saved prefix with a unique random suffix');

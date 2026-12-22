@@ -9,10 +9,14 @@ require_once __DIR__ . '/src/ProductCatalog.php';
 require_once __DIR__ . '/src/Database.php';
 require_once __DIR__ . '/src/Auth.php';
 require_once __DIR__ . '/src/BannerRenderer.php';
+require_once __DIR__ . '/src/StorefrontBrandSettings.php';
 
 use DTBrand\ProductCatalog;
 use DTBrand\Database;
 use DTBrand\Auth;
+use DTBrand\StorefrontBrandSettings;
+
+$storefrontBrand = StorefrontBrandSettings::load(Database::getConnection());
 
 // ── Dynamic Database-First Catalog Loader with Role-Based Visibility ──
 $currentUser = Auth::getVerifiedCurrentUser();
@@ -233,7 +237,7 @@ $safeJsonFlags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | J
 
 <!-- ════ OPEN GRAPH & SOCIAL PREVIEW ENGINE ════ -->
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="DT Brand's &amp; Jai Hanuman Tex">
+<meta property="og:site_name" content="<?= htmlspecialchars($storefrontBrand['title'], ENT_QUOTES, 'UTF-8') ?>">
 <meta property="og:title" content="<?= htmlspecialchars($shopOgTitle, ENT_QUOTES, 'UTF-8') ?>">
 <meta property="og:description" content="<?= htmlspecialchars($shopOgDescription, ENT_QUOTES, 'UTF-8') ?>">
 <meta property="og:url" content="<?= htmlspecialchars($shopCanonical, ENT_QUOTES, 'UTF-8') ?>">
@@ -256,7 +260,7 @@ $safeJsonFlags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | J
     <script>
         window.DT_CSRF_TOKEN = <?php echo json_encode($csrfToken, $safeJsonFlags | JSON_UNESCAPED_SLASHES); ?>;
         window.DT_CURRENT_USER = <?php echo json_encode($currentUser ? ['id' => (int)$currentUser['id'], 'name' => (string)($currentUser['name'] ?? ''), 'type' => $currentUserRole] : null, $safeJsonFlags | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE); ?>;
-        window.allProducts = <?php echo json_encode(isset($products) ? array_values($products) : [], $safeJsonFlags | JSON_UNESCAPED_UNICODE); ?>;
+        window.allProducts = <?php echo json_encode(array_values($products), $safeJsonFlags | JSON_UNESCAPED_UNICODE); ?>;
         <?php $GLOBALS['dt_all_products_bootstrapped'] = true; ?>
         window.catalogProducts = window.allProducts;
         window.products = window.allProducts;

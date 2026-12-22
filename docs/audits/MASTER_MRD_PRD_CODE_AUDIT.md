@@ -2523,3 +2523,10 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - General Store Settings exposed an order-number prefix, but `OrderManager` ignored it and generated every new order with a hardcoded `DT-ORD-` prefix.
 - New order IDs now read the saved prefix, validate it against a bounded alphanumeric/hyphen/underscore format, and append a random 16-character suffix. The settings API rejects unsafe prefixes, and the editor documents the accepted format. Existing orders and explicitly supplied order numbers are not rewritten.
 - Validation: Settings schema/CSRF suite (31/31), OrderManager PHPUnit suite, API security suite (399/399), PHP syntax, PHPStan, and `git diff --check`. Tests use local SQLite fixtures; no production order data was accessed or changed.
+
+## 378. Follow-up — keep the saved brand name consistent across settings and metadata
+
+- The dashboard could prefer a stale legacy `site_name` over the canonical `store_title`; the General Settings editor and storefront header read `store_title`, while homepage, shop, and product social metadata used a hardcoded brand name.
+- The settings API now mirrors either accepted brand-name key to both keys and rejects conflicting values. General Settings, the dashboard, the storefront header, and Open Graph site-name fields now resolve the canonical saved title with a legacy `site_name` fallback; rendered metadata remains HTML-escaped.
+- Removed redundant nullable product-list fallbacks flagged in the same PHPStan pass so the updated storefront pages analyse cleanly.
+- Validation: Settings schema/CSRF suite (35/35), API security regression suite (399/399), OrderManager PHPUnit suite (31/31), PHP syntax checks, PHPStan (0 errors), and `git diff --check`. Tests use local settings fixtures; no production brand profile was read or changed.

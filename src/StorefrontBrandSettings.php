@@ -20,9 +20,9 @@ final class StorefrontBrandSettings
         if ($pdo !== null) {
             try {
                 $stmt = $pdo->prepare(
-                    'SELECT key_name, `value` FROM settings WHERE key_name IN (?, ?)'
+                    'SELECT key_name, `value` FROM settings WHERE key_name IN (?, ?, ?)'
                 );
-                $stmt->execute(['store_title', 'store_tagline']);
+                $stmt->execute(['store_title', 'site_name', 'store_tagline']);
                 foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
                     $saved[(string)$row['key_name']] = $row['value'] ?? '';
                 }
@@ -41,8 +41,16 @@ final class StorefrontBrandSettings
      */
     public static function resolve(array $saved, array $defaults = []): array
     {
+        $title = self::plainText($saved['store_title'] ?? '');
+        if ($title === '') {
+            $title = self::plainText($saved['site_name'] ?? '');
+        }
+        if ($title === '') {
+            $title = self::plainText($defaults['title'] ?? "DT Brand's (Jai Hanuman Tex)");
+        }
+
         return [
-            'title' => self::value($saved, 'store_title', $defaults['title'] ?? "DT Brand's (Jai Hanuman Tex)"),
+            'title' => $title,
             'tagline' => self::value($saved, 'store_tagline', $defaults['tagline'] ?? 'Premium Ethnic Wear, Reseller & Wholesale Hub')
         ];
     }

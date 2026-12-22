@@ -8,10 +8,14 @@
 require_once __DIR__ . '/src/ProductCatalog.php';
 require_once __DIR__ . '/src/Database.php';
 require_once __DIR__ . '/src/Auth.php';
+require_once __DIR__ . '/src/StorefrontBrandSettings.php';
 
 use DTBrand\ProductCatalog;
 use DTBrand\Database;
 use DTBrand\Auth;
+use DTBrand\StorefrontBrandSettings;
+
+$storefrontBrand = StorefrontBrandSettings::load(Database::getConnection());
 
 Auth::initSession();
 
@@ -284,7 +288,7 @@ function pdp_relative_date(string $ts): string
 
 <!-- ════════════ OPEN GRAPH & SOCIAL META TAGS (WHATSAPP PREVIEWS) ════════════ -->
 <meta property="og:type" content="product" />
-<meta property="og:site_name" content="DT Brand's &amp; Jai Hanuman Tex" />
+<meta property="og:site_name" content="<?= htmlspecialchars($storefrontBrand['title'], ENT_QUOTES, 'UTF-8') ?>" />
 <meta property="og:title" content="<?= htmlspecialchars($pName) ?>" />
 <meta property="og:description" content="<?= htmlspecialchars($pDescription !== '' ? $pdpTextSlice($pDescription, 200) : 'Luxury handcrafted ethnic saree from Surat direct mill.', ENT_QUOTES, 'UTF-8') ?>" />
 <meta property="og:image" content="<?= htmlspecialchars($pdpImageAbsolute, ENT_QUOTES, 'UTF-8') ?>" />
