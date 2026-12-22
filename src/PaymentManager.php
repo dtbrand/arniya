@@ -368,6 +368,31 @@ class PaymentManager
     }
 
     /**
+     * Read the amount and currency Cashfree actually reports for a payment.
+     * A payment callback can describe a partial payment where payment_amount
+     * is lower than order_amount. Only an order-only callback may fall back to
+     * the full order amount; a present payment object must provide its own
+     * amount and currency or the caller receives fail-closed values.
+     *
+     * @return array{amount: mixed, currency: mixed}
+     */
+    public static function getCashfreeWebhookPaymentDetails(array $eventData): array
+    {
+        $orderData = is_array($eventData['order'] ?? null) ? $eventData['order'] : [];
+        $paymentData = is_array($eventData['payment'] ?? null) ? $eventData['payment'] : [];
+        $hasPaymentPayload = array_key_exists('payment', $eventData);
+
+        return [
+            'amount' => $hasPaymentPayload
+                ? ($paymentData['payment_amount'] ?? 0)
+                : ($orderData['order_amount'] ?? 0),
+            'currency' => $hasPaymentPayload
+                ? ($paymentData['payment_currency'] ?? '')
+                : ($orderData['order_currency'] ?? 'INR'),
+        ];
+    }
+
+    /**
      * Server-side verification of a Cashfree PG order payment via Cashfree /pg/orders/{order_id}/payments
      */
     public static function verifyCashfreeOrderPayment(string $orderNumber, string $cfPaymentId = '', string $cfOrderId = ''): array

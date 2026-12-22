@@ -302,6 +302,12 @@ class PaymentAdminTestSuite
                 && !str_contains($webhook, 'md5($rawBody)')
         );
         $this->assert(
+            'Cashfree capture verification uses the payment amount and currency from the signed payment object',
+            str_contains($webhook, 'PaymentManager::getCashfreeWebhookPaymentDetails($eventData)')
+                && str_contains($webhook, "verifyStoredCapture(\$orderNumber, 'cashfree', \$cfOrderId, \$amount, \$currency)")
+                && str_contains($webhook, "verifyStoredCapture(\$orderNumber, 'cashfree', \$cfOrderId, (float)\$rawOrderAmount, \$rawOrderCurrency)")
+        );
+        $this->assert(
             'Cashfree payment callbacks do not overwrite the independent fulfillment status',
             !str_contains($webhook, 'OrderManager::updateStatus')
                 && !str_contains($webhook, 'require_once __DIR__ . \'/../../src/OrderManager.php\'')

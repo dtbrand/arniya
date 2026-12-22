@@ -2295,3 +2295,9 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - CMS accepted `/about-us` even though the storefront route is rendered by the separate About editor. This could create duplicate or misleading public content, a duplicate sitemap entry, and a bulk-publish path that republished a legacy row after it had been archived.
 - CMS creation and publishing now reject that reserved slug while legacy records can still be archived. Bulk publish skips it, its query route redirects to `/about-us`, the admin list points to the dedicated page, and the sitemap omits the duplicate entry.
 - Validation: API Security suite (340/340), CMS/marketing suite (157/157), Admin Comprehensive suite (181/181), Admin Master route audit (404 admin files; zero missing links/API references), shipping suite (113/113), JavaScript unit tests (6/6), PHP lint, focused ESLint, and full PHPUnit passed. Isolated SQLite tests covered create rejection, legacy archival, and bulk publishing; no live CMS record was changed.
+
+## 341. Follow-up — verify Cashfree captures against actual payment details
+
+- The Cashfree webhook preferred the signed order total over the signed payment amount. Cashfree documents successful payment payloads where an individual payment amount is less than its order amount. This could mark an underpaid order as paid and decrement stock.
+- Cashfree success events now verify and record the payment object's amount and currency. Failed attempts retain their payment details while the provider order is matched against the saved full order amount. An order-only event may use the order amount; an incomplete payment object fails closed. Added regression tests and corrected the API reference.
+- Validation: Payment Admin suite, PaymentManager PHPUnit, changed-file PHP syntax checks, Prettier for `API.md`, and `git diff --check` pass. Local provider-shaped payloads were used; no live payment or production order was accessed.

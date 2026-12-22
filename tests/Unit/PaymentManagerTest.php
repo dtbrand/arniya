@@ -313,6 +313,26 @@ class PaymentManagerTest extends TestCase
 
         $this->assertTrue(PaymentManager::verifyCashfreeWebhookSignature($rawBody, $validSignature, $timestamp));
         $this->assertFalse(PaymentManager::verifyCashfreeWebhookSignature($rawBody, 'invalid_base64_sig', $timestamp));
+
+        $partialPayment = PaymentManager::getCashfreeWebhookPaymentDetails([
+            'order' => ['order_amount' => 2.00, 'order_currency' => 'INR'],
+            'payment' => ['payment_amount' => 1.00, 'payment_currency' => 'INR'],
+        ]);
+        $this->assertSame(1.00, $partialPayment['amount']);
+        $this->assertSame('INR', $partialPayment['currency']);
+
+        $incompletePayment = PaymentManager::getCashfreeWebhookPaymentDetails([
+            'order' => ['order_amount' => 2.00, 'order_currency' => 'INR'],
+            'payment' => [],
+        ]);
+        $this->assertSame(0, $incompletePayment['amount']);
+        $this->assertSame('', $incompletePayment['currency']);
+
+        $orderOnlyEvent = PaymentManager::getCashfreeWebhookPaymentDetails([
+            'order' => ['order_amount' => 2.00, 'order_currency' => 'INR'],
+        ]);
+        $this->assertSame(2.00, $orderOnlyEvent['amount']);
+        $this->assertSame('INR', $orderOnlyEvent['currency']);
     }
 
     public function testVerifyRazorpayWebhookSignature(): void

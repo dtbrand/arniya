@@ -107,14 +107,28 @@ foreach (['order_id' => $rawCfOrderId, 'cf_payment_id' => $rawCfPaymentId, 'even
 }
 $cfOrderId = trim((string)$rawCfOrderId);
 $cfPaymentId = trim((string)$rawCfPaymentId);
-$rawAmount = $orderData['order_amount'] ?? ($paymentData['payment_amount'] ?? 0);
+$rawOrderAmount = $orderData['order_amount'] ?? 0;
+if (!(is_int($rawOrderAmount) || is_float($rawOrderAmount) || (is_string($rawOrderAmount) && preg_match('/^[0-9]{1,10}(?:\\.[0-9]{1,2})?$/D', $rawOrderAmount)))
+    || !is_finite((float)$rawOrderAmount) || (float)$rawOrderAmount < 0 || (float)$rawOrderAmount > 9999999999.99) {
+    http_response_code(400);
+    echo json_encode(['status' => 'error', 'message' => 'Invalid Cashfree order amount.']);
+    exit;
+}
+$rawOrderCurrency = $orderData['order_currency'] ?? 'INR';
+if (!is_string($rawOrderCurrency) || strlen($rawOrderCurrency) > 10) {
+    http_response_code(400);
+    echo json_encode(['status' => 'error', 'message' => 'Invalid Cashfree order currency.']);
+    exit;
+}
+$cashfreePaymentDetails = PaymentManager::getCashfreeWebhookPaymentDetails($eventData);
+$rawAmount = $cashfreePaymentDetails['amount'];
 if (!(is_int($rawAmount) || is_float($rawAmount) || (is_string($rawAmount) && preg_match('/^[0-9]{1,10}(?:\\.[0-9]{1,2})?$/D', $rawAmount)))
     || !is_finite((float)$rawAmount) || (float)$rawAmount < 0 || (float)$rawAmount > 9999999999.99) {
     http_response_code(400);
     echo json_encode(['status' => 'error', 'message' => 'Invalid Cashfree payment amount.']);
     exit;
 }
-$rawCurrency = $orderData['order_currency'] ?? 'INR';
+$rawCurrency = $cashfreePaymentDetails['currency'];
 if (!is_string($rawCurrency) || strlen($rawCurrency) > 10) {
     http_response_code(400);
     echo json_encode(['status' => 'error', 'message' => 'Invalid Cashfree currency.']);
@@ -169,7 +183,8 @@ if ($cfOrderId !== '') {
     }
 }
 
-$amount = (float)($orderData['order_amount'] ?? ($paymentData['payment_amount'] ?? 0));
+$amount = (float)$rawAmount;
+$currency = $rawCurrency;
 $paymentStatus = strtoupper((string)($paymentData['payment_status'] ?? ($event['type'] ?? '')));
 $pmRaw = $paymentData['payment_group'] ?? ($paymentData['payment_method'] ?? 'cashfree_pg');
 $paymentMethod = is_array($pmRaw) ? (string)(array_key_first($pmRaw) ?? 'cashfree_pg') : (string)$pmRaw;
@@ -177,7 +192,7 @@ $paymentMethod = is_array($pmRaw) ? (string)(array_key_first($pmRaw) ?? 'cashfre
 if ($orderNumber !== '') {
     try {
         if (in_array($paymentStatus, ['SUCCESS', 'PAYMENT_SUCCESS_WEBHOOK', 'ORDER_PAID'], true)) {
-            if (!PaymentManager::verifyStoredCapture($orderNumber, 'cashfree', $cfOrderId, $amount, (string)($orderData['order_currency'] ?? 'INR'))) {
+            if (!PaymentManager::verifyStoredCapture($orderNumber, 'cashfree', $cfOrderId, $amount, $currency)) {
                 error_log("Cashfree compatibility webhook rejected: order or amount mismatch for {$orderNumber}");
                 PaymentManager::updateWebhookEventStatus('cashfree', $eventId, 'FAILED');
                 http_response_code(202);
@@ -189,7 +204,7 @@ if ($orderNumber !== '') {
                 'gateway'            => 'cashfree',
                 'payment_method'     => $paymentMethod,
                 'amount'             => $amount,
-                'currency'           => $orderData['order_currency'] ?? 'INR',
+                'currency'           => $currency,
                 'status'             => 'captured',
                 'gateway_order_id'   => $cfOrderId,
                 'gateway_payment_id' => $cfPaymentId,
@@ -201,7 +216,7 @@ if ($orderNumber !== '') {
                 throw new RuntimeException('Payment capture is recorded, but order payment and stock reconciliation failed.');
             }
         } elseif (in_array($paymentStatus, ['FAILED', 'USER_DROPPED', 'ORDER_FAILED', 'ORDER_EXPIRED', 'PAYMENT_FAILED_WEBHOOK'], true)) {
-            if (!PaymentManager::verifyStoredCapture($orderNumber, 'cashfree', $cfOrderId, $amount, (string)($orderData['order_currency'] ?? 'INR'))) {
+            if (!PaymentManager::verifyStoredCapture($orderNumber, 'cashfree', $cfOrderId, (float)$rawOrderAmount, $rawOrderCurrency)) {
                 error_log("Cashfree compatibility failure webhook rejected: order mismatch for {$orderNumber}");
                 PaymentManager::updateWebhookEventStatus('cashfree', $eventId, 'FAILED');
                 http_response_code(202);
@@ -213,7 +228,7 @@ if ($orderNumber !== '') {
                 'gateway'            => 'cashfree',
                 'payment_method'     => $paymentMethod,
                 'amount'             => $amount,
-                'currency'           => $orderData['order_currency'] ?? 'INR',
+                'currency'           => $currency,
                 'status'             => 'failed',
                 'failure_reason'     => (string)($paymentData['payment_message'] ?? $paymentStatus),
                 'gateway_order_id'   => $cfOrderId,
