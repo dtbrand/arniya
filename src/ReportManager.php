@@ -66,12 +66,12 @@ class ReportManager
             case '7d':
             case '7days':
             case 'last7':
-                $startDate = (clone $now)->modify('-7 days')->format('Y-m-d 00:00:00');
+                $startDate = (clone $now)->modify('-6 days')->format('Y-m-d 00:00:00');
                 break;
             case '30d':
             case '30days':
             case 'last30':
-                $startDate = (clone $now)->modify('-30 days')->format('Y-m-d 00:00:00');
+                $startDate = (clone $now)->modify('-29 days')->format('Y-m-d 00:00:00');
                 break;
             case 'mtd':
             case 'this_month':

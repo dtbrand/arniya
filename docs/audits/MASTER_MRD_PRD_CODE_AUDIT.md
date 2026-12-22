@@ -2443,3 +2443,9 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - The Sales & Channel report summed saved non-cancelled order totals but called them “invoiced sales,” “gross sales invoiced,” and “real-time revenue.” The underlying records do not prove an invoice was issued, the payment was collected, or the order was not refunded.
 - Updated the page copy and KPI/table headers to say “recorded order value,” clarify that the totals can include unpaid or refunded orders, and use order date/order-value-share terms. Added a regression assertion against the unsupported claims.
 - Validation: Reports Admin suite (283/283), API security suite (396/396), changed-file PHP syntax checks, and `git diff --check` passed. Synthetic report fixtures only; no production financial data was accessed or changed.
+
+## 365. Follow-up — use exact inclusive report date windows
+
+- The shared `7d` and `30d` report ranges subtracted seven or thirty dates and then included the current date through end-of-day, so the displayed “Last 7 Days” and “Last 30 Days” filters actually spanned eight and thirty-one calendar dates.
+- Start dates now subtract six and twenty-nine dates, respectively. Added a regression assertion that both filters include exactly the advertised number of calendar dates; this also corrects shared order, payment, shipping, and expense report windows.
+- Validation: Reports Admin suite, changed-file PHP syntax, and `git diff --check` passed. Tests use the local application timezone and synthetic fixtures; no production data was accessed or changed.

@@ -65,6 +65,14 @@ assertTest($expectedToday === substr($sToday, 0, 10), "Range 'today' starts at t
 
 [$s7d, $e7d] = ReportManager::parseDateRange('7d');
 assertTest(strtotime($s7d) < strtotime($e7d), "Range '7d' start date is before end date");
+$rangeDateSpan = static function (string $start, string $end): int {
+    $startDate = new \DateTimeImmutable(substr($start, 0, 10));
+    $endDate = new \DateTimeImmutable(substr($end, 0, 10));
+    return (int)$startDate->diff($endDate)->days + 1;
+};
+[$s30d, $e30d] = ReportManager::parseDateRange('30d');
+assertTest($rangeDateSpan($s7d, $e7d) === 7 && $rangeDateSpan($s30d, $e30d) === 30,
+    "Last 7 Days and Last 30 Days include exactly 7 and 30 calendar dates");
 
 [$sMtd, $eMtd] = ReportManager::parseDateRange('mtd');
 assertTest(date('Y-m-01') === substr($sMtd, 0, 10), "Range 'mtd' starts on first day of month");
