@@ -4308,6 +4308,12 @@ run_test("Sec55.4z9a: Product media download is read-only and accepts GET only",
         && ($post['json']['error'] ?? '') === 'method_not_allowed'
         && str_contains((string)file_get_contents(__DIR__ . '/../api/download_product_media.php'), "header('Allow: GET')");
 });
+run_test("Sec55.4z9b: Product media details use canonical saved WhatsApp settings", function() {
+    $source = (string)file_get_contents(__DIR__ . '/../api/download_product_media.php');
+    return str_contains($source, 'PublicContactSettings::loadWhatsApp')
+        && !str_contains($source, 'setting_key')
+        && !str_contains($source, 'setting_value');
+});
 run_test("Sec55.4z10: Order detail lookup rejects malformed and oversized identifiers", function() {
     $malformed = invoke_endpoint('api/orders.php', null, ['action' => 'details', 'order_id' => ['ORDER-1']]);
     $oversized = invoke_endpoint('api/orders.php', null, ['action' => 'details', 'order_id' => str_repeat('O', 101)]);

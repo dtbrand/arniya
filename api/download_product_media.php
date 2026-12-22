@@ -41,6 +41,7 @@ try {
     require_once __DIR__ . '/../src/Database.php';
     require_once __DIR__ . '/../src/ProductCatalog.php';
     require_once __DIR__ . '/../src/Auth.php';
+    require_once __DIR__ . '/../src/PublicContactSettings.php';
     require_once __DIR__ . '/_guard.php';
 
     \DTBrand\Auth::initSession();
@@ -151,16 +152,7 @@ try {
     $txt .= "Product Name: " . $name . "\r\n";
     if (!empty($product['sku'])) $txt .= "SKU: " . $product['sku'] . "\r\n";
     if (!empty($product['category'])) $txt .= "Category: " . $product['category'] . "\r\n";
-    // Fetch WhatsApp hotline dynamically
-    $waDisplay = '+91 70463 63528';
-    try {
-        $db = \DTBrand\Database::getConnection();
-        if ($db) {
-            $stmt = $db->query("SELECT setting_value FROM settings WHERE setting_key = 'contact_whatsapp_hotline' LIMIT 1");
-            $val = $stmt->fetchColumn();
-            if (!empty($val)) $waDisplay = trim($val);
-        }
-    } catch (\Throwable $e) {}
+    $waDisplay = \DTBrand\PublicContactSettings::loadWhatsApp(\DTBrand\Database::getConnection())['display'];
 
     if ($price > 0) {
         $txt .= "Deal Price: ₹" . number_format($price);

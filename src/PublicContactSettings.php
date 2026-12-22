@@ -8,6 +8,28 @@ namespace DTBrand;
 final class PublicContactSettings
 {
     /**
+     * Load the saved public WhatsApp override and General fallback from the canonical settings schema.
+     * @return array{display: string, target: string}
+     */
+    public static function loadWhatsApp(?\PDO $pdo, string $fallback = '+91 70463 63528'): array
+    {
+        $settings = [];
+        if ($pdo !== null) {
+            try {
+                $stmt = $pdo->prepare('SELECT `key_name`, `value` FROM `settings` WHERE `key_name` IN (?, ?)');
+                $stmt->execute(['contact_whatsapp_hotline', 'whatsapp_number']);
+                while ($row = $stmt->fetch(\PDO::FETCH_ASSOC)) {
+                    $settings[(string)$row['key_name']] = $row['value'] ?? '';
+                }
+            } catch (\Throwable $error) {
+                error_log('Public WhatsApp settings could not be read.');
+            }
+        }
+
+        return self::resolveWhatsApp($settings, $fallback);
+    }
+
+    /**
      * @param array<string, mixed> $settings
      * @return array{display: string, target: string}
      */

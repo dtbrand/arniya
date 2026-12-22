@@ -116,6 +116,15 @@ $invalidOverrideSupportEmail = PublicContactSettings::resolveSupportEmail([
     'support_email' => 'general@example.in'
 ]);
 $assert($specificSupportEmail === 'contact@example.in' && $defaultSupportEmail === 'general@example.in' && $invalidOverrideSupportEmail === 'general@example.in', 'valid Contact CMS email overrides General email and invalid override falls back safely');
+$pdo->exec("INSERT INTO settings (key_name, value) VALUES ('contact_whatsapp_hotline', '+91 70000 33333'), ('whatsapp_number', '+91 70000 44444')");
+$loadedContactWhatsApp = PublicContactSettings::loadWhatsApp($pdo);
+$assert($loadedContactWhatsApp['display'] === '+91 70000 33333' && $loadedContactWhatsApp['target'] === '917000033333', 'saved Contact WhatsApp override loads from canonical settings columns');
+$pdo->exec("UPDATE settings SET value='' WHERE key_name='contact_whatsapp_hotline'");
+$loadedGeneralWhatsApp = PublicContactSettings::loadWhatsApp($pdo);
+$assert($loadedGeneralWhatsApp['display'] === '+91 70000 44444' && $loadedGeneralWhatsApp['target'] === '917000044444', 'blank Contact WhatsApp override falls back to saved General WhatsApp value');
+$pdo->exec("UPDATE settings SET value='' WHERE key_name='whatsapp_number'");
+$mediaDownload = (string)file_get_contents(__DIR__ . '/../api/download_product_media.php');
+$assert(str_contains($mediaDownload, 'PublicContactSettings::loadWhatsApp') && !str_contains($mediaDownload, 'setting_key') && !str_contains($mediaDownload, 'setting_value'), 'downloaded product details use shared WhatsApp resolution and the canonical settings schema');
 $pdo->exec("INSERT INTO settings (key_name, value) VALUES ('order_prefix', 'CUSTOM-')");
 $customOrderNumber = OrderNumberSettings::generate($pdo);
 $assert(preg_match('/^CUSTOM-[A-F0-9]{16}$/D', $customOrderNumber) === 1, 'new order numbers use the saved prefix with a unique random suffix');
