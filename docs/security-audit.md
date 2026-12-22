@@ -4,6 +4,8 @@
 **Auditor:** Autonomous verification pass — every row below cites live evidence, not intent.
 **Companion:** `docs/audits/2026-09-13-master-audit.md` (full remediation detail)
 
+> **Historical snapshot:** This September 2026 matrix has not been fully revalidated against the current checkout. Do not treat its critical/high labels or PASS rows as current status. Current verified follow-ups are tracked in `docs/audits/MASTER_MRD_PRD_CODE_AUDIT.md`; re-audit the credential, authentication, webhook, and directory-access findings before using this matrix for a release decision.
+
 ---
 
 ## 1. Vulnerability Matrix
@@ -21,7 +23,7 @@
 | **Cashfree capture integrity** | `api/payments/cashfree_webhook.php:87,112` references undefined `$data` → fatal on `ORDER_PAID`; signature check passes but capture crashes | 🟠 **HIGH** (H1) |
 | **Path traversal / LFI** | Includes use `__DIR__` constants; no user input reaches `include` | **PASS** |
 | **Upload abuse** | Uploads dir blocks execution of `*.php/phtml/phar/cgi/pl/sh`; extension + MIME validation in `api/upload.php` | **PASS** |
-| **Internal exposure** | `.htaccess` denies `config`, `database`, `src`, `tests`, `scripts`, `vendor`, `docs`, `backups`, `.git` and more + FilesMatch on `.env*`, `*.json`, `*.sql`, `*.md`, `*.phar` — but **`Shared/` is not denied** and serves raw partials/`Shared/Includes/db.php` | 🟠 **HIGH** (H3) |
+| **Internal exposure** | Current `.htaccess` deny rule includes `Shared/`, so direct HTTP requests to shared partials are blocked in code; Apache delivery still needs staging verification | **FIX IN CODE; STAGING UNVERIFIED** |
 | **Secret masking in logs** | `AuditManager` recursive masking (passwords, tokens, keys, CVV → `[REDACTED]`); integrations suite masks credentials | **PASS** |
 | **Admin session security** | `adminguard.php` single entry; roles/permissions matrix + active session controls (Section 34) | **PASS** |
 

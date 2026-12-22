@@ -6025,6 +6025,11 @@ run_test("Sec60.2a: Root HTML responses receive non-breaking CSP baseline restri
     return preg_match('/^\s*Header append Content-Security-Policy "object-src \'none\'; base-uri \'self\'; frame-ancestors \'self\'"\s*$/mi', $htaccess) === 1;
 });
 
+run_test("Sec60.2b: Shared PHP partials cannot be requested directly over HTTP", function() {
+    $htaccess = (string)file_get_contents(__DIR__ . '/../.htaccess');
+    return preg_match('/^\s*RewriteRule\s+\^\([^)]*\bShared\b[^)]*\)\/\s+-\s+\[F,L,NC\]\s*$/mi', $htaccess) === 1;
+});
+
 run_test("Sec60.3: cors_headers() Enforces HSTS on HTTPS Requests", function() {
     $code = "<?php
     \$_SERVER['HTTPS'] = 'on';
