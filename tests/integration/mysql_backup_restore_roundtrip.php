@@ -6,6 +6,7 @@ $port = getenv('DB_PORT') ?: '3306';
 $database = getenv('DB_NAME') ?: (getenv('DB_DATABASE') ?: '');
 $username = getenv('DB_USER') ?: (getenv('DB_USERNAME') ?: '');
 $password = getenv('DB_PASS') ?: (getenv('DB_PASSWORD') ?: '');
+$rootPassword = getenv('DB_ROOT_PASS') ?: '';
 $appEnvironment = strtolower((string)(getenv('APP_ENV') ?: ''));
 
 if (getenv('CANDIDATE_MYSQL') !== '1'
@@ -14,8 +15,8 @@ if (getenv('CANDIDATE_MYSQL') !== '1'
     fwrite(STDERR, "Database backup restore integration check only runs against an explicitly marked disposable candidate/test MySQL database.\n");
     exit(2);
 }
-if ($database === '' || $username === '') {
-    fwrite(STDERR, "Database backup restore integration check requires DB_NAME and DB_USER.\n");
+if ($database === '' || $username === '' || $rootPassword === '') {
+    fwrite(STDERR, "Database backup restore integration check requires candidate DB_NAME, DB_USER, and DB_ROOT_PASS.\n");
     exit(2);
 }
 
@@ -29,6 +30,14 @@ $pdo = new PDO(
     "mysql:host={$host};port={$port};dbname={$database};charset=utf8mb4",
     $username,
     $password,
+    [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false]
+);
+// Keep MySQL binary-log safety settings intact; use root only to create the
+// unsupported-object fixtures, then exercise detection through the app user.
+$objectAdminPdo = new PDO(
+    "mysql:host={$host};port={$port};dbname={$database};charset=utf8mb4",
+    'root',
+    $rootPassword,
     [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false]
 );
 Database::setPdo($pdo, false);
@@ -63,14 +72,14 @@ try {
         ],
     ];
     foreach ($unsupportedObjectFixtures as $objectLabel => $fixture) {
-        $pdo->exec($fixture['create']);
+        $objectAdminPdo->exec($fixture['create']);
         try {
             $blocked = $manager->createSnapshot();
             $assert(empty($blocked['success']) && str_contains((string)($blocked['message'] ?? ''), "cannot omit database {$objectLabel}"),
                 "Candidate snapshot did not fail closed when the schema contained {$objectLabel}.");
         } finally {
             try {
-                $pdo->exec($fixture['drop']);
+                $objectAdminPdo->exec($fixture['drop']);
             } catch (Throwable $e) {
                 // Preserve the original candidate assertion failure.
             }
