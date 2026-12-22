@@ -9,6 +9,7 @@ from __future__ import annotations
 import ftplib
 import os
 import ssl
+import subprocess
 import sys
 from pathlib import Path
 
@@ -30,24 +31,54 @@ EXCLUDE_FILES = {
 EXCLUDE_EXTENSIONS = {'.pyc', '.log', '.tmp', '.zip', '.sqlite'}
 
 
+def tracked_files() -> set[str]:
+    """Return repository paths eligible for deployment; fail closed outside Git."""
+    try:
+        result = subprocess.run(
+            ['git', 'ls-files', '-z'],
+            cwd=BASE_DIR,
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise SystemExit('Deployment manifest stopped: Git-tracked files could not be listed.') from error
+    return {item.decode('utf-8') for item in result.stdout.split(b'\0') if item}
+
+
+def is_safe_regular_file(path: Path) -> bool:
+    """Reject symlinks and paths whose resolved target escapes the project."""
+    if path.is_symlink() or not path.is_file():
+        return False
+    try:
+        path.resolve(strict=True).relative_to(BASE_DIR.resolve())
+    except (OSError, ValueError):
+        return False
+    return True
+
+
 def gather_files() -> list[str]:
     files: set[str] = set()
+    tracked = tracked_files()
     for relative_dir in SYNC_DIRECTORIES:
         root = BASE_DIR / relative_dir
         if not root.is_dir():
             continue
         for path in root.rglob('*'):
-            if not path.is_file():
+            if not is_safe_regular_file(path):
                 continue
             if path.name in EXCLUDE_FILES or path.suffix.lower() in EXCLUDE_EXTENSIONS:
                 continue
             if path.name.startswith('.env.'):
                 continue
-            files.add(path.relative_to(BASE_DIR).as_posix())
+            relative_path = path.relative_to(BASE_DIR).as_posix()
+            if relative_path not in tracked:
+                continue
+            files.add(relative_path)
 
     for relative_file in SYNC_ROOT_FILES:
         path = BASE_DIR / relative_file
-        if path.is_file():
+        if is_safe_regular_file(path) and relative_file in tracked:
             files.add(relative_file)
     return sorted(files)
 

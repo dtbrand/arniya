@@ -56,6 +56,9 @@ jobs:
           php tests/test_unit_deploy_zip_builder.php
           php tests/test_unit_deploy_folder_builder.php
 
+      - name: Verify FTPS Deployment Manifest Safety
+        run: python3 tests/test_deploy_triple_sync.py
+
       - name: Run WhatsApp Fail-Closed Suite
         run: php tests/test_whatsapp_suite.php
 

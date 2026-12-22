@@ -1189,3 +1189,9 @@
 - The Cashfree webhook trusted `data.order.order_amount` before `data.payment.payment_amount`. Cashfree's documented webhook examples include a successful payment where the order amount is 2 and the individual payment amount is 1; accepting the order amount could settle the full order and decrement stock for a partial capture.
 - Successful payment callbacks now verify and record the amount and currency from the signed payment object. Failed payment attempts retain their actual payment details while their provider order is checked against the saved full order amount. Order-only callbacks can use the order amount, while a present but incomplete payment object fails closed. Added regression coverage for partial amounts, missing payment values, order-only fallback, and endpoint wiring. Updated the API reference to describe the actual webhook checks.
 - Validation: Payment Admin suite, PaymentManager PHPUnit, changed-file PHP syntax checks, Prettier for `API.md`, and `git diff --check` passed. Tests used local fixtures and provider-shaped sample data; no live payment or production order was accessed.
+
+## 520. Restrict FTPS uploads to tracked, in-project files
+
+- The dry-run FTPS helper walked every file under its selected deploy directories. Untracked local files could enter the upload manifest, and `Path.is_file()` followed symlinks, allowing a link from a deploy directory to expose an external secret or artifact.
+- Manifest discovery now requires Git-tracked paths, rejects symlinked/non-regular files, and verifies each resolved file remains inside the repository. Added a regression test for tracked files, untracked files, and symlinked external secrets, and wired it into Candidate Quality.
+- Validation: deployment manifest safety test, Python syntax compilation, deployment dry run, changed workflow formatting, and `git diff --check` passed. No FTPS connection or production upload was attempted; FTPS credentials remain unconfigured.

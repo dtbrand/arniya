@@ -2301,3 +2301,9 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - The Cashfree webhook preferred the signed order total over the signed payment amount. Cashfree documents successful payment payloads where an individual payment amount is less than its order amount. This could mark an underpaid order as paid and decrement stock.
 - Cashfree success events now verify and record the payment object's amount and currency. Failed attempts retain their payment details while the provider order is matched against the saved full order amount. An order-only event may use the order amount; an incomplete payment object fails closed. Added regression tests and corrected the API reference.
 - Validation: Payment Admin suite, PaymentManager PHPUnit, changed-file PHP syntax checks, Prettier for `API.md`, and `git diff --check` pass. Local provider-shaped payloads were used; no live payment or production order was accessed.
+
+## 342. Follow-up — limit FTPS manifests to tracked project files
+
+- The FTPS helper could include untracked files under selected deploy directories and followed file symlinks. A local secret or test artifact could therefore enter the upload manifest.
+- Deployment manifests now contain only Git-tracked regular files whose resolved path stays inside the repository. Added a regression test and a CI step for tracked/untracked and symlink cases.
+- Validation: deployment manifest safety test, Python syntax compilation, deployment dry run, changed workflow formatting, and `git diff --check` pass. No production upload was attempted because FTPS credentials are not configured.
