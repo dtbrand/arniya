@@ -59,7 +59,7 @@ if ($exportType === 'ledger') {
         exit('Inventory ledger export could not be prepared. No file was generated.');
     }
     fputs($out, "\xEF\xBB\xBF"); // UTF-8 BOM
-    fputcsv($out, ['Audit ID', 'Timestamp', 'SKU', 'Product Title', 'Movement Type', 'Previous Qty', 'Adjustment Qty', 'New Qty', 'Receipt Unit Cost (INR)', 'Reason / Observation', 'Reference ID', 'Operator']);
+    fputcsv($out, ['Audit ID', 'Timestamp', 'SKU', 'Product Title', 'Movement Type', 'Previous Qty', 'Adjustment Qty', 'New Qty', 'Receipt Unit Cost (INR)', 'Receipt Supplier', 'Reason / Observation', 'Reference ID', 'Operator']);
 
     $exportedRecords = 0;
     for ($offset = 0; $offset < $totalRecords; $offset += 1000) {
@@ -75,6 +75,7 @@ if ($exportType === 'ledger') {
                 (int)$r['adjustment_qty'],
                 (int)$r['new_qty'],
                 ($r['receipt_unit_cost'] ?? null) === null ? '' : number_format((float)$r['receipt_unit_cost'], 2, '.', ''),
+                $sanitizeCsv($r['receipt_supplier'] ?? ''),
                 $sanitizeCsv($r['reason'] ?? ''),
                 $sanitizeCsv($r['reference_id'] ?? ''),
                 $sanitizeCsv($r['operator'] ?? '')

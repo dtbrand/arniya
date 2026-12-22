@@ -506,6 +506,7 @@ CREATE TABLE IF NOT EXISTS `inventory_ledger` (
     `previous_qty` INT NOT NULL DEFAULT 0,
     `adjustment_qty` INT NOT NULL DEFAULT 0,
     `receipt_unit_cost` DECIMAL(12,2) NULL DEFAULT NULL,
+    `receipt_supplier` VARCHAR(120) NULL DEFAULT NULL,
     `new_qty` INT NOT NULL DEFAULT 0,
     `reason` VARCHAR(255) NULL,
     `reference_id` VARCHAR(100) NULL,

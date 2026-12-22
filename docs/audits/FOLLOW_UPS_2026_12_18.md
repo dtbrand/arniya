@@ -1215,3 +1215,10 @@
 - Expense requests now store a random retry key plus a SHA-256 fingerprint in tab-scoped session storage. Matching normalized payloads reuse the key after reload; changed payloads receive a new key; confirmed saves clear the saved request state. If secure fingerprinting or session storage is unavailable, the page sends no mutation.
 - Added JavaScript unit coverage for reload recovery, normalized payload matching, changed-payload rotation, per-entry reversal keys, confirmed-save cleanup, and storage failure. Updated the admin security assertion for the persistent helper.
 - Validation: expense idempotency JavaScript suite (4/4), operating-expense ledger suite, admin security suite, full JavaScript unit suite, PHP syntax, and `git diff --check` passed. Tests use in-memory session storage and local database fixtures only.
+
+## 524. Store receipt suppliers as structured inventory evidence
+
+- Stock-in already collected a supplier/consignor name, but only copied it into free-text reason text. Inventory ledger reports and CSV exports could not reliably group receipts by supplier.
+- Added an optional `receipt_supplier` column to inward inventory movements, the stock-in API, ledger display, and CSV export. Supplier identity participates in the receipt retry fingerprint, is limited to 120 characters, and is accepted only for inward movements. The migration is rerunnable and fails closed before changing stock when the column is missing. Historical reason text is not parsed or backfilled.
+- Receipt unit costs and supplier names remain receipt-level evidence. This change does not calculate current inventory valuation, COGS, or profit.
+- Validation: Inventory Ledger suite, API Security suite, PHP syntax checks, migration regression wiring, and `git diff --check` pass. Local checks use fixtures; no production inventory rows or database were changed.

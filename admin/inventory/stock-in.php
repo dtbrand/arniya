@@ -120,7 +120,7 @@ $initialIdempotencyKey = bin2hex(random_bytes(32));
                         </div>
                         <div class="adm-form-group">
                             <label class="adm-form-label" style="font-weight:700; font-size:0.75rem; color:#181512; margin-bottom:4px; display:block;">Supplier / Consignor (optional)</label>
-                            <input type="text" id="inwardMillInput" class="adm-form-input" maxlength="90" placeholder="Enter the actual supplier or receipt reference" style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; font-weight:600; padding:0 12px; box-sizing:border-box;">
+                            <input type="text" id="inwardMillInput" class="adm-form-input" maxlength="120" placeholder="Enter the actual supplier or receipt reference" style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; font-weight:600; padding:0 12px; box-sizing:border-box;">
                         </div>
                         <div class="adm-form-group">
                             <label class="adm-form-label" for="inwardUnitCost" style="font-weight:700; font-size:0.75rem; color:#181512; margin-bottom:4px; display:block;">Recorded unit cost (₹, optional)</label>
@@ -229,6 +229,7 @@ function handleStockInward(e) {
     params.append('reason', reason);
     params.append('movement_type', 'inward');
     params.append('idempotency_key', idempotencyKey);
+    if (supplier) params.append('receipt_supplier', supplier);
     if (reference) params.append('reference_id', reference);
     if (unitCost !== '') params.append('receipt_unit_cost', unitCost);
     if (variantId) params.append('variant_id', variantId);

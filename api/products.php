@@ -451,6 +451,25 @@ try {
                 }
                 $receiptUnitCost = $rawReceiptUnitCost;
             }
+            $rawReceiptSupplier = $data['receipt_supplier'] ?? null;
+            $receiptSupplier = null;
+            if ($rawReceiptSupplier !== null && $rawReceiptSupplier !== '') {
+                if (!is_string($rawReceiptSupplier) || $movementType !== 'inward') {
+                    http_response_code(400);
+                    echo json_encode(['success' => false, 'message' => 'Receipt supplier must be at most 120 characters and can only be used for inward stock.'], JSON_PRETTY_PRINT);
+                    exit;
+                }
+                $receiptSupplier = trim($rawReceiptSupplier);
+                $supplierLength = function_exists('mb_strlen')
+                    ? mb_strlen($receiptSupplier, 'UTF-8')
+                    : preg_match_all('/./us', $receiptSupplier);
+                if ($supplierLength === false || $supplierLength > 120) {
+                    http_response_code(400);
+                    echo json_encode(['success' => false, 'message' => 'Receipt supplier must be at most 120 characters and can only be used for inward stock.'], JSON_PRETTY_PRINT);
+                    exit;
+                }
+                if ($receiptSupplier === '') $receiptSupplier = null;
+            }
             $rawReference = $data['reference_id'] ?? ($data['ref'] ?? '');
             if (!is_scalar($rawReference) || strlen((string)$rawReference) > 100) {
                 http_response_code(400);
@@ -476,10 +495,12 @@ try {
                 exit;
             }
             $idempotencyKey = trim($rawIdempotencyKey);
-            $res = ProductCatalog::adjustStock($targetId, $delta, $reason, $operator, $variantId, $ref, $movementType, $receiptUnitCost, $idempotencyKey);
+            $res = ProductCatalog::adjustStock($targetId, $delta, $reason, $operator, $variantId, $ref, $movementType, $receiptUnitCost, $idempotencyKey, $receiptSupplier);
             if (($res['error'] ?? '') === 'invalid_movement_direction') {
                 http_response_code(400);
             } elseif (($res['error'] ?? '') === 'receipt_cost_schema_unavailable') {
+                http_response_code(503);
+            } elseif (($res['error'] ?? '') === 'receipt_supplier_schema_unavailable') {
                 http_response_code(503);
             } elseif (($res['error'] ?? '') === 'idempotency_schema_unavailable') {
                 http_response_code(503);

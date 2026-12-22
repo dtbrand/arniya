@@ -89,6 +89,7 @@ $sqlite->exec("
         previous_qty INTEGER NOT NULL,
         adjustment_qty INTEGER NOT NULL,
         receipt_unit_cost DECIMAL(12,2) NULL,
+        receipt_supplier TEXT NULL,
         new_qty INTEGER NOT NULL,
         reason TEXT,
         reference_id TEXT,
@@ -136,12 +137,18 @@ assert_test(!($legacyReceipt['success'] ?? true)
     && (int)$legacySqlite->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn() === 10
     && (int)$legacySqlite->query('SELECT COUNT(*) FROM inventory_ledger')->fetchColumn() === 0,
     "Receipt-cost entry fails closed on an unmigrated database without changing stock or ledger history");
+$legacySupplier = ProductCatalog::adjustStock(1, 2, 'Legacy schema supplier guard', 'Unit Test', null, 'LEGACY-SUPPLIER-1', 'inward', null, null, 'Test Mill');
+assert_test(!($legacySupplier['success'] ?? true)
+    && ($legacySupplier['error'] ?? '') === 'receipt_supplier_schema_unavailable'
+    && (int)$legacySqlite->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn() === 10
+    && (int)$legacySqlite->query('SELECT COUNT(*) FROM inventory_ledger')->fetchColumn() === 0,
+    "Receipt-supplier entry fails closed on an unmigrated database without changing stock or ledger history");
 Database::setPdo($sqlite, false);
-$adjustResult = ProductCatalog::adjustStock(1, 5, 'Test inward receipt', 'Unit Test', null, 'TEST-1', 'inward', '2500.5');
+$adjustResult = ProductCatalog::adjustStock(1, 5, 'Test inward receipt — Supplier: Test Mill', 'Unit Test', null, 'TEST-1', 'inward', '2500.5', null, 'Test Mill');
 $savedStock = (int)$sqlite->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn();
-$savedLedger = $sqlite->query('SELECT previous_qty, adjustment_qty, receipt_unit_cost, new_qty FROM inventory_ledger ORDER BY id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
+$savedLedger = $sqlite->query('SELECT previous_qty, adjustment_qty, receipt_unit_cost, receipt_supplier, new_qty FROM inventory_ledger ORDER BY id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
 assert_test(($adjustResult['success'] ?? false) && $savedStock === 80, "Stock adjustment commits the changed quantity");
-assert_test($savedLedger && (int)$savedLedger['previous_qty'] === 75 && (int)$savedLedger['adjustment_qty'] === 5 && (string)$savedLedger['receipt_unit_cost'] === '2500.5' && (int)$savedLedger['new_qty'] === 80, "Stock adjustment commits the exact optional receipt unit cost with its matching ledger entry");
+assert_test($savedLedger && (int)$savedLedger['previous_qty'] === 75 && (int)$savedLedger['adjustment_qty'] === 5 && (string)$savedLedger['receipt_unit_cost'] === '2500.5' && ($savedLedger['receipt_supplier'] ?? '') === 'Test Mill' && (int)$savedLedger['new_qty'] === 80, "Stock adjustment commits unit cost and supplier with the matching inward receipt entry");
 InventoryManager::getLedger();
 InventoryManager::getLedgerCount();
 assert_test(InventoryManager::getLastLedgerDataStatus() === 'available' && InventoryManager::getLastLedgerCountStatus() === 'available', "Ledger readers expose successful populated reads separately from empty and failed queries");
@@ -150,6 +157,8 @@ $wrongInwardDirection = ProductCatalog::adjustStock(1, -3, 'Invalid inward test'
 $wrongOutwardDirection = ProductCatalog::adjustStock(1, 3, 'Invalid outward test', 'Unit Test', null, '', 'outward');
 $invalidReceiptCostPrecision = ProductCatalog::adjustStock(1, 1, 'Invalid cost test', 'Unit Test', null, '', 'inward', '1.999');
 $costOnAdjustment = ProductCatalog::adjustStock(1, 1, 'Adjustment cost test', 'Unit Test', null, '', 'adjustment', '12.00');
+$supplierOnOutward = ProductCatalog::adjustStock(1, -1, 'Supplier on dispatch test', 'Unit Test', null, '', 'outward', null, null, 'Test Mill');
+$oversizedSupplier = ProductCatalog::adjustStock(1, 1, 'Oversized supplier test', 'Unit Test', null, '', 'inward', null, null, str_repeat('S', 121));
 $afterWrongDirectionsStock = (int)$sqlite->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn();
 $afterWrongDirectionsLedgerCount = (int)$sqlite->query('SELECT COUNT(*) FROM inventory_ledger')->fetchColumn();
 assert_test(!($wrongInwardDirection['success'] ?? true) && !($wrongOutwardDirection['success'] ?? true)
@@ -159,6 +168,10 @@ assert_test(!($invalidReceiptCostPrecision['success'] ?? true) && !($costOnAdjus
     && (int)$sqlite->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn() === 80
     && (int)$sqlite->query('SELECT COUNT(*) FROM inventory_ledger')->fetchColumn() === 1,
     "Receipt unit cost rejects unsupported precision and non-inward movements without changing stock");
+assert_test(!($supplierOnOutward['success'] ?? true) && !($oversizedSupplier['success'] ?? true)
+    && (int)$sqlite->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn() === 80
+    && (int)$sqlite->query('SELECT COUNT(*) FROM inventory_ledger')->fetchColumn() === 1,
+    "Receipt supplier rejects non-inward movements and values over 120 characters without changing stock");
 
 $zeroResult = ProductCatalog::adjustStock(1, 0, 'No-op');
 $overdrawResult = ProductCatalog::adjustStock(1, -100, 'Overdraw test');
@@ -282,9 +295,16 @@ assert_test(
 assert_test(
     str_contains($stockInPage, 'FILTER_VALIDATE_INT')
         && str_contains($stockInPage, '$requestedProductId')
-        && str_contains($stockInPage, "'selected'"),
-    "Low-stock receipt link preselects a validated product in the stock-in form"
+        && str_contains($stockInPage, "'selected'")
+        && str_contains($stockInPage, "params.append('receipt_supplier', supplier)"),
+    "Low-stock receipt link preselects a validated product and sends supplier identity on stock-in"
 );
+assert_test(str_contains($productApi, "\$data['receipt_supplier']")
+    && str_contains($productApi, 'receipt_supplier_schema_unavailable')
+    && str_contains($stockInPage, 'id="inwardMillInput" class="adm-form-input" maxlength="120"')
+    && str_contains($inventoryExport, "\$r['receipt_supplier'] ?? ''")
+    && str_contains(file_get_contents(__DIR__ . '/../admin/inventory/ledger.php'), "\$rec['receipt_supplier'] ?? ''"),
+    "Receipt supplier is validated by the API and visible in inventory ledger and export");
 assert_test(
     !str_contains($inventoryOverview, 'onchange="window.showToast(\'Filter applied!\')"')
         && !str_contains($inventoryOverview, 'Surat Central Hub</td>')
@@ -387,7 +407,7 @@ assert_test(
         && str_contains($stockInPage, 'if (!inwardIdempotencyStorageReady)')
         && str_contains($stockInPage, "sessionStorage.removeItem('dt:inventory:inward:idempotency:v1')")
         && str_contains($productApi, 'idempotency_key_required')
-        && str_contains($productApi, '$idempotencyKey);')
+        && str_contains($productApi, '$idempotencyKey, $receiptSupplier);')
         && str_contains($inventoryIdempotencyMigration, 'information_schema.COLUMNS')
         && str_contains($inventoryIdempotencyMigration, 'request_fingerprint')
         && str_contains($inventoryIdempotencyMigration, 'uq_inv_ledger_idempotency')
@@ -544,7 +564,7 @@ $idempotentStockDb->exec("CREATE TABLE products (id INTEGER PRIMARY KEY, stock_q
     CREATE TABLE product_variants (id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL, stock_qty INTEGER NOT NULL, sku TEXT);
     CREATE TABLE inventory_ledger (
         id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER, variant_id INTEGER NULL, sku TEXT,
-        movement_type TEXT, previous_qty INTEGER, adjustment_qty INTEGER, receipt_unit_cost DECIMAL(12,2) NULL,
+        movement_type TEXT, previous_qty INTEGER, adjustment_qty INTEGER, receipt_unit_cost DECIMAL(12,2) NULL, receipt_supplier TEXT NULL,
         new_qty INTEGER, reason TEXT, reference_id TEXT, idempotency_hash CHAR(64) NULL UNIQUE,
         request_fingerprint CHAR(64) NULL, operator TEXT, created_at TEXT
     );
@@ -568,7 +588,7 @@ $manualMovementDb->exec("CREATE TABLE products (id INTEGER PRIMARY KEY, stock_qt
     CREATE TABLE product_variants (id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL, stock_qty INTEGER NOT NULL, sku TEXT);
     CREATE TABLE inventory_ledger (
         id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER, variant_id INTEGER NULL, sku TEXT,
-        movement_type TEXT, previous_qty INTEGER, adjustment_qty INTEGER, receipt_unit_cost DECIMAL(12,2) NULL,
+        movement_type TEXT, previous_qty INTEGER, adjustment_qty INTEGER, receipt_unit_cost DECIMAL(12,2) NULL, receipt_supplier TEXT NULL,
         new_qty INTEGER, reason TEXT, reference_id TEXT, idempotency_hash CHAR(64) NULL UNIQUE,
         request_fingerprint CHAR(64) NULL, operator TEXT, created_at TEXT
     );
@@ -595,17 +615,17 @@ $limitReplayDb->exec("CREATE TABLE products (id INTEGER PRIMARY KEY, stock_qty I
     CREATE TABLE product_variants (id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL, stock_qty INTEGER NOT NULL, sku TEXT);
     CREATE TABLE inventory_ledger (
         id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER, variant_id INTEGER NULL, sku TEXT,
-        movement_type TEXT, previous_qty INTEGER, adjustment_qty INTEGER, receipt_unit_cost DECIMAL(12,2) NULL,
+        movement_type TEXT, previous_qty INTEGER, adjustment_qty INTEGER, receipt_unit_cost DECIMAL(12,2) NULL, receipt_supplier TEXT NULL,
         new_qty INTEGER, reason TEXT, reference_id TEXT, idempotency_hash CHAR(64) NULL UNIQUE,
         request_fingerprint CHAR(64) NULL, operator TEXT, created_at TEXT
     );
     INSERT INTO products VALUES (1, 999999999, 'At-limit retry item', 'RETRY-LIMIT-1');");
 Database::setPdo($limitReplayDb, false);
 $limitReceiptKey = str_repeat('c', 64);
-$limitReceipt = ProductCatalog::adjustStock(1, 1, 'At-limit receipt', 'Unit Test', null, 'RECEIPT-LIMIT-1', 'inward', null, $limitReceiptKey);
+$limitReceipt = ProductCatalog::adjustStock(1, 1, 'At-limit receipt', 'Unit Test', null, 'RECEIPT-LIMIT-1', 'inward', null, $limitReceiptKey, 'Limit Mill');
 $limitReplayDb->exec('UPDATE products SET stock_qty = 1000000000 WHERE id = 1');
-$limitReplay = ProductCatalog::adjustStock(1, 1, 'At-limit receipt', 'Unit Test', null, 'RECEIPT-LIMIT-1', 'inward', null, $limitReceiptKey);
-$limitConflict = ProductCatalog::adjustStock(1, 2, 'At-limit receipt', 'Unit Test', null, 'RECEIPT-LIMIT-1', 'inward', null, $limitReceiptKey);
+$limitReplay = ProductCatalog::adjustStock(1, 1, 'At-limit receipt', 'Unit Test', null, 'RECEIPT-LIMIT-1', 'inward', null, $limitReceiptKey, 'Limit Mill');
+$limitConflict = ProductCatalog::adjustStock(1, 1, 'At-limit receipt', 'Unit Test', null, 'RECEIPT-LIMIT-1', 'inward', null, $limitReceiptKey, 'Different Mill');
 assert_test(($limitReceipt['success'] ?? false)
     && ($limitReplay['idempotent_replay'] ?? false)
     && ($limitConflict['error'] ?? '') === 'idempotency_key_reused'

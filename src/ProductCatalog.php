@@ -2929,7 +2929,8 @@ class ProductCatalog
         string $ref = '', 
         string $movementType = '',
         ?string $receiptUnitCost = null,
-        ?string $idempotencyKey = null
+        ?string $idempotencyKey = null,
+        ?string $receiptSupplier = null
     ): array {
         if ($id <= 0) {
             return ['success' => false, 'message' => 'Invalid product ID.'];
@@ -2940,6 +2941,15 @@ class ProductCatalog
         $reason = trim($reason);
         $operator = trim($operator) ?: 'Admin';
         $ref = trim($ref);
+        $receiptSupplier = $receiptSupplier !== null ? trim($receiptSupplier) : null;
+        if ($receiptSupplier !== null) {
+            $supplierLength = function_exists('mb_strlen')
+                ? mb_strlen($receiptSupplier, 'UTF-8')
+                : preg_match_all('/./us', $receiptSupplier);
+            if ($supplierLength === false || $supplierLength > 120) {
+                return ['success' => false, 'message' => 'Receipt supplier must be 120 characters or fewer.'];
+            }
+        }
         if ($idempotencyKey !== null) {
             $idempotencyKey = trim($idempotencyKey);
             if (!preg_match('/^[a-fA-F0-9]{64}$/D', $idempotencyKey)) {
@@ -2969,6 +2979,10 @@ class ProductCatalog
                 'message' => 'Movement type does not match the quantity direction; no stock was changed.'
             ];
         }
+        if ($receiptSupplier === '') $receiptSupplier = null;
+        if ($receiptSupplier !== null && $movementType !== 'inward') {
+            return ['success' => false, 'message' => 'Receipt supplier can only be recorded for inward stock movements.'];
+        }
         if ($receiptUnitCost !== null) {
             $receiptUnitCost = trim($receiptUnitCost);
             if (!preg_match('/^(?:0|[1-9][0-9]{0,9})(?:\\.[0-9]{1,2})?$/D', $receiptUnitCost)) {
@@ -2993,6 +3007,7 @@ class ProductCatalog
                 'reason' => $ledgerReason,
                 'reference_id' => $ref,
                 'receipt_unit_cost' => $receiptUnitCost,
+                'receipt_supplier' => $receiptSupplier,
                 'operator' => $operator,
             ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
         }
@@ -3024,6 +3039,10 @@ class ProductCatalog
             if ($receiptUnitCost !== null && !self::tableHasColumn($pdo, 'inventory_ledger', 'receipt_unit_cost')) {
                 $rollbackAdjustment();
                 return ['success' => false, 'error' => 'receipt_cost_schema_unavailable', 'message' => 'Receipt cost cannot be recorded until the inventory cost migration is applied. No stock was changed.'];
+            }
+            if ($receiptSupplier !== null && !self::tableHasColumn($pdo, 'inventory_ledger', 'receipt_supplier')) {
+                $rollbackAdjustment();
+                return ['success' => false, 'error' => 'receipt_supplier_schema_unavailable', 'message' => 'Receipt supplier cannot be recorded until the inventory supplier migration is applied. No stock was changed.'];
             }
             if ($idempotencyKey !== null
                 && (!self::tableHasColumn($pdo, 'inventory_ledger', 'idempotency_hash')
@@ -3164,6 +3183,11 @@ class ProductCatalog
                 $ledgerColumns .= ', receipt_unit_cost';
                 $ledgerValues .= ', ?';
                 $ledgerParams[] = $receiptUnitCost;
+            }
+            if ($receiptSupplier !== null) {
+                $ledgerColumns .= ', receipt_supplier';
+                $ledgerValues .= ', ?';
+                $ledgerParams[] = $receiptSupplier;
             }
             if ($idempotencyKey !== null) {
                 $ledgerColumns .= ', idempotency_hash, request_fingerprint';

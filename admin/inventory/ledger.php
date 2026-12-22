@@ -233,13 +233,14 @@ $metrics = $inventoryAvailable ? InventoryManager::getSummaryMetrics() : null;
                                 <th>Movement</th>
                                 <th>After</th>
                                 <th>Receipt Unit Cost</th>
+                                <th>Receipt Supplier</th>
                                 <th>Reason / Order Reference</th>
                                 <th style="text-align:right;">Auditor / Operator</th>
                             </tr>
                         </thead>
                         <tbody>
                             <?php if ($ledgerReadFailed): ?>
-                                <tr><td colspan="9" style="text-align:center; padding:36px; color:#B91C1C;">Inventory ledger data is unavailable. Check database connectivity and ledger schema.</td></tr>
+                                <tr><td colspan="10" style="text-align:center; padding:36px; color:#B91C1C;">Inventory ledger data is unavailable. Check database connectivity and ledger schema.</td></tr>
                             <?php elseif (!empty($ledgerRecords)): ?>
                                 <?php foreach ($ledgerRecords as $rec): ?>
                                     <?php
@@ -290,6 +291,15 @@ $metrics = $inventoryAvailable ? InventoryManager::getSummaryMetrics() : null;
                                             <?php endif; ?>
                                         </td>
                                         <td>
+                                            <?php if ($mtype === 'inward' && trim((string)($rec['receipt_supplier'] ?? '')) !== ''): ?>
+                                                <?= htmlspecialchars((string)$rec['receipt_supplier'], ENT_QUOTES, 'UTF-8') ?>
+                                            <?php elseif ($mtype === 'inward'): ?>
+                                                <span style="color:#64748B;">Not recorded</span>
+                                            <?php else: ?>
+                                                <span style="color:#94A3B8;">—</span>
+                                            <?php endif; ?>
+                                        </td>
+                                        <td>
                                             <div style="color:#181512; font-weight:600; font-size:11.5px;"><?= htmlspecialchars($rec['reason'] ?: '—') ?></div>
                                             <?php if (!empty($rec['reference_id'])): ?>
                                                 <small style="color:#8A681F; font-weight:700;">Ref: #<?= htmlspecialchars($rec['reference_id']) ?></small>
@@ -301,10 +311,10 @@ $metrics = $inventoryAvailable ? InventoryManager::getSummaryMetrics() : null;
                                     </tr>
                                 <?php endforeach; ?>
                             <?php elseif ($ledgerReadMismatch): ?>
-                                <tr><td colspan="9" style="text-align:center; padding:36px; color:#713F12;">Ledger records changed while this page was loading. Refresh to show the current results.</td></tr>
+                                <tr><td colspan="10" style="text-align:center; padding:36px; color:#713F12;">Ledger records changed while this page was loading. Refresh to show the current results.</td></tr>
                             <?php else: ?>
                                 <tr>
-                                    <td colspan="9" style="text-align:center; padding:36px; color:#64748B;">
+                                    <td colspan="10" style="text-align:center; padding:36px; color:#64748B;">
                                         No inventory movements are recorded for the selected filters.
                                     </td>
                                 </tr>

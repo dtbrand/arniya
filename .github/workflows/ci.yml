@@ -199,7 +199,7 @@ jobs:
       - name: Install Candidate Database Schema
         run: php database/migrate.php run
 
-      - name: Verify Receipt-Cost Migration Is Idempotent
+      - name: Verify Inventory Receipt-Cost and Supplier Migrations Are Idempotent
         run: php tests/integration/mysql_inventory_receipt_cost_migration.php
 
       - name: Verify Inventory Idempotency Migration Is Idempotent

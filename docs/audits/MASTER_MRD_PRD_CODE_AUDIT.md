@@ -2327,3 +2327,10 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - The form now stores only a random idempotency key and SHA-256 payload fingerprint in session storage, so matching retries after reload use the original key. Changed payloads rotate to a new key, successful responses clear the key, and unavailable secure storage fails closed before sending a mutation.
 - Added JavaScript regression tests for reload recovery, payload normalization and changes, reversal scoping, cleanup after confirmed success, and unavailable session storage.
 - Validation: expense idempotency JavaScript suite (4/4), operating-expense ledger suite, admin security suite, full JavaScript unit suite, PHP syntax, and `git diff --check` pass. No production ledger rows were changed.
+
+## 346. Follow-up — store receipt suppliers as structured inventory evidence
+
+- Stock-in collected supplier/consignor text, but only placed it inside the reason string, preventing dependable supplier-level receipt searches and exports.
+- Added an optional supplier field on inward inventory-ledger rows, validated it in the API, included it in retry identity, and exposed it in the admin ledger and CSV. The migration is idempotent and stock changes fail closed if a supplier-bearing receipt reaches a database without the column. Existing free-text history is not transformed.
+- The field remains receipt evidence; it does not create an inventory valuation, COGS, or profit calculation.
+- Validation: Inventory Ledger and API Security suites, changed-file PHP syntax checks, migration regression wiring, and `git diff --check` pass. Tests use local fixtures; no production rows were changed.

@@ -4825,7 +4825,7 @@ run_test("Sec55.4fc: Manual stock adjustment API rejects unsupported movement ty
     return $res['status'] === 400 && str_contains($res['json']['message'] ?? '', 'Unsupported manual stock movement type');
 });
 
-run_test("Sec55.4fc1: Stock API validates receipt unit cost and restricts it to inbound stock", function() {
+run_test("Sec55.4fc1: Stock API validates receipt cost and supplier evidence for inward stock", function() {
     $session = [
         'admin_logged_in' => true,
         'admin_user' => ['id' => 1, 'role' => 'super_admin', 'name' => 'Audit Admin'],
@@ -4842,6 +4842,18 @@ run_test("Sec55.4fc1: Stock API validates receipt unit cost and restricts it to 
     $costOnOutward = invoke_endpoint('api/products.php', $session, [], [
         'action' => 'adjust_stock', 'id' => 1, 'delta' => -1, 'movement_type' => 'outward',
         'receipt_unit_cost' => '12.50', 'csrf_token' => 'test-csrf'
+    ]);
+    $malformedSupplier = invoke_endpoint('api/products.php', $session, [], [
+        'action' => 'adjust_stock', 'id' => 1, 'delta' => 1, 'movement_type' => 'inward',
+        'receipt_supplier' => ['Mill'], 'csrf_token' => 'test-csrf'
+    ]);
+    $supplierOnOutward = invoke_endpoint('api/products.php', $session, [], [
+        'action' => 'adjust_stock', 'id' => 1, 'delta' => -1, 'movement_type' => 'outward',
+        'receipt_supplier' => 'Test Mill', 'csrf_token' => 'test-csrf'
+    ]);
+    $oversizedSupplier = invoke_endpoint('api/products.php', $session, [], [
+        'action' => 'adjust_stock', 'id' => 1, 'delta' => 1, 'movement_type' => 'inward',
+        'receipt_supplier' => str_repeat('S', 121), 'csrf_token' => 'test-csrf'
     ]);
     $oversizedReference = invoke_endpoint('api/products.php', $session, [], [
         'action' => 'adjust_stock', 'id' => 1, 'delta' => 1, 'movement_type' => 'inward',
@@ -4868,12 +4880,22 @@ run_test("Sec55.4fc1: Stock API validates receipt unit cost and restricts it to 
         'action' => 'adjust_stock', 'id' => 1, 'delta' => 1, 'movement_type' => 'inward',
         'idempotency_key' => str_repeat('a', 64), 'csrf_token' => 'test-csrf'
     ], [], $legacySchema, 'SELECT stock_qty FROM products WHERE id = 1');
+    $missingSupplierSchema = invoke_endpoint('api/products.php', $session, [], [
+        'action' => 'adjust_stock', 'id' => 1, 'delta' => 1, 'movement_type' => 'inward',
+        'receipt_supplier' => 'Test Mill', 'idempotency_key' => str_repeat('b', 64), 'csrf_token' => 'test-csrf'
+    ], [], $legacySchema, 'SELECT stock_qty FROM products WHERE id = 1');
     return $malformedCost['status'] === 400
         && str_contains($malformedCost['json']['message'] ?? '', 'decimal amount')
         && $booleanCost['status'] === 400
         && str_contains($booleanCost['json']['message'] ?? '', 'decimal amount')
         && $costOnOutward['status'] === 400
         && str_contains($costOnOutward['json']['message'] ?? '', 'only be used for inward stock')
+        && $malformedSupplier['status'] === 400
+        && str_contains($malformedSupplier['json']['message'] ?? '', 'Receipt supplier')
+        && $supplierOnOutward['status'] === 400
+        && str_contains($supplierOnOutward['json']['message'] ?? '', 'only be used for inward stock')
+        && $oversizedSupplier['status'] === 400
+        && str_contains($oversizedSupplier['json']['message'] ?? '', '120 characters')
         && $oversizedReference['status'] === 400
         && ($oversizedReference['json']['field'] ?? '') === 'reference_id'
         && $missingIdempotencyKey['status'] === 400
@@ -4884,6 +4906,8 @@ run_test("Sec55.4fc1: Stock API validates receipt unit cost and restricts it to 
         && ($blankAdjustmentReason['json']['error'] ?? '') === 'adjustment_reason_required'
         && $missingIdempotencySchema['status'] === 503
         && ($missingIdempotencySchema['json']['error'] ?? '') === 'idempotency_schema_unavailable'
+        && $missingSupplierSchema['status'] === 503
+        && ($missingSupplierSchema['json']['error'] ?? '') === 'receipt_supplier_schema_unavailable'
         && (int)($missingIdempotencySchema['inspect'][0]['stock_qty'] ?? -1) === 10;
 });
 
