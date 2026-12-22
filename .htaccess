@@ -162,6 +162,7 @@ Options -Indexes -MultiViews
     Header set Referrer-Policy "strict-origin-when-cross-origin"
     Header set Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
     Header set Permissions-Policy "geolocation=(), microphone=(), camera=()"
+    Header append Content-Security-Policy "object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
 </IfModule>
 
 # ── 9. ENTERPRISE SPEED & COMPRESSION (MOD_DEFLATE) ──

@@ -6020,6 +6020,11 @@ run_test("Sec60.2: cors_headers() Enforces Permissions-Policy & Frame Options", 
     return $hasPermissionsPolicy && $hasFrameOptions && $hasContentTypeOptions && $hasStrictApiCsp;
 });
 
+run_test("Sec60.2a: Root HTML responses receive non-breaking CSP baseline restrictions", function() {
+    $htaccess = (string)file_get_contents(__DIR__ . '/../.htaccess');
+    return preg_match('/^\s*Header append Content-Security-Policy "object-src \'none\'; base-uri \'self\'; frame-ancestors \'self\'"\s*$/mi', $htaccess) === 1;
+});
+
 run_test("Sec60.3: cors_headers() Enforces HSTS on HTTPS Requests", function() {
     $code = "<?php
     \$_SERVER['HTTPS'] = 'on';
