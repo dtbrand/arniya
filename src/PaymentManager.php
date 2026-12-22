@@ -1022,6 +1022,15 @@ class PaymentManager
         }
     }
 
+    /** Treat any persisted fulfillment status column as authoritative cancellation evidence. */
+    public static function isCancelledOrderRow(array $order): bool
+    {
+        foreach (['fulfillment_status', 'order_status', 'status'] as $statusColumn) {
+            if (strtolower(trim((string)($order[$statusColumn] ?? ''))) === 'cancelled') return true;
+        }
+        return false;
+    }
+
     /**
      * Mark Order as Paid & Decrement Stock in Database (Audit Safeguard)
      */
@@ -1071,13 +1080,7 @@ class PaymentManager
                 return true;
             }
 
-            $cancelledAfterReservation = false;
-            foreach (['fulfillment_status', 'order_status', 'status'] as $statusColumn) {
-                if (strtolower(trim((string)($currentOrder[$statusColumn] ?? ''))) === 'cancelled') {
-                    $cancelledAfterReservation = true;
-                    break;
-                }
-            }
+            $cancelledAfterReservation = self::isCancelledOrderRow($currentOrder);
 
             // 1. Update Order Table
             $stmtOrder = $db->prepare("

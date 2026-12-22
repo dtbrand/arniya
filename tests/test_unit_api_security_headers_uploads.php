@@ -2847,6 +2847,32 @@ run_test("Sec55.4u6: Captured UPI retry is limited to the exact INR manual-verif
     return true;
 });
 
+run_test("Sec55.4u7: Cancelled UPI orders preserve stock and explicitly require refund reconciliation", function() use ($manualUpiSchemaSql) {
+    $csrf = 'test-manual-upi-csrf';
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'name' => 'Test Owner', 'role' => 'super_admin'], 'csrf_token' => $csrf];
+    $auditSchema = 'CREATE TABLE audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, correlation_id TEXT NULL, user_id INTEGER NULL, user_name TEXT DEFAULT \'system\', actor_role TEXT DEFAULT \'admin\', action TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, old_values TEXT NULL, new_values TEXT NULL, status TEXT NOT NULL DEFAULT \'success\', details TEXT NULL, ip_address TEXT NULL, user_agent TEXT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP)';
+    $inspect = "SELECT o.payment_status, o.fulfillment_status, o.order_status, o.status, o.stock_decremented, p.status AS transaction_status, pr.stock_qty, (SELECT COUNT(*) FROM inventory_ledger WHERE reference_id = 'ORD-UPI-1') AS inventory_count, (SELECT COUNT(*) FROM audit_logs WHERE action = 'manual_upi_payment_verified') AS audit_count FROM orders o JOIN payment_transactions p ON p.order_number = o.order_number JOIN products pr ON pr.id = 20 WHERE o.order_number = 'ORD-UPI-1'";
+    foreach (['fulfillment_status', 'order_status', 'status'] as $cancelledColumn) {
+        $setup = array_merge($manualUpiSchemaSql, [$auditSchema, "UPDATE orders SET `{$cancelledColumn}` = 'cancelled' WHERE order_number = 'ORD-UPI-1'", "INSERT INTO payment_transactions (id,order_number,gateway,payment_method,amount,currency,status,utr_reference,notes) VALUES (50,'ORD-UPI-1','direct_upi','upi',100,'INR','captured','123456789012','Manually verified via admin UPI verification')"]);
+        $res = invoke_endpoint('api/payments/upi_verify.php', $session, [], [
+            'order_number' => 'ORD-UPI-1', 'utr_reference' => '123456789012', 'transaction_id' => '50', 'operation' => 'retry_reconciliation', 'csrf_token' => $csrf,
+        ], [], $setup, $inspect, false, true);
+        $row = $res['inspect'][0] ?? [];
+        if ($res['status'] !== 200 || ($res['json']['success'] ?? false) !== true
+            || ($res['json']['stock_adjusted'] ?? true) !== false
+            || ($res['json']['reconciliation_required'] ?? false) !== true
+            || !str_contains((string)($res['json']['message'] ?? ''), 'remains cancelled')
+            || ($row['payment_status'] ?? '') !== 'paid'
+            || ($row[$cancelledColumn] ?? '') !== 'cancelled'
+            || ($row['transaction_status'] ?? '') !== 'captured'
+            || (int)($row['stock_qty'] ?? -1) !== 10
+            || (int)($row['stock_decremented'] ?? -1) !== 0
+            || (int)($row['inventory_count'] ?? -1) !== 0
+            || (int)($row['audit_count'] ?? -1) !== 1) return false;
+    }
+    return true;
+});
+
 run_test("Sec55.4v: UPI status polling is owner-gated and cannot mark orders paid", function() {
     $source = file_get_contents(__DIR__ . '/../api/payments/upi_status.php');
     return str_contains($source, 'Auth::getCurrentUser()')
@@ -6840,6 +6866,69 @@ run_test("Sec61.9a: Captured payment evidence blocks a second gateway intent whi
             || (int)($result['inspect'][0]['transaction_count'] ?? 0) !== 1) return false;
     }
     return true;
+});
+
+run_test("Sec61.9b: Admin captured-payment reconciliation validates evidence, settles stock atomically, and audits retries", function() {
+    $admin = [
+        'csrf_token' => 'test-csrf',
+        'admin_logged_in' => true,
+        'admin_user' => ['id' => 1, 'name' => 'Test Owner', 'role' => 'super_admin'],
+    ];
+    $request = ['transaction_id' => 1, 'order_number' => 'ORD-CAPTURE-RETRY', 'csrf_token' => 'test-csrf'];
+    $invokeFixture = static function (array $overrides = [], array $extraSql = []) use ($admin, $request): array {
+        $setup = [
+            "CREATE TABLE orders (id INTEGER PRIMARY KEY, order_number TEXT UNIQUE, total_amount NUMERIC NOT NULL, payment_status TEXT NOT NULL, payment_method TEXT NOT NULL, payment_gateway TEXT NULL, gateway_payment_id TEXT NULL, stock_decremented INTEGER NOT NULL DEFAULT 0, notes TEXT NULL, updated_at TEXT NULL, fulfillment_status TEXT NULL, order_status TEXT NULL, status TEXT NULL)",
+            "INSERT INTO orders (id, order_number, total_amount, payment_status, payment_method) VALUES (1, 'ORD-CAPTURE-RETRY', 250.00, 'pending', 'razorpay')",
+            "CREATE TABLE payment_transactions (id INTEGER PRIMARY KEY, order_number TEXT NOT NULL, gateway TEXT NOT NULL, status TEXT NOT NULL, amount NUMERIC NOT NULL, currency TEXT NOT NULL, gateway_order_id TEXT, gateway_payment_id TEXT)",
+            "INSERT INTO payment_transactions (id, order_number, gateway, status, amount, currency, gateway_order_id, gateway_payment_id) VALUES (1, 'ORD-CAPTURE-RETRY', 'razorpay', 'captured', 250.00, 'INR', 'rzp-order-1', 'rzp-payment-1')",
+            "CREATE TABLE order_items (id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL, product_id INTEGER NOT NULL, quantity INTEGER NOT NULL, variant_id INTEGER NULL)",
+            "INSERT INTO order_items (id, order_id, product_id, quantity) VALUES (1, 1, 20, 2)",
+            "CREATE TABLE products (id INTEGER PRIMARY KEY, sku TEXT NOT NULL, stock_qty INTEGER NOT NULL)",
+            "INSERT INTO products (id, sku, stock_qty) VALUES (20, 'SKU-20', 10)",
+            "CREATE TABLE inventory_ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER, variant_id INTEGER NULL, sku TEXT, movement_type TEXT, previous_qty INTEGER, adjustment_qty INTEGER, new_qty INTEGER, reason TEXT, reference_id TEXT, operator TEXT, created_at TEXT)",
+        ];
+        foreach ($overrides as $override) $setup[] = $override;
+        foreach ($extraSql as $statement) $setup[] = $statement;
+        return invoke_endpoint('api/payments/reconcile_captured.php', $admin, [], $request, [], $setup,
+            "SELECT o.payment_status, o.payment_gateway, o.gateway_payment_id, o.stock_decremented, pr.stock_qty, (SELECT COUNT(*) FROM payment_transactions WHERE order_number = 'ORD-CAPTURE-RETRY' AND status = 'captured') AS capture_count, (SELECT COUNT(*) FROM inventory_ledger WHERE reference_id = 'ORD-CAPTURE-RETRY') AS inventory_count, (SELECT COUNT(*) FROM audit_logs WHERE action = 'captured_gateway_reconciliation_retried') AS success_audit_count, (SELECT COUNT(*) FROM audit_logs WHERE action = 'captured_gateway_reconciliation_failed') AS warning_audit_count FROM orders o JOIN products pr ON pr.id = 20 WHERE o.order_number = 'ORD-CAPTURE-RETRY'", false, true);
+    };
+
+    $unauthorized = invoke_endpoint('api/payments/reconcile_captured.php', null, [], $request);
+    $missingCsrf = invoke_endpoint('api/payments/reconcile_captured.php', $admin, [], ['transaction_id' => 1, 'order_number' => 'ORD-CAPTURE-RETRY']);
+    $malformedId = invoke_endpoint('api/payments/reconcile_captured.php', $admin, [], ['transaction_id' => ['1'], 'order_number' => 'ORD-CAPTURE-RETRY', 'csrf_token' => 'test-csrf']);
+    $wrongMethod = invoke_endpoint('api/payments/reconcile_captured.php', $admin, [], [], ['REQUEST_METHOD' => 'PATCH']);
+    if ($unauthorized['status'] !== 401 || $missingCsrf['status'] !== 403 || $malformedId['status'] !== 400 || $wrongMethod['status'] !== 405) return false;
+
+    $success = $invokeFixture();
+    if ($success['status'] !== 200 || empty($success['json']['success'])
+        || ($success['inspect'][0]['payment_status'] ?? '') !== 'paid'
+        || ($success['inspect'][0]['payment_gateway'] ?? '') !== 'razorpay'
+        || ($success['inspect'][0]['gateway_payment_id'] ?? '') !== 'rzp-payment-1'
+        || (int)($success['inspect'][0]['stock_decremented'] ?? 0) !== 1
+        || (int)($success['inspect'][0]['stock_qty'] ?? -1) !== 8
+        || (int)($success['inspect'][0]['capture_count'] ?? 0) !== 1
+        || (int)($success['inspect'][0]['inventory_count'] ?? 0) !== 1
+        || (int)($success['inspect'][0]['success_audit_count'] ?? 0) !== 1) return false;
+
+    $amountMismatch = $invokeFixture(["UPDATE orders SET total_amount = 251.00 WHERE order_number = 'ORD-CAPTURE-RETRY'"]);
+    $duplicateCapture = $invokeFixture([], ["INSERT INTO payment_transactions (id, order_number, gateway, status, amount, currency, gateway_order_id, gateway_payment_id) VALUES (2, 'ORD-CAPTURE-RETRY', 'cashfree', 'captured', 250.00, 'INR', 'cf-order-2', 'cf-payment-2')"]);
+    $cancelledOrder = $invokeFixture(["UPDATE orders SET status = 'cancelled' WHERE order_number = 'ORD-CAPTURE-RETRY'"]);
+    foreach ([$amountMismatch, $duplicateCapture, $cancelledOrder] as $blocked) {
+        if ($blocked['status'] !== 409
+            || ($blocked['inspect'][0]['payment_status'] ?? '') !== 'pending'
+            || (int)($blocked['inspect'][0]['stock_qty'] ?? -1) !== 10
+            || (int)($blocked['inspect'][0]['inventory_count'] ?? 0) !== 0) return false;
+    }
+
+    $stockFailure = $invokeFixture([], ["CREATE TRIGGER reject_reconcile_stock BEFORE UPDATE OF stock_qty ON products BEGIN SELECT RAISE(FAIL, 'stock update rejected'); END"]);
+    return $stockFailure['status'] === 503
+        && ($stockFailure['json']['reconciliation_required'] ?? false) === true
+        && ($stockFailure['inspect'][0]['payment_status'] ?? '') === 'pending'
+        && (int)($stockFailure['inspect'][0]['stock_qty'] ?? -1) === 10
+        && (int)($stockFailure['inspect'][0]['capture_count'] ?? 0) === 1
+        && (int)($stockFailure['inspect'][0]['inventory_count'] ?? 0) === 0
+        && (int)($stockFailure['inspect'][0]['success_audit_count'] ?? 0) === 0
+        && (int)($stockFailure['inspect'][0]['warning_audit_count'] ?? 0) === 1;
 });
 
 run_test("Sec61.10: Shipping API validates action, tracking, zone, shipment, and exception inputs", function() {

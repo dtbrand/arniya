@@ -314,10 +314,10 @@ try {
         exit;
     }
 
-    $cancelledOrder = strtolower((string)($order['fulfillment_status'] ?? '')) === 'cancelled';
-    $finalOrderStmt = $db->prepare('SELECT payment_status, payment_gateway, gateway_payment_id, fulfillment_status FROM orders WHERE order_number = ? LIMIT 1');
+    $finalOrderStmt = $db->prepare('SELECT * FROM orders WHERE order_number = ? LIMIT 1');
     $finalOrderStmt->execute([$orderNumber]);
     $finalOrder = $finalOrderStmt->fetch(\PDO::FETCH_ASSOC);
+    $cancelledOrder = is_array($finalOrder) && PaymentManager::isCancelledOrderRow($finalOrder);
     $finalGateway = strtolower(trim((string)($finalOrder['payment_gateway'] ?? '')));
     $finalPaymentReference = trim((string)($finalOrder['gateway_payment_id'] ?? ''));
     if (!$finalOrder || strtolower((string)($finalOrder['payment_status'] ?? '')) !== 'paid'
@@ -329,7 +329,9 @@ try {
     $writeUpiAudit(
         'manual_upi_payment_verified',
         'success',
-        'Admin verified the UPI reference and saved order payment and inventory reconciliation atomically.',
+        $cancelledOrder
+            ? 'Admin verified the UPI reference, preserved cancelled fulfillment, and flagged the captured payment for refund reconciliation.'
+            : 'Admin verified the UPI reference and saved order payment and inventory reconciliation atomically.',
         $txnId,
         [
             'payment_status' => (string)$order['payment_status'],
@@ -356,6 +358,7 @@ try {
         'utr_reference' => $utrReference,
         'transaction_id' => $txnId,
         'stock_adjusted' => $stockOk && !$cancelledOrder,
+        'reconciliation_required' => $cancelledOrder,
         'whatsapp_notification' => 'not_sent_provider_unavailable'
     ]);
     

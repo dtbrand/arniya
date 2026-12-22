@@ -562,6 +562,14 @@ class PaymentManagerTest extends TestCase
         $this->assertSame(1, (int)$pdo->query("SELECT COUNT(*) FROM inventory_ledger WHERE reference_id = 'DT-CAPTURE-RECOVERY-01'")->fetchColumn());
     }
 
+    public function testCancellationDetectionUsesEveryPersistedOrderStatusColumn(): void
+    {
+        $this->assertFalse(PaymentManager::isCancelledOrderRow(['fulfillment_status' => 'processing', 'order_status' => 'packed', 'status' => 'pending']));
+        $this->assertTrue(PaymentManager::isCancelledOrderRow(['fulfillment_status' => 'cancelled', 'order_status' => 'processing']));
+        $this->assertTrue(PaymentManager::isCancelledOrderRow(['fulfillment_status' => 'processing', 'order_status' => 'cancelled']));
+        $this->assertTrue(PaymentManager::isCancelledOrderRow(['fulfillment_status' => 'processing', 'status' => 'cancelled']));
+    }
+
     public function testInMemorySqliteMarkOrderPaidAndAdjustStock(): void
     {
         $pdo = $this->createSqliteDatabase();

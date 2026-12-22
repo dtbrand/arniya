@@ -37,7 +37,7 @@ if ($validatedPage !== false) {
 $pendingReadStatus = 'unavailable';
 $canApprovePayments = AdminSecurityManager::checkCurrentPermission('payments', 'approve');
 $pageCsrfToken = function_exists('dt_csrf_token') ? dt_csrf_token() : (string)($_SESSION['csrf_token'] ?? '');
-$pendingQueueFilter = "p.`status` IN ('pending', 'authorized') OR (p.`status` = 'captured' AND p.`gateway` = 'direct_upi' AND o.`payment_status` = 'pending' AND o.`payment_method` IN ('direct_upi', 'upi') AND p.`notes` LIKE '%Manually verified via admin UPI verification%')";
+$pendingQueueFilter = "p.`status` IN ('pending', 'authorized') OR (p.`status` = 'captured' AND p.`gateway` = 'direct_upi' AND o.`payment_status` = 'pending' AND o.`payment_method` IN ('direct_upi', 'upi') AND p.`notes` LIKE '%Manually verified via admin UPI verification%') OR (p.`status` = 'captured' AND p.`gateway` IN ('razorpay', 'cashfree') AND o.`payment_status` = 'pending')";
 
 if (!$canApprovePayments) {
     http_response_code(403);
@@ -55,7 +55,9 @@ if (Database::isDemoMode() && ($pdo === null || Database::isMockMode())) {
         $pendingOffset = ($pendingPage - 1) * $pendingPageSize;
 
         $stmt = $pdo->prepare("
-            SELECT p.*, o.`payment_status` AS `order_payment_status`, o.`payment_method` AS `order_payment_method`, o.`total_amount` AS `order_total_amount`
+            SELECT p.*, o.`payment_status` AS `order_payment_status`, o.`payment_method` AS `order_payment_method`, o.`total_amount` AS `order_total_amount`,
+                (SELECT COUNT(*) FROM `payment_transactions` AS captured
+                 WHERE captured.`order_number` = p.`order_number` AND captured.`status` = 'captured') AS `order_captured_count`
             FROM `payment_transactions` AS p
             LEFT JOIN `orders` AS o ON o.`order_number` = p.`order_number`
             WHERE ({$pendingQueueFilter})
@@ -98,7 +100,7 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                         <span>Pending Payments &amp; UTR Verification</span>
                         <span class="adm-badge gold"><?= $pendingReadStatus === 'database' ? number_format($pendingCount) : '—' ?> Needs Review</span>
                     </h1>
-                    <p class="adm-page-subtitle">Verify pending UPI and gateway references, and retry order reconciliation for captured Direct UPI transactions that previously could not finish inventory or audit checks.</p>
+                    <p class="adm-page-subtitle">Verify pending payment references and retry reconciliation for captured UPI, Razorpay, and Cashfree transactions whose order or inventory settlement did not finish.</p>
                 </div>
                 <div class="adm-page-actions">
                     <a href="/admin/payments/" class="dt-btn dt-btn-pale" style="text-decoration:none; height:32px; font-size:12px; font-weight:700; display:inline-flex; align-items:center; gap:6px;">
@@ -112,7 +114,7 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                 </div>
             </div>
 
-            <div id="upiApprovalFeedback" class="upi-approval-feedback" role="status" aria-live="polite" hidden></div>
+            <div id="paymentReviewFeedback" class="upi-approval-feedback" role="status" aria-live="polite" hidden></div>
             <?php if ($pendingReadStatus !== 'database'): ?>
                 <div role="status" style="background:#FFFBEB; border:1px solid #F59E0B; color:#92400E; padding:12px 16px; border-radius:8px; margin-bottom:16px; font-weight:600;">
                     <?php if ($pendingReadStatus === 'demo'): ?>
@@ -160,6 +162,16 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                                             && $hasValidUtr
                                             && isset($tx['order_total_amount'])
                                             && (int)round((float)($tx['amount'] ?? 0) * 100) === (int)round((float)$tx['order_total_amount'] * 100);
+                                        $isCapturedGatewayRecovery = $transactionStatus === 'captured'
+                                            && in_array($transactionGateway, ['razorpay', 'cashfree'], true)
+                                            && strtolower((string)($tx['order_payment_status'] ?? '')) === 'pending'
+                                            && in_array(strtolower((string)($tx['order_payment_method'] ?? '')), [$transactionGateway, 'online'], true)
+                                            && strtoupper((string)($tx['currency'] ?? '')) === 'INR'
+                                            && trim((string)($tx['gateway_order_id'] ?? '')) !== ''
+                                            && trim((string)($tx['gateway_payment_id'] ?? '')) !== ''
+                                            && (int)($tx['order_captured_count'] ?? 0) === 1
+                                            && isset($tx['order_total_amount'])
+                                            && (int)round((float)($tx['amount'] ?? 0) * 100) === (int)round((float)$tx['order_total_amount'] * 100);
                                     ?>
                                     <tr>
                                         <td>#<?= $tx['id'] ?></td>
@@ -194,6 +206,18 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
                                                 <span style="color:#B91C1C; font-size:0.75rem; font-weight:700;">Order not found; approval blocked</span>
                                             <?php elseif (strtolower((string)$tx['order_payment_status']) !== 'pending'): ?>
                                                 <span style="color:#92400E; font-size:0.75rem; font-weight:700;">Order state blocks approval</span>
+                                            <?php elseif (in_array($transactionGateway, ['razorpay', 'cashfree'], true) && $isCapturedGatewayRecovery): ?>
+                                            <form class="gateway-reconcile-form" style="margin:0;">
+                                                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($pageCsrfToken, ENT_QUOTES, 'UTF-8') ?>">
+                                                <input type="hidden" name="transaction_id" value="<?= (int)$tx['id'] ?>">
+                                                <input type="hidden" name="order_number" value="<?= htmlspecialchars($tx['order_number'], ENT_QUOTES, 'UTF-8') ?>">
+                                                <button type="submit" class="dt-btn dt-btn-gold dt-btn-sm" style="padding:4px 10px; font-size:0.75rem; display:inline-flex; align-items:center; gap:5px;">
+                                                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                                                    <span>Retry Order Settlement</span>
+                                                </button>
+                                            </form>
+                                            <?php elseif (in_array($transactionGateway, ['razorpay', 'cashfree'], true) && $transactionStatus === 'captured'): ?>
+                                                <span style="color:#92400E; font-size:0.75rem; font-weight:700;">Captured payment needs amount, gateway, currency, or duplicate-capture review; retry is blocked</span>
                                             <?php elseif (!in_array(strtolower((string)($tx['order_payment_method'] ?? '')), ['direct_upi', 'upi'], true)): ?>
                                                 <span style="color:#92400E; font-size:0.75rem; font-weight:700;">Order payment method mismatch</span>
                                             <?php elseif ($transactionGateway === 'direct_upi' && $hasValidUtr && (in_array($transactionStatus, ['pending', 'authorized'], true) || $isCapturedRecovery)): ?>
@@ -292,7 +316,7 @@ document.querySelectorAll('.upi-approval-form').forEach((form) => {
         event.preventDefault();
         const button = form.querySelector('button[type="submit"]');
         const label = button?.querySelector('span');
-        const feedback = document.getElementById('upiApprovalFeedback');
+        const feedback = document.getElementById('paymentReviewFeedback');
         if (!button || !feedback || button.disabled) return;
 
         const originalLabel = label?.textContent || 'Approve & Mark Paid';
@@ -330,6 +354,50 @@ document.querySelectorAll('.upi-approval-form').forEach((form) => {
             feedback.textContent = error instanceof Error
                 ? error.message
                 : 'UPI verification could not be completed. Check the transaction ledger before retrying.';
+            button.disabled = false;
+            button.removeAttribute('aria-busy');
+            if (label) label.textContent = originalLabel;
+        }
+    });
+});
+
+document.querySelectorAll('.gateway-reconcile-form').forEach((form) => {
+    form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const button = form.querySelector('button[type="submit"]');
+        const label = button?.querySelector('span');
+        const feedback = document.getElementById('paymentReviewFeedback');
+        if (!button || !feedback || button.disabled) return;
+        const originalLabel = label?.textContent || 'Retry Order Settlement';
+        button.disabled = true;
+        button.setAttribute('aria-busy', 'true');
+        if (label) label.textContent = 'Reconciling…';
+        feedback.hidden = false;
+        feedback.dataset.state = '';
+        feedback.textContent = 'Checking the saved captured payment and retrying order settlement…';
+
+        try {
+            const fields = new FormData(form);
+            const response = await fetch('/api/payments/reconcile_captured.php', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                body: JSON.stringify({
+                    transaction_id: fields.get('transaction_id'),
+                    order_number: fields.get('order_number'),
+                    csrf_token: fields.get('csrf_token')
+                })
+            });
+            const result = await response.json().catch(() => null);
+            if (!response.ok || !result || result.success !== true) {
+                throw new Error(result?.message || 'Captured payment reconciliation could not be completed.');
+            }
+            feedback.dataset.state = 'success';
+            feedback.textContent = result.message || 'Captured payment reconciliation completed.';
+            window.setTimeout(() => window.location.reload(), 600);
+        } catch (error) {
+            feedback.dataset.state = 'error';
+            feedback.textContent = error instanceof Error ? error.message : 'Captured payment reconciliation could not be completed.';
             button.disabled = false;
             button.removeAttribute('aria-busy');
             if (label) label.textContent = originalLabel;
