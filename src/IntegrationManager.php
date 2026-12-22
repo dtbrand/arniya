@@ -33,7 +33,9 @@ class IntegrationManager
         'private_key',
         'app_secret',
         'client_secret',
-        'token'
+        'token',
+        'credential',
+        'authorization'
     ];
 
     /** In-memory fixtures returned only when demo mode is explicitly enabled. */
@@ -394,19 +396,21 @@ class IntegrationManager
         $masked = [];
         foreach ($config as $k => $v) {
             $lowerKey = strtolower((string)$k);
+            $normalizedKey = preg_replace('/[^a-z0-9]/', '', $lowerKey) ?? $lowerKey;
             $isSensitive = false;
             foreach (self::SENSITIVE_KEYS as $sensitive) {
-                if (strpos($lowerKey, $sensitive) !== false) {
+                $normalizedSensitive = preg_replace('/[^a-z0-9]/', '', $sensitive) ?? $sensitive;
+                if (strpos($normalizedKey, $normalizedSensitive) !== false) {
                     $isSensitive = true;
                     break;
                 }
             }
 
-            if ($isSensitive && is_string($v) && !empty($v)) {
+            if ($isSensitive && $v !== null && $v !== '') {
                 // If it already has bullets or is masked, preserve mask
-                if (strpos($v, '••••') !== false) {
+                if (is_string($v) && strpos($v, '••••') !== false) {
                     $masked[$k] = $v;
-                } elseif (strlen($v) > 8 && (strpos($v, 'rzp_') === 0 || strpos($v, 'CF_') === 0 || strpos($v, 'BD_') === 0)) {
+                } elseif (is_string($v) && strlen($v) > 8 && (strpos($v, 'rzp_') === 0 || strpos($v, 'CF_') === 0 || strpos($v, 'BD_') === 0)) {
                     $prefix = substr($v, 0, 8);
                     $masked[$k] = $prefix . '••••••••••••';
                 } else {

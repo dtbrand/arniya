@@ -122,6 +122,24 @@ class IntegrationsAdminTest
                 }
             }
         }
+
+        $arbitraryConfig = $this->manager->maskConfig([
+            'apiKey' => 'private-api-key-value',
+            'refresh_token' => 123456789,
+            'credentials' => ['value' => 'private-credential-value'],
+            'nested' => ['Authorization' => 'Bearer private-auth-value'],
+            'mode' => 'production'
+        ]);
+        $maskedJson = json_encode($arbitraryConfig);
+        $this->assert(
+            is_string($maskedJson)
+                && !str_contains($maskedJson, 'private-api-key-value')
+                && !str_contains($maskedJson, '123456789')
+                && !str_contains($maskedJson, 'private-credential-value')
+                && !str_contains($maskedJson, 'private-auth-value'),
+            'Camel-case, numeric, credential, and nested authorization secrets are all masked'
+        );
+        $this->assert(($arbitraryConfig['mode'] ?? null) === 'production', 'Non-secret integration config remains readable after masking');
     }
 
     private function testGetBySlug(): void
@@ -262,7 +280,11 @@ class IntegrationsAdminTest
             $this->assert(!$brokenManager->saveConfig('razorpay', ['mode' => 'live']), 'Configuration writes fail closed when stored config cannot be read');
 
             $writePdo = new PDO('sqlite::memory:');
-            $writePdo->sqliteCreateFunction('NOW', static fn(): string => date('Y-m-d H:i:s'));
+            if (method_exists($writePdo, 'createFunction')) {
+                $writePdo->createFunction('NOW', static fn(): string => date('Y-m-d H:i:s'));
+            } else {
+                $writePdo->sqliteCreateFunction('NOW', static fn(): string => date('Y-m-d H:i:s'));
+            }
             $writePdo->exec('CREATE TABLE integrations (id INTEGER PRIMARY KEY, slug TEXT UNIQUE, name TEXT, category TEXT, status TEXT, is_enabled INTEGER, config_json TEXT, updated_at TEXT)');
             $writePdo->exec('CREATE TABLE integration_logs (id INTEGER PRIMARY KEY, integration_slug TEXT, action TEXT, status TEXT, http_status INTEGER, latency_ms INTEGER, endpoint TEXT, payload_summary TEXT, response_summary TEXT, ip_address TEXT, created_at TEXT)');
             $writePdo->exec("INSERT INTO integrations (slug, name, category, status, is_enabled, config_json) VALUES ('razorpay', 'Razorpay', 'payment', 'inactive', 0, '{\"api_secret\":\"keep-this-secret\",\"mode\":\"test\"}')");
