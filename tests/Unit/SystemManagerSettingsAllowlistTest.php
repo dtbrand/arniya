@@ -46,4 +46,27 @@ final class SystemManagerSettingsAllowlistTest extends TestCase
         $this->assertSame(0, (int)$this->pdo->query('SELECT COUNT(*) FROM settings')->fetchColumn());
         $this->assertNull($manager->getAllowedSettingsKeys('unknown_section'));
     }
+
+    public function testGeneralSettingsRejectFeatureFlagsAndValuesWithoutRuntimeConsumers(): void
+    {
+        $manager = SystemManager::getInstance($this->pdo);
+        $unsupported = [
+            'items_per_page',
+            'enable_registration',
+            'enable_reviews',
+            'enable_wishlist',
+            'enable_catalogue_mode',
+            'debug_mode',
+        ];
+        $allowed = $manager->getAllowedSettingsKeys('general');
+
+        $this->assertIsArray($allowed);
+        foreach ($unsupported as $key) {
+            $this->assertNotContains($key, $allowed, "{$key} must not be exposed as a working general setting");
+        }
+        $this->assertFalse($manager->saveSettings('general', array_fill_keys($unsupported, '1'), 'test-csrf', 1));
+        $this->assertSame(0, (int)$this->pdo->query('SELECT COUNT(*) FROM settings')->fetchColumn());
+        $this->assertContains('site_name', $allowed, 'legacy brand settings remain available for compatibility');
+        $this->assertContains('support_phone', $allowed, 'supported contact settings remain available');
+    }
 }

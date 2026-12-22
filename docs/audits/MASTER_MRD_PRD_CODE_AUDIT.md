@@ -2567,3 +2567,10 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - The downloadable product details text queried `settings.setting_key/setting_value`, columns absent from the canonical schema (`key_name/value`). It also ignored the General WhatsApp number when the Contact-specific override was blank, so the details could show the hardcoded fallback.
 - Added a canonical-schema loader to the shared public contact resolver. Product media downloads now show the Contact override first, then General WhatsApp, then the safe default; the text and JSON metadata share this value.
 - Validation: settings/schema suite (46/46), complete PHPUnit suite (304 tests, 1,903 assertions), API security suite (402/402), PHP lint (690 files, 0 syntax errors), PHPStan (0 errors), and `git diff --check`. The resolver test uses the canonical SQLite `key_name/value` schema and confirms both Contact override priority and saved General fallback; no WhatsApp message was sent.
+
+## 385. Follow-up — reject general settings with no runtime behavior
+
+- The System Governance general-settings allowlist accepted `enable_registration`, `enable_reviews`, `enable_wishlist`, `enable_catalogue_mode`, `items_per_page`, and `debug_mode`, but repository-wide consumer tracing found no runtime code that reads these options. An administrator could therefore receive a successful save for a setting that did not change application behavior.
+- Removed these six fields from the writable/readable section contract. Existing real profile and contact keys remain available for compatibility, while the separate General Store Settings editor continues to expose only its supported fields. The Settings overview now says currency and timezone are fixed instead of implying timezone can be changed there.
+- Added unit and API regressions proving each unsupported key is rejected before persistence and added an assertion for the corrected overview copy.
+- Validation: PHPUnit (305 tests, 1,914 assertions), settings/schema suite (47/47), API security suite, PHPStan (0 errors), PHP syntax checks, and `git diff --check`.

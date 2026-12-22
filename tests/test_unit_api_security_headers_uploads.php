@@ -1252,6 +1252,34 @@ run_test("Sec55.4m5a: Generic settings writes cannot bypass maintenance re-auth"
         && ($crossSectionWrite['json']['error'] ?? '') === 'invalid_settings_section';
 });
 
+run_test("Sec55.4m5a1: System settings API rejects general options without runtime behavior", function() {
+    $csrf = 'system-general-inert-options-csrf';
+    $session = [
+        'admin_logged_in' => true,
+        'admin_user' => ['id' => 1, 'role' => 'super_admin'],
+        'csrf_token' => $csrf,
+    ];
+    $schema = [
+        'CREATE TABLE settings (id INTEGER PRIMARY KEY AUTOINCREMENT, key_name TEXT UNIQUE NOT NULL, value TEXT, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)',
+    ];
+    $unsupported = ['items_per_page', 'enable_registration', 'enable_reviews', 'enable_wishlist', 'enable_catalogue_mode', 'debug_mode'];
+
+    foreach ($unsupported as $key) {
+        $result = invoke_endpoint('api/system.php', $session, [], [
+            'action' => 'general',
+            '_csrf' => $csrf,
+            $key => '1',
+        ], [], $schema, "SELECT value FROM settings WHERE key_name = '{$key}'");
+        if ($result['status'] !== 400
+            || ($result['json']['error'] ?? '') !== 'unsupported_settings_field'
+            || ($result['inspect'] ?? null) !== []) {
+            return false;
+        }
+    }
+
+    return true;
+});
+
 run_test("Sec55.4m5b: Maintenance settings reject malformed ETA values before persistence", function() {
     $csrf = 'maintenance-eta-validation-csrf';
     $session = [

@@ -91,7 +91,7 @@ if ($supportNumber === '') {
                             <span>Store Profile &amp; General</span>
                             <span class="adm-badge gold" style="font-size:10px; padding:2px 6px;">Identity</span>
                         </div>
-                        <div class="dt-settings-nav-desc">Brand name, taglines, order prefixes, timezones, and support contacts.</div>
+                        <div class="dt-settings-nav-desc">Brand name, tagline, order prefix, and support contacts. Currency and timezone are fixed for this store.</div>
                     </div>
                 </a>
 

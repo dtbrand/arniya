@@ -28,7 +28,10 @@ class SystemManager
 {
     private const EXECUTABLE_CRON_JOBS = ['order_timeout_cleanup', 'backup_hourly_snapshot'];
     private const SETTINGS_SECTION_KEYS = [
-        'general' => ['site_name', 'tagline', 'admin_email', 'support_phone', 'whatsapp_number', 'timezone', 'currency_code', 'currency_symbol', 'date_format', 'app_name', 'app_url', 'store_email', 'store_phone', 'store_whatsapp', 'currency', 'business_address', 'upi_vpa', 'items_per_page', 'enable_registration', 'enable_reviews', 'enable_wishlist', 'enable_catalogue_mode', 'debug_mode'],
+        // Legacy feature switches and pagination/debug values have no runtime
+        // consumers. Keep them out of the writable settings contract until a
+        // real UI and application behavior are implemented for each option.
+        'general' => ['site_name', 'tagline', 'admin_email', 'support_phone', 'whatsapp_number', 'timezone', 'currency_code', 'currency_symbol', 'date_format', 'app_name', 'app_url', 'store_email', 'store_phone', 'store_whatsapp', 'currency', 'business_address', 'upi_vpa'],
         'mail' => ['mail_driver', 'smtp_host', 'smtp_port', 'smtp_user', 'smtp_username', 'smtp_pass', 'smtp_password', 'smtp_encryption', 'from_email', 'from_name', 'mail_from_email', 'mail_from_name'],
         'seo' => ['meta_title', 'meta_description', 'meta_keywords', 'og_image', 'canonical_url', 'ga_id', 'gsc_verification', 'robots'],
         'b2b' => ['min_order_qty', 'min_order_amount', 'gst_required', 'wholesale_discount_pct', 'credit_days_allowed', 'min_wholesale_order', 'min_reseller_order', 'cod_min_order', 'cod_max_order', 'cod_fee', 'reseller_commission_pct', 'credit_period_days', 'low_stock_threshold', 'auto_approve_wholesale', 'auto_approve_reseller', 'require_gst_wholesale', 'require_pan_reseller'],
