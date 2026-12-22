@@ -20,6 +20,12 @@ $billing_name = !empty($order['billing_name']) ? $order['billing_name'] : $custo
 $billing_addr = !empty($order['address']['billing']) ? $order['address']['billing'] : 'Billing address not recorded';
 $shipping_addr = !empty($order['address']['shipping']) ? $order['address']['shipping'] : 'Shipping address not recorded';
 $items = !empty($order['items']) ? $order['items'] : [];
+$businessProfile = is_array($order['business_profile'] ?? null) ? $order['business_profile'] : [];
+$businessLegalName = trim((string)($businessProfile['legal_name'] ?? '')) ?: 'Not recorded';
+$businessGstin = trim((string)($businessProfile['gstin'] ?? '')) ?: 'Not recorded';
+$businessAddress = trim((string)($businessProfile['address'] ?? '')) ?: 'Not recorded';
+$businessPhone = trim((string)($businessProfile['phone'] ?? '')) ?: 'Not recorded';
+$businessEmail = trim((string)($businessProfile['email'] ?? '')) ?: 'Not recorded';
 $itemsReadAvailable = !array_key_exists('items_read_available', $order) || !empty($order['items_read_available']);
 $subtotal = isset($order['amount']) && is_numeric($order['amount']) ? (float)$order['amount'] : null;
 $discount = array_key_exists('discount', $order) ? $order['discount'] : null;
@@ -38,7 +44,9 @@ $grand_total = isset($order['total_amount']) && is_numeric($order['total_amount'
                 <h2 class="dt-doc-brand-title" style="margin:0; font-size:20px; font-weight:800; color:#181512; letter-spacing:-0.02em; line-height:1.2;">DT BRAND'S &amp; JAI HANUMAN TEX</h2>
                 <div class="dt-doc-brand-subtitle" style="font-size:11px; color:#64748B; margin-top:3px; line-height:1.35;">
                     DT Brand's &amp; Jai Hanuman Tex<br>
-                    GSTIN: <strong>Not recorded</strong>
+                    Legal entity: <strong><?= htmlspecialchars($businessLegalName, ENT_QUOTES, 'UTF-8') ?></strong><br>
+                    GSTIN: <strong><?= htmlspecialchars($businessGstin, ENT_QUOTES, 'UTF-8') ?></strong>
+                    <?php if ($businessAddress !== 'Not recorded'): ?><br>Registered address: <?= nl2br(htmlspecialchars($businessAddress, ENT_QUOTES, 'UTF-8')) ?><?php endif; ?>
                 </div>
             </div>
         </div>
@@ -158,8 +166,8 @@ $grand_total = isset($order['total_amount']) && is_numeric($order['total_amount'
     <!-- Authorized Signatory Stamp Footer -->
     <div class="dt-doc-footer" style="border-top:1px solid #E2DFD7; padding-top:12px; font-size:10px; color:#64748B; display:flex; justify-content:space-between; align-items:center;">
         <div>
-            This is a computer-generated invoice from DT Brand's &amp; Jai Hanuman Tex.<br>
-            Direct Central Inquiries: accounts@jaihanumantex.in • Helpline: +91 70463 63528
+            This is a computer-generated order summary from DT Brand's &amp; Jai Hanuman Tex; it is not a tax invoice.<br>
+            Support: <?= htmlspecialchars($businessEmail, ENT_QUOTES, 'UTF-8') ?> • <?= htmlspecialchars($businessPhone, ENT_QUOTES, 'UTF-8') ?>
         </div>
         <div style="text-align:right; font-weight:700; color:#181512;">
             Authorized Accounting Signatory<br>

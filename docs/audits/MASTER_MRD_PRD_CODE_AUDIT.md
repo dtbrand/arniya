@@ -2505,3 +2505,9 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - The printable admin sheet used saved warehouse settings after Section 372, but the `generate_label` API response still returned `BUSINESS_ADDRESS` directly from the environment. Consumers of the JSON endpoint could therefore show a different dispatch origin from the admin page.
 - The API now uses the same dispatch-origin loader as the printable page, so saved warehouse fields and the environment fallback resolve identically. Carrier labels and bookings remain unavailable and are not implied by this endpoint.
 - Validation: Shipping Admin suite (121/121), PHP syntax checks, PHPStan, and `git diff --check` passed. Tests use local SQLite settings; no production orders or carrier service were accessed.
+
+## 375. Follow-up — render saved legal business details in the order summary
+
+- Company & Legal Profile settings were saved, but the printable order summary hard-coded “GSTIN: Not recorded” and fixed support contact details. Saved legal name, GSTIN, address, and support contacts therefore did not appear on the document.
+- Added a shared company-profile loader that prefers saved settings and uses environment values only when the setting row is absent; explicitly cleared fields stay “Not recorded.” The summary now displays escaped legal identity, registered address, GSTIN, and saved support contacts while retaining an explicit “not a tax invoice” label. PAN is not included in the printout. Company Settings now describes this current use without claiming statutory invoice generation.
+- Validation: order-status/document regression suite, Shipping Admin suite (121/121), PHP syntax checks, PHPStan, PHP CS Fixer on the new service, and `git diff --check` passed. Tests used local SQLite fixtures only.

@@ -13,9 +13,11 @@ require_once $__dtg;
  */
 require_once __DIR__ . '/../../src/Database.php';
 require_once __DIR__ . '/../../src/OrderManager.php';
+require_once __DIR__ . '/../../src/CompanyProfileSettings.php';
 
 use DTBrand\Database;
 use DTBrand\OrderManager;
+use DTBrand\CompanyProfileSettings;
 
 $rawOrderId = $_GET['id'] ?? null;
 if ($rawOrderId !== null && !is_string($rawOrderId)) {
@@ -87,6 +89,14 @@ if ($rawOrder) {
         'items_read_available' => !array_key_exists('items_read_available', $rawOrder) || !empty($rawOrder['items_read_available'])
     ];
 }
+
+$order['business_profile'] = CompanyProfileSettings::load(Database::isMockMode() ? null : Database::getConnection(), [
+    'name' => getenv('BUSINESS_NAME') ?: '',
+    'gstin' => getenv('BUSINESS_GSTIN') ?: '',
+    'address' => getenv('BUSINESS_ADDRESS') ?: '',
+    'phone' => getenv('BUSINESS_PHONE') ?: '',
+    'email' => getenv('BUSINESS_EMAIL') ?: ''
+]);
 
 $page_title = "Order Summary " . $order['id'];
 ?>

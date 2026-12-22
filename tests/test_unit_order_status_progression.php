@@ -3,9 +3,11 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../src/Database.php';
 require_once __DIR__ . '/../src/OrderManager.php';
+require_once __DIR__ . '/../src/CompanyProfileSettings.php';
 
 use DTBrand\Database;
 use DTBrand\OrderManager;
+use DTBrand\CompanyProfileSettings;
 
 if (class_exists('Pdo\\Sqlite')) {
     $pdo = new \Pdo\Sqlite('sqlite::memory:');
@@ -27,10 +29,55 @@ $pdo->exec("CREATE TABLE order_status_history (
     id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER, previous_status TEXT, new_status TEXT,
     comment TEXT, updated_by TEXT, created_at TEXT
 )");
+$pdo->exec('CREATE TABLE settings (key_name TEXT PRIMARY KEY, value TEXT)');
 $pdo->exec("INSERT INTO orders VALUES (1, 'ORDER-1', 'processing', 'processing', 'paid', NULL, NULL, NULL, NULL)");
 Database::setPdo($pdo, false);
 
 $failures = [];
+$profileInsert = $pdo->prepare('INSERT INTO settings (key_name, value) VALUES (?, ?)');
+foreach ([
+    'company_legal_name' => 'DT Brands Trading Private Limited',
+    'company_gstin' => '24ABCDE1234F1Z5',
+    'company_address' => 'Unit 8, Textile Market',
+    'company_state' => 'Gujarat',
+    'company_pincode' => '395002',
+    'support_phone' => '+91 70000 11111',
+    'support_email' => 'accounts@example.in'
+] as $key => $value) {
+    $profileInsert->execute([$key, $value]);
+}
+$savedBusinessProfile = CompanyProfileSettings::load($pdo, ['name' => 'Environment Name']);
+if ($savedBusinessProfile !== [
+    'legal_name' => 'DT Brands Trading Private Limited',
+    'gstin' => '24ABCDE1234F1Z5',
+    'address' => "Unit 8, Textile Market\nGujarat\nPIN: 395002",
+    'phone' => '+91 70000 11111',
+    'email' => 'accounts@example.in'
+]) {
+    $failures[] = 'Saved company and support settings should be used for the printable order summary.';
+}
+$pdo->exec('DELETE FROM settings');
+$environmentBusinessProfile = CompanyProfileSettings::load($pdo, [
+    'name' => 'Environment Business',
+    'gstin' => 'ENV-GSTIN',
+    'address' => 'Environment Address',
+    'phone' => 'Environment Phone',
+    'email' => 'environment@example.in'
+]);
+if ($environmentBusinessProfile['legal_name'] !== 'Environment Business'
+    || $environmentBusinessProfile['address'] !== 'Environment Address'
+    || $environmentBusinessProfile['email'] !== 'environment@example.in') {
+    $failures[] = 'Environment business values should remain as safe fallbacks when settings are empty.';
+}
+$pdo->exec("INSERT INTO settings (key_name, value) VALUES ('company_gstin', ''), ('support_email', '')");
+$explicitlyBlankProfile = CompanyProfileSettings::load($pdo, [
+    'gstin' => 'STALE-ENV-GSTIN',
+    'email' => 'stale@example.in'
+]);
+if ($explicitlyBlankProfile['gstin'] !== 'Not recorded' || $explicitlyBlankProfile['email'] !== 'Not recorded') {
+    $failures[] = 'Explicitly cleared company fields must not be replaced with stale environment values.';
+}
+$pdo->exec('DELETE FROM settings');
 if (!OrderManager::updateStatus('ORDER-1', 'delivered', null, null, 'Test Admin', 'Delivery receipt verified')) {
     $failures[] = 'A forward fulfillment transition should be accepted.';
 }
@@ -299,6 +346,15 @@ $addressSnapshotMigration = file_get_contents(__DIR__ . '/../database/migrations
 $productionSchema = file_get_contents(__DIR__ . '/../database/arniya_master_production.sql') ?: '';
 $orderInvoice = file_get_contents(__DIR__ . '/../admin/orders/invoice.php') ?: '';
 $invoicePreview = file_get_contents(__DIR__ . '/../admin/orders/components/invoice-preview.php') ?: '';
+if (!str_contains($orderInvoice, 'CompanyProfileSettings::load')
+    || !str_contains($invoicePreview, '$businessProfile[\'legal_name\']')
+    || !str_contains($invoicePreview, '$businessProfile[\'gstin\']')
+    || !str_contains($invoicePreview, '$businessProfile[\'address\']')
+    || !str_contains($invoicePreview, 'not a tax invoice')
+    || str_contains($invoicePreview, 'accounts@jaihanumantex.in')
+    || str_contains($invoicePreview, '+91 70463 63528')) {
+    $failures[] = 'The order summary must render saved legal profile values and clearly remain non-statutory.';
+}
 $packingPreview = file_get_contents(__DIR__ . '/../admin/orders/components/packing-slip-preview.php') ?: '';
 $shippingSheetPage = file_get_contents(__DIR__ . '/../admin/orders/shipping-label.php') ?: '';
 $shippingSheetPreview = file_get_contents(__DIR__ . '/../admin/orders/components/shipping-label-preview.php') ?: '';

@@ -50,7 +50,7 @@ include_once __DIR__ . '/../includes/adminheader.php'; ?>
                         <span>Company &amp; Legal Business Profile</span>
                         <span class="adm-badge gold">Legal Entity</span>
                     </h1>
-                    <p class="adm-page-subtitle">Registered business identity used on GST invoices and B2B paperwork.</p>
+                    <p class="adm-page-subtitle">Business identity shown on printable order summaries. This profile does not create statutory GST invoices.</p>
                 </div>
                 <div class="adm-page-actions">
                     <a href="/admin/settings/" class="adm-btn-secondary dt-btn dt-btn-pale"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-right:4px;"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>Back to Settings Suite</a>
@@ -70,7 +70,7 @@ echo dt_set_save_button(); ?>
                         <input type="text" class="adm-form-input" id="dtSet-company_legal_name" required placeholder="Enter the registered legal name" value="<?= htmlspecialchars(dt_set('company_legal_name', '')) ?>">
                     </div>
                     <div class="adm-form-group">
-                        <label class="adm-form-label">GSTIN <span style="color:#B45309; font-weight:700;">(required for B2B invoicing)</span></label>
+                        <label class="adm-form-label">GSTIN <span style="color:#B45309; font-weight:700;">(shown on printable order summaries when provided)</span></label>
                         <input type="text" class="adm-form-input" id="dtSet-company_gstin" maxlength="15" placeholder="e.g. 24ABCDE1234F1Z5 — leave blank only if not yet registered" value="<?= htmlspecialchars(dt_set('company_gstin', '')) ?>">
                     </div>
                     <div class="adm-form-group">
@@ -94,7 +94,7 @@ echo dt_set_save_button(); ?>
 if (dt_set('company_gstin', '') === ''): ?>
                 <p style="font-size:11.5px; color:#B45309; padding:0 18px 12px; display:flex; align-items:center; gap:6px;">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
-                    <span>No GSTIN on file — B2B order invoices will print without a tax number until it is saved here.</span>
+                    <span>No GSTIN on file — order summaries will show “Not recorded” until one is saved here. These summaries are not tax invoices.</span>
                 </p>
                 <?php
 endif; ?>
