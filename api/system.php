@@ -324,6 +324,15 @@ if ($method === 'POST') {
                     ]);
                     break 2;
                 }
+                if ($key === 'maintenance_eta' && !SystemManager::isValidMaintenanceEta($value)) {
+                    http_response_code(400);
+                    echo json_encode([
+                        'success' => false,
+                        'error' => 'invalid_maintenance_eta',
+                        'message' => 'Estimated return time must be a valid Asia/Kolkata date and time or blank.'
+                    ]);
+                    break 2;
+                }
             }
 
             if ($settings === []) {

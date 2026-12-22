@@ -61,6 +61,7 @@ if ($db === null || Database::isMockMode()) {
     exit;
 }
 
+$orderPaymentStatus = 'unknown';
 try {
     // AuditManager can create schema objects, so initialize it before the
     // business transaction. A rejection must never proceed without durable audit.

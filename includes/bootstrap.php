@@ -68,3 +68,6 @@ if (function_exists('dt_session_start')) {
     ]);
     session_start();
 }
+
+require_once dirname(__DIR__) . '/src/PublicMaintenanceGate.php';
+\DTBrand\PublicMaintenanceGate::enforce();

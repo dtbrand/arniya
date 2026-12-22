@@ -12,6 +12,8 @@ if (!file_exists(__DIR__ . '/.installed')) {
 }
 // ───────────────────────────────────────────────────────────────────────────
 
+require_once __DIR__ . '/includes/bootstrap.php';
+
 require_once __DIR__ . '/src/ProductCatalog.php';
 require_once __DIR__ . '/src/Database.php';
 require_once __DIR__ . '/src/Auth.php';

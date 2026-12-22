@@ -5,6 +5,8 @@
  * Premium Ethnic-Wear Shop — DT Brand's
  */
 
+require_once __DIR__ . '/includes/bootstrap.php';
+
 require_once __DIR__ . '/src/ProductCatalog.php';
 require_once __DIR__ . '/src/Database.php';
 require_once __DIR__ . '/src/Auth.php';

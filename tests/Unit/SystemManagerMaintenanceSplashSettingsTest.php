@@ -63,4 +63,17 @@ final class SystemManagerMaintenanceSplashSettingsTest extends TestCase
         $this->assertSame('Not recorded', $defaults['phone']);
         $this->assertSame('917046363528', $defaults['whatsapp_target']);
     }
+
+    public function testMaintenanceEtaParsesInIndiaTimeAndRejectsInvalidDates(): void
+    {
+        $eta = SystemManager::parseMaintenanceEta('2026-12-24T16:30');
+
+        $this->assertNotNull($eta);
+        $this->assertSame('Asia/Kolkata', $eta->getTimezone()->getName());
+        $this->assertSame('2026-12-24T16:30:00+05:30', $eta->format(DATE_ATOM));
+        $this->assertTrue(SystemManager::isValidMaintenanceEta(''));
+        $this->assertFalse(SystemManager::isValidMaintenanceEta('2026-02-30T16:30'));
+        $this->assertFalse(SystemManager::isValidMaintenanceEta('tomorrow afternoon'));
+        $this->assertNull(SystemManager::parseMaintenanceEta('2026-02-30T16:30'));
+    }
 }

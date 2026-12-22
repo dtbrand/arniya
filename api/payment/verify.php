@@ -345,7 +345,7 @@ try {
             echo json_encode(['success' => false, 'error' => 'Unsupported payment verification gateway: ' . $gateway]);
     }
 } catch (\Throwable $e) {
-    if (isset($db) && $db instanceof \PDO && $db->inTransaction()) {
+    if ($db->inTransaction()) {
         try { $db->rollBack(); } catch (\Throwable $rollbackError) {}
     }
     error_log('Payment verification API failure: ' . $e->getMessage());

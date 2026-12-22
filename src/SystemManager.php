@@ -274,6 +274,9 @@ class SystemManager
         if (!$this->databaseAvailable()) {
             return ['success' => false, 'saved' => 0, 'message' => 'Settings were not saved because the database is unavailable.'];
         }
+        if (array_key_exists('maintenance_eta', $kv) && !self::isValidMaintenanceEta($kv['maintenance_eta'])) {
+            return ['success' => false, 'saved' => 0, 'message' => 'Estimated return time must be a valid Asia/Kolkata date and time or blank.'];
+        }
         $saved = 0;
         $settingsReadResult = $this->getSettingsReadResult();
         if ($settingsReadResult['status'] !== 'database') {
@@ -1647,6 +1650,39 @@ class SystemManager
     }
 
     /**
+     * Parse the maintenance ETA saved by the datetime-local admin control as Asia/Kolkata time.
+     */
+    public static function parseMaintenanceEta(mixed $value): ?\DateTimeImmutable
+    {
+        if (!is_string($value)) {
+            return null;
+        }
+        $value = trim($value);
+        if ($value === '') {
+            return null;
+        }
+
+        $timezone = new \DateTimeZone('Asia/Kolkata');
+        foreach (['!Y-m-d\\TH:i', '!Y-m-d\\TH:i:s'] as $format) {
+            $eta = \DateTimeImmutable::createFromFormat($format, $value, $timezone);
+            $errors = \DateTimeImmutable::getLastErrors();
+            $roundTripFormat = ltrim($format, '!');
+            if ($eta !== false
+                && ($errors === false || ($errors['warning_count'] === 0 && $errors['error_count'] === 0))
+                && $eta->format($roundTripFormat) === $value) {
+                return $eta;
+            }
+        }
+
+        return null;
+    }
+
+    public static function isValidMaintenanceEta(mixed $value): bool
+    {
+        return is_string($value) && (trim($value) === '' || self::parseMaintenanceEta($value) !== null);
+    }
+
+    /**
      * Resolve current General Store Settings first, with the older system keys as fallbacks.
      * @param array<string, mixed> $settings
      * @return array{title:string,phone:string,whatsapp_display:string,whatsapp_target:string}
@@ -1710,14 +1746,54 @@ class SystemManager
      */
     public function renderMaintenanceSplash(): void
     {
+        $maintenanceEta = self::parseMaintenanceEta($this->getSetting('maintenance_eta', '') ?? '');
         http_response_code(503);
-        header('Retry-After: 3600');
+        header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+        if ($maintenanceEta !== null && $maintenanceEta->getTimestamp() > time()) {
+            header('Retry-After: ' . gmdate('D, d M Y H:i:s', $maintenanceEta->getTimestamp()) . ' GMT');
+        } else {
+            header('Retry-After: 3600');
+        }
         $publicSettings = self::resolveMaintenanceSplashSettings($this->getSettings());
         $escape = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $msg = $escape($this->getSetting('maintenance_message', 'We are currently performing scheduled platform enhancements.') ?? '');
         $phone = $escape($publicSettings['phone']);
         $wa = $publicSettings['whatsapp_target'];
         $appName = $escape($publicSettings['title']);
+        $etaMarkup = '';
+        if ($maintenanceEta !== null) {
+            $etaIso = $escape($maintenanceEta->format(DATE_ATOM));
+            $etaLabel = $escape($maintenanceEta->format('D, j M Y \\a\\t g:i A T'));
+            $etaMarkup = <<<HTML
+<div class="dt-maint-eta">
+    <div>Estimated return: <strong>{$etaLabel}</strong></div>
+    <div id="dt-maint-eta-countdown" data-eta="{$etaIso}" role="status" aria-live="polite"></div>
+</div>
+<script>
+(() => {
+    const output = document.getElementById('dt-maint-eta-countdown');
+    if (!output) return;
+    const target = Date.parse(output.dataset.eta || '');
+    if (!Number.isFinite(target)) return;
+    const update = () => {
+        const secondsLeft = Math.floor((target - Date.now()) / 1000);
+        if (secondsLeft <= 0) {
+            output.textContent = 'The estimated return time has passed; work is ongoing.';
+            window.clearInterval(timer);
+            return;
+        }
+        const days = Math.floor(secondsLeft / 86400);
+        const hours = Math.floor((secondsLeft % 86400) / 3600);
+        const minutes = Math.floor((secondsLeft % 3600) / 60);
+        const seconds = secondsLeft % 60;
+        output.textContent = days + 'd ' + hours + 'h ' + minutes + 'm ' + seconds + 's remaining';
+    };
+    const timer = window.setInterval(update, 1000);
+    update();
+})();
+</script>
+HTML;
+        }
 
         echo <<<HTML
 <!DOCTYPE html>
@@ -1799,6 +1875,18 @@ class SystemManager
             color: #94A3B8;
             font-weight: 600;
         }
+        .dt-maint-eta {
+            margin-top: 16px;
+            padding: 12px 14px;
+            border: 1px solid #E8D9A6;
+            border-radius: 10px;
+            background: #FFFCF3;
+            color: #705114;
+            font-size: 12px;
+            line-height: 1.6;
+        }
+        .dt-maint-eta strong { color: #181512; }
+        #dt-maint-eta-countdown { margin-top: 3px; font-weight: 800; }
     </style>
 </head>
 <body>
@@ -1814,6 +1902,7 @@ class SystemManager
             <span>Connect on Master WhatsApp</span>
         </a>
         <div class="dt-maint-foot">Support Hotline: {$phone} &bull; Surat Depot</div>
+        {$etaMarkup}
     </div>
 </body>
 </html>
@@ -3068,6 +3157,7 @@ HTML;
         if ($allowedKeys === null || $settings === []) return false;
         foreach ($settings as $key => $value) {
             if (!is_string($key) || !in_array($key, $allowedKeys, true) || !is_scalar($value)) return false;
+            if ($key === 'maintenance_eta' && !self::isValidMaintenanceEta($value)) return false;
         }
 
         $role = strtolower((string)($_SESSION['admin_user']['role'] ?? $_SESSION['admin_role'] ?? $_SESSION['user']['role'] ?? ''));

@@ -1252,6 +1252,28 @@ run_test("Sec55.4m5a: Generic settings writes cannot bypass maintenance re-auth"
         && ($crossSectionWrite['json']['error'] ?? '') === 'invalid_settings_section';
 });
 
+run_test("Sec55.4m5b: Maintenance settings reject malformed ETA values before persistence", function() {
+    $csrf = 'maintenance-eta-validation-csrf';
+    $session = [
+        'admin_logged_in' => true,
+        'admin_user' => ['id' => 1, 'role' => 'super_admin'],
+        'csrf_token' => $csrf,
+    ];
+    $schema = [
+        'CREATE TABLE settings (id INTEGER PRIMARY KEY AUTOINCREMENT, key_name TEXT UNIQUE NOT NULL, value TEXT, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)',
+    ];
+    $invalid = invoke_endpoint('api/system.php', $session, [], [
+        'action' => 'general',
+        'section' => 'maintenance',
+        'maintenance_eta' => 'not a date',
+        '_csrf' => $csrf,
+    ], [], $schema, 'SELECT COUNT(*) AS total FROM settings');
+
+    return $invalid['status'] === 400
+        && ($invalid['json']['error'] ?? '') === 'invalid_maintenance_eta'
+        && (int)($invalid['inspect'][0]['total'] ?? -1) === 0;
+});
+
 run_test("Sec55.4m6: System Governance GET filters reject malformed query shapes", function() {
     $session = [
         'admin_logged_in' => true,

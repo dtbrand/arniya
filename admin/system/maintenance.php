@@ -112,7 +112,7 @@ $page_title    = 'Maintenance Mode — DT Brand\'s';
                         <div class="sys-field">
                             <label class="sys-field-label">Estimated Return Time (ETA)</label>
                             <input type="datetime-local" id="maintEta" class="sys-input" value="<?= htmlspecialchars($eta) ?>">
-                            <span class="sys-field-hint">Leave blank to hide the ETA countdown.</span>
+                            <span class="sys-field-hint">Time is interpreted as Asia/Kolkata (IST). Leave blank to hide the public countdown.</span>
                         </div>
                         <div class="sys-field">
                             <label class="sys-field-label">Bypass IPs (comma-separated)</label>

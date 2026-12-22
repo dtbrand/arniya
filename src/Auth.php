@@ -21,6 +21,8 @@ class Auth
     public static function initSession(): void
     {
         dt_session_start();
+        require_once __DIR__ . '/PublicMaintenanceGate.php';
+        PublicMaintenanceGate::enforce();
     }
 
     /** Validate lengths against the UI policy and bcrypt's 72-byte input limit. */

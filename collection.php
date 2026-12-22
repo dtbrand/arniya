@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/includes/bootstrap.php';
 require_once __DIR__ . '/src/ContentManager.php';
 require_once __DIR__ . '/src/BannerRenderer.php';
 require_once __DIR__ . '/src/ProductCatalog.php';

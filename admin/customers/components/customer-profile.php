@@ -59,10 +59,10 @@ $initials = strtoupper(
         <div>
             <h2 class="dt-cust-dossier-name">Customer not found</h2>
             <span class="dt-cust-id-badge" style="display:block; margin-top:4px;">
-                <?php if ($customer_id_raw === ''): ?>
+                <?php if (($customer_id_display ?? '') === ''): ?>
                     No customer id was supplied.
                 <?php else: ?>
-                    No account matches <?= htmlspecialchars($customer_id_raw) ?>.
+                    No account matches <?= htmlspecialchars((string)$customer_id_display) ?>.
                 <?php endif; ?>
             </span>
         </div>
