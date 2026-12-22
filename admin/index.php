@@ -143,35 +143,47 @@ $dashboardCanCreateBackup = $dbLive && $dashboardRole === 'super_admin';
 $dashboardCanSaveStoreProfile = $admSettingsReadStatus === 'database'
     && \DTBrand\AdminSecurityManager::checkCurrentPermission('system', 'manage_settings');
 
+$dashboardReadStatuses = [];
+
 /** Scalar aggregate. Returns $fallback when there is no database. */
-$dtNum = function (string $sql, float $fallback = 0.0) use ($db, $dbLive): float {
+$dtNum = function (string $sql, float $fallback = 0.0, ?string $statusKey = null) use ($db, $dbLive, &$dashboardReadStatuses): float {
+    $statusKey ??= 'query_' . substr(hash('sha256', $sql), 0, 16);
     if (!$dbLive) {
+        $dashboardReadStatuses[$statusKey] = 'unavailable';
         return $fallback;
     }
     try {
-        return (float)$db->query($sql)->fetchColumn();
+        $value = $db->query($sql)->fetchColumn();
+        $dashboardReadStatuses[$statusKey] = 'database';
+        return (float)$value;
     } catch (\Throwable $e) {
+        $dashboardReadStatuses[$statusKey] = 'query_error';
         error_log('DT dashboard aggregate failed: ' . $e->getMessage());
         return $fallback;
     }
 };
 
 /** Row set. Returns [] when there is no database, never mock rows. */
-$dtRows = function (string $sql) use ($db, $dbLive): array {
+$dtRows = function (string $sql, ?string $statusKey = null) use ($db, $dbLive, &$dashboardReadStatuses): array {
+    $statusKey ??= 'query_' . substr(hash('sha256', $sql), 0, 16);
     if (!$dbLive) {
+        $dashboardReadStatuses[$statusKey] = 'unavailable';
         return [];
     }
     try {
-        return $db->query($sql)->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        $rows = $db->query($sql)->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        $dashboardReadStatuses[$statusKey] = 'database';
+        return $rows;
     } catch (\Throwable $e) {
+        $dashboardReadStatuses[$statusKey] = 'query_error';
         error_log('DT dashboard rowset failed: ' . $e->getMessage());
         return [];
     }
 };
 
 if ($dbLive) {
-    $recentOrdersList = $dtRows("SELECT * FROM `orders` ORDER BY `id` DESC LIMIT 10");
-    $totalOrdersCount = (int)$dtNum("SELECT COUNT(*) FROM `orders`");
+    $recentOrdersList = $dtRows("SELECT * FROM `orders` ORDER BY `id` DESC LIMIT 10", 'recent_orders');
+    $totalOrdersCount = (int)$dtNum("SELECT COUNT(*) FROM `orders`", 0.0, 'total_orders');
     $allReviews = $dtRows("SELECT r.*, p.title as product_title, p.sku as product_sku FROM `reviews` r LEFT JOIN `products` p ON r.product_id = p.id ORDER BY r.id DESC LIMIT 20");
     $reviewStatusRows = $dtRows("SELECT LOWER(`status`) AS review_status, COUNT(*) AS review_count, AVG(CASE WHEN `status` = 'approved' AND `rating` BETWEEN 1 AND 5 THEN `rating` END) AS average_rating FROM `reviews` GROUP BY LOWER(`status`)");
     $shippingOrders = $dtRows("SELECT * FROM `orders` WHERE COALESCE(`fulfillment_status`, '') <> 'cancelled' AND COALESCE(`order_status`, '') <> 'cancelled' AND ((`tracking_number` IS NOT NULL AND `tracking_number` != '') OR (`awb_number` IS NOT NULL AND `awb_number` != '') OR `order_status` IN ('packed','shipped','delivered') OR `fulfillment_status` IN ('processing','dispatched','delivered')) ORDER BY `id` DESC LIMIT 20");
@@ -184,6 +196,8 @@ if ($dbLive) {
         error_log('DT dashboard payment ledger unavailable: ' . $e->getMessage());
     }
 } else {
+    $dashboardReadStatuses['recent_orders'] = 'unavailable';
+    $dashboardReadStatuses['total_orders'] = 'unavailable';
     $allReviews = [];
     $reviewStatusRows = [];
     $shippingOrders = [];
@@ -209,7 +223,7 @@ $approvedAverageRating = $approvedReviewRatingCount ? number_format($approvedRev
 
 // ── Money, orders, customers and stock: all real ──
 $totalSalesAmount = $dtNum("SELECT COALESCE(SUM(`total_amount`), 0) FROM `orders` WHERE {$notCancelled}");
-$liveOrdersCount  = (int)$dtNum("SELECT COUNT(*) FROM `orders` WHERE {$notCancelled}");
+$liveOrdersCount  = (int)$dtNum("SELECT COUNT(*) FROM `orders` WHERE {$notCancelled}", 0.0, 'live_orders_count');
 
 // Net revenue is the goods value actually billed - subtotal less discount. This
 // line used to read `round($totalSalesAmount * 0.35, 2)`: an invented 35% margin
@@ -273,7 +287,7 @@ $fulfilMap = [
     'delivered'   => 0,
     'cancelled'   => 0,
 ];
-foreach ($dtRows("SELECT COALESCE(`fulfillment_status`, 'unfulfilled') AS s, COUNT(*) AS c FROM `orders` GROUP BY s") as $fRow) {
+foreach ($dtRows("SELECT COALESCE(`fulfillment_status`, 'unfulfilled') AS s, COUNT(*) AS c FROM `orders` GROUP BY s", 'fulfillment_pipeline') as $fRow) {
     $fKey = strtolower(trim((string)($fRow['s'] ?? '')));
     if (array_key_exists($fKey, $fulfilMap)) {
         $fulfilMap[$fKey] = (int)$fRow['c'];
@@ -284,7 +298,7 @@ $pipeProcessing  = $fulfilMap['processing'];
 $pipeShipped     = $fulfilMap['dispatched'];
 $pipeDelivered   = $fulfilMap['delivered'];
 $pipeCancelled   = $fulfilMap['cancelled'];
-$pipeRefunded    = (int)$dtNum("SELECT COUNT(*) FROM `orders` WHERE `payment_status` = 'refunded'");
+$pipeRefunded    = (int)$dtNum("SELECT COUNT(*) FROM `orders` WHERE `payment_status` = 'refunded'", 0.0, 'refunded_orders_count');
 
 $openOrdersCount = $pipeUnfulfilled + $pipeProcessing;
 $fulfillmentRate = $liveOrdersCount > 0 ? round(($pipeDelivered / $liveOrdersCount) * 100, 1) : 0.0;
@@ -316,7 +330,8 @@ $dtSeries = function (string $range) use ($dtRows, $notCancelled): array {
            FROM `orders`
           WHERE {$notCancelled}
             AND `created_at` >= ({$floor} - INTERVAL " . ($span - 1) . " {$unit})
-          GROUP BY k"
+          GROUP BY k",
+        'sales_series_' . $range
     ) as $sRow) {
         $map[(string)$sRow['k']] = ['v' => (float)$sRow['v'], 'c' => (int)$sRow['c']];
     }
@@ -520,7 +535,8 @@ if ($recentOrderIds) {
                 MIN(CASE WHEN TRIM(`product_title`) IS NOT NULL AND TRIM(`product_title`) != '' THEN TRIM(`product_title`) ELSE 'Item' END) AS first_title
            FROM `order_items`
           WHERE `order_id` IN ({$idList})
-          GROUP BY `order_id`"
+          GROUP BY `order_id`",
+        'order_item_summary'
     ) as $iRow) {
         $orderItemSummary[(int)$iRow['order_id']] = [
             'lines' => (int)$iRow['line_count'],
@@ -595,6 +611,18 @@ if ($dbLive) {
     }
 }
 
+$dashboardUnavailableReadCount = count(array_filter(
+    $dashboardReadStatuses,
+    static fn(string $status): bool => $status !== 'database'
+));
+$dashboardOrderPreviewAvailable = ($dashboardReadStatuses['recent_orders'] ?? 'unavailable') === 'database';
+$dashboardOrderCountAvailable = ($dashboardReadStatuses['total_orders'] ?? 'unavailable') === 'database';
+$dashboardPipelineAvailable = $dashboardOrderCountAvailable
+    && ($dashboardReadStatuses['fulfillment_pipeline'] ?? 'unavailable') === 'database'
+    && ($dashboardReadStatuses['refunded_orders_count'] ?? 'unavailable') === 'database';
+$dashboardLiveOrderMetricsAvailable = ($dashboardReadStatuses['live_orders_count'] ?? 'unavailable') === 'database'
+    && $dashboardPipelineAvailable;
+
 // Everything the hand-drawn canvases in admin.js need, so they plot real rows
 // instead of the fraction arrays that were baked into the script file.
 $dashPayload = [
@@ -617,7 +645,7 @@ $dashPayload = [
         'range'    => $revRangeLabel,
     ],
     'categories' => ['mode' => $catMode, 'items' => $catBreakdown],
-    'ordersAvailable' => $dbLive,
+    'ordersAvailable' => ($dashboardReadStatuses['recent_orders'] ?? 'unavailable') === 'database',
     'orders'     => array_map(function($o) {
         $createdAt = !empty($o['created_at']) ? strtotime((string)$o['created_at']) : false;
         $statusRaw = trim((string)($o['fulfillment_status'] ?? ''));
@@ -847,6 +875,11 @@ $dashPayload = [
                  TAB 1: EXECUTIVE OVERVIEW DASHBOARD
             ════════════════════════════════════════════════════════════ -->
             <section class="adm-tab-panel active" id="tab-overview">
+                <?php if ($dashboardUnavailableReadCount > 0): ?>
+                <p role="alert" style="margin:0 0 14px;padding:12px 14px;border:1px solid #FCD34D;border-radius:9px;background:#FFFBEB;color:#92400E;font-size:0.82rem;">
+                    Dashboard data is incomplete: <?= number_format($dashboardUnavailableReadCount) ?> database read<?= $dashboardUnavailableReadCount === 1 ? '' : 's' ?> could not be confirmed. Any affected zero or empty state may be unavailable data, not a confirmed zero. Check the database and reload the dashboard.
+                </p>
+                <?php endif; ?>
                 <!-- ══════════════════════════════════════════════════════════════
                      MASTER MOBILE APP DASHBOARD UI SUITE
                 ══════════════════════════════════════════════════════════════ -->
@@ -1013,7 +1046,7 @@ $dashPayload = [
                         <div class="adm-app-activity-list">
                             <?php if (empty($actFeed)): ?>
                             <div class="adm-app-activity-item" style="justify-content:center; color:#8A8378; font-weight:600; font-size:0.8rem; padding:18px 10px;">
-                                No order activity yet.
+                                <?= $dashboardOrderPreviewAvailable ? 'No order activity yet.' : 'Order activity is unavailable because the saved order list could not be read.' ?>
                             </div>
                             <?php endif; ?>
                             <?php foreach ($actFeed as $act):
@@ -1155,8 +1188,8 @@ $dashPayload = [
                                     <path d="M 2 18 C 12 12, 22 20, 34 8 C 42 2, 48 10, 52 4" stroke="#8A681F" stroke-width="2.2" stroke-linecap="round"/>
                                 </svg>
                             </div>
-                            <div class="adm-ref-kpi-val"><?php echo number_format($totalOrdersCount); ?></div>
-                            <div class="adm-ref-kpi-sub">Total saved orders</div>
+                            <div class="adm-ref-kpi-val"><?php echo $dashboardOrderCountAvailable ? number_format($totalOrdersCount) : 'N/A'; ?></div>
+                            <div class="adm-ref-kpi-sub"><?php echo $dashboardOrderCountAvailable ? 'Total saved orders' : 'Order count unavailable'; ?></div>
                         </div>
 
                         <!-- Card 2: Total Sale (Dark Master Obsidian & Gold Card) -->
@@ -1232,8 +1265,10 @@ $dashPayload = [
                                 </div>
 
                                 <div class="adm-ref-sales-highlight">
-                                    <div class="adm-ref-sales-amt">₹<?php echo number_format($salesSeriesDefault['total']); ?></div><div class="adm-ref-sales-growth"><?php
-                                        if (!$salesSeriesDefault['hasData']) {
+                                    <div class="adm-ref-sales-amt"><?php echo ($dashboardReadStatuses['sales_series_1M'] ?? 'unavailable') === 'database' ? '₹' . number_format($salesSeriesDefault['total']) : 'N/A'; ?></div><div class="adm-ref-sales-growth"><?php
+                                        if (($dashboardReadStatuses['sales_series_1M'] ?? 'unavailable') !== 'database') {
+                                            echo 'Sales data is unavailable because the order history could not be read';
+                                        } elseif (!$salesSeriesDefault['hasData']) {
                                             echo 'No sales recorded in the last 30 days yet';
                                         } else {
                                             $salesGrowthVal = (float)$salesSeriesDefault['growth'];
@@ -1283,7 +1318,7 @@ $dashPayload = [
                                         <span class="adm-ref-pill emerald" style="font-size:0.65rem; padding:2px 7px;">Saved rows</span>
                                         <?php endif; ?>
                                     </div>
-                                    <a href="javascript:void(0)" onclick="switchAdmTab('orders')" class="adm-ref-view-ord-btn dt-btn dt-btn-pale" style="font-size:0.75rem; padding:5px 12px;">View All Orders (<?php echo number_format($totalOrdersCount); ?>) <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" style="margin-left:3px;" aria-hidden="true"><line x1="7" y1="17" x2="17" y2="7"></line><polyline points="7 7 17 7 17 17"></polyline></svg></a>
+                                    <a href="javascript:void(0)" onclick="switchAdmTab('orders')" class="adm-ref-view-ord-btn dt-btn dt-btn-pale" style="font-size:0.75rem; padding:5px 12px;">View All Orders (<?php echo $dashboardOrderCountAvailable ? number_format($totalOrdersCount) : 'N/A'; ?>) <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" style="margin-left:3px;" aria-hidden="true"><line x1="7" y1="17" x2="17" y2="7"></line><polyline points="7 7 17 7 17 17"></polyline></svg></a>
                                 </div>
                                 <div class="adm-ref-table-wrap">
                                     <table class="adm-ref-table">
@@ -1302,7 +1337,7 @@ $dashPayload = [
                                             <?php if (empty($ordFeed)): ?>
                                             <tr>
                                                 <td colspan="7" style="text-align:center; padding:26px 10px; color:#8A8378; font-weight:600; font-size:0.82rem;">
-                                                    No orders in the database yet. The first real checkout will appear here.
+                                                    <?= $dashboardOrderPreviewAvailable ? 'No orders in the database yet. The first real checkout will appear here.' : 'Order records are unavailable because the saved order list could not be read.' ?>
                                                 </td>
                                             </tr>
                                             <?php endif; ?>
@@ -1362,7 +1397,7 @@ $dashPayload = [
                                                             echo number_format($itemInfo['units']) . ' pc' . ($itemInfo['units'] === 1 ? '' : 's')
                                                                . ' &middot; ' . number_format($itemInfo['lines']) . ' item' . ($itemInfo['lines'] === 1 ? '' : 's');
                                                         } else {
-                                                            echo 'No line items recorded';
+                                                            echo ($dashboardReadStatuses['order_item_summary'] ?? 'unavailable') === 'database' ? 'No line items recorded' : 'Line items unavailable';
                                                         }
                                                     ?></div>
                                                 </td>
@@ -1424,9 +1459,9 @@ $dashPayload = [
                                         <h3 class="adm-ref-card-title">Store Performance</h3>
                                     </div>
                                     <!-- Was a permanent "Top 1% Tier" badge. -->
-                                    <span class="adm-ref-pill <?php echo $liveOrdersCount > 0 ? 'emerald' : 'purple'; ?>" style="font-size:0.65rem; font-weight:800; padding:3px 9px;">
-                                        <span style="width:6px; height:6px; border-radius:50%; background:<?php echo $liveOrdersCount > 0 ? '#15803D' : '#7E22CE'; ?>; display:inline-block;"></span>
-                                        <?php echo $liveOrdersCount > 0 ? number_format($liveOrdersCount) . ' live order' . ($liveOrdersCount === 1 ? '' : 's') : 'No orders yet'; ?>
+                                    <span class="adm-ref-pill <?php echo !$dashboardLiveOrderMetricsAvailable ? 'rose' : ($liveOrdersCount > 0 ? 'emerald' : 'purple'); ?>" style="font-size:0.65rem; font-weight:800; padding:3px 9px;">
+                                        <span style="width:6px; height:6px; border-radius:50%; background:<?php echo !$dashboardLiveOrderMetricsAvailable ? '#DC2626' : ($liveOrdersCount > 0 ? '#15803D' : '#7E22CE'); ?>; display:inline-block;"></span>
+                                        <?php echo !$dashboardLiveOrderMetricsAvailable ? 'Order metrics unavailable' : ($liveOrdersCount > 0 ? number_format($liveOrdersCount) . ' live order' . ($liveOrdersCount === 1 ? '' : 's') : 'No orders yet'); ?>
                                     </span>
                                 </div>
                                 
@@ -1471,9 +1506,11 @@ $dashPayload = [
 
                                     <div class="adm-ref-gauge-score">
                                         <span class="adm-ref-gauge-score-lbl">Dispatch Rate</span>
-                                        <div class="adm-ref-gauge-score-val"><?php echo number_format($perfPct, 1); ?><span style="font-size:1.25rem; color:#8A681F; font-weight:800;">%</span></div>
+                                        <div class="adm-ref-gauge-score-val"><?php if ($dashboardLiveOrderMetricsAvailable): ?><?= number_format($perfPct, 1) ?><span style="font-size:1.25rem; color:#8A681F; font-weight:800;">%</span><?php else: ?>N/A<?php endif; ?></div>
                                         <div class="adm-ref-gauge-tier">
-                                            <?php if ($liveOrdersCount > 0): ?>
+                                            <?php if (!$dashboardLiveOrderMetricsAvailable): ?>
+                                            Order metrics unavailable
+                                            <?php elseif ($liveOrdersCount > 0): ?>
                                             <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
                                                 <polyline points="20 6 9 17 4 12"></polyline>
                                             </svg>
@@ -1492,7 +1529,9 @@ $dashPayload = [
                                     // the schema to derive them from.
                                 ?>
                                 <p class="adm-ref-perf-text"><?php
-                                    if ($liveOrdersCount === 0) {
+                                    if (!$dashboardLiveOrderMetricsAvailable) {
+                                        echo 'Order metrics are unavailable because one or more saved order reads failed.';
+                                    } elseif ($liveOrdersCount === 0) {
                                         echo 'No orders recorded yet, so there is nothing to measure. This gauge fills as orders are dispatched and delivered.';
                                     } else {
                                         echo '<strong style="color:#15803D;">' . number_format($pipeDelivered) . ' delivered</strong>, '
@@ -1659,14 +1698,16 @@ $dashPayload = [
                     ?>
                     <div class="adm-pipeline-wrap">
                         <?php foreach ($pipelineSteps as $psIdx => [$psName, $psCount, $psMeta, $psColor]): ?>
-                        <div class="adm-pipeline-step<?= ($psIdx === 0 && $psCount > 0) ? ' active' : '' ?>" onclick="switchAdmTab('orders')">
+                        <div class="adm-pipeline-step<?= $dashboardPipelineAvailable && $psIdx === 0 && $psCount > 0 ? ' active' : '' ?>" onclick="switchAdmTab('orders')">
                             <span class="adm-pipe-name"><?= $psName ?></span>
-                            <span class="adm-pipe-count"<?= $psColor !== '' ? ' style="color:' . $psColor . ';"' : '' ?>><?= number_format($psCount) ?></span>
+                            <span class="adm-pipe-count"<?= $psColor !== '' ? ' style="color:' . $psColor . ';"' : '' ?>><?= $dashboardPipelineAvailable ? number_format($psCount) : 'N/A' ?></span>
                             <span class="adm-pipe-meta"><?= $psMeta ?></span>
                         </div>
                         <?php endforeach; ?>
                     </div>
-                    <?php if ($totalOrdersCount === 0): ?>
+                    <?php if (!$dashboardPipelineAvailable): ?>
+                    <p role="alert" style="font-size:0.74rem; color:#92400E; font-weight:600; margin:10px 2px 0;">Order pipeline data is unavailable because the order count or fulfillment state query could not be read.</p>
+                    <?php elseif ($totalOrdersCount === 0): ?>
                     <p style="font-size:0.74rem; color:#8A8378; font-weight:600; margin:10px 2px 0;">No orders in the database yet, so every stage reads zero. New checkouts land in <strong>Unfulfilled</strong>.</p>
                     <?php endif; ?>
                 </div>
@@ -1867,7 +1908,7 @@ $dashPayload = [
                                 <?php if (empty($streamOrders)): ?>
                                 <tr>
                                     <td colspan="7" style="text-align:center; padding:26px 10px; color:#8A8378; font-weight:600; font-size:0.82rem;">
-                                        No orders yet. Every real checkout &mdash; retail, wholesale, reseller or WhatsApp &mdash; will appear here.
+                                        <?= $dashboardOrderPreviewAvailable ? 'No orders yet. Every real checkout &mdash; retail, wholesale, reseller or WhatsApp &mdash; will appear here.' : 'Order records are unavailable because the saved order list could not be read.' ?>
                                     </td>
                                 </tr>
                                 <?php endif; ?>
@@ -1900,7 +1941,7 @@ $dashPayload = [
                                                 echo '<br><small style="color:#8C8478;">+ ' . number_format($soItems['lines'] - 1) . ' more line item' . ($soItems['lines'] === 2 ? '' : 's') . '</small>';
                                             }
                                         } else {
-                                            echo '<small style="color:#A8A29E;">No line items recorded</small>';
+                                            echo '<small style="color:#A8A29E;">' . (($dashboardReadStatuses['order_item_summary'] ?? 'unavailable') === 'database' ? 'No line items recorded' : 'Line items unavailable') . '</small>';
                                         }
                                     ?></td>
                                     <td>

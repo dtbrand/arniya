@@ -1283,3 +1283,10 @@
 - Razorpay and Cashfree lookup failures were mapped to HTTP 409/400 even for missing server credentials, network timeouts, provider throttling, and provider 5xx responses. Callers could treat a temporary provider outage as a permanent payment conflict.
 - Payment verification now returns HTTP 503 for unavailable credentials and retryable transport/provider errors, HTTP 502 for malformed upstream success responses, and HTTP 409 for a payment/order conflict. The response body stays generic and does not expose provider payloads.
 - Validation: PaymentManager PHPUnit (21 tests/150 assertions), full PHPUnit (290 tests/1,810 assertions), Payment Admin suite (198/198), API Security suite (388/388), Cashfree webhook integration (8/8), changed-file PHP syntax, Prettier, and `git diff --check`; no live provider request was made.
+
+## 535. Distinguish dashboard query failures from empty order data
+
+- Dashboard query helpers returned zero or an empty array after a failed read without exposing the read state. This let failed order, sales-series, and fulfillment queries look like a genuinely empty database; the order list payload also considered the database connection alone sufficient to claim order data was available.
+- Scalar and row-set helpers now track successful, unavailable, and failed reads. The overview warns when a dashboard source is unavailable, order totals and pipeline counts render `N/A` on failed reads, sales analytics label their source unavailable, and all order-preview empty states distinguish a successful empty result from a failed query. The browser order table receives availability from its actual order-list read.
+- Updated the comprehensive admin suite's cURL example check to use the canonical public health endpoint key and assert that the generated public GET command contains no credential header.
+- Validation: dashboard regression (134/134), comprehensive admin suite (181/181), full PHPUnit (290 tests/1,810 assertions), full workspace PHP lint (2,247 files, 0 syntax errors), changed-file PHP syntax checks, Prettier, and `git diff --check`. All checks used local fixtures; no production database was accessed or modified.

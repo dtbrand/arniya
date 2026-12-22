@@ -2395,3 +2395,9 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - Provider lookup failures were returned as HTTP 400/409 even when server credentials were unavailable, the request timed out, or the provider throttled/failed. That confused retryable infrastructure errors with a permanent payment mismatch.
 - Razorpay and Cashfree verification now map unavailable credentials and transient provider/transport failures to HTTP 503, malformed upstream success payloads to HTTP 502, and genuine payment/order conflicts to HTTP 409. Error responses do not include raw provider payloads.
 - Validation: PaymentManager PHPUnit (21 tests/150 assertions), full PHPUnit (290 tests/1,810 assertions), Payment Admin suite (198/198), API Security suite (388/388), Cashfree webhook integration (8/8), changed-file PHP syntax, Prettier, and `git diff --check`; no live provider requests were made.
+
+## 357. Follow-up — distinguish dashboard query failures from empty data
+
+- Dashboard aggregate and row-set fallbacks could make failed reads look like a genuine zero or empty result. The browser order list also treated a connected database as proof that its order query succeeded.
+- The dashboard now tracks per-query read status, shows an incomplete-data alert, renders unavailable order totals/pipeline counts and sales analytics as `N/A`, and only shows empty-order messages after a successful order-list read. The admin cURL suite now tests the canonical public health endpoint and verifies that its example does not invent credentials.
+- Validation: dashboard regression (134/134), comprehensive admin suite (181/181), full PHPUnit (290 tests/1,810 assertions), full PHP lint (2,247 files, 0 syntax errors), changed-file PHP syntax checks, Prettier, and `git diff --check`. No production database was accessed or changed.

@@ -771,8 +771,11 @@ assertTest("DeveloperManager::getApiRegistry contains /api/health.php", isset($r
 // 2. Base URL resolution & dynamic cURL snippet
 $baseUrl = DeveloperManager::getBaseUrl();
 assertTest("DeveloperManager::getBaseUrl returns valid URL format", filter_var($baseUrl, FILTER_VALIDATE_URL) !== false || strpos($baseUrl, 'http') === 0);
-$curlSnippet = $devManager->generateCurlSnippet('/api/health.php');
-assertTest("DeveloperManager::generateCurlSnippet outputs dynamic cURL command", strpos($curlSnippet, 'curl -X GET') !== false);
+$curlSnippet = $devManager->generateCurlSnippet('api/health.php');
+assertTest("DeveloperManager::generateCurlSnippet outputs a credential-free public GET command",
+    str_starts_with($curlSnippet, 'curl -X GET')
+        && !str_contains($curlSnippet, 'Authorization:')
+        && $devManager->canGenerateCurlSnippet('api/health.php'));
 
 // 3. API Health & Latency Telemetry
 $apiHealth = $devManager->getApiHealth();
