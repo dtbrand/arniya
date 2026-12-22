@@ -2340,3 +2340,10 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - The inventory search covered SKU, reason, reference, and product title. An API receipt with a supplier column value but no supplier text in its reason was therefore not searchable by supplier.
 - The ledger and pagination count now search the structured supplier field when available, and the admin label states that supplier is searchable. The query remains compatible with older schemas that have not yet applied the migration.
 - Validation: Inventory Ledger suite (77/77), including supplier search/count and legacy-schema fallback, PHP syntax, and `git diff --check` pass.
+
+## 348. Follow-up — make database backups consistent and prove restore in candidate CI
+
+- Snapshot creation streamed tables without a shared database read view, so concurrent writes could be captured at different moments. Existing checks inspected file structure but did not restore a real generated snapshot.
+- Backup creation now refuses database views and non-InnoDB tables, and reads all table data within one read-only `REPEATABLE READ` transaction. Failure rolls back and removes the partial archive.
+- Added a candidate-only MySQL integration that creates a real snapshot, checks its hash, changes a fixture value, restores the archive, and confirms the saved value returns. The guard requires the explicit testing mode and candidate/test DB name.
+- Validation: backup safety suite (19/19), PHP syntax checks, workflow formatting, and `git diff --check` pass. The MySQL round-trip runs in Candidate Quality; production data was not accessed.

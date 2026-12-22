@@ -1,0 +1,76 @@
+<?php
+declare(strict_types=1);
+
+$host = getenv('DB_HOST') ?: '127.0.0.1';
+$port = getenv('DB_PORT') ?: '3306';
+$database = getenv('DB_NAME') ?: (getenv('DB_DATABASE') ?: '');
+$username = getenv('DB_USER') ?: (getenv('DB_USERNAME') ?: '');
+$password = getenv('DB_PASS') ?: (getenv('DB_PASSWORD') ?: '');
+$appEnvironment = strtolower((string)(getenv('APP_ENV') ?: ''));
+
+if (getenv('CANDIDATE_MYSQL') !== '1'
+    || $appEnvironment !== 'testing'
+    || !preg_match('/_(?:candidate|test|testing)$/i', $database)) {
+    fwrite(STDERR, "Database backup restore integration check only runs against an explicitly marked disposable candidate/test MySQL database.\n");
+    exit(2);
+}
+if ($database === '' || $username === '') {
+    fwrite(STDERR, "Database backup restore integration check requires DB_NAME and DB_USER.\n");
+    exit(2);
+}
+
+require_once __DIR__ . '/../../src/Database.php';
+require_once __DIR__ . '/../../src/SystemManager.php';
+
+use DTBrand\Database;
+use DTBrand\SystemManager;
+
+$pdo = new PDO(
+    "mysql:host={$host};port={$port};dbname={$database};charset=utf8mb4",
+    $username,
+    $password,
+    [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false]
+);
+Database::setPdo($pdo, false);
+SystemManager::resetInstance();
+$manager = SystemManager::getInstance($pdo);
+$fixtureTable = 'backup_roundtrip_' . bin2hex(random_bytes(8));
+$snapshotName = null;
+$assertions = 0;
+$assert = static function (bool $condition, string $message) use (&$assertions): void {
+    $assertions++;
+    if (!$condition) throw new RuntimeException($message);
+};
+
+try {
+    $pdo->exec("CREATE TABLE `{$fixtureTable}` (`id` INT NOT NULL PRIMARY KEY, `marker` VARCHAR(40) NOT NULL) ENGINE=InnoDB");
+    $insert = $pdo->prepare("INSERT INTO `{$fixtureTable}` (`id`, `marker`) VALUES (1, ?)");
+    $insert->execute(['snapshot-point']);
+
+    $created = $manager->createSnapshot();
+    $assert(!empty($created['success']) && is_string($created['name'] ?? null), 'Candidate snapshot creation did not return a saved archive.');
+    $snapshotName = (string)$created['name'];
+    $verified = $manager->verifySnapshot($snapshotName);
+    $assert(!empty($verified['success'])
+        && hash_equals((string)($created['sha256'] ?? ''), (string)($verified['sha256'] ?? '')),
+        'Created candidate snapshot did not pass its stored-file integrity check.');
+
+    $update = $pdo->prepare("UPDATE `{$fixtureTable}` SET `marker` = ? WHERE `id` = 1");
+    $update->execute(['after-snapshot']);
+    $restored = $manager->restoreSnapshot($snapshotName);
+    $assert(!empty($restored['success']), 'Candidate snapshot restore did not report success.');
+    $marker = $pdo->query("SELECT `marker` FROM `{$fixtureTable}` WHERE `id` = 1")->fetchColumn();
+    $assert($marker === 'snapshot-point' && !$pdo->inTransaction(), 'Restored candidate data did not match the saved point-in-time value.');
+} finally {
+    if ($snapshotName !== null && preg_match('/^dt_snapshot_[A-Za-z0-9_]+\.sql$/', $snapshotName)) {
+        $backupPath = dirname(__DIR__, 2) . '/backups/' . $snapshotName;
+        if (!is_link($backupPath)) @unlink($backupPath);
+    }
+    try {
+        $pdo->exec("DROP TABLE IF EXISTS `{$fixtureTable}`");
+    } catch (Throwable $e) {
+        // The candidate DB is disposable; preserve the original test failure.
+    }
+}
+
+echo "PASS: candidate backup creation, hash verification, and full database restore round trip verified ({$assertions} assertions).\n";

@@ -2002,18 +2002,38 @@ HTML;
         if ($this->databaseAvailable()) {
             @set_time_limit(300);
             try {
-                $tables = $this->pdo->query('SHOW TABLES')->fetchAll(\PDO::FETCH_COLUMN);
-                if ($tables === []) {
+                if ($this->pdo->inTransaction()) {
+                    return ['success' => false, 'message' => 'Snapshot creation cannot start inside an existing database transaction.'];
+                }
+                $tableRows = $this->pdo->query("SELECT TABLE_NAME, TABLE_TYPE, ENGINE FROM information_schema.TABLES
+                    WHERE TABLE_SCHEMA = DATABASE()
+                    ORDER BY TABLE_NAME")->fetchAll(\PDO::FETCH_ASSOC);
+                $tables = array_map(static fn(array $row): string => (string)$row['TABLE_NAME'], $tableRows);
+                if ($tableRows === []) {
                     return ['success' => false, 'message' => 'No database tables were found; an empty snapshot was not created.'];
                 }
+                foreach ($tableRows as $tableRow) {
+                    if (strtoupper((string)($tableRow['TABLE_TYPE'] ?? '')) !== 'BASE TABLE') {
+                        return ['success' => false, 'message' => 'Snapshot creation cannot skip non-table database objects. Remove or migrate views before creating a snapshot.'];
+                    }
+                    if (strcasecmp((string)($tableRow['ENGINE'] ?? ''), 'InnoDB') !== 0) {
+                        return ['success' => false, 'message' => 'Snapshot creation requires every database table to use InnoDB for a consistent read. No snapshot was created.'];
+                    }
+                }
+                // REPEATABLE READ pins every streamed InnoDB table to the
+                // same committed point-in-time view while requests continue.
+                $this->pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+                $this->pdo->beginTransaction();
                 $fh = fopen($tempPath, 'x');
                 if (!$fh) {
+                    $this->pdo->rollBack();
                     return ['success' => false, 'message' => 'Could not write to backups directory.'];
                 }
                 if (!@chmod($tempPath, 0600) || (fileperms($tempPath) & 0777) !== 0600) {
                     fclose($fh);
                     $fh = null;
                     @unlink($tempPath);
+                    $this->pdo->rollBack();
                     return ['success' => false, 'message' => 'Backup file permissions could not be restricted.'];
                 }
                 $write = static function ($handle, string $contents): void {
@@ -2053,6 +2073,7 @@ HTML;
                 if (!fflush($fh)) throw new \RuntimeException('Snapshot data could not be flushed to storage.');
                 if (!fclose($fh)) throw new \RuntimeException('Snapshot file could not be closed cleanly.');
                 $fh = null;
+                if (!$this->pdo->commit()) throw new \RuntimeException('The consistent snapshot transaction could not be committed.');
                 $verification = $this->verifySnapshot($tempName);
                 if (empty($verification['success'])) {
                     @unlink($tempPath);
@@ -2064,6 +2085,7 @@ HTML;
                 }
             } catch (\Throwable $e) {
                 if (isset($fh) && is_resource($fh)) fclose($fh);
+                if ($this->pdo->inTransaction()) $this->pdo->rollBack();
                 @unlink($tempPath);
                 return ['success' => false, 'message' => 'Snapshot creation failed.'];
             }

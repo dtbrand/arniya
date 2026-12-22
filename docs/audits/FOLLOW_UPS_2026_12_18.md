@@ -1228,3 +1228,10 @@
 - Inventory search covered SKU, reason, reference, and product title. A receipt written directly through the API could have a structured supplier value without repeating that name in its reason, making it invisible to supplier searches.
 - Ledger rows and pagination counts now search `receipt_supplier` when the column exists, and the search label names supplier. Older schemas continue using the existing search fields until the supplier migration is applied.
 - Validation: Inventory Ledger suite (77/77), including structured supplier search/count and legacy-schema fallback, PHP syntax, and `git diff --check` pass.
+
+## 526. Make database backups consistent and prove restore in candidate CI
+
+- Snapshot creation streamed separate tables without a shared database read view, so concurrent order or inventory writes could produce a backup assembled from different committed moments. CI checked only the backup file's header/schema/footer and did not restore a saved snapshot.
+- Snapshot creation now refuses database views and non-InnoDB tables, then streams through one read-only `REPEATABLE READ` transaction. Failed output rolls the read transaction back and removes the partial file.
+- Added a candidate-only MySQL round-trip: create a real snapshot, verify its hash, change a fixture value, restore the snapshot, and assert the saved value returns. The check requires the explicit testing environment and candidate/test database suffix.
+- Validation: backup safety suite (19/19), changed-file PHP syntax, workflow formatting, and `git diff --check` pass. The MySQL round-trip runs in GitHub Candidate Quality; no production database was used.
