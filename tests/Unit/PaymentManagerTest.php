@@ -297,6 +297,20 @@ class PaymentManagerTest extends TestCase
         $this->assertFalse(PaymentManager::verifyRazorpaySignature($orderId, $paymentId, 'invalid_corrupted_signature'));
     }
 
+    public function testProviderVerificationFailuresUseRetryableServerStatuses(): void
+    {
+        $this->assertSame(503, PaymentManager::classifyProviderVerificationHttpStatus(false, false, 0));
+        $this->assertSame(503, PaymentManager::classifyProviderVerificationHttpStatus(true, true, 0));
+        $this->assertSame(503, PaymentManager::classifyProviderVerificationHttpStatus(true, false, 429));
+        $this->assertSame(503, PaymentManager::classifyProviderVerificationHttpStatus(true, false, 502));
+        $this->assertSame(409, PaymentManager::classifyProviderVerificationHttpStatus(true, false, 404));
+        $this->assertSame(502, PaymentManager::classifyProviderVerificationHttpStatus(true, false, 200));
+
+        $verifyEndpoint = (string)file_get_contents(__DIR__ . '/../../api/payment/verify.php');
+        $this->assertSame(2, substr_count($verifyEndpoint, '$verificationStatus = (int)('));
+        $this->assertSame(2, substr_count($verifyEndpoint, 'in_array($verificationStatus, [409, 502, 503], true)'));
+    }
+
     public function testVerifyCashfreeWebhookSignature(): void
     {
         $pdo = $this->createSqliteDatabase();

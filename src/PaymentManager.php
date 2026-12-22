@@ -11,6 +11,18 @@ use Exception;
  */
 class PaymentManager
 {
+    /** Map provider lookup failures to stable API statuses without exposing provider response bodies. */
+    public static function classifyProviderVerificationHttpStatus(bool $credentialsAvailable, bool $transportFailed, int $providerHttpCode): int
+    {
+        if (!$credentialsAvailable || $transportFailed
+            || in_array($providerHttpCode, [401, 403, 408, 425, 429], true)
+            || $providerHttpCode >= 500) {
+            return 503;
+        }
+        if ($providerHttpCode >= 200 && $providerHttpCode < 300) return 502;
+        return 409;
+    }
+
     private static ?array $cachedGateways = null;
 
     /**
@@ -295,7 +307,7 @@ class PaymentManager
         $orderId = trim($orderId);
         $paymentId = trim($paymentId);
         if ($keyId === '' || $keySecret === '' || $orderId === '' || $paymentId === '' || !function_exists('curl_init')) {
-            return ['verified' => false, 'error' => 'Razorpay payment verification is unavailable.'];
+            return ['verified' => false, 'http_status' => 503, 'error' => 'Razorpay payment verification is unavailable.'];
         }
 
         $ch = curl_init('https://api.razorpay.com/v1/payments/' . rawurlencode($paymentId));
@@ -313,11 +325,17 @@ class PaymentManager
 
         if ($response === false || $httpCode < 200 || $httpCode >= 300) {
             error_log('Razorpay payment lookup failed: ' . ($curlError !== '' ? $curlError : 'HTTP ' . $httpCode));
-            return ['verified' => false, 'error' => 'Razorpay could not confirm this payment.'];
+            return [
+                'verified' => false,
+                'http_status' => self::classifyProviderVerificationHttpStatus(true, $response === false || $curlError !== '', $httpCode),
+                'error' => 'Razorpay could not confirm this payment.'
+            ];
         }
         $payment = json_decode((string)$response, true);
-        if (!is_array($payment)
-            || (string)($payment['id'] ?? '') !== $paymentId
+        if (!is_array($payment)) {
+            return ['verified' => false, 'http_status' => 502, 'error' => 'Razorpay returned an invalid payment verification response.'];
+        }
+        if ((string)($payment['id'] ?? '') !== $paymentId
             || (string)($payment['order_id'] ?? '') !== $orderId
             || strtolower((string)($payment['status'] ?? '')) !== 'captured'
             || strtoupper((string)($payment['currency'] ?? '')) !== 'INR'
@@ -463,6 +481,7 @@ class PaymentManager
             return [
                 'success'  => false,
                 'verified' => false,
+                'http_status' => 503,
                 'error'    => 'Cashfree API credentials not configured; cannot verify payment server-side.'
             ];
         }
@@ -525,13 +544,14 @@ class PaymentManager
             return [
                 'success'  => false,
                 'verified' => false,
+                'http_status' => self::classifyProviderVerificationHttpStatus(true, $resp === false || $err !== '', $httpCode),
                 'error'    => 'Cashfree verification request failed' . ($err ? ': ' . $err : ' (HTTP ' . $httpCode . ')')
             ];
         }
 
         $payments = json_decode((string)$resp, true);
         if (!is_array($payments)) {
-            return ['success' => false, 'verified' => false, 'error' => 'Invalid Cashfree verification response.'];
+            return ['success' => false, 'verified' => false, 'http_status' => 502, 'error' => 'Invalid Cashfree verification response.'];
         }
 
         $matchedPayment = self::findCashfreePaymentMatchingSavedIntent($payments, $cfPaymentId, $expectedAmount, $expectedCurrency);

@@ -101,8 +101,12 @@ with `src/RateLimiter.php`, which intentionally has no namespace.
 ```
 
 Errors use `status: "error"` with an appropriate HTTP code (400 validation,
-401 unauthenticated, 403 forbidden, 404 missing, 500 server, 501 not implemented).
-Endpoints that genuinely cannot complete log to the issues file and return **501**.
+401 unauthenticated, 403 forbidden, 404 missing, 409 conflict, 500 server,
+501 not implemented, 502 invalid upstream response, 503 unavailable or retryable
+provider failure). Payment verification uses 409 for order/payment conflicts,
+502 when a provider returns an invalid success payload, and 503 when provider
+credentials or a transient provider request prevent verification. Endpoints
+that genuinely cannot complete log to the issues file and return **501**.
 
 ## Example: Create an Order
 

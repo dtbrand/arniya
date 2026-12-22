@@ -133,7 +133,8 @@ try {
             if ($isValid) {
                 $gatewayCheck = PaymentManager::verifyRazorpayPaymentDetails($rzpOrderId, $rzpPaymentId);
                 if (empty($gatewayCheck['verified'])) {
-                    http_response_code(409);
+                    $verificationStatus = (int)($gatewayCheck['http_status'] ?? 409);
+                    http_response_code(in_array($verificationStatus, [409, 502, 503], true) ? $verificationStatus : 409);
                     echo json_encode(['success' => false, 'error' => $gatewayCheck['error'] ?? 'Razorpay could not confirm this payment.']);
                     exit;
                 }
@@ -253,7 +254,8 @@ try {
 
             $cfCheck = PaymentManager::verifyCashfreeOrderPayment($orderNumber, $cfPaymentId, $cfOrderId);
             if (empty($cfCheck['verified'])) {
-                http_response_code(400);
+                $verificationStatus = (int)($cfCheck['http_status'] ?? 409);
+                http_response_code(in_array($verificationStatus, [409, 502, 503], true) ? $verificationStatus : 409);
                 echo json_encode([
                     'success' => false,
                     'error'   => $cfCheck['error'] ?? 'Cashfree payment could not be verified'

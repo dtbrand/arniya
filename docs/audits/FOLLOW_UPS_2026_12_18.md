@@ -1277,3 +1277,9 @@
 - Cashfree's order-payment lookup returns transaction attempts for the order. Client-return verification stopped at the first `SUCCESS` row even if its amount or currency did not match the saved intent, so a later successful attempt matching the exact saved amount and currency could be missed.
 - Verification now scans successful attempts and accepts only one with the saved amount and currency; a supplied payment ID remains pinned to that exact attempt. Failed attempts, partial captures, malformed money values, and currency mismatches cannot satisfy the full payment intent.
 - Validation: PaymentManager PHPUnit (20 tests/142 assertions), full PHPUnit (289 tests/1,802 assertions), Payment Admin suite (198/198), Cashfree webhook integration (8/8), changed-file PHP syntax, Prettier, and `git diff --check`; no live provider or production data was used.
+
+## 534. Return retryable statuses for payment-provider verification failures
+
+- Razorpay and Cashfree lookup failures were mapped to HTTP 409/400 even for missing server credentials, network timeouts, provider throttling, and provider 5xx responses. Callers could treat a temporary provider outage as a permanent payment conflict.
+- Payment verification now returns HTTP 503 for unavailable credentials and retryable transport/provider errors, HTTP 502 for malformed upstream success responses, and HTTP 409 for a payment/order conflict. The response body stays generic and does not expose provider payloads.
+- Validation: PaymentManager PHPUnit (21 tests/150 assertions), full PHPUnit (290 tests/1,810 assertions), Payment Admin suite (198/198), API Security suite (388/388), Cashfree webhook integration (8/8), changed-file PHP syntax, Prettier, and `git diff --check`; no live provider request was made.
