@@ -573,7 +573,7 @@ class DeveloperManager
                 'rate_limit' => '60/min',
                 'csrf' => false,
                 'params' => [
-                    ['name' => 'action', 'type' => 'string', 'required' => true, 'default' => 'calculate', 'desc' => 'calculate, check_pincode, tracking'],
+                    ['name' => 'action', 'type' => 'string', 'required' => true, 'default' => 'check_pincode', 'desc' => 'check_pincode, calculate_rates, tracking'],
                     ['name' => 'pincode', 'type' => 'string', 'required' => true, 'default' => '395002', 'desc' => '6-digit destination Indian pincode']
                 ],
                 'sample_response' => '{"status":"success","pincode":"395002","servicable":true,"estimated_days":"3-4 Days","shipping_fee":0.00}',
@@ -648,19 +648,44 @@ class DeveloperManager
         if (!is_array($api)) return false;
         $method = strtoupper((string)($api['methods'][0] ?? ''));
         $auth = strtolower(trim((string)($api['auth'] ?? '')));
-        return $method === 'GET'
-            && empty($api['csrf'])
-            && str_starts_with($auth, 'public')
-            && !str_contains($auth, 'session');
+        if ($method !== 'GET'
+            || !empty($api['csrf'])
+            || !str_starts_with($auth, 'public')
+            || str_contains($auth, 'session')) {
+            return false;
+        }
+
+        $params = $api['params'] ?? [];
+        if (!is_array($params)) return false;
+        foreach ($params as $param) {
+            if (!is_array($param)) return false;
+            if (empty($param['required'])) continue;
+            $name = $param['name'] ?? null;
+            if (!is_string($name) || !preg_match('/^[A-Za-z0-9_.-]{1,64}$/D', $name)
+                || !array_key_exists('default', $param)
+                || !(is_string($param['default']) || is_int($param['default']) || is_float($param['default']) || is_bool($param['default']))
+                || (is_string($param['default']) && trim($param['default']) === '')) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
-    /** Generate a cURL snippet only when the endpoint can be called without session credentials. */
+    /** Generate a cURL snippet only when the endpoint can run without session credentials. */
     public function generateCurlSnippet(string $endpointKey): string
     {
         if (!$this->canGenerateCurlSnippet($endpointKey)) return '';
         $api = $this->mockApiRegistry[$endpointKey] ?? null;
         if (!is_array($api)) return '';
+        $query = [];
+        foreach (($api['params'] ?? []) as $param) {
+            if (is_array($param) && !empty($param['required'])) {
+                $query[(string)$param['name']] = $param['default'];
+            }
+        }
         $url = self::getBaseUrl() . (string)$api['endpoint'];
+        if ($query !== []) $url .= '?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986);
         return 'curl -X GET ' . escapeshellarg($url) . ' -H ' . escapeshellarg('Accept: application/json');
     }
 

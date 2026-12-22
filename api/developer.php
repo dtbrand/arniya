@@ -165,7 +165,7 @@ try {
                     'status' => 'unavailable',
                     'action' => 'curl_snippet',
                     'endpoint' => $endpointKey,
-                    'message' => 'A cURL example is only available for public GET endpoints. Session, CSRF, and API-key authentication are not included.',
+                    'message' => 'A cURL example is only available for public GET endpoints with safe required-parameter defaults. Session, CSRF, and API-key authentication are not included.',
                 ], JSON_UNESCAPED_SLASHES);
                 break;
             }

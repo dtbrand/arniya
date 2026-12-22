@@ -1253,3 +1253,9 @@
 - The developer API registry generated Bearer-token snippets for admin/session endpoints even though API-key authentication and key lifecycle are unavailable. Those snippets could not authenticate and made the disabled API-key feature appear usable.
 - cURL generation is now limited to public GET endpoints without session or CSRF requirements. Other rows show a disabled cURL action, and the API returns an explicit unavailable response instead of a fake token placeholder.
 - Validation: Developer & API Admin suite, changed-file PHP syntax, Prettier, and `git diff --check`; no API key was created or used.
+
+## 530. Make public GET cURL examples executable
+
+- The shipping registry listed `calculate` as its default action, while the real route accepts `check_pincode` and requires a pincode. Its generated public GET example omitted both query values and returned HTTP 400.
+- Public GET snippets now include required parameters only when the registry supplies safe scalar examples. Shipping metadata matches the route's `check_pincode` default and sample pincode; endpoints with required parameters but no usable example are ineligible for a generated snippet.
+- Validation: Developer & API Admin suite (79/79), changed-file PHP syntax, Prettier, and `git diff --check`; no live shipping request or production data was used.

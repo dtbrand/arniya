@@ -53,6 +53,11 @@ assertTest('cURL generator produces a credential-free snippet for public GET end
         && !str_contains($curlHealth, 'Authorization:')
         && $dev->canGenerateCurlSnippet('api/products.php')
         && str_contains($dev->generateCurlSnippet('api/products.php'), '/api/products.php'));
+$curlShipping = $dev->generateCurlSnippet('api/shipping.php');
+assertTest('Shipping cURL example includes the public action and required sample pincode',
+    $dev->canGenerateCurlSnippet('api/shipping.php')
+        && str_contains($curlShipping, 'action=check_pincode')
+        && str_contains($curlShipping, 'pincode=395002'));
 $curlWhatsApp = $dev->generateCurlSnippet('api/whatsapp.php');
 assertTest('cURL generator refuses endpoints requiring CSRF, a session, or unsupported API-key authentication',
     $curlWhatsApp === ''
@@ -359,6 +364,7 @@ assertTest('Developer API key listing includes a database read state',
         && $apiKeysReadResponse['keys'] === []);
 $apiPublicCurl = $invokeDeveloperApi(['action' => 'curl_snippet', 'endpoint' => 'api/search.php']);
 $apiAdminCurl = $invokeDeveloperApi(['action' => 'curl_snippet', 'endpoint' => 'api/system.php']);
+$apiShippingCurl = $invokeDeveloperApi(['action' => 'curl_snippet', 'endpoint' => 'api/shipping.php']);
 assertTest('Developer cURL API returns a public GET snippet without a fake bearer credential',
     ($apiPublicCurl['status'] ?? '') === 'success'
         && str_starts_with((string)($apiPublicCurl['curl'] ?? ''), 'curl -X GET')
@@ -366,6 +372,10 @@ assertTest('Developer cURL API returns a public GET snippet without a fake beare
 assertTest('Developer cURL API refuses an admin endpoint instead of inventing an API-key credential',
     ($apiAdminCurl['status'] ?? '') === 'unavailable'
         && str_contains((string)($apiAdminCurl['message'] ?? ''), 'Session, CSRF, and API-key authentication'));
+assertTest('Developer cURL API returns a valid required-parameter example for public shipping GET',
+    ($apiShippingCurl['status'] ?? '') === 'success'
+        && str_contains((string)($apiShippingCurl['curl'] ?? ''), 'action=check_pincode')
+        && str_contains((string)($apiShippingCurl['curl'] ?? ''), 'pincode=395002'));
 $apiTelemetryResponse = $invokeDeveloperApi(['action' => 'telemetry']);
 assertTest('Developer telemetry distinguishes unavailable lifetime total from bounded recent webhook rows',
     ($apiTelemetryResponse['status'] ?? '') === 'success'

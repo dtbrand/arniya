@@ -162,7 +162,7 @@ $page_title = 'API Registry & Catalog — DT Brand\'s Developer Studio';
                                                 cURL
                                             </button>
                                             <?php else: ?>
-                                            <button type="button" class="dt-btn-pale" disabled aria-disabled="true" title="cURL examples are limited to public GET endpoints; this endpoint needs session, CSRF, or unsupported API-key authentication.">
+                                            <button type="button" class="dt-btn-pale" disabled aria-disabled="true" title="cURL examples are limited to public GET endpoints with complete safe parameter examples; this endpoint needs credentials or a usable required-parameter example.">
                                                 cURL unavailable
                                             </button>
                                             <?php endif; ?>
