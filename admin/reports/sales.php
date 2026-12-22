@@ -66,7 +66,7 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                         <span>Sales &amp; Channel Analytics</span>
                         <span class="dt-badge gold">Channel Intelligence</span>
                     </h1>
-                    <p class="adm-page-subtitle">Real-time revenue attribution across B2B Wholesale, B2B Retailer trade, Reseller networks, and Direct Storefront.</p>
+                    <p class="adm-page-subtitle">Recorded order value by saved sales channel for non-cancelled orders. These totals may include unpaid or refunded orders and do not represent collected cash.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:10px; align-items:center;">
                     <a href="/admin/reports/" class="dt-btn dt-btn-pale">
@@ -107,7 +107,7 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
             <div class="dt-report-kpi-grid">
                 <div class="dt-report-kpi-card">
                     <div class="dt-report-kpi-top">
-                        <span class="dt-report-kpi-label">Total Invoiced Sales</span>
+                        <span class="dt-report-kpi-label">Recorded Order Value</span>
                         <div class="dt-report-kpi-icon">
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
                         </div>
@@ -172,9 +172,9 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                             <tr>
                                 <th>Channel</th>
                                 <th style="text-align:center;">Orders</th>
-                                <th style="text-align:right;">Gross Volume</th>
+                        <th style="text-align:right;">Recorded Order Value</th>
                                 <th style="text-align:right;">Average Order Value (AOV)</th>
-                                <th style="text-align:center;">Contribution Share</th>
+                        <th style="text-align:center;">Order Value Share</th>
                                 <th style="text-align:center;">Action</th>
                             </tr>
                         </thead>
@@ -212,16 +212,16 @@ $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
                 <div class="dt-report-table-header">
                     <div class="dt-report-table-title">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8A681F" stroke-width="2.2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
-                        <span>Daily Run Rate Trend Ledger</span>
+                        <span>Daily Order Value Trend</span>
                     </div>
                 </div>
                 <div class="adm-table-responsive" style="overflow-x:auto; max-height:360px;">
                     <table class="dt-report-table">
                         <thead>
                             <tr>
-                                <th>Transaction Date</th>
+                                <th>Order Date</th>
                                 <th style="text-align:center;">Orders Placed</th>
-                                <th style="text-align:right;">Gross Sales Invoiced</th>
+                                <th style="text-align:right;">Recorded Order Value</th>
                                 <th style="text-align:right;">Day AOV</th>
                             </tr>
                         </thead>
