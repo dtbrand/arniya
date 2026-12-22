@@ -2419,3 +2419,9 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - Gateway verification and Cashfree webhook settlement previously allowed order or inventory errors to roll back a provider-confirmed capture. That could hide a real charge and permit a second payment attempt.
 - Razorpay/Cashfree verified captures now commit before a separate atomic order-and-inventory settlement. Cashfree webhook retries keep one capture row; customer verification surfaces pending reconciliation without claiming a completed order, and checkout leaves the cart intact.
 - Validation: PaymentManager PHPUnit (22 tests/164 assertions), Cashfree webhook integration (8/8, including transient settlement retry), Payment Admin suite (200/200), changed-file PHP syntax, and `git diff --check`. No provider or production data was used.
+
+## 361. Follow-up — paginate WhatsApp broadcast audience links
+
+- Both WhatsApp audience routes previously stopped after the first 500 contacts without returning the total or a continuation signal. Larger audiences could not be fully reviewed or linked, while the page had no way to distinguish a complete list from a truncated one.
+- The standalone and legacy routes now accept a bounded page number and return a deterministic 500-contact page with `total_count`, `page`, `limit`, and `has_more`. The broadcast page loads one page at a time, reports loaded versus total contacts, and allows retrying a failed page. It escapes displayed names and creates `wa.me` links only for validated phone numbers; automated Cloud API dispatch remains unavailable.
+- Validation: WhatsApp audience/API suite (12/12), WhatsApp admin suite (48/48), API security suite (394/394), PHP syntax checks, and inline JavaScript syntax check passed. GitHub Candidate Quality, CodeQL, Trivy, Scorecard, and release-management workflows passed for commit `392616c`. Tests used local fixtures; no campaign was sent and no production customer records were changed.
