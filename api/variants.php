@@ -21,6 +21,20 @@ require_once __DIR__ . '/_guard.php';
 use DTBrand\Database;
 use DTBrand\ProductCatalog;
 
+final class DtVariantStockApiException extends RuntimeException
+{
+    public readonly string $safeMessage;
+
+    public function __construct(
+        public readonly string $apiError,
+        string $message,
+        public readonly int $httpStatus
+    ) {
+        $this->safeMessage = $message;
+        parent::__construct($message);
+    }
+}
+
 try {
     // ── 1. WRITE ACTIONS (POST / PUT / DELETE) ──
     if ($method === 'POST' || $method === 'PUT' || $method === 'DELETE') {
@@ -156,6 +170,65 @@ try {
                 }
             }
         }
+        $variantStockChangeRequested = match ($action) {
+            'generate_matrix' => (int)($data['base_stock'] ?? 10) > 0,
+            'create' => (int)($data['stock_qty'] ?? 10) > 0,
+            'save' => (int)($data['id'] ?? 0) > 0
+                ? array_key_exists('stock_qty', $data)
+                : (int)($data['stock_qty'] ?? 10) > 0,
+            'bulk_update' => count(array_filter(
+                $data['variants'],
+                static fn(array $variant): bool => array_key_exists('stock_qty', $variant)
+            )) > 0,
+            default => false,
+        };
+        $rawVariantStockKey = $data['idempotency_key'] ?? null;
+        if ($rawVariantStockKey !== null
+            && (!is_string($rawVariantStockKey) || !preg_match('/^[a-fA-F0-9]{64}$/D', trim($rawVariantStockKey)))) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_idempotency_key', 'message' => 'Variant stock retry keys must be 64-character hexadecimal values.']);
+            exit;
+        }
+        if ($variantStockChangeRequested && $rawVariantStockKey === null) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'idempotency_key_required', 'message' => 'A retry-safe request key is required whenever a variant action can change stock.']);
+            exit;
+        }
+        $variantStockRequestKey = is_string($rawVariantStockKey) ? trim($rawVariantStockKey) : '';
+        $variantStockMovementKey = static function (string $scope) use ($variantStockRequestKey): string {
+            return hash('sha256', $variantStockRequestKey . "\0" . $scope);
+        };
+        $applyVariantStockMovement = static function (
+            int $productId,
+            int $delta,
+            string $reason,
+            int $variantId,
+            string $reference,
+            string $movementType,
+            string $scope
+        ) use ($variantStockMovementKey): array {
+            $result = ProductCatalog::adjustStock(
+                $productId,
+                $delta,
+                $reason,
+                'Admin',
+                $variantId,
+                $reference,
+                $movementType,
+                null,
+                $variantStockMovementKey($scope)
+            );
+            if (empty($result['success'])) {
+                $error = (string)($result['error'] ?? 'stock_adjustment_failed');
+                $status = $error === 'idempotency_schema_unavailable' ? 503 : 409;
+                throw new DtVariantStockApiException(
+                    $error,
+                    (string)($result['message'] ?? 'Variant stock could not be updated.'),
+                    $status
+                );
+            }
+            return $result;
+        };
         if ($action === 'delete') {
             $deleteId = $data['id'] ?? ($_GET['id'] ?? null);
             if (!(is_int($deleteId) && $deleteId > 0 && $deleteId <= 9999999999) && !(is_string($deleteId) && preg_match('/^[1-9][0-9]{0,9}$/D', $deleteId))) {
@@ -241,7 +314,14 @@ try {
                     foreach ($sizeIds as $sId) {
                         $cName = $cId ? ($colorsLookup[$cId] ?? null) : null;
                         $sName = $sId ? ($sizesLookup[$sId] ?? null) : null;
-                        $vSku = $baseSku . ($cId ? '-' . ($cName ? strtoupper(substr($cName, 0, 3)) : $cId) : '') . ($sId ? '-' . ($sName ? strtoupper(substr($sName, 0, 2)) : $sId) : '-' . uniqid());
+                        $vSku = ProductCatalog::buildVariantSku(
+                            $productId,
+                            (string)$baseSku,
+                            $cId ? (int)$cId : null,
+                            (string)($cName ?? ''),
+                            $sId ? (int)$sId : null,
+                            (string)($sName ?? '')
+                        );
 
                         $stmt->execute([
                             $productId,
@@ -258,8 +338,7 @@ try {
                         if ($stmt->rowCount() === 1) {
                             $newVariantId = (int)$pdo->lastInsertId();
                             if ($newVariantId > 0 && $baseStock > 0) {
-                                $stockResult = ProductCatalog::adjustStock($productId, $baseStock, 'Variant matrix created', 'Admin', $newVariantId, 'VARIANT-MATRIX-' . $newVariantId, 'inward');
-                                if (empty($stockResult['success'])) throw new RuntimeException((string)($stockResult['message'] ?? 'Initial variant stock could not be recorded.'));
+                                $applyVariantStockMovement($productId, $baseStock, 'Variant matrix created', $newVariantId, 'VARIANT-MATRIX-' . $newVariantId, 'inward', 'matrix:' . $productId . ':' . $newVariantId);
                             }
                             $createdCount++;
                         }
@@ -269,6 +348,11 @@ try {
                 } catch (Throwable $e) {
                     if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
                     error_log('[Variant matrix generation] ' . $e->getMessage());
+                    if ($e instanceof DtVariantStockApiException) {
+                        http_response_code($e->httpStatus);
+                        echo json_encode(['success' => false, 'error' => $e->apiError, 'message' => $e->safeMessage]);
+                        exit;
+                    }
                     http_response_code(409);
                     $isVariantSetLocked = $e->getMessage() === ProductCatalog::PENDING_FULL_SET_VARIANT_LOCK_MESSAGE;
                     $message = $isVariantSetLocked
@@ -296,7 +380,9 @@ try {
             $sizeId = !empty($data['size_id']) ? (int)$data['size_id'] : null;
             $sizeName = trim($data['size_name'] ?? '');
             $sku = trim($data['sku'] ?? '');
-            $stockQty = (int)($data['stock_qty'] ?? 10);
+            $stockQty = array_key_exists('stock_qty', $data)
+                ? (int)$data['stock_qty']
+                : ($id > 0 ? null : 10);
             $price = (float)($data['price'] ?? 0);
             $mrp = (float)($data['mrp'] ?? 0);
             $wholesalePrice = (float)($data['wholesale_price'] ?? 0);
@@ -320,9 +406,10 @@ try {
             try {
                 if ($ownsTransaction) $pdo->beginTransaction();
                 $lock = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
-                $productStmt = $pdo->prepare('SELECT id FROM products WHERE id = ? LIMIT 1' . $lock);
+                $productStmt = $pdo->prepare('SELECT id, sku FROM products WHERE id = ? LIMIT 1' . $lock);
                 $productStmt->execute([$productId]);
-                if (!$productStmt->fetchColumn()) throw new RuntimeException('Product not found.');
+                $parentProduct = $productStmt->fetch(PDO::FETCH_ASSOC);
+                if (!$parentProduct) throw new RuntimeException('Product not found.');
 
                 if ($id > 0) {
                     $existingStmt = $pdo->prepare('SELECT id, product_id, sku, stock_qty, color_name, size_name, status FROM product_variants WHERE id = ? LIMIT 1' . $lock);
@@ -340,10 +427,9 @@ try {
                             throw new RuntimeException(ProductCatalog::PENDING_FULL_SET_VARIANT_LOCK_MESSAGE);
                         }
                     }
-                    $stockDelta = $stockQty - (int)($existing['stock_qty'] ?? 0);
+                    $stockDelta = $stockQty !== null ? $stockQty - (int)($existing['stock_qty'] ?? 0) : 0;
                     if ($stockDelta !== 0) {
-                        $stockResult = ProductCatalog::adjustStock($productId, $stockDelta, 'Variant admin edit', 'Admin', $id, 'VARIANT-EDIT-' . $id, 'adjustment');
-                        if (empty($stockResult['success'])) throw new RuntimeException((string)($stockResult['message'] ?? 'Variant stock could not be updated.'));
+                        $applyVariantStockMovement($productId, $stockDelta, 'Variant admin edit', $id, 'VARIANT-EDIT-' . $id, 'adjustment', 'save:' . $id);
                     }
                     $stmt = $pdo->prepare("UPDATE product_variants
                         SET color_id = ?, color_name = ?, size_id = ?, size_name = ?, sku = ?,
@@ -354,15 +440,23 @@ try {
                     if ($status === 'active' && ProductCatalog::hasPendingFullSetReservation($productId)) {
                         throw new RuntimeException(ProductCatalog::PENDING_FULL_SET_VARIANT_LOCK_MESSAGE);
                     }
-                    if ($sku === '') $sku = 'VAR-' . $productId . '-' . strtoupper(bin2hex(random_bytes(3)));
+                    if ($sku === '') {
+                        $sku = ProductCatalog::buildVariantSku(
+                            $productId,
+                            (string)($parentProduct['sku'] ?? ''),
+                            $colorId,
+                            $colorName,
+                            $sizeId,
+                            $sizeName
+                        );
+                    }
                     $stmt = $pdo->prepare("INSERT INTO product_variants
                         (product_id, color_id, color_name, size_id, size_name, sku, stock_qty, mrp, price, wholesale_price, reseller_price, image, status)
                         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)");
                     $stmt->execute([$productId, $colorId, $colorName, $sizeId, $sizeName, $sku, $mrp, $price, $wholesalePrice, $resellerPrice, $image, $status]);
                     $id = (int)$pdo->lastInsertId();
-                    if ($stockQty > 0) {
-                        $stockResult = ProductCatalog::adjustStock($productId, $stockQty, 'Variant created', 'Admin', $id, 'VARIANT-CREATE-' . $id, 'inward');
-                        if (empty($stockResult['success'])) throw new RuntimeException((string)($stockResult['message'] ?? 'Initial variant stock could not be recorded.'));
+                    if ($stockQty !== null && $stockQty > 0) {
+                        $applyVariantStockMovement($productId, $stockQty, 'Variant created', $id, 'VARIANT-CREATE-' . $id, 'inward', 'create:' . $id);
                     }
                 }
                 if ($ownsTransaction) $pdo->commit();
@@ -371,6 +465,11 @@ try {
             } catch (Throwable $e) {
                 if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
                 error_log('[Variant save] ' . $e->getMessage());
+                if ($e instanceof DtVariantStockApiException) {
+                    http_response_code($e->httpStatus);
+                    echo json_encode(['success' => false, 'error' => $e->apiError, 'message' => $e->safeMessage]);
+                    exit;
+                }
                 http_response_code(409);
                 $isVariantSetLocked = $e->getMessage() === ProductCatalog::PENDING_FULL_SET_VARIANT_LOCK_MESSAGE;
                 $message = $isVariantSetLocked
@@ -420,8 +519,7 @@ try {
                     if (array_key_exists('stock_qty', $u)) {
                         $stockDelta = (int)$u['stock_qty'] - (int)($current['stock_qty'] ?? 0);
                         if ($stockDelta !== 0) {
-                            $stockResult = ProductCatalog::adjustStock((int)$current['product_id'], $stockDelta, 'Bulk variant edit', 'Admin', $vId, 'VARIANT-BULK-' . $vId, 'adjustment');
-                            if (empty($stockResult['success'])) throw new RuntimeException((string)($stockResult['message'] ?? 'Variant stock could not be updated.'));
+                            $applyVariantStockMovement((int)$current['product_id'], $stockDelta, 'Bulk variant edit', $vId, 'VARIANT-BULK-' . $vId, 'adjustment', 'bulk:' . $vId);
                         }
                     }
                     $price = array_key_exists('price', $u) ? (float)$u['price'] : (float)($current['price'] ?? 0);
@@ -435,6 +533,11 @@ try {
             } catch (Throwable $e) {
                 if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
                 error_log('[Variant bulk update] ' . $e->getMessage());
+                if ($e instanceof DtVariantStockApiException) {
+                    http_response_code($e->httpStatus);
+                    echo json_encode(['success' => false, 'error' => $e->apiError, 'message' => $e->safeMessage, 'updated' => 0]);
+                    exit;
+                }
                 http_response_code(409);
                 echo json_encode(['success' => false, 'error' => 'bulk_update_failed', 'message' => 'The bulk update failed. No variant changes were saved.', 'updated' => 0]);
             }

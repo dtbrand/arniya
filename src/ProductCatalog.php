@@ -2893,6 +2893,30 @@ class ProductCatalog
     }
 
 
+    /** Build a stable, bounded SKU for a product's color/size identity. */
+    public static function buildVariantSku(
+        int $productId,
+        string $productSku,
+        ?int $colorId,
+        string $colorName,
+        ?int $sizeId,
+        string $sizeName
+    ): string {
+        if ($productId <= 0) return '';
+        $prefix = strtoupper((string)preg_replace('/[^A-Za-z0-9_-]/', '', trim($productSku)));
+        if ($prefix === '') $prefix = 'P' . $productId;
+        $prefix = substr($prefix, 0, 16);
+        $identity = json_encode([
+            $productId,
+            $colorId,
+            strtolower(trim($colorName)),
+            $sizeId,
+            strtolower(trim($sizeName)),
+        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        $suffix = substr(hash('sha256', $identity === false ? (string)$productId : $identity), 0, 24);
+        return $prefix . '-' . $suffix;
+    }
+
     /**
      * Adjust stock quantity by delta (increment/decrement) and log to inventory ledger
      */

@@ -14,7 +14,9 @@ private customer and operational reads require the appropriate session, owner, r
 - **Auth (customer):** `api/auth/` issues and verifies sessions; rate limiting
   applies per action (see below).
 - **Idempotency:** payment capture and order creation paths are idempotent
-  (order number / event id dedup) — replays must not double-charge or double-decrement stock.
+  (order number / event id dedup). Manual product and variant stock mutations
+  require a 64-character hexadecimal `idempotency_key`; replays cannot apply a
+  second stock delta.
 - **Money:** amounts are INR; storage normalisation happens through `src/Money.php`.
 
 ## Endpoint Map
@@ -61,7 +63,8 @@ private customer and operational reads require the appropriate session, owner, r
 | `api/system.php` / `api/db_optimize.php` / `api/db_sync.php` | System changes and database operations are Super Admin/CSRF gated; feature, cron, and maintenance toggles require explicit boolean/0/1 state; System Governance text inputs and GET filters reject malformed shapes before dispatch; dangerous system actions require password re-authentication, limited to five checks per admin/IP in 15 minutes; database sync remains retired |
 | `api/developer.php` | Webhook queue, HMAC test tool, event replay |
 | `api/users.php` | Compatibility route for admin account management; mutations use the shared security manager for validation, audit events, last-Super-Admin protection, and session revocation |
-| `api/attributes.php`, `api/brands.php`, `api/categories.php`, `api/variants.php` | Catalogue metadata CRUD |
+| `api/attributes.php`, `api/brands.php`, `api/categories.php` | Catalogue metadata CRUD |
+| `api/variants.php` | Variant CRUD and stock/price updates; stock-changing create, save, matrix, and bulk actions require a 64-character hexadecimal `idempotency_key`. Existing saves that omit `stock_qty` preserve the saved variant quantity. |
 | `api/seed_demo_catalog.php` | Retired; returns HTTP 410 and does not seed production data |
 
 ### Health & webhooks

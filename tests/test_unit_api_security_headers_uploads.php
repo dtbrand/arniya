@@ -5820,6 +5820,7 @@ run_test("Sec61.3a: Variant API blocks full-set membership edits while stock is 
     $save = invoke_endpoint('api/variants.php', $admin, [], [
         'action' => 'save', 'id' => 1, 'product_id' => 1, 'color_name' => 'Changed Ruby',
         'size_name' => 'Free Size', 'sku' => 'DT-LOCK-RUBY', 'stock_qty' => 0,
+        'idempotency_key' => str_repeat('a', 64),
         'price' => 80, 'mrp' => 100, 'wholesale_price' => 0, 'reseller_price' => 0,
         'image' => '', 'status' => 'active', 'csrf_token' => 'test-csrf'
     ], [], $setup, 'SELECT color_name FROM product_variants WHERE id = 1');
@@ -5837,6 +5838,71 @@ run_test("Sec61.3a: Variant API blocks full-set membership edits while stock is 
         && (int)($matrix['inspect'][0]['variant_count'] ?? 0) === 1
         && $delete['status'] === 409 && ($delete['json']['message'] ?? '') === $lockMessage
         && (int)($delete['inspect'][0]['variant_count'] ?? 0) === 1;
+});
+
+run_test("Sec61.3b: Variant stock writes require retry-safe request keys", function() {
+    $admin = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin'], 'csrf_token' => 'test-csrf'];
+    $newVariant = invoke_endpoint('api/variants.php', $admin, [], [
+        'action' => 'create', 'product_id' => 1, 'stock_qty' => 4, 'csrf_token' => 'test-csrf'
+    ]);
+    $defaultStockVariant = invoke_endpoint('api/variants.php', $admin, [], [
+        'action' => 'save', 'product_id' => 1, 'csrf_token' => 'test-csrf'
+    ]);
+    $matrix = invoke_endpoint('api/variants.php', $admin, [], [
+        'action' => 'generate_matrix', 'product_id' => 1, 'color_ids' => [], 'size_ids' => [],
+        'base_stock' => 4, 'csrf_token' => 'test-csrf'
+    ]);
+    $bulk = invoke_endpoint('api/variants.php', $admin, [], [
+        'action' => 'bulk_update', 'variants' => [['id' => 1, 'stock_qty' => 4]], 'csrf_token' => 'test-csrf'
+    ]);
+    $malformed = invoke_endpoint('api/variants.php', $admin, [], [
+        'action' => 'create', 'product_id' => 1, 'stock_qty' => 4,
+        'idempotency_key' => ['not-a-string'], 'csrf_token' => 'test-csrf'
+    ]);
+    return $newVariant['status'] === 400 && ($newVariant['json']['error'] ?? '') === 'idempotency_key_required'
+        && $defaultStockVariant['status'] === 400 && ($defaultStockVariant['json']['error'] ?? '') === 'idempotency_key_required'
+        && $matrix['status'] === 400 && ($matrix['json']['error'] ?? '') === 'idempotency_key_required'
+        && $bulk['status'] === 400 && ($bulk['json']['error'] ?? '') === 'idempotency_key_required'
+        && $malformed['status'] === 400 && ($malformed['json']['error'] ?? '') === 'invalid_idempotency_key';
+});
+
+run_test("Sec61.3c: Variant edits preserve saved stock when stock_qty is omitted", function() {
+    $admin = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin'], 'csrf_token' => 'test-csrf'];
+    $schema = [
+        "CREATE TABLE products (id INTEGER PRIMARY KEY, sku TEXT, stock_qty INTEGER DEFAULT 0)",
+        "INSERT INTO products VALUES (1, 'DT-VAR-PRODUCT', 30)",
+        "CREATE TABLE product_variants (id INTEGER PRIMARY KEY, product_id INTEGER, color_id INTEGER, color_name TEXT, size_id INTEGER, size_name TEXT, sku TEXT, stock_qty INTEGER DEFAULT 0, mrp NUMERIC DEFAULT 0, price NUMERIC DEFAULT 0, wholesale_price NUMERIC DEFAULT 0, reseller_price NUMERIC DEFAULT 0, image TEXT DEFAULT '', status TEXT DEFAULT 'active')",
+        "INSERT INTO product_variants (id, product_id, color_name, size_name, sku, stock_qty, mrp, price) VALUES (1, 1, 'Ruby', 'Free Size', 'DT-VAR-RUBY', 7, 100, 80)",
+        "CREATE TABLE inventory_ledger (id INTEGER PRIMARY KEY, product_id INTEGER, variant_id INTEGER, sku TEXT, movement_type TEXT, previous_qty INTEGER, adjustment_qty INTEGER, new_qty INTEGER, reason TEXT, reference_id TEXT, operator TEXT, created_at TEXT)"
+    ];
+    $save = invoke_endpoint('api/variants.php', $admin, [], [
+        'action' => 'save', 'id' => 1, 'product_id' => 1, 'color_name' => 'Ruby',
+        'size_name' => 'Free Size', 'sku' => 'DT-VAR-RUBY', 'price' => 85, 'mrp' => 100,
+        'wholesale_price' => 0, 'reseller_price' => 0, 'image' => '', 'status' => 'active',
+        'csrf_token' => 'test-csrf'
+    ], [], $schema, 'SELECT stock_qty FROM product_variants WHERE id = 1');
+    return $save['status'] === 200 && ($save['json']['success'] ?? false) === true
+        && (int)($save['inspect'][0]['stock_qty'] ?? -1) === 7;
+});
+
+run_test("Sec61.3d: Variant stock writes fail closed when retry-safe ledger columns are missing", function() {
+    $admin = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin'], 'csrf_token' => 'test-csrf'];
+    $schema = [
+        "CREATE TABLE products (id INTEGER PRIMARY KEY, sku TEXT, stock_qty INTEGER DEFAULT 0)",
+        "INSERT INTO products VALUES (1, 'DT-VAR-PRODUCT', 30)",
+        "CREATE TABLE product_variants (id INTEGER PRIMARY KEY, product_id INTEGER, color_id INTEGER, color_name TEXT, size_id INTEGER, size_name TEXT, sku TEXT, stock_qty INTEGER DEFAULT 0, mrp NUMERIC DEFAULT 0, price NUMERIC DEFAULT 0, wholesale_price NUMERIC DEFAULT 0, reseller_price NUMERIC DEFAULT 0, image TEXT DEFAULT '', status TEXT DEFAULT 'active')",
+        "INSERT INTO product_variants (id, product_id, color_name, size_name, sku, stock_qty, mrp, price) VALUES (1, 1, 'Ruby', 'Free Size', 'DT-VAR-RUBY', 7, 100, 80)",
+        "CREATE TABLE inventory_ledger (id INTEGER PRIMARY KEY, product_id INTEGER, variant_id INTEGER, sku TEXT, movement_type TEXT, previous_qty INTEGER, adjustment_qty INTEGER, new_qty INTEGER, reason TEXT, reference_id TEXT, operator TEXT, created_at TEXT)"
+    ];
+    $save = invoke_endpoint('api/variants.php', $admin, [], [
+        'action' => 'save', 'id' => 1, 'product_id' => 1, 'color_name' => 'Ruby',
+        'size_name' => 'Free Size', 'sku' => 'DT-VAR-RUBY', 'stock_qty' => 8,
+        'idempotency_key' => str_repeat('c', 64), 'price' => 85, 'mrp' => 100,
+        'wholesale_price' => 0, 'reseller_price' => 0, 'image' => '', 'status' => 'active',
+        'csrf_token' => 'test-csrf'
+    ], [], $schema, 'SELECT stock_qty FROM product_variants WHERE id = 1');
+    return $save['status'] === 503 && ($save['json']['error'] ?? '') === 'idempotency_schema_unavailable'
+        && (int)($save['inspect'][0]['stock_qty'] ?? -1) === 7;
 });
 
 run_test("Sec61.4: Brand API rejects malformed actions, IDs, text, and status", function() {

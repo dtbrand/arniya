@@ -51,6 +51,12 @@ assert_test($invalidZero['success'] === false, "adjustStock(0, 10) rejected with
 
 $invalidNegative = ProductCatalog::adjustStock(-5, 10);
 assert_test($invalidNegative['success'] === false, "adjustStock(-5, 10) rejected with success=false");
+$stableVariantSku = ProductCatalog::buildVariantSku(7, 'DT-SILK-EXTENDED-PRODUCT-CODE', 2, 'Ruby', 3, 'Free Size');
+$replayedVariantSku = ProductCatalog::buildVariantSku(7, 'DT-SILK-EXTENDED-PRODUCT-CODE', 2, 'Ruby', 3, 'Free Size');
+$differentVariantSku = ProductCatalog::buildVariantSku(7, 'DT-SILK-EXTENDED-PRODUCT-CODE', 2, 'Ruby', 4, 'Free Size');
+assert_test($stableVariantSku !== '' && $stableVariantSku === $replayedVariantSku
+    && $stableVariantSku !== $differentVariantSku && strlen($stableVariantSku) <= 50,
+    "Generated variant SKUs remain stable across retries and distinct across option combinations");
 
 // Test 4: Verify in-memory SQLite schema for inventory_ledger
 $sqlite = new \PDO('sqlite::memory:');
@@ -255,6 +261,15 @@ $inventoryExport = (string)file_get_contents(__DIR__ . '/../admin/inventory/expo
 $inventoryIndexPage = $inventoryOverview;
 $inventoryExportPage = $inventoryExport;
 $productApi = (string)file_get_contents(__DIR__ . '/../api/products.php');
+$variantsApi = (string)file_get_contents(__DIR__ . '/../api/variants.php');
+assert_test(
+    str_contains($variantsApi, "'idempotency_key_required'")
+        && str_contains($variantsApi, '$variantStockMovementKey(')
+        && str_contains($variantsApi, 'ProductCatalog::buildVariantSku(')
+        && !str_contains($variantsApi, 'uniqid()')
+        && str_contains($variantsApi, '($id > 0 ? null : 10)'),
+    "Variant stock API requires retry keys, uses scoped ledger keys, stable SKUs, and preserves omitted stock fields"
+);
 assert_test(
     !str_contains($lowStockPage, 'reorderSingleSku')
         && !str_contains($lowStockPage, 'reorderAllCritical')
