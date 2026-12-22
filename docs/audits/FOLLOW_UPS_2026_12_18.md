@@ -1241,3 +1241,9 @@
 - The SQL snapshot serializes tables and rows but does not serialize triggers, stored routines, or scheduled events. Without a guard, a backup could pass its table-level integrity check while silently losing database behavior on restore.
 - Snapshot creation now checks the current schema's visible trigger, routine, and event metadata and refuses to publish a snapshot when any such object exists. Candidate MySQL integration coverage creates each object type and confirms backup creation fails closed before removing the fixtures and performing the restore round-trip.
 - Validation: backup safety suite, candidate-only MySQL integration, changed-file PHP syntax, workflow formatting, and `git diff --check`. Production database objects were not inspected or modified.
+
+## 528. Require database grants that expose all snapshot object metadata
+
+- MySQL filters trigger and routine metadata according to the current account's object privileges. An account could therefore see zero metadata rows while missing objects owned by other definers.
+- Snapshot creation now inspects the account's direct grants and requires schema/global `TRIGGER` and `EVENT` privileges plus a schema/global grant that exposes routines before trusting object counts. Accounts that cannot prove this visibility get an actionable failure before table enumeration or file creation. Candidate CI verifies a restricted read-only user is refused, while its fully privileged application account still detects root-created unsupported objects and completes restore verification.
+- Validation: backup safety unit and candidate-only MySQL integration; no production grants or database objects were accessed or changed.

@@ -2353,3 +2353,9 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - Table-only dumps do not preserve triggers, stored procedures/functions, or scheduled events. A backup could therefore look structurally valid while losing database behavior after restore.
 - Snapshot creation now checks for triggers, stored routines, and scheduled events in the current schema and refuses to publish a partial archive when any are visible to the database account. Candidate MySQL integration coverage verifies each refusal path and then removes its temporary object before running the complete restore drill.
 - Validation: backup safety suite, candidate-only MySQL integration, PHP syntax, workflow formatting, and `git diff --check`. No production database objects were accessed or changed.
+
+## 350. Follow-up — require complete metadata visibility before snapshot checks
+
+- MySQL object metadata is privilege-filtered, so a low-privilege account could otherwise receive zero trigger or routine rows despite objects existing under another definer.
+- Snapshot creation now verifies direct schema/global grants for trigger and event metadata plus routine visibility before it reads tables. Restricted accounts fail with a clear configuration message before any backup file is opened. Candidate coverage checks the denial and confirms a fully privileged account detects objects created by the candidate administrator.
+- Validation: backup safety unit and candidate-only MySQL integration. Production grants and database objects were not accessed or changed.

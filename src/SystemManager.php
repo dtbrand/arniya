@@ -1971,6 +1971,41 @@ HTML;
     }
 
     /**
+     * Return true when direct grants let this account inspect all schema objects
+     * that the table-only snapshot format does not serialize.
+     */
+    private function hasSnapshotMetadataVisibility(): bool
+    {
+        try {
+            $schema = (string)$this->pdo->query('SELECT DATABASE()')->fetchColumn();
+            if ($schema === '') return false;
+            $grantRows = $this->pdo->query('SHOW GRANTS FOR CURRENT_USER()')->fetchAll(\PDO::FETCH_COLUMN);
+            $schemaScope = '`' . str_replace('`', '``', $schema) . '`.*';
+            $hasGrant = static function (array $privileges, bool $globalOnly = false) use ($grantRows, $schemaScope): bool {
+                foreach ($grantRows as $grantRow) {
+                    if (!preg_match('/^GRANT\\s+(.+?)\\s+ON\\s+(.+?)\\s+TO\\s+/i', (string)$grantRow, $matches)) continue;
+                    $scope = trim($matches[2]);
+                    if ($scope !== '*.*' && ($globalOnly || $scope !== $schemaScope)) continue;
+                    $grantedPrivileges = array_map('trim', explode(',', strtoupper($matches[1])));
+                    if (in_array('ALL', $grantedPrivileges, true) || in_array('ALL PRIVILEGES', $grantedPrivileges, true)) return true;
+                    foreach ($privileges as $privilege) {
+                        if (in_array(strtoupper($privilege), $grantedPrivileges, true)) return true;
+                    }
+                }
+                return false;
+            };
+
+            return $hasGrant(['TRIGGER'])
+                && $hasGrant(['EVENT'])
+                && ($hasGrant(['SHOW_ROUTINE'], true)
+                    || $hasGrant(['SELECT'], true)
+                    || $hasGrant(['CREATE ROUTINE', 'ALTER ROUTINE', 'EXECUTE']));
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
+    /**
      * Create a full database SQL snapshot dump
      */
     public function createSnapshot(?int $adminId = null): array
@@ -2004,6 +2039,9 @@ HTML;
             try {
                 if ($this->pdo->inTransaction()) {
                     return ['success' => false, 'message' => 'Snapshot creation cannot start inside an existing database transaction.'];
+                }
+                if (!$this->hasSnapshotMetadataVisibility()) {
+                    return ['success' => false, 'message' => 'Snapshot metadata visibility cannot be verified. Grant direct schema-level or global privileges that expose triggers, routines, and events to the database account before creating a snapshot.'];
                 }
                 $tableRows = $this->pdo->query("SELECT TABLE_NAME, TABLE_TYPE, ENGINE FROM information_schema.TABLES
                     WHERE TABLE_SCHEMA = DATABASE()
