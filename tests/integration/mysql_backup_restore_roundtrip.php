@@ -47,6 +47,36 @@ try {
     $insert = $pdo->prepare("INSERT INTO `{$fixtureTable}` (`id`, `marker`) VALUES (1, ?)");
     $insert->execute(['snapshot-point']);
 
+    $objectSuffix = bin2hex(random_bytes(6));
+    $unsupportedObjectFixtures = [
+        'triggers' => [
+            'create' => "CREATE TRIGGER `backup_roundtrip_trigger_{$objectSuffix}` BEFORE INSERT ON `{$fixtureTable}` FOR EACH ROW SET NEW.marker = NEW.marker",
+            'drop' => "DROP TRIGGER IF EXISTS `backup_roundtrip_trigger_{$objectSuffix}`",
+        ],
+        'stored routines' => [
+            'create' => "CREATE PROCEDURE `backup_roundtrip_procedure_{$objectSuffix}`() SELECT 1",
+            'drop' => "DROP PROCEDURE IF EXISTS `backup_roundtrip_procedure_{$objectSuffix}`",
+        ],
+        'scheduled events' => [
+            'create' => "CREATE EVENT `backup_roundtrip_event_{$objectSuffix}` ON SCHEDULE AT CURRENT_TIMESTAMP + INTERVAL 1 DAY DO SET @backup_roundtrip_probe = 1",
+            'drop' => "DROP EVENT IF EXISTS `backup_roundtrip_event_{$objectSuffix}`",
+        ],
+    ];
+    foreach ($unsupportedObjectFixtures as $objectLabel => $fixture) {
+        $pdo->exec($fixture['create']);
+        try {
+            $blocked = $manager->createSnapshot();
+            $assert(empty($blocked['success']) && str_contains((string)($blocked['message'] ?? ''), "cannot omit database {$objectLabel}"),
+                "Candidate snapshot did not fail closed when the schema contained {$objectLabel}.");
+        } finally {
+            try {
+                $pdo->exec($fixture['drop']);
+            } catch (Throwable $e) {
+                // Preserve the original candidate assertion failure.
+            }
+        }
+    }
+
     $created = $manager->createSnapshot();
     $assert(!empty($created['success']) && is_string($created['name'] ?? null), 'Candidate snapshot creation did not return a saved archive.');
     $snapshotName = (string)$created['name'];

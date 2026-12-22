@@ -2347,3 +2347,9 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - Backup creation now refuses database views and non-InnoDB tables, and reads all table data within one read-only `REPEATABLE READ` transaction. Failure rolls back and removes the partial archive.
 - Added a candidate-only MySQL integration that creates a real snapshot, checks its hash, changes a fixture value, restores the archive, and confirms the saved value returns. The guard requires the explicit testing mode and candidate/test DB name.
 - Validation: backup safety suite (19/19), PHP syntax checks, workflow formatting, and `git diff --check` pass. The MySQL round-trip runs in Candidate Quality; production data was not accessed.
+
+## 349. Follow-up — refuse snapshots that omit programmable database objects
+
+- Table-only dumps do not preserve triggers, stored procedures/functions, or scheduled events. A backup could therefore look structurally valid while losing database behavior after restore.
+- Snapshot creation now checks for triggers, stored routines, and scheduled events in the current schema and refuses to publish a partial archive when any are visible to the database account. Candidate MySQL integration coverage verifies each refusal path and then removes its temporary object before running the complete restore drill.
+- Validation: backup safety suite, candidate-only MySQL integration, PHP syntax, workflow formatting, and `git diff --check`. No production database objects were accessed or changed.

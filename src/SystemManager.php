@@ -2020,6 +2020,16 @@ HTML;
                         return ['success' => false, 'message' => 'Snapshot creation requires every database table to use InnoDB for a consistent read. No snapshot was created.'];
                     }
                 }
+                $unsupportedObjects = [
+                    'triggers' => 'SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE()',
+                    'stored routines' => 'SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = DATABASE()',
+                    'scheduled events' => 'SELECT COUNT(*) FROM information_schema.EVENTS WHERE EVENT_SCHEMA = DATABASE()',
+                ];
+                foreach ($unsupportedObjects as $objectLabel => $metadataQuery) {
+                    if ((int)$this->pdo->query($metadataQuery)->fetchColumn() > 0) {
+                        return ['success' => false, 'message' => "Snapshot creation cannot omit database {$objectLabel}. Remove or migrate them before creating a snapshot."];
+                    }
+                }
                 // REPEATABLE READ pins every streamed InnoDB table to the
                 // same committed point-in-time view while requests continue.
                 $this->pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');

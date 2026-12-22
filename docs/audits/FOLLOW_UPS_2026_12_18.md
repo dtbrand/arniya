@@ -1235,3 +1235,9 @@
 - Snapshot creation now refuses database views and non-InnoDB tables, then streams through one read-only `REPEATABLE READ` transaction. Failed output rolls the read transaction back and removes the partial file.
 - Added a candidate-only MySQL round-trip: create a real snapshot, verify its hash, change a fixture value, restore the snapshot, and assert the saved value returns. The check requires the explicit testing environment and candidate/test database suffix.
 - Validation: backup safety suite (19/19), changed-file PHP syntax, workflow formatting, and `git diff --check` pass. The MySQL round-trip runs in GitHub Candidate Quality; no production database was used.
+
+## 527. Refuse database snapshots that would omit programmable objects
+
+- The SQL snapshot serializes tables and rows but does not serialize triggers, stored routines, or scheduled events. Without a guard, a backup could pass its table-level integrity check while silently losing database behavior on restore.
+- Snapshot creation now checks the current schema's visible trigger, routine, and event metadata and refuses to publish a snapshot when any such object exists. Candidate MySQL integration coverage creates each object type and confirms backup creation fails closed before removing the fixtures and performing the restore round-trip.
+- Validation: backup safety suite, candidate-only MySQL integration, changed-file PHP syntax, workflow formatting, and `git diff --check`. Production database objects were not inspected or modified.
