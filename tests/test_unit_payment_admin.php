@@ -881,7 +881,8 @@ class PaymentAdminTestSuite
         $captureLedgerWrite = strpos($paymentManagerSource, "SET status = 'captured'", $captureCommitMethod ?: 0);
         $captureStockCommit = strpos($paymentManagerSource, 'self::markOrderPaidAndAdjustStock($orderNumber, $gateway, $paymentId)', $captureCommitMethod ?: 0);
         $captureDbCommit = strpos($paymentManagerSource, '$db->commit()', $captureCommitMethod ?: 0);
-        $this->assert('Verified Razorpay and Cashfree captures use an atomic ledger and inventory commit', $captureCommitMethod !== false && $captureLedgerWrite !== false && $captureStockCommit !== false && $captureDbCommit !== false && $captureLedgerWrite < $captureStockCommit && $captureStockCommit < $captureDbCommit && str_contains($captureCommitSource, "PaymentManager::commitVerifiedCapture(\$orderNumber, 'razorpay'") && str_contains($captureCommitSource, "PaymentManager::commitVerifiedCapture(\$orderNumber, 'cashfree'"));
+        $this->assert('Verified captures commit durable ledger evidence before the separately atomic inventory settlement', $captureCommitMethod !== false && $captureLedgerWrite !== false && $captureStockCommit !== false && $captureDbCommit !== false && $captureLedgerWrite < $captureDbCommit && $captureDbCommit < $captureStockCommit && str_contains($paymentManagerSource, "'reconciliation_required' => !\$settled") && str_contains($captureCommitSource, "PaymentManager::commitVerifiedCapture(\$orderNumber, 'razorpay'") && str_contains($captureCommitSource, "PaymentManager::commitVerifiedCapture(\$orderNumber, 'cashfree'"));
+        $this->assert('Verified-payment API tells customers not to pay again when capture is saved but settlement is pending', substr_count($captureCommitSource, "'payment_captured'   => !empty(\$captureCommit['capture_recorded'])") === 2 && substr_count($captureCommitSource, 'Order and inventory reconciliation is pending; do not pay again.') === 2 && str_contains((string)file_get_contents(__DIR__ . '/../Shared/checkout.php'), 'if (data.reconciliation_required === true)') && str_contains((string)file_get_contents(__DIR__ . '/../Shared/checkout.php'), 'showProviderReconciliationPending(order.order_number)'));
         $this->assert('Already-paid orders still require provider verification and reconcile exact saved duplicate attempts', str_contains($captureCommitSource, '$orderAlreadyPaid') && str_contains($captureCommitSource, 'PaymentManager::verifyStoredDuplicateCapture') && !str_contains($captureCommitSource, "echo json_encode(['success' => true, 'already_paid' => true"));
         $utrMigration = (string)file_get_contents(__DIR__ . '/../database/migrations/2026_12_15_000004_unique_upi_utr_reference.sql');
         $this->assert('UPI UTR migration flags cross-order legacy conflicts and enforces unique references', str_contains($utrMigration, '[duplicate_utr_review_required]') && str_contains($utrMigration, "WHERE COALESCE(o.`notes`, '') NOT LIKE '%[duplicate_utr_review_required]%'" ) && str_contains($utrMigration, 'UNIQUE INDEX `uq_payment_utr_reference`') && str_contains($utrMigration, '[legacy_duplicate_utr_ref: '));
@@ -1056,6 +1057,14 @@ class PaymentAdminTestSuite
                 && !str_contains($refundPage, '100% Audited')
                 && str_contains($refundPage, 'settlement evidence is unknown')
                 && str_contains($refundJs, 'Refund ledger unavailable; settlement status is unknown')
+        );
+        $this->assert(
+            'Refund follow-up KPI values and filter counts are unavailable without order and ledger reconciliation',
+            str_contains($refundPage, '$refundFollowupMetricsAvailable = $refundDataAvailable && $refundLedgerAvailable && $refundReconciliationAvailable')
+                && str_contains($refundPage, "\$refundFollowupMetricsAvailable ? number_format(\$pendingApproval) : '—'")
+                && str_contains($refundPage, "\$refundFollowupMetricsAvailable ? number_format(\$gatewayFollowupValue) : '—'")
+                && str_contains($refundPage, "\$refundFollowupMetricsAvailable ? number_format(\$creditFollowupCount) . ' Cases' : '—'")
+                && str_contains($refundPage, "\$refundFollowupMetricsAvailable ? \$pendingCount : '—'")
         );
         $this->assert(
             'Refund method KPIs describe saved follow-up orders instead of invented gateway or credit ledgers',

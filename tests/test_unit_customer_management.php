@@ -169,6 +169,8 @@ $sqlite->exec('DROP TRIGGER reject_customer_update');
 $sqlite->exec('DELETE FROM customers WHERE id = ' . (int)($updateTarget['id'] ?? 0));
 $customerListScript = (string)file_get_contents(__DIR__ . '/../admin/customers/assets/js/customer-list.js');
 assert_test(str_contains($customerListScript, 'Business: ${esc(c.businessName)}') && str_contains($customerListScript, 'KYC ${esc(c.kycStatus.toUpperCase())}'), "Customer directory displays escaped business name and trade KYC state");
+$customerIndexSource = (string)file_get_contents(__DIR__ . '/../admin/customers/index.php');
+assert_test(str_contains($customerIndexSource, 'window.dbCustomersReadStatus = <?= json_encode($customerReadStatus') && str_contains($customerListScript, "window.dbCustomersReadStatus === 'database'") && str_contains($customerListScript, 'Customer Data Unavailable') && str_contains($customerListScript, 'No Customers Yet'), "Customer directory distinguishes unavailable reads from a confirmed empty customer table");
 
 // Test 2: Customer role segregation (Retailer, Reseller, Wholesaler)
 $retailers = array_filter($all, fn($c) => ($c['type'] ?? '') === 'retailer');

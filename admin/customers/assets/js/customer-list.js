@@ -29,6 +29,7 @@
     }
 
     var sourceRows = Array.isArray(window.dbCustomersData) ? window.dbCustomersData : [];
+    var customerReadAvailable = window.dbCustomersReadStatus === 'database';
 
     let masterCustomers = sourceRows.map(function (c) {
         var name = (c.name || '').trim();
@@ -104,7 +105,8 @@
             // An empty directory and a filter that matched nothing need
             // different messages -- telling an admin with zero customers to
             // "change your search keywords" sends them looking for a typo.
-            const directoryEmpty = masterCustomers.length === 0;
+            const directoryEmpty = customerReadAvailable && masterCustomers.length === 0;
+            const readUnavailable = !customerReadAvailable;
             tbody.innerHTML = `
                 <tr>
                     <td colspan="10" style="padding:0;">
@@ -112,13 +114,17 @@
                             <div class="dt-cust-empty-icon">
                                 <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
                             </div>
-                            <h4 class="dt-cust-empty-title">${directoryEmpty ? 'No Customers Yet' : 'No Matching Customers'}</h4>
-                            <p class="dt-cust-empty-sub">${directoryEmpty
-                                ? 'Nobody has registered yet. New shoppers appear here as soon as they create an account.'
-                                : 'No customer matches the current search or filters.'}</p>
-                            ${directoryEmpty
-                                ? '<a href="/admin/customers/new.php" class="dt-btn dt-btn-pale">Add a Customer</a>'
-                                : '<button type="button" class="dt-btn dt-btn-pale" onclick="window.resetCustomerFilters()">Reset Filters</button>'}
+                            <h4 class="dt-cust-empty-title">${readUnavailable ? 'Customer Data Unavailable' : (directoryEmpty ? 'No Customers Yet' : 'No Matching Customers')}</h4>
+                            <p class="dt-cust-empty-sub">${readUnavailable
+                                ? 'The customer list could not be confirmed from the database. Refresh after storage is available.'
+                                : (directoryEmpty
+                                    ? 'Nobody has registered yet. New shoppers appear here as soon as they create an account.'
+                                    : 'No customer matches the current search or filters.')}</p>
+                            ${readUnavailable
+                                ? '<button type="button" class="dt-btn dt-btn-pale" onclick="window.location.reload()">Reload Customer List</button>'
+                                : (directoryEmpty
+                                    ? '<a href="/admin/customers/new.php" class="dt-btn dt-btn-pale">Add a Customer</a>'
+                                    : '<button type="button" class="dt-btn dt-btn-pale" onclick="window.resetCustomerFilters()">Reset Filters</button>')}
                         </div>
                     </td>
                 </tr>

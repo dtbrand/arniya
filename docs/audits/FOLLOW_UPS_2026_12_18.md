@@ -1290,3 +1290,21 @@
 - Scalar and row-set helpers now track successful, unavailable, and failed reads. The overview warns when a dashboard source is unavailable, order totals and pipeline counts render `N/A` on failed reads, sales analytics label their source unavailable, and all order-preview empty states distinguish a successful empty result from a failed query. The browser order table receives availability from its actual order-list read.
 - Updated the comprehensive admin suite's cURL example check to use the canonical public health endpoint key and assert that the generated public GET command contains no credential header.
 - Validation: dashboard regression (134/134), comprehensive admin suite (181/181), full PHPUnit (290 tests/1,810 assertions), full workspace PHP lint (2,247 files, 0 syntax errors), changed-file PHP syntax checks, Prettier, and `git diff --check`. All checks used local fixtures; no production database was accessed or modified.
+
+## 536. Do not show zero refund follow-up totals when reconciliation is unavailable
+
+- The refunds page correctly marked settlement evidence unknown when the payment ledger or reconciliation query failed, but pending, gateway, and credit follow-up totals and filter counts still printed zero. Those values were incomplete because they depended on the missing evidence.
+- Follow-up amounts, case counts, and pending/gateway filter counts now display an em dash until order data, the payment ledger, and reconciliation are all available. Confirmed empty data still renders zero when all three reads succeed.
+- Validation: Payment Admin suite (199/199), changed-file PHP syntax, and `git diff --check`. No live payment, refund, or production data was accessed.
+
+## 537. Distinguish an unavailable customer list from a confirmed empty directory
+
+- The customer page already received the customer read status, but only serialized the rows to JavaScript. When the customer query failed and returned an empty array, the browser rendered the normal “No Customers Yet” state and suggested adding a customer.
+- The page now passes its read status to the directory renderer. A failed read displays “Customer Data Unavailable” with a reload action; a confirmed empty directory retains the add-customer action.
+- Validation: Customer Management suite (100/100), changed-file PHP syntax, and `git diff --check`. No customer records were modified.
+
+## 538. Preserve verified gateway captures when order settlement fails
+
+- Razorpay and Cashfree payment verification previously committed the provider capture in the same transaction as order payment and stock settlement. Inventory or audit failure could roll back the verified capture row after the gateway had already charged the customer. Cashfree webhooks had the same encompassing transaction.
+- Verified capture evidence now commits first; order payment, inventory decrement, and inventory-ledger writing remain a separate atomic settlement. Cashfree webhook retries reuse the one durable capture row. The verification API returns HTTP 202 with an explicit reconciliation state when capture is saved but settlement fails, and checkout does not show order success or clear the cart in that state.
+- Validation: PaymentManager PHPUnit (22 tests/164 assertions), Cashfree webhook integration (8/8, including failed settlement then same-event retry), Payment Admin suite (200/200), changed-file PHP syntax, and `git diff --check`. Provider requests and production payment data were not used.

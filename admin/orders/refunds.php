@@ -166,6 +166,7 @@ try {
     $creditFollowupValue = 0.0;
     $refundLoadError = true;
 }
+$refundFollowupMetricsAvailable = $refundDataAvailable && $refundLedgerAvailable && $refundReconciliationAvailable;
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -247,9 +248,9 @@ try {
                         <div class="dt-kpi-number-wrap">
                             <span class="dt-kpi-main-number" style="display:inline-flex; align-items:center; gap:2px;">
                                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
-                                <span><?php echo number_format($pendingApproval); ?></span>
+                                <span><?php echo $refundFollowupMetricsAvailable ? number_format($pendingApproval) : '—'; ?></span>
                             </span>
-                            <span class="dt-kpi-trend-pill amber"><?= $refundDataAvailable ? 'Order Records Loaded' : 'Data Unavailable' ?></span>
+                            <span class="dt-kpi-trend-pill amber"><?= $refundFollowupMetricsAvailable ? 'Order &amp; Ledger Reconciled' : 'Follow-up Totals Unavailable' ?></span>
                         </div>
                         <div class="dt-kpi-footer">
                             <span>Value requiring order and ledger review</span>
@@ -267,9 +268,9 @@ try {
                         <div class="dt-kpi-number-wrap">
                             <span class="dt-kpi-main-number" style="display:inline-flex; align-items:center; gap:2px;">
                                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
-                                <span><?php echo number_format($gatewayFollowupValue); ?></span>
+                                <span><?php echo $refundFollowupMetricsAvailable ? number_format($gatewayFollowupValue) : '—'; ?></span>
                             </span>
-                            <span class="dt-kpi-trend-pill blue"><?php echo $gatewayFollowupCount; ?> Cases</span>
+                            <span class="dt-kpi-trend-pill blue"><?php echo $refundFollowupMetricsAvailable ? number_format($gatewayFollowupCount) . ' Cases' : 'Data unavailable'; ?></span>
                         </div>
                         <div class="dt-kpi-footer">
                             <span>Gateway-method value requiring follow-up</span>
@@ -285,13 +286,13 @@ try {
                             </div>
                         </div>
                         <div class="dt-kpi-number-wrap">
-                            <span class="dt-kpi-main-number"><?php echo $creditFollowupCount; ?> Cases</span>
-                            <span class="dt-kpi-trend-pill emerald">Review required</span>
+                            <span class="dt-kpi-main-number"><?php echo $refundFollowupMetricsAvailable ? number_format($creditFollowupCount) . ' Cases' : '—'; ?></span>
+                            <span class="dt-kpi-trend-pill emerald"><?php echo $refundFollowupMetricsAvailable ? 'Review required' : 'Data unavailable'; ?></span>
                         </div>
                         <div class="dt-kpi-footer">
                             <span style="display:inline-flex; align-items:center; gap:2px;">
                                 <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>
-                                <span><?php echo number_format($creditFollowupValue); ?> Credit-method order value</span>
+                                <span><?php echo $refundFollowupMetricsAvailable ? number_format($creditFollowupValue) : '—'; ?> Credit-method order value</span>
                             </span>
                             <span class="dt-kpi-arrow"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg></span>
                         </div>
@@ -307,8 +308,8 @@ try {
                 <!-- Interactive Subnav Filter Pills -->
                 <div class="dt-refund-subnav">
                     <button type="button" onclick="window.DT_REFUNDS.filterByStatus('all', this)" class="dt-refund-subnav-pill active">All Refunds <small><?php echo $refundDataAvailable ? count($refundOrders) : '—'; ?></small></button>
-                    <button type="button" onclick="window.DT_REFUNDS.filterByStatus('pending', this)" class="dt-refund-subnav-pill">Pending Follow-up <small><?php echo $refundDataAvailable ? $pendingCount : '—'; ?></small></button>
-                    <button type="button" onclick="window.DT_REFUNDS.filterByStatus('processing', this)" class="dt-refund-subnav-pill">Gateway Follow-up <small><?php echo $refundDataAvailable ? $gatewayFollowupCount : '—'; ?></small></button>
+                    <button type="button" onclick="window.DT_REFUNDS.filterByStatus('pending', this)" class="dt-refund-subnav-pill">Pending Follow-up <small><?php echo $refundFollowupMetricsAvailable ? $pendingCount : '—'; ?></small></button>
+                    <button type="button" onclick="window.DT_REFUNDS.filterByStatus('processing', this)" class="dt-refund-subnav-pill">Gateway Follow-up <small><?php echo $refundFollowupMetricsAvailable ? $gatewayFollowupCount : '—'; ?></small></button>
                     <button type="button" onclick="window.DT_REFUNDS.filterByStatus('settled', this)" class="dt-refund-subnav-pill">Refund Fully Reconciled <small><?php echo ($refundLedgerAvailable && $refundReconciliationAvailable) ? $settledCount : '—'; ?></small></button>
                 </div>
 

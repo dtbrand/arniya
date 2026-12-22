@@ -2356,7 +2356,7 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? [], JSON
         }, 1000);
     }
 
-    function showCoNotice(msg, isSuccess) {
+    function showCoNotice(msg, isSuccess, durationMs) {
         var el = document.getElementById('coUpiNoticeBanner');
         if (!el) {
             el = document.createElement('div');
@@ -2372,7 +2372,23 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? [], JSON
         setTimeout(function() {
             el.style.opacity = '0';
             setTimeout(function() { if (el) el.style.display = 'none'; }, 300);
-        }, 3200);
+        }, Number.isFinite(Number(durationMs)) ? Math.max(3200, Number(durationMs)) : 3200);
+    }
+
+    function showProviderReconciliationPending(orderNum) {
+        coIsPlacingOrder = false;
+        var placeButton = document.getElementById('coPlaceOrderBtn');
+        if (placeButton) {
+            placeButton.disabled = true;
+            placeButton.setAttribute('aria-disabled', 'true');
+            var label = placeButton.querySelector('span');
+            if (label) label.textContent = 'Payment review pending';
+        }
+        showCoNotice(
+            'Payment for order #' + orderNum + ' was captured and saved. Order confirmation is pending; do not pay again.',
+            true,
+            10000
+        );
     }
 
     /* Copy UPI VPA */
@@ -2477,7 +2493,11 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? [], JSON
                             return data;
                         });
                     })
-                    .then(function() {
+                    .then(function(data) {
+                        if (data.reconciliation_required === true) {
+                            showProviderReconciliationPending(order.order_number);
+                            return;
+                        }
                         completeOrderSuccess(order.order_number, order, response.razorpay_payment_id);
                     })
                     .catch(function(err) {
@@ -2528,6 +2548,10 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? [], JSON
                         return r.json().catch(function() { return {}; }).then(function(data) {
                             if (!r.ok || !data || data.success !== true) {
                                 throw new Error((data && (data.message || data.error)) || 'Cashfree payment is awaiting server verification.');
+                            }
+                            if (data.reconciliation_required === true) {
+                                showProviderReconciliationPending(order.order_number);
+                                return;
                             }
                             completeOrderSuccess(order.order_number, order, data.gateway_payment_id || '');
                         });
@@ -2729,6 +2753,7 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? [], JSON
         var returnedCfOrder = cashfreeReturnParams.get('cashfree_order_id') || '';
         var returnedAppOrder = cashfreeReturnParams.get('app_order_number') || '';
         if (returnedCfOrder && returnedAppOrder) {
+            var cashfreeReconciliationPending = false;
             fetch('/api/payment/verify.php', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -2742,6 +2767,11 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? [], JSON
                 return r.json().catch(function() { return {}; }).then(function(data) {
                     if (!r.ok || !data || data.success !== true) {
                         throw new Error((data && (data.message || data.error)) || 'Cashfree payment is still awaiting confirmation.');
+                    }
+                    if (data.reconciliation_required === true) {
+                        cashfreeReconciliationPending = true;
+                        showProviderReconciliationPending(returnedAppOrder);
+                        return;
                     }
                     var savedOrder = null;
                     try {
@@ -2758,6 +2788,7 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? [], JSON
             }).catch(function(err) {
                 showCoNotice((err && err.message) || 'Payment verification is pending. Please check the order status before retrying.', false);
             }).finally(function() {
+                if (cashfreeReconciliationPending) return;
                 var cleanUrl = new URL(window.location.href);
                 cleanUrl.searchParams.delete('cashfree_order_id');
                 cleanUrl.searchParams.delete('app_order_number');

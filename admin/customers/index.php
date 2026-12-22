@@ -96,6 +96,7 @@ $active_filter = "all";
 
 <script>
     window.dbCustomersData = <?= json_encode($customersList, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) ?>;
+    window.dbCustomersReadStatus = <?= json_encode($customerReadStatus, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>;
 </script>
 <script src="/admin/customers/assets/js/customers.js?v=<?= @filemtime(__DIR__ . '/assets/js/customers.js') ?: '3.2.1' ?>"></script>
 <script src="/admin/customers/assets/js/customer-list.js?v=<?= @filemtime(__DIR__ . '/assets/js/customer-list.js') ?: '3.2.1' ?>"></script>

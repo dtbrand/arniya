@@ -899,11 +899,12 @@ class PaymentManager
     }
 
     /**
-     * Atomically persist a provider-verified capture and reconcile order state.
-     * A second payment ID on one provider order gets its own ledger row; captured
-     * financial evidence is never overwritten by a later callback.
+     * Durably persist a provider-verified capture, then reconcile order state.
+     * Capture evidence commits before the separately atomic order/inventory
+     * settlement so an inventory failure can never erase externally captured
+     * funds. A second payment ID on one provider order gets its own ledger row.
      *
-     * @return array{success: bool, already_paid?: bool, duplicate_capture?: bool, refund_review_required?: bool}
+     * @return array{success: bool, capture_recorded?: bool, reconciliation_required?: bool, already_paid?: bool, duplicate_capture?: bool, refund_review_required?: bool}
      */
     public static function commitVerifiedCapture(
         string $orderNumber,
@@ -928,12 +929,12 @@ class PaymentManager
         $db = Database::getConnection();
         if ($db === null || Database::isMockMode()) return ['success' => false];
 
-        $ownsTransaction = false;
+        // A caller-owned transaction cannot be committed independently. Do not
+        // claim durable capture evidence when an outer rollback could erase it.
+        if ($db->inTransaction()) return ['success' => false];
+
         try {
-            if (!$db->inTransaction()) {
-                $db->beginTransaction();
-                $ownsTransaction = true;
-            }
+            $db->beginTransaction();
             $lock = $db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
             $orderStmt = $db->prepare('SELECT payment_status, payment_gateway, gateway_payment_id FROM orders WHERE order_number = ? LIMIT 1' . $lock);
             $orderStmt->execute([$orderNumber]);
@@ -993,18 +994,27 @@ class PaymentManager
                 && trim((string)($order['gateway_payment_id'] ?? '')) !== ''
                 && hash_equals(trim((string)$order['gateway_payment_id']), $paymentId);
             $duplicateCapture = $alreadyPaid && !$samePrimaryCapture;
-            if (!self::markOrderPaidAndAdjustStock($orderNumber, $gateway, $paymentId)) {
-                throw new \RuntimeException('Order payment or inventory reconciliation failed.');
+            if ($db->inTransaction()) $db->commit();
+
+            // Capture evidence is now durable. Keep the order and its inventory
+            // changes in markOrderPaidAndAdjustStock's separate transaction.
+            try {
+                $settled = self::markOrderPaidAndAdjustStock($orderNumber, $gateway, $paymentId);
+            } catch (\Throwable $settlementError) {
+                $settled = false;
+                error_log('Verified payment settlement failed after durable capture: ' . $settlementError->getMessage());
             }
-            if ($ownsTransaction && $db->inTransaction()) $db->commit();
+
             return [
                 'success' => true,
+                'capture_recorded' => true,
+                'reconciliation_required' => !$settled,
                 'already_paid' => $alreadyPaid,
                 'duplicate_capture' => $duplicateCapture,
                 'refund_review_required' => $duplicateCapture
             ];
         } catch (\Throwable $e) {
-            if ($ownsTransaction && $db->inTransaction()) {
+            if ($db->inTransaction()) {
                 try { $db->rollBack(); } catch (\Throwable $rollbackError) {}
             }
             error_log('Verified payment capture commit failed: ' . $e->getMessage());

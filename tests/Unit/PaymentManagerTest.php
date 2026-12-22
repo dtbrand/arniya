@@ -533,6 +533,35 @@ class PaymentManagerTest extends TestCase
         $this->assertSame(1, substr_count($notes, '[duplicate_payment_capture_refund_required]'));
     }
 
+    public function testVerifiedCaptureRemainsDurableWhenInventorySettlementFailsAndCanBeRetried(): void
+    {
+        $pdo = $this->createSqliteDatabase();
+        $pdo->exec("INSERT INTO products (id, sku, title, stock_qty) VALUES (91, 'SKU-CAPTURE-RECOVERY', 'Capture Recovery Test', 5)");
+        $pdo->exec("INSERT INTO orders (id, order_number, payment_status) VALUES (91, 'DT-CAPTURE-RECOVERY-01', 'pending')");
+        $pdo->exec("INSERT INTO order_items (order_id, product_id, quantity) VALUES (91, 91, 2)");
+        $pdo->exec("INSERT INTO payment_transactions (order_number, gateway, payment_method, amount, currency, status, gateway_order_id) VALUES ('DT-CAPTURE-RECOVERY-01', 'razorpay', 'card', 100.00, 'INR', 'pending', 'rzp_recovery_01')");
+        $pdo->exec("CREATE TRIGGER reject_capture_recovery_stock BEFORE UPDATE OF stock_qty ON products WHEN OLD.id = 91 BEGIN SELECT RAISE(ABORT, 'simulated inventory write failure'); END");
+
+        $failedSettlement = PaymentManager::commitVerifiedCapture('DT-CAPTURE-RECOVERY-01', 'razorpay', 'rzp_recovery_01', 'pay_recovery_01', 100.00, 'INR', 'signature-recovery');
+        $this->assertTrue($failedSettlement['success']);
+        $this->assertTrue($failedSettlement['capture_recorded']);
+        $this->assertTrue($failedSettlement['reconciliation_required']);
+        $this->assertSame('pending', (string)$pdo->query("SELECT payment_status FROM orders WHERE order_number = 'DT-CAPTURE-RECOVERY-01'")->fetchColumn());
+        $this->assertSame(5, (int)$pdo->query('SELECT stock_qty FROM products WHERE id = 91')->fetchColumn());
+        $this->assertSame(1, (int)$pdo->query("SELECT COUNT(*) FROM payment_transactions WHERE order_number = 'DT-CAPTURE-RECOVERY-01' AND gateway_payment_id = 'pay_recovery_01' AND status = 'captured'")->fetchColumn());
+        $this->assertSame(0, (int)$pdo->query("SELECT COUNT(*) FROM inventory_ledger WHERE reference_id = 'DT-CAPTURE-RECOVERY-01'")->fetchColumn());
+
+        $pdo->exec('DROP TRIGGER reject_capture_recovery_stock');
+        $retriedSettlement = PaymentManager::commitVerifiedCapture('DT-CAPTURE-RECOVERY-01', 'razorpay', 'rzp_recovery_01', 'pay_recovery_01', 100.00, 'INR', 'signature-recovery');
+        $this->assertTrue($retriedSettlement['success']);
+        $this->assertTrue($retriedSettlement['capture_recorded']);
+        $this->assertFalse($retriedSettlement['reconciliation_required']);
+        $this->assertSame('paid', (string)$pdo->query("SELECT payment_status FROM orders WHERE order_number = 'DT-CAPTURE-RECOVERY-01'")->fetchColumn());
+        $this->assertSame(3, (int)$pdo->query('SELECT stock_qty FROM products WHERE id = 91')->fetchColumn());
+        $this->assertSame(1, (int)$pdo->query("SELECT COUNT(*) FROM payment_transactions WHERE order_number = 'DT-CAPTURE-RECOVERY-01' AND gateway_payment_id = 'pay_recovery_01' AND status = 'captured'")->fetchColumn());
+        $this->assertSame(1, (int)$pdo->query("SELECT COUNT(*) FROM inventory_ledger WHERE reference_id = 'DT-CAPTURE-RECOVERY-01'")->fetchColumn());
+    }
+
     public function testInMemorySqliteMarkOrderPaidAndAdjustStock(): void
     {
         $pdo = $this->createSqliteDatabase();

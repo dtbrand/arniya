@@ -159,17 +159,22 @@ try {
                     echo json_encode(['success' => false, 'error' => 'Verified payment could not be committed to the order. Please retry.']);
                     exit;
                 }
+                if (!empty($captureCommit['reconciliation_required'])) http_response_code(202);
 
                 echo json_encode([
                     'success'            => true,
+                    'payment_captured'   => !empty($captureCommit['capture_recorded']),
+                    'reconciliation_required' => !empty($captureCommit['reconciliation_required']),
                     'already_paid'       => !empty($captureCommit['already_paid']),
                     'duplicate_capture'  => !empty($captureCommit['duplicate_capture']),
                     'refund_review_required' => !empty($captureCommit['refund_review_required']),
-                    'message'            => !empty($captureCommit['refund_review_required'])
-                        ? 'Additional verified capture recorded; refund review is required.'
-                        : (!empty($captureCommit['already_paid'])
-                            ? 'Razorpay capture confirmed; the order was already paid.'
-                            : 'Razorpay payment verified and stock adjusted successfully.'),
+                    'message'            => !empty($captureCommit['reconciliation_required'])
+                        ? 'Razorpay captured the payment and it is safely recorded. Order and inventory reconciliation is pending; do not pay again.'
+                        : (!empty($captureCommit['refund_review_required'])
+                            ? 'Additional verified capture recorded; refund review is required.'
+                            : (!empty($captureCommit['already_paid'])
+                                ? 'Razorpay capture confirmed; the order was already paid.'
+                                : 'Razorpay payment verified and stock adjusted successfully.')),
                     'gateway_payment_id' => $rzpPaymentId
                 ]);
             } else {
@@ -284,18 +289,23 @@ try {
                 echo json_encode(['success' => false, 'error' => 'Verified payment could not be committed to the order. Please retry.']);
                 exit;
             }
+            if (!empty($captureCommit['reconciliation_required'])) http_response_code(202);
 
             echo json_encode([
                 'success'            => true,
+                'payment_captured'   => !empty($captureCommit['capture_recorded']),
+                'reconciliation_required' => !empty($captureCommit['reconciliation_required']),
                 'gateway_payment_id' => $verifiedPaymentId,
                 'already_paid'       => !empty($captureCommit['already_paid']),
                 'duplicate_capture'  => !empty($captureCommit['duplicate_capture']),
                 'refund_review_required' => !empty($captureCommit['refund_review_required']),
-                'message'            => !empty($captureCommit['refund_review_required'])
-                    ? 'Additional verified capture recorded; refund review is required.'
-                    : (!empty($captureCommit['already_paid'])
-                        ? 'Cashfree capture confirmed; the order was already paid.'
-                        : 'Cashfree payment verified and stock adjusted successfully.')
+                'message'            => !empty($captureCommit['reconciliation_required'])
+                    ? 'Cashfree captured the payment and it is safely recorded. Order and inventory reconciliation is pending; do not pay again.'
+                    : (!empty($captureCommit['refund_review_required'])
+                        ? 'Additional verified capture recorded; refund review is required.'
+                        : (!empty($captureCommit['already_paid'])
+                            ? 'Cashfree capture confirmed; the order was already paid.'
+                            : 'Cashfree payment verified and stock adjusted successfully.'))
             ]);
             break;
 

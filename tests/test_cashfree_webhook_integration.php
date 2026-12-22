@@ -263,9 +263,9 @@ try {
         $failedRetryResponse['status'] === 503
             && ($failedRetryOrder['payment_status'] ?? '') === 'pending'
             && (int)($failedRetryOrder['stock_decremented'] ?? -1) === 1
-            && $failedRetryCaptureCount === 0
+            && $failedRetryCaptureCount === 1
             && $failedRetryEventStatus === 'FAILED',
-        'Transient settlement failure rolls back capture settlement and leaves the event retryable.',
+        'Transient settlement failure rolls back order/inventory only, retains the capture, and leaves the event retryable.',
         $passed,
         $failed,
         json_encode([$failedRetryResponse, $failedRetryOrder, $failedRetryCaptureCount, $failedRetryEventStatus])
