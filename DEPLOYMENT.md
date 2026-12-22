@@ -82,13 +82,18 @@ git add <files>
 git commit -m "feat(scope): change"
 git push origin main
 
-# 3. Hostinger FTP — upload changed files
-python scripts/deploy_triple_sync.py     # dual-target FTP sync (HarmitEthnic + JaiHanumanTex)
-# or: php scripts/ftp-deploy.php  /  scripts/ftp-deploy.ps1
+# 3. Hostinger — review the selected FTPS deployment manifest
+python scripts/deploy_triple_sync.py
 ```
 
-The FTP scripts maintain an explicit file manifest (`scripts/ftp-deploy.php`)
-— when you add a new production file, register it there so triple-sync picks it up.
+The Python helper's default run is a dry run. It prints the full manifest for
+one target selected by `FTP_REMOTE_DIR`; it does not compute a changed-files
+only upload or delete remote files. After reviewing that manifest, provide
+`FTP_HOST`, `FTP_PORT` (optional, defaults to `21`), `FTP_USER`, `FTP_PASS`,
+`FTP_REMOTE_DIR`, `APP_URL`, and `DEPLOY_CONFIRM_URL` through a protected
+environment. `DEPLOY_CONFIRM_URL` must exactly match the HTTPS `APP_URL`.
+Then run `python scripts/deploy_triple_sync.py --apply` to upload over FTPS.
+The disabled PHP and PowerShell wrappers do not perform deployments.
 
 ## 5. Post-deploy verification
 
