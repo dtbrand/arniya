@@ -10,6 +10,7 @@ cors_json();
 require_once __DIR__ . '/../src/Database.php';
 require_once __DIR__ . '/../src/Auth.php';
 require_once __DIR__ . '/../src/CartManager.php';
+require_once __DIR__ . '/../src/MarketingConsentManager.php';
 require_once __DIR__ . '/../src/RateLimiter.php';
 require_once __DIR__ . '/_guard.php';
 require_once __DIR__ . '/auth_action.php';
@@ -17,6 +18,7 @@ require_once __DIR__ . '/auth_action.php';
 use DTBrand\Auth;
 use DTBrand\CartManager;
 use DTBrand\Database;
+use DTBrand\MarketingConsentManager;
 
 try {
     Auth::initSession();
@@ -45,7 +47,7 @@ try {
         }
         return true;
     };
-    $customerSessionActions = ['me', 'update_profile', 'get_addresses', 'save_address', 'set_default_address', 'set_default_shipping', 'set_default', 'delete_address', 'delete', 'change_password'];
+    $customerSessionActions = ['me', 'update_profile', 'get_addresses', 'save_address', 'set_default_address', 'set_default_shipping', 'set_default', 'delete_address', 'delete', 'change_password', 'get_whatsapp_marketing_consent', 'set_whatsapp_marketing_consent'];
     if (in_array($action, $customerSessionActions, true) && !empty($_SESSION['user']['id'])) {
         $activeCustomer = dt_api_get_active_customer($_SESSION['user']);
         if ($activeCustomer === null) {
@@ -62,8 +64,9 @@ try {
         'login', 'register', 'logout', 'update_profile', 'save_address',
         'set_default_address', 'set_default_shipping', 'set_default',
         'delete_address', 'delete', 'change_password', 'forgot_password', 'reset_password', 'admin_login',
-        'admin_forgot_password', 'admin_reset_password'
+        'admin_forgot_password', 'admin_reset_password', 'set_whatsapp_marketing_consent'
     ];
+    $readActions[] = 'get_whatsapp_marketing_consent';
     if (in_array($action, $writeActions, true)) {
         if ($method !== 'POST') {
             http_response_code(405);
@@ -183,6 +186,55 @@ try {
             $res['user'] = Auth::getCurrentUser();
         }
         echo json_encode($res, JSON_PRETTY_PRINT);
+        exit;
+    }
+
+    if ($action === 'get_whatsapp_marketing_consent') {
+        $current = Auth::getCurrentUser();
+        if ($current === null || empty($current['id'])) {
+            http_response_code(401);
+            echo json_encode(['success' => false, 'error' => 'authentication_required', 'message' => 'Please sign in to view your WhatsApp marketing preference.']);
+            exit;
+        }
+        $manager = new MarketingConsentManager(Database::getConnection());
+        $result = $manager->getWhatsAppMarketingConsent((int)$current['id']);
+        if (!$result['success']) {
+            http_response_code(503);
+            echo json_encode(['success' => false, 'error' => 'consent_storage_unavailable', 'message' => 'Your WhatsApp marketing preference could not be confirmed.']);
+            exit;
+        }
+        echo json_encode($result);
+        exit;
+    }
+
+    if ($action === 'set_whatsapp_marketing_consent') {
+        $current = Auth::getCurrentUser();
+        if ($current === null || empty($current['id'])) {
+            http_response_code(401);
+            echo json_encode(['success' => false, 'error' => 'authentication_required', 'message' => 'Please sign in to update your WhatsApp marketing preference.']);
+            exit;
+        }
+        $consentState = $data['consent_state'] ?? null;
+        if (!is_string($consentState) || !in_array($consentState, ['opted_in', 'opted_out'], true)) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_consent_state', 'message' => 'Choose whether to receive promotional WhatsApp messages.']);
+            exit;
+        }
+        $manager = new MarketingConsentManager(Database::getConnection());
+        $result = $manager->setWhatsAppMarketingConsent((int)$current['id'], $consentState);
+        if (!$result['success']) {
+            $activeCustomerRequired = ($result['error'] ?? '') === 'active_customer_required';
+            http_response_code($activeCustomerRequired ? 403 : 503);
+            echo json_encode([
+                'success' => false,
+                'error' => $result['error'] ?? 'consent_storage_unavailable',
+                'message' => $activeCustomerRequired
+                    ? 'An active customer account is required to update this preference.'
+                    : 'Your WhatsApp marketing preference could not be saved.'
+            ]);
+            exit;
+        }
+        echo json_encode($result);
         exit;
     }
 

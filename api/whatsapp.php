@@ -187,14 +187,18 @@ try {
 
         try {
             $typeClause = $type === 'all' ? '' : ' AND type = :type';
-            $countStmt = $pdo->prepare("SELECT COUNT(*) FROM customers WHERE status = 'active' AND phone != ''{$typeClause}");
+            $consentClause = " AND (SELECT consent_state
+                                 FROM customer_whatsapp_marketing_consent_events
+                                 WHERE customer_id = customers.id
+                                 ORDER BY id DESC LIMIT 1) = 'opted_in'";
+            $countStmt = $pdo->prepare("SELECT COUNT(*) FROM customers WHERE status = 'active' AND phone != ''{$typeClause}{$consentClause}");
             if ($type !== 'all') $countStmt->bindValue(':type', $type, \PDO::PARAM_STR);
             $countStmt->execute();
             $totalCount = (int)$countStmt->fetchColumn();
 
             $sql = "SELECT id, name, phone, type, status, COALESCE(lifetime_spend, 0) AS spend
                     FROM customers
-                    WHERE status = 'active' AND phone != ''{$typeClause}
+                    WHERE status = 'active' AND phone != ''{$typeClause}{$consentClause}
                     ORDER BY lifetime_spend DESC, id ASC LIMIT 500 OFFSET :offset";
             $stmt = $pdo->prepare($sql);
             if ($type !== 'all') $stmt->bindValue(':type', $type, \PDO::PARAM_STR);
@@ -217,6 +221,7 @@ try {
             'page' => $page,
             'limit' => $pageSize,
             'has_more' => $offset + count($contacts) < $totalCount,
+            'consent_scope' => 'whatsapp_marketing_opted_in',
             'customers' => $contacts
         ]);
         exit;

@@ -62,34 +62,28 @@ if ($pdo === null || Database::isMockMode()) {
 }
 
 try {
-    $where = "status = 'active' AND phone != ''";
+    $where = "status = 'active' AND phone != ''
+        AND (SELECT consent_state
+             FROM customer_whatsapp_marketing_consent_events
+             WHERE customer_id = customers.id
+             ORDER BY id DESC LIMIT 1) = 'opted_in'";
     $params = [];
     if ($type !== 'all') {
-        $where .= ' AND type = ?';
-        $params[] = $type;
+        $where .= ' AND type = :type';
+        $params[':type'] = $type;
     }
     $countStmt = $pdo->prepare("SELECT COUNT(*) FROM customers WHERE {$where}");
     $countStmt->execute($params);
     $totalCount = (int)$countStmt->fetchColumn();
 
-    if ($type === 'all') {
-        $stmt = $pdo->prepare(
-            "SELECT name, phone FROM customers
-             WHERE status = 'active' AND phone != ''
-             ORDER BY lifetime_spend DESC, id ASC
-             LIMIT 500 OFFSET :offset"
-        );
-        $stmt->bindValue(':offset', $offset, \PDO::PARAM_INT);
-    } else {
-        $stmt = $pdo->prepare(
-            "SELECT name, phone FROM customers
-             WHERE type = :type AND status = 'active' AND phone != ''
-             ORDER BY lifetime_spend DESC, id ASC
-             LIMIT 500 OFFSET :offset"
-        );
-        $stmt->bindValue(':type', $type, \PDO::PARAM_STR);
-        $stmt->bindValue(':offset', $offset, \PDO::PARAM_INT);
-    }
+    $stmt = $pdo->prepare(
+        "SELECT name, phone FROM customers
+         WHERE {$where}
+         ORDER BY lifetime_spend DESC, id ASC
+         LIMIT 500 OFFSET :offset"
+    );
+    if ($type !== 'all') $stmt->bindValue(':type', $type, \PDO::PARAM_STR);
+    $stmt->bindValue(':offset', $offset, \PDO::PARAM_INT);
     $stmt->execute();
     $customers = $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
 } catch (\Throwable $e) {
@@ -108,6 +102,7 @@ echo json_encode([
     'page' => $page,
     'limit' => $pageSize,
     'has_more' => $offset + count($customers) < $totalCount,
+    'consent_scope' => 'whatsapp_marketing_opted_in',
     'demo' => false,
     'customers' => $customers
 ]);

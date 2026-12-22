@@ -2809,6 +2809,20 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
                             </a>
                         </div>
 
+                        <section class="ac-card-panel" id="whatsappMarketingConsentPanel" aria-labelledby="whatsappMarketingConsentTitle">
+                            <div style="display:flex; align-items:center; gap:8px; margin-bottom:8px;">
+                                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#15803D" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
+                                <h4 id="whatsappMarketingConsentTitle" style="font-family:var(--font-serif); color:var(--dt-gold); margin:0; font-size:1rem;">Promotional WhatsApp messages</h4>
+                            </div>
+                            <p style="font-size:.78rem; color:#475569; margin:0 0 10px; line-height:1.5;">Choose whether to receive product launches and offers. This preference does not change order updates or support conversations you request.</p>
+                            <label for="whatsappMarketingConsentToggle" style="display:flex; align-items:flex-start; gap:9px; color:#1F2937; font-size:.8rem; font-weight:700; line-height:1.45; cursor:pointer;">
+                                <input type="checkbox" id="whatsappMarketingConsentToggle" disabled style="width:18px; height:18px; margin:1px 0 0; accent-color:#15803D; flex:0 0 auto;">
+                                <span>I want to receive promotional WhatsApp messages from DT Brand's.</span>
+                            </label>
+                            <div id="whatsappMarketingConsentStatus" role="status" aria-live="polite" style="font-size:.74rem; color:#64748B; margin-top:8px;">Loading saved preference…</div>
+                            <button type="button" id="whatsappMarketingConsentSave" class="dt-btn dt-btn-gold" disabled style="margin-top:10px; min-height:38px; padding:8px 14px;">Save preference</button>
+                        </section>
+
                         <!-- Personal Concierge Card -->
                         <div class="ac-card-panel" style="background: linear-gradient(135deg, #FAF8F4 0%, #FAF5EA 100%); border: 1.5px solid var(--dt-gold);">
                             <h4 style="font-family:var(--font-serif); color:var(--dt-gold); margin:0 0 6px 0; font-size:1.05rem;">Royal Fashion Concierge</h4>
@@ -3258,6 +3272,7 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
 
                 // Load real-time orders dynamically from database
                 window.loadCustomerLiveOrders(user.phone || user.rawPhone || '');
+                loadWhatsAppMarketingConsent();
             } else {
                 if (authWrap) authWrap.style.display = 'grid';
                 if (dashWrap) {
@@ -3268,6 +3283,84 @@ $page_title = "My Account — DT Brand's | Ethnic Luxury";
                 renderCountryDropdown();
             }
         };
+
+        async function loadWhatsAppMarketingConsent() {
+            var toggle = document.getElementById('whatsappMarketingConsentToggle');
+            var save = document.getElementById('whatsappMarketingConsentSave');
+            var status = document.getElementById('whatsappMarketingConsentStatus');
+            if (!toggle || !save || !status) return;
+            toggle.disabled = true;
+            save.disabled = true;
+            status.textContent = 'Loading saved preference…';
+            try {
+                var response = await fetch('/api/auth.php?action=get_whatsapp_marketing_consent', { credentials: 'same-origin' });
+                var result = await response.json().catch(function() { return null; });
+                if (!response.ok || !result || result.success !== true || !['unknown', 'opted_in', 'opted_out'].includes(result.consent_state)) {
+                    throw new Error((result && result.message) || 'Your saved preference could not be confirmed.');
+                }
+                toggle.checked = result.consent_state === 'opted_in';
+                toggle.dataset.savedState = result.consent_state;
+                toggle.disabled = false;
+                status.textContent = result.consent_state === 'opted_in'
+                    ? 'Promotional WhatsApp messages are enabled. You can turn them off at any time.'
+                    : result.consent_state === 'opted_out'
+                        ? 'Promotional WhatsApp messages are turned off.'
+                        : 'You have not opted in to promotional WhatsApp messages.';
+                save.disabled = true;
+            } catch (error) {
+                toggle.disabled = true;
+                save.disabled = true;
+                status.textContent = error instanceof Error ? error.message : 'Your saved preference could not be confirmed.';
+            }
+        }
+
+        var whatsappConsentToggle = document.getElementById('whatsappMarketingConsentToggle');
+        var whatsappConsentSave = document.getElementById('whatsappMarketingConsentSave');
+        if (whatsappConsentToggle && whatsappConsentSave) {
+            whatsappConsentToggle.addEventListener('change', function() {
+                var savedState = whatsappConsentToggle.dataset.savedState || 'unknown';
+                var requestedState = whatsappConsentToggle.checked ? 'opted_in' : 'opted_out';
+                whatsappConsentSave.disabled = requestedState === savedState || (savedState === 'unknown' && requestedState === 'opted_out');
+            });
+            whatsappConsentSave.addEventListener('click', async function() {
+                var status = document.getElementById('whatsappMarketingConsentStatus');
+                if (!status || whatsappConsentSave.disabled) return;
+                var requestedState = whatsappConsentToggle.checked ? 'opted_in' : 'opted_out';
+                var savedState = whatsappConsentToggle.dataset.savedState || 'unknown';
+                var csrfToken = String(window.DT_CSRF_TOKEN || '');
+                whatsappConsentSave.disabled = true;
+                whatsappConsentToggle.disabled = true;
+                whatsappConsentSave.textContent = 'Saving…';
+                status.textContent = 'Saving your preference…';
+                try {
+                    var response = await fetch('/api/auth.php', {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+                        body: JSON.stringify({
+                            action: 'set_whatsapp_marketing_consent',
+                            consent_state: requestedState,
+                            csrf_token: csrfToken
+                        })
+                    });
+                    var result = await response.json().catch(function() { return null; });
+                    if (!response.ok || !result || result.success !== true || result.consent_state !== requestedState) {
+                        throw new Error((result && result.message) || 'Your preference could not be saved.');
+                    }
+                    whatsappConsentToggle.dataset.savedState = result.consent_state;
+                    status.textContent = result.consent_state === 'opted_in'
+                        ? 'Promotional WhatsApp messages are enabled. You can turn them off at any time.'
+                        : 'Promotional WhatsApp messages are turned off.';
+                } catch (error) {
+                    whatsappConsentToggle.checked = savedState === 'opted_in';
+                    status.textContent = error instanceof Error ? error.message : 'Your preference could not be saved.';
+                } finally {
+                    whatsappConsentToggle.disabled = false;
+                    whatsappConsentSave.textContent = 'Save preference';
+                    whatsappConsentSave.disabled = whatsappConsentToggle.checked === (whatsappConsentToggle.dataset.savedState === 'opted_in');
+                }
+            });
+        }
 
         function escapeCustomerOrderAttribute(value) {
             return String(value || '').replace(/[&<>"']/g, function(ch) {

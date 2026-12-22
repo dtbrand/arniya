@@ -36,6 +36,10 @@ if ($isDemoData) {
         $rows = $pdoWa->query(
             "SELECT type, COUNT(*) AS c FROM customers
              WHERE status = 'active' AND phone != ''
+               AND (SELECT consent_state
+                    FROM customer_whatsapp_marketing_consent_events
+                    WHERE customer_id = customers.id
+                    ORDER BY id DESC LIMIT 1) = 'opted_in'
              GROUP BY type"
         )->fetchAll(PDO::FETCH_ASSOC);
         $labels = [
@@ -88,7 +92,7 @@ $canBuildLinks = $audienceReadStatus === 'database' && $audiences !== [];
                         <span>WhatsApp Broadcast Studio</span>
                         <span class="adm-badge" style="background:#FAF5E8; color:#8A681F; border:1px solid #D4AF37; font-weight:800; font-size:0.7rem;">CAMPAIGN ENGINE</span>
                     </h1>
-                    <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Preview campaign content and create individual wa.me links. Automated broadcast dispatch is unavailable.</p>
+            <p class="adm-page-subtitle" style="margin:4px 0 0 0; color:#64748B; font-size:0.82rem;">Preview campaign content and create individual wa.me links for customers who opted in to promotional WhatsApp messages. Automated broadcast dispatch is unavailable.</p>
                 </div>
                 <div class="adm-page-actions" style="display:flex; gap:8px;">
                     <a href="/admin/whatsapp/" class="wa-btn-pale" style="text-decoration:none;">
@@ -105,7 +109,7 @@ $canBuildLinks = $audienceReadStatus === 'database' && $audiences !== [];
             <?php elseif ($audienceReadStatus === 'unavailable'): ?>
                 <div role="alert" style="background:#FEF2F2;border:1px solid #FECACA;color:#991B1B;border-radius:8px;padding:10px 12px;margin-bottom:14px;">Customer audience data is unavailable because the database connection is not ready. No sample counts are shown.</div>
             <?php elseif ($audiences === []): ?>
-                <div role="status" style="background:#FFFBEB;border:1px solid #FDE68A;color:#78350F;border-radius:8px;padding:10px 12px;margin-bottom:14px;">The customer database is connected, but there are no active contacts with phone numbers for outreach.</div>
+                <div role="status" style="background:#FFFBEB;border:1px solid #FDE68A;color:#78350F;border-radius:8px;padding:10px 12px;margin-bottom:14px;">The customer database is connected, but there are no active contacts with phone numbers and recorded promotional WhatsApp consent.</div>
             <?php endif; ?>
 
             <!-- Unified WhatsApp Tabs -->

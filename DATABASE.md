@@ -71,6 +71,8 @@ customers           (id, name, phone, email, password, type, city, state,
                      lifetime_spend, gstin, pan, commission_rate, status)
 customer_addresses  (address book, multi-destination)
 customer_notes      (CRM notes)
+customer_whatsapp_marketing_consent_events
+                    (append-only explicit opt-in/opt-out decisions; no row means unknown)
 wallets             (id, customer_id, balance, currency)
 wallet_transactions (id, wallet_id, type, amount, description, reference_id)
 wholesale_accounts  (credit limits, GST numbers, tier levels)

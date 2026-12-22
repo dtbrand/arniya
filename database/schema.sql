@@ -197,6 +197,18 @@ CREATE TABLE IF NOT EXISTS `customers` (
     INDEX `idx_cust_status` (`status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- ── 8.1 APPEND-ONLY CUSTOMER WHATSAPP MARKETING CONSENT ──
+-- No row means unknown; only the latest explicit opted_in event is eligible for outreach.
+CREATE TABLE IF NOT EXISTS `customer_whatsapp_marketing_consent_events` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `customer_id` INT NOT NULL,
+    `consent_state` ENUM('opted_in', 'opted_out') NOT NULL,
+    `source` VARCHAR(40) NOT NULL DEFAULT 'account_settings',
+    `recorded_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    INDEX `idx_customer_whatsapp_consent_latest` (`customer_id`, `id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- ── 8A. INTERNAL CUSTOMER NOTES ──
 CREATE TABLE IF NOT EXISTS `customer_notes` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,

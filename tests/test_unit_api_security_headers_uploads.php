@@ -14,6 +14,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../config/session.php';
 require_once __DIR__ . '/../src/Database.php';
 require_once __DIR__ . '/../src/Auth.php';
+require_once __DIR__ . '/../src/MarketingConsentManager.php';
 require_once __DIR__ . '/../api/_guard.php';
 require_once __DIR__ . '/../api/auth_action.php';
 require_once __DIR__ . '/../api/cors.php';
@@ -79,6 +80,7 @@ function invoke_endpoint(string $scriptRelativePath, ?array $session = null, arr
     $code .= "\$testPdo->exec(\"CREATE TABLE security_events (id INTEGER PRIMARY KEY AUTOINCREMENT, category TEXT, severity TEXT, actor_id INTEGER, actor_name TEXT, description TEXT, metadata_json TEXT, ip_address TEXT, user_agent TEXT, created_at TEXT)\");\n";
     $code .= "\$testPdo->exec(\"CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, phone TEXT, type TEXT, status TEXT, kyc_status TEXT DEFAULT 'unverified', lifetime_spend NUMERIC, password_hash TEXT)\");\n";
     $code .= "\$testPdo->exec(\"INSERT INTO customers VALUES (1,'Wholesale Test','919100000001','wholesale','active','verified',1000,'api-test-password-1'),(2,'Retail Test','919100000002','retail','active','unverified',500,'api-test-password-2'),(3,'Reseller Test','919100000003','reseller','active','verified',750,'api-test-password-3'),(5,'Wishlist Customer','919100000005','retail','active','unverified',0,'api-test-password-5')\");\n";
+    $code .= "\$testPdo->exec(\"CREATE TABLE customer_whatsapp_marketing_consent_events (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL, consent_state TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'account_settings', recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)\");\n";
     foreach ($setupSql as $setupStatement) {
         if (is_string($setupStatement) && trim($setupStatement) !== '') {
             $code .= "\$testPdo->exec(" . var_export($setupStatement, true) . ");\n";
@@ -560,7 +562,8 @@ run_test("Sec55.3c: WhatsApp inbound webhook rejects missing or invalid HMAC", f
 
 run_test("Sec55.3d: WhatsApp audience endpoint supports all contact tiers", function() {
     $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 5, 'role' => 'support_staff']];
-    $res = invoke_endpoint('api/whatsapp/audience.php', $session, ['type' => 'all']);
+    $optIn = ["INSERT INTO customer_whatsapp_marketing_consent_events (customer_id, consent_state) VALUES (1, 'opted_in')"];
+    $res = invoke_endpoint('api/whatsapp/audience.php', $session, ['type' => 'all'], [], [], $optIn);
     $arrayType = invoke_endpoint('api/whatsapp/audience.php', $session, ['type' => ['all']]);
     $wrongMethod = invoke_endpoint('api/whatsapp/audience.php', ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin']], [], [], ['REQUEST_METHOD' => 'POST']);
     return $res['status'] === 200 && ($res['json']['success'] ?? false) === true
@@ -570,14 +573,19 @@ run_test("Sec55.3d: WhatsApp audience endpoint supports all contact tiers", func
         && $wrongMethod['status'] === 405 && ($wrongMethod['json']['error'] ?? '') === 'method_not_allowed';
 });
 
-run_test("Sec55.3d2: WhatsApp audience pages disclose totals and expose every saved contact through both routes", function() {
+run_test("Sec55.3d2: WhatsApp audience pages include only explicit opt-ins through both routes", function() {
     $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 5, 'role' => 'support_staff']];
     $setup = [
         'DELETE FROM customers',
-        "WITH RECURSIVE audience_rows(row_no) AS (SELECT 1 UNION ALL SELECT row_no + 1 FROM audience_rows WHERE row_no < 501)
+        'DELETE FROM customer_whatsapp_marketing_consent_events',
+        "WITH RECURSIVE audience_rows(row_no) AS (SELECT 1 UNION ALL SELECT row_no + 1 FROM audience_rows WHERE row_no < 503)
          INSERT INTO customers (id, name, phone, type, status, kyc_status, lifetime_spend, password_hash)
          SELECT row_no + 1000, 'Synthetic audience ' || row_no, '9191' || printf('%06d', row_no), 'retail', 'active', 'unverified', 600 - row_no, 'test-hash'
          FROM audience_rows",
+        "WITH RECURSIVE opted_rows(row_no) AS (SELECT 1 UNION ALL SELECT row_no + 1 FROM opted_rows WHERE row_no < 502)
+         INSERT INTO customer_whatsapp_marketing_consent_events (customer_id, consent_state)
+         SELECT row_no + 1000, 'opted_in' FROM opted_rows",
+        "INSERT INTO customer_whatsapp_marketing_consent_events (customer_id, consent_state) VALUES (1001, 'opted_out')",
     ];
     $responses = [];
     foreach (['standalone' => 'api/whatsapp/audience.php', 'legacy' => 'api/whatsapp.php'] as $routeType => $route) {
@@ -589,16 +597,89 @@ run_test("Sec55.3d2: WhatsApp audience pages disclose totals and expose every sa
     }
     $badPage = invoke_endpoint('api/whatsapp/audience.php', $session, ['type' => 'retail', 'page' => ['2']]);
     foreach ($responses as [$first, $second]) {
+        $returnedNames = array_column(array_merge($first['json']['customers'] ?? [], $second['json']['customers'] ?? []), 'name');
         if ($first['status'] !== 200 || $second['status'] !== 200
             || ($first['json']['count'] ?? 0) !== 500 || ($first['json']['total_count'] ?? 0) !== 501
             || ($first['json']['page'] ?? 0) !== 1 || ($first['json']['has_more'] ?? false) !== true
+            || ($first['json']['consent_scope'] ?? '') !== 'whatsapp_marketing_opted_in'
             || count($first['json']['customers'] ?? []) !== 500
             || ($second['json']['count'] ?? 0) !== 1 || ($second['json']['total_count'] ?? 0) !== 501
             || ($second['json']['page'] ?? 0) !== 2 || ($second['json']['has_more'] ?? true) !== false
-            || count($second['json']['customers'] ?? []) !== 1) return false;
+            || count($second['json']['customers'] ?? []) !== 1
+            || in_array('Synthetic audience 1', $returnedNames, true)
+            || in_array('Synthetic audience 503', $returnedNames, true)) return false;
     }
     return $badPage['status'] === 400
         && ($badPage['json']['error'] ?? '') === 'invalid_page';
+});
+
+run_test("Sec55.3d2a: WhatsApp audience routes fail closed when consent storage is missing", function() {
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 5, 'role' => 'support_staff']];
+    $missingConsentLedger = ['DROP TABLE customer_whatsapp_marketing_consent_events'];
+    $legacy = invoke_endpoint('api/whatsapp.php', $session, ['action' => 'get_audience', 'type' => 'all'], [], [], $missingConsentLedger);
+    $standalone = invoke_endpoint('api/whatsapp/audience.php', $session, ['type' => 'all'], [], [], $missingConsentLedger);
+    return $legacy['status'] === 503
+        && ($legacy['json']['error'] ?? '') === 'audience_unavailable'
+        && $standalone['status'] === 503
+        && ($standalone['json']['error'] ?? '') === 'audience_unavailable'
+        && empty($legacy['json']['customers'])
+        && empty($standalone['json']['customers']);
+});
+
+run_test("Sec55.3d3: Customer WhatsApp consent is private, CSRF-protected, explicit, and append-only", function() {
+    $customer = ['csrf_token' => 'marketing-consent-csrf', 'user' => ['id' => 2, 'name' => 'Retail Test', 'type' => 'retail']];
+    $anonymous = invoke_endpoint('api/auth.php', null, ['action' => 'get_whatsapp_marketing_consent']);
+    $unknown = invoke_endpoint('api/auth.php', $customer, ['action' => 'get_whatsapp_marketing_consent']);
+    $missingCsrf = invoke_endpoint('api/auth.php', ['user' => $customer['user']], [], [
+        'action' => 'set_whatsapp_marketing_consent', 'consent_state' => 'opted_in'
+    ]);
+    $invalidState = invoke_endpoint('api/auth.php', $customer, [], [
+        'action' => 'set_whatsapp_marketing_consent', 'consent_state' => ['opted_in'], 'csrf_token' => 'marketing-consent-csrf'
+    ]);
+    $optedIn = invoke_endpoint('api/auth.php', $customer, [], [
+        'action' => 'set_whatsapp_marketing_consent', 'consent_state' => 'opted_in', 'csrf_token' => 'marketing-consent-csrf'
+    ], [], [], "SELECT customer_id, consent_state FROM customer_whatsapp_marketing_consent_events WHERE customer_id = 2 ORDER BY id");
+    $repeatOptIn = invoke_endpoint('api/auth.php', $customer, [], [
+        'action' => 'set_whatsapp_marketing_consent', 'consent_state' => 'opted_in', 'csrf_token' => 'marketing-consent-csrf'
+    ], [], ["INSERT INTO customer_whatsapp_marketing_consent_events (customer_id, consent_state) VALUES (2, 'opted_in')"],
+        "SELECT customer_id, consent_state FROM customer_whatsapp_marketing_consent_events WHERE customer_id = 2 ORDER BY id");
+    $optedOut = invoke_endpoint('api/auth.php', $customer, [], [
+        'action' => 'set_whatsapp_marketing_consent', 'consent_state' => 'opted_out', 'csrf_token' => 'marketing-consent-csrf'
+    ], [], ["INSERT INTO customer_whatsapp_marketing_consent_events (customer_id, consent_state) VALUES (2, 'opted_in')"],
+        "SELECT customer_id, consent_state FROM customer_whatsapp_marketing_consent_events WHERE customer_id = 2 ORDER BY id");
+
+    $managerPdo = new PDO('sqlite::memory:');
+    $managerPdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    $managerPdo->exec("CREATE TABLE customers (id INTEGER PRIMARY KEY, status TEXT NOT NULL)");
+    $managerPdo->exec("CREATE TABLE customer_whatsapp_marketing_consent_events (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL, consent_state TEXT NOT NULL, source TEXT NOT NULL, recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)");
+    $managerPdo->exec("INSERT INTO customers (id, status) VALUES (1, 'active'), (2, 'suspended')");
+    $manager = new \DTBrand\MarketingConsentManager($managerPdo);
+    $managerUnknown = $manager->getWhatsAppMarketingConsent(1);
+    $managerOptIn = $manager->setWhatsAppMarketingConsent(1, 'opted_in');
+    $managerRepeat = $manager->setWhatsAppMarketingConsent(1, 'opted_in');
+    $managerOptOut = $manager->setWhatsAppMarketingConsent(1, 'opted_out');
+    $inactive = $manager->setWhatsAppMarketingConsent(2, 'opted_in');
+    $managerEvents = (int)$managerPdo->query('SELECT COUNT(*) FROM customer_whatsapp_marketing_consent_events WHERE customer_id = 1')->fetchColumn();
+    $accountUi = (string)file_get_contents(__DIR__ . '/../account.php');
+
+    return $anonymous['status'] === 401
+        && $unknown['status'] === 200 && ($unknown['json']['consent_state'] ?? '') === 'unknown'
+        && $missingCsrf['status'] === 403
+        && $invalidState['status'] === 400
+        && $optedIn['status'] === 200 && ($optedIn['json']['consent_state'] ?? '') === 'opted_in'
+        && count($optedIn['inspect'] ?? []) === 1
+        && $repeatOptIn['status'] === 200 && ($repeatOptIn['json']['changed'] ?? true) === false
+        && count($repeatOptIn['inspect'] ?? []) === 1
+        && $optedOut['status'] === 200 && ($optedOut['json']['consent_state'] ?? '') === 'opted_out'
+        && count($optedOut['inspect'] ?? []) === 2
+        && ($optedOut['inspect'][1]['consent_state'] ?? '') === 'opted_out'
+        && $managerUnknown['success'] && $managerUnknown['consent_state'] === 'unknown'
+        && $managerOptIn['success'] && $managerRepeat['success'] && $managerRepeat['changed'] === false
+        && $managerOptOut['success'] && !$inactive['success'] && $inactive['error'] === 'active_customer_required'
+        && $managerEvents === 2
+        && str_contains($accountUi, 'id="whatsappMarketingConsentPanel"')
+        && str_contains($accountUi, 'id="whatsappMarketingConsentToggle"')
+        && str_contains($accountUi, "action: 'set_whatsapp_marketing_consent'");
 });
 
 run_test("Sec55.3d1: WhatsApp inbox is admin-gated, bounded, and serves stored threads", function() {
@@ -675,7 +756,8 @@ run_test("Sec55.3d2: WhatsApp inbox returns unavailable rather than fabricated e
 
 run_test("Sec55.3e: WhatsApp customer data reads and status updates use customer grants", function() {
     $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 5, 'role' => 'support_staff'], 'csrf_token' => 'test-csrf'];
-    $audience = invoke_endpoint('api/whatsapp.php', $session, ['action' => 'get_audience', 'type' => 'retail']);
+    $optedIn = ["INSERT INTO customer_whatsapp_marketing_consent_events (customer_id, consent_state) VALUES (2, 'opted_in')"];
+    $audience = invoke_endpoint('api/whatsapp.php', $session, ['action' => 'get_audience', 'type' => 'retail'], [], [], $optedIn);
     $leadUpdate = invoke_endpoint('api/whatsapp.php', $session, [], ['action' => 'update_lead_status', 'lead_id' => '2', 'status' => 'active', 'csrf_token' => 'test-csrf']);
     return $audience['status'] === 200
         && ($audience['json']['success'] ?? false) === true

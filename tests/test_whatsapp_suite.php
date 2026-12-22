@@ -107,6 +107,15 @@ assertWaTest(
         && str_contains((string)file_get_contents(__DIR__ . '/../api/whatsapp/audience.php'), "'total_count' => \$totalCount")
         && str_contains((string)file_get_contents(__DIR__ . '/../api/whatsapp.php'), "'has_more' => \$offset + count(\$contacts) < \$totalCount")
 );
+$waAudienceApiSource = (string)file_get_contents(__DIR__ . '/../api/whatsapp/audience.php');
+$waLegacyApiSource = (string)file_get_contents(__DIR__ . '/../api/whatsapp.php');
+assertWaTest(
+    'Broadcast audience counts and pages require the latest explicit promotional WhatsApp opt-in',
+    str_contains($waAudienceApiSource, 'customer_whatsapp_marketing_consent_events')
+        && str_contains($waAudienceApiSource, "'consent_scope' => 'whatsapp_marketing_opted_in'")
+        && str_contains($waLegacyApiSource, 'customer_whatsapp_marketing_consent_events')
+        && str_contains($waBroadcastAdminSource, 'customer_whatsapp_marketing_consent_events')
+);
 assertWaTest(
     'WhatsApp templates report storage source and do not invent approval or provider receipts',
     str_contains($waTemplatesAdminSource, 'NotificationManager::getLastTemplatesDataStatus()')
