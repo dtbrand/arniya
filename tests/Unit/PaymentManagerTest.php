@@ -333,6 +333,15 @@ class PaymentManagerTest extends TestCase
         ]);
         $this->assertSame(2.00, $orderOnlyEvent['amount']);
         $this->assertSame('INR', $orderOnlyEvent['currency']);
+
+        $this->assertTrue(PaymentManager::cashfreePaymentCurrencyMatchesSavedIntent(['payment_currency' => 'INR'], 'INR'));
+        $this->assertTrue(PaymentManager::cashfreePaymentCurrencyMatchesSavedIntent(['payment_currency' => 'inr'], 'INR'));
+        $this->assertFalse(PaymentManager::cashfreePaymentCurrencyMatchesSavedIntent(['payment_currency' => 'USD'], 'INR'));
+        $this->assertFalse(PaymentManager::cashfreePaymentCurrencyMatchesSavedIntent([], 'INR'));
+        $this->assertFalse(PaymentManager::cashfreePaymentCurrencyMatchesSavedIntent(['payment_currency' => "INR\n"], 'INR'));
+        $verifyEndpoint = (string)file_get_contents(__DIR__ . '/../../api/payment/verify.php');
+        $this->assertStringContainsString('$verifiedCurrency = strtoupper(trim((string)($cfCheck[\'payment_currency\'] ?? \'\')));', $verifyEndpoint);
+        $this->assertStringContainsString("(float)\$cfCheck['payment_amount'], \$verifiedCurrency)", $verifyEndpoint);
     }
 
     public function testVerifyRazorpayWebhookSignature(): void

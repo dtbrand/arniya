@@ -1265,3 +1265,9 @@
 - The HMAC sandbox checked Cashfree timestamps with a `$`-anchored numeric pattern. PHP permits `$` to match just before a final newline, so an API caller could submit a timestamp with trailing newline data and receive a malformed generated header.
 - The sandbox now requires the numeric timestamp to end at the actual end of input. Added a regression that sends a timestamp with a trailing newline and requires a validation error.
 - Validation: Developer & API Admin suite (80/80), Shipping Admin suite (115/115), changed-file PHP syntax, Prettier, and `git diff --check`; no webhook or provider request was sent.
+
+## 532. Verify Cashfree API payment currency against the saved intent
+
+- The client-return verification path fetched Cashfree payment details and checked the amount, but ignored the provider's `payment_currency` and passed a hardcoded `INR` value into the capture commit. A non-INR provider response could therefore be recorded as an INR capture if its numeric amount matched.
+- Cashfree API verification now reads the currency from the saved intent, requires the provider response currency to match it, and passes the verified currency through capture reconciliation. Missing, malformed, whitespace-padded, or different currencies fail closed. Added helper regressions for valid INR, USD, missing, and malformed values.
+- Validation: PaymentManager PHPUnit (20 tests/134 assertions), Payment Admin suite (198/198), PHP syntax for changed files, Prettier, and `git diff --check`; provider calls used no live credentials.

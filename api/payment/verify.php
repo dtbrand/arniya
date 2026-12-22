@@ -262,15 +262,21 @@ try {
             }
             $verifiedPaymentId = (string)($cfCheck['cf_payment_id'] ?? $cfPaymentId);
             $verifiedOrderId = $cfOrderId !== '' ? $cfOrderId : (string)($cfCheck['cf_order_id'] ?? '');
-            $storedCaptureMatches = !empty($cfCheck['payment_amount']) && PaymentManager::verifyStoredCapture($orderNumber, 'cashfree', $verifiedOrderId, (float)$cfCheck['payment_amount'], 'INR');
-            $storedDuplicateMatches = $orderAlreadyPaid && !empty($cfCheck['payment_amount']) && PaymentManager::verifyStoredDuplicateCapture($orderNumber, 'cashfree', $verifiedOrderId, (float)$cfCheck['payment_amount'], 'INR');
+            $verifiedCurrency = strtoupper(trim((string)($cfCheck['payment_currency'] ?? '')));
+            if (!preg_match('/^[A-Z]{3}$/D', $verifiedCurrency)) {
+                http_response_code(409);
+                echo json_encode(['success' => false, 'error' => 'Cashfree payment currency could not be verified.']);
+                exit;
+            }
+            $storedCaptureMatches = !empty($cfCheck['payment_amount']) && PaymentManager::verifyStoredCapture($orderNumber, 'cashfree', $verifiedOrderId, (float)$cfCheck['payment_amount'], $verifiedCurrency);
+            $storedDuplicateMatches = $orderAlreadyPaid && !empty($cfCheck['payment_amount']) && PaymentManager::verifyStoredDuplicateCapture($orderNumber, 'cashfree', $verifiedOrderId, (float)$cfCheck['payment_amount'], $verifiedCurrency);
             if (!$storedCaptureMatches && !$storedDuplicateMatches) {
                 http_response_code(409);
                 echo json_encode(['success' => false, 'error' => 'Payment does not match the saved order.']);
                 exit;
             }
 
-            $captureCommit = PaymentManager::commitVerifiedCapture($orderNumber, 'cashfree', $verifiedOrderId, $verifiedPaymentId, (float)$cfCheck['payment_amount'], 'INR');
+            $captureCommit = PaymentManager::commitVerifiedCapture($orderNumber, 'cashfree', $verifiedOrderId, $verifiedPaymentId, (float)$cfCheck['payment_amount'], $verifiedCurrency);
             if (empty($captureCommit['success'])) {
                 http_response_code(503);
                 echo json_encode(['success' => false, 'error' => 'Verified payment could not be committed to the order. Please retry.']);

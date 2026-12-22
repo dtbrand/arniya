@@ -2377,3 +2377,9 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - The Developer HMAC sandbox validated Cashfree timestamps with a pattern whose `$` anchor can match before a final newline in PHP. That could produce a header sample containing extra timestamp data.
 - Timestamp validation now uses an absolute end anchor. The API regression confirms a trailing newline is rejected as an invalid timestamp.
 - Validation: Developer & API Admin suite (80/80), Shipping Admin suite (115/115), changed-file PHP syntax, Prettier, and `git diff --check`; no webhook or provider request was sent.
+
+## 354. Follow-up — verify Cashfree API payment currency against the saved intent
+
+- Client-return verification checked the provider payment amount but ignored its `payment_currency`, then committed the capture using a hardcoded `INR`. That could misrecord a matching-amount capture in a different currency as INR.
+- Verification now matches Cashfree's returned payment currency to the persisted intent and threads that verified value through capture reconciliation. Missing, malformed, padded, and different currencies are rejected.
+- Validation: PaymentManager PHPUnit (20 tests/134 assertions), Payment Admin suite (198/198), changed-file PHP syntax, Prettier, and `git diff --check`; no live provider requests were made.

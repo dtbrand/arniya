@@ -392,6 +392,18 @@ class PaymentManager
         ];
     }
 
+    /** Match a Cashfree API payment's reported currency to the saved payment intent. */
+    public static function cashfreePaymentCurrencyMatchesSavedIntent(array $payment, string $expectedCurrency): bool
+    {
+        $rawCurrency = $payment['payment_currency'] ?? null;
+        if (!is_string($rawCurrency) || trim($rawCurrency) !== $rawCurrency) return false;
+        $currency = strtoupper($rawCurrency);
+        $expected = strtoupper(trim($expectedCurrency));
+        return preg_match('/^[A-Z]{3}$/D', $currency) === 1
+            && preg_match('/^[A-Z]{3}$/D', $expected) === 1
+            && $currency === $expected;
+    }
+
     /**
      * Server-side verification of a Cashfree PG order payment via Cashfree /pg/orders/{order_id}/payments
      */
@@ -413,12 +425,13 @@ class PaymentManager
 
         $lookupOrderId = $cfOrderId;
         $expectedAmount = null;
+        $expectedCurrency = null;
         $db = Database::getConnection();
         if ($db) {
             try {
                 $stmt = $cfOrderId !== ''
-                    ? $db->prepare("SELECT gateway_order_id, amount FROM `payment_transactions` WHERE `order_number` = :ord AND `gateway` = 'cashfree' AND `gateway_order_id` = :gateway_order_id ORDER BY id DESC LIMIT 1")
-                    : $db->prepare("SELECT gateway_order_id, amount FROM `payment_transactions` WHERE `order_number` = :ord AND `gateway` = 'cashfree' ORDER BY id DESC LIMIT 1");
+                    ? $db->prepare("SELECT gateway_order_id, amount, currency FROM `payment_transactions` WHERE `order_number` = :ord AND `gateway` = 'cashfree' AND `gateway_order_id` = :gateway_order_id ORDER BY id DESC LIMIT 1")
+                    : $db->prepare("SELECT gateway_order_id, amount, currency FROM `payment_transactions` WHERE `order_number` = :ord AND `gateway` = 'cashfree' ORDER BY id DESC LIMIT 1");
                 $params = [':ord' => $orderNumber];
                 if ($cfOrderId !== '') $params[':gateway_order_id'] = $cfOrderId;
                 $stmt->execute($params);
@@ -428,6 +441,7 @@ class PaymentManager
                         $lookupOrderId = (string)$tx['gateway_order_id'];
                     }
                     $expectedAmount = (float)$tx['amount'];
+                    $expectedCurrency = strtoupper(trim((string)($tx['currency'] ?? '')));
                 }
             } catch (\Throwable $e) {}
         }
@@ -442,7 +456,7 @@ class PaymentManager
         if ($cfOrderId !== '' && $lookupOrderId !== $cfOrderId) {
             return ['success' => false, 'verified' => false, 'error' => 'Cashfree order does not match this saved order.'];
         }
-        if ($expectedAmount === null || $expectedAmount <= 0) {
+        if ($expectedAmount === null || $expectedAmount <= 0 || $expectedCurrency === '') {
             return ['success' => false, 'verified' => false, 'error' => 'No saved Cashfree payment attempt exists for this order.'];
         }
 
@@ -482,6 +496,14 @@ class PaymentManager
             $pid = (string)($p['cf_payment_id'] ?? '');
             $amt = (float)($p['payment_amount'] ?? 0);
             if ($status === 'SUCCESS' && ($cfPaymentId === '' || $pid === $cfPaymentId)) {
+                $currency = $p['payment_currency'] ?? null;
+                if (!is_string($currency) || !self::cashfreePaymentCurrencyMatchesSavedIntent($p, $expectedCurrency)) {
+                    return [
+                        'success' => false,
+                        'verified' => false,
+                        'error' => 'Cashfree payment currency does not match the saved order.'
+                    ];
+                }
                 if ((int)round($amt * 100) !== (int)round($expectedAmount * 100)) {
                     return [
                         'success'  => false,
@@ -489,8 +511,8 @@ class PaymentManager
                         'error'    => 'Cashfree payment amount mismatch.'
                     ];
                 }
-                if (!self::verifyStoredCapture($orderNumber, 'cashfree', $lookupOrderId, $amt, 'INR')
-                    && !self::verifyStoredDuplicateCapture($orderNumber, 'cashfree', $lookupOrderId, $amt, 'INR')) {
+                if (!self::verifyStoredCapture($orderNumber, 'cashfree', $lookupOrderId, $amt, $currency)
+                    && !self::verifyStoredDuplicateCapture($orderNumber, 'cashfree', $lookupOrderId, $amt, $currency)) {
                     return [
                         'success' => false,
                         'verified' => false,
@@ -502,6 +524,7 @@ class PaymentManager
                     'verified'      => true,
                     'cf_payment_id' => $pid ?: $cfPaymentId,
                     'payment_amount' => $amt,
+                    'payment_currency' => strtoupper(trim($currency)),
                     'cf_order_id'    => $lookupOrderId
                 ];
             }
