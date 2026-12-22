@@ -38,6 +38,7 @@ backups/
 storage/cron-locks/
 build/
 dist/
+DT_Brand_Deployment_*.zip
 temp_*
 *.tmp
 scratch/
