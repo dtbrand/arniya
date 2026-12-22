@@ -1,12 +1,12 @@
 # DT Brand’s & Jai Hanuman Tex — Master MRD, PRD, and Code Audit
 
-**Audit date:** 12 December 2026<br>
+**Audit date:** 12 December 2026; follow-up entries current through 23 December 2026<br>
 **Workspace reviewed:** `arniya` PHP/MySQL commerce project<br>
 **Status:** Local source audit completed; production integrations require credential rotation and a controlled staging/live verification window.
 
 ## 1. Executive summary
 
-This repository is a broad commerce and CRM application, not only a storefront. It contains retail and B2B portals, a large admin console, payment and shipping integrations, WhatsApp CRM, operational reports, 29 SQL migrations, and 81 API PHP files. The review counted 576 PHP files, 78 JavaScript files, 63 CSS files, 29 migration files, and 333 PHP files under `admin/`.
+This repository is a broad commerce and CRM application, not only a storefront. It contains retail and B2B portals, a large admin console, payment and shipping integrations, WhatsApp CRM, operational reports, 65 SQL migrations, and 88 API PHP files. The tracked-source inventory as of 23 December 2026 contains 681 PHP files, 98 JavaScript files, 64 CSS files, and 345 PHP files under `admin/` (plus 62 admin JavaScript and 53 admin CSS files).
 
 ### Work completed during this audit
 
@@ -28,7 +28,7 @@ This repository is a broad commerce and CRM application, not only a storefront. 
 
 ### Verification results
 
-- `php scripts/lint-all.php`: **576 PHP files, 0 syntax errors** (rerun after the latest admin hardening).
+- `php scripts/lint-all.php`: **681 project PHP files, 0 syntax errors** after excluding ignored generated build snapshots; the script previously scanned 2,250 files, including 1,569 generated copies under `build/`.
 - Standalone suite batch: **25 test scripts completed with no reported failures** (rerun after the latest admin hardening). The reports suite now has 145 passing assertions, including production demo/P&L suppression. This includes assertions around auth/security, API guards, customer management, orders, cart/stock, pricing, payments, shipping, marketing, reports, admin sections, and WhatsApp. These are local test runs; they do not prove third-party production credentials or provider webhooks are operational.
 - `tests/test_admin_suite_comprehensive.php`: **160 passed, 0 failed** after fixture and address-id fixes.
 - Python syntax compilation passed for the deployment helper and the three disabled remote patch/probe scripts.
@@ -132,7 +132,7 @@ Suggested launch KPIs: checkout completion rate; payment success and reconciliat
 
 ### 4.2 Admin module inventory
 
-`admin/` has 333 PHP files. Top-level modules present: assets, audit, catalogue, CMS, components, customers, dashboard, developer, integrations, inventory, login, marketing, media, notifications, orders, payments, pricing, products, reports, reviews, settings, shipping, system, users, and WhatsApp. Most large areas also have reusable components and module-specific JS/CSS. The existing broad page count makes a page-by-page interactive test matrix a release requirement.
+`admin/` has 345 PHP files, with 62 JavaScript files and 53 CSS files. Top-level modules present: assets, audit, catalogue, CMS, components, customers, dashboard, developer, integrations, inventory, login, marketing, media, notifications, orders, payments, pricing, products, reports, reviews, settings, shipping, system, users, and WhatsApp. Most large areas also have reusable components and module-specific JS/CSS. The existing broad page count makes a page-by-page interactive test matrix a release requirement.
 
 ### 4.3 API inventory by domain
 
@@ -206,7 +206,7 @@ Schema inputs include `database/schema.sql`, `database/arniya_master_production.
 
 ## 6. UI controls, forms, modals, and interaction audit plan
 
-The repository has 78 JS and 63 CSS files; source lint does not prove each button or modal works. Use the following acceptance checklist for every page/control:
+The tracked repository has 98 JS and 64 CSS files; source lint does not prove each button or modal works. Use the following acceptance checklist for every page/control:
 
 1. **Buttons and links:** each control has one clear action, correct destination/API, disabled/loading state, keyboard focus, accessible name, and error/success feedback. No dead `href="#"`, duplicate submit, unhandled promise, or misleading success toast.
 2. **Forms:** browser validation is convenience only; server validates all fields. Preserve entered values after recoverable errors; show field-level errors; enforce CSRF and role/ownership on writes.
@@ -2461,3 +2461,9 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - The failed-message console showed only the manager's default 100 rows, but used that page length as the queue total. Queues with more than 100 failed records were silently truncated, and the API offered no offset, total, or continuation metadata.
 - Added a filtered failed-record count, bounded 100-row admin pages, visible page totals and navigation, and API `total_count`, `offset`, `limit`, and `has_more` fields. Demo batch retry now describes the rows visible on the current page.
 - Validation: Notification Admin suite (104/104), Reports Admin suite (285/285), API security suite (397/397), changed-file PHP syntax, and `git diff --check` passed. A 205-row SQLite fixture verifies full coverage across three manager and API pages; no production notification data or providers were touched.
+
+## 368. Follow-up — exclude generated build snapshots from source lint
+
+- The local PHP lint crawler included the ignored `build/` packaging snapshots, scanning 2,250 PHP files instead of the 681 project PHP files. Those snapshots contributed 1,569 duplicate/generated PHP files and made a full local lint take about 151 seconds.
+- The linter now excludes the generated `build/` directory. The current source inventory and admin/API counts above were refreshed from tracked files; generated release artifacts remain covered by their dedicated package-safety checks.
+- Validation: full PHP lint after the exclusion (681 files, 0 syntax errors), admin route/API/layout audit (407 admin PHP/JS files and 88 APIs; no missing links or responsive signals), and `git diff --check` passed.

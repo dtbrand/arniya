@@ -8,6 +8,7 @@ declare(strict_types=1);
 $root = realpath(__DIR__ . '/..') ?: dirname(__DIR__);
 $excluded = [
     '.git',
+    'build',
     'node_modules',
     'vendor',
     'scratch',
