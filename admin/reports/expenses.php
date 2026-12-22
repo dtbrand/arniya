@@ -233,25 +233,20 @@ $ledgerAmountTotal = (float)($ledger['amount_total'] ?? 0);
         <?php include_once __DIR__ . '/../includes/adminfooter.php'; ?>
     </div>
 </div>
+<script src="/admin/reports/assets/js/expense-idempotency.js?v=<?= @filemtime(__DIR__ . '/assets/js/expense-idempotency.js') ?: '1.0.0' ?>"></script>
 <script>
 const expenseApi = '/api/expenses.php';
-function expenseRequestKey() {
-    const bytes = new Uint8Array(16);
-    crypto.getRandomValues(bytes);
-    return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
-}
-function stableExpenseRequestKey(form) {
-    if (!form.dataset.idempotencyKey) form.dataset.idempotencyKey = expenseRequestKey();
-    return form.dataset.idempotencyKey;
-}
 async function submitExpenseRequest(payload, button) {
     const actionButton = button || document.querySelector(payload.action === 'reverse' ? '.expenseReverseForm button[type="submit"]' : '#expenseCreateForm button[type="submit"]');
     const oldText = actionButton?.textContent || 'Save';
     if (actionButton) { actionButton.disabled = true; actionButton.textContent = 'Saving…'; }
     try {
+        const idempotencyKey = await window.DTExpenseIdempotency.stableExpenseRequestKey(payload);
+        payload.idempotency_key = idempotencyKey;
         const response = await fetch(expenseApi, {method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json','Accept':'application/json'}, body:JSON.stringify(payload)});
         const result = await response.json();
         if (!response.ok || !result.success) throw new Error(result.message || 'Expense request was not saved.');
+        window.DTExpenseIdempotency.clearExpenseRequestKey(payload, idempotencyKey);
         window.showToast?.(result.message || 'Expense ledger updated.', 'success');
         window.location.reload();
     } catch (error) {
@@ -263,12 +258,12 @@ document.getElementById('expenseCreateForm')?.addEventListener('submit', event =
     event.preventDefault();
     const form = event.currentTarget;
     const values = new FormData(form);
-    submitExpenseRequest({action:'create', csrf_token:form.dataset.csrf, idempotency_key:stableExpenseRequestKey(form), amount:String(values.get('amount') || ''), category:String(values.get('category') || ''), description:String(values.get('description') || '').trim(), incurred_on:String(values.get('incurred_on') || ''), vendor:String(values.get('vendor') || '').trim(), reference_text:String(values.get('reference_text') || '').trim()}, event.submitter || form.querySelector('button[type="submit"]'));
+    submitExpenseRequest({action:'create', csrf_token:form.dataset.csrf, amount:String(values.get('amount') || ''), category:String(values.get('category') || ''), description:String(values.get('description') || '').trim(), incurred_on:String(values.get('incurred_on') || ''), vendor:String(values.get('vendor') || '').trim(), reference_text:String(values.get('reference_text') || '').trim()}, event.submitter || form.querySelector('button[type="submit"]'));
 });
 document.querySelectorAll('.expenseReverseForm').forEach(form => form.addEventListener('submit', event => {
     event.preventDefault();
     const values = new FormData(form);
-    submitExpenseRequest({action:'reverse', csrf_token:form.dataset.csrf, idempotency_key:stableExpenseRequestKey(form), entry_id:form.dataset.entryId, reason:String(values.get('reason') || '').trim()}, event.submitter || form.querySelector('button[type="submit"]'));
+    submitExpenseRequest({action:'reverse', csrf_token:form.dataset.csrf, entry_id:form.dataset.entryId, reason:String(values.get('reason') || '').trim()}, event.submitter || form.querySelector('button[type="submit"]'));
 }));
 function downloadExpenseCsv() {
     const params = new URLSearchParams(new FormData(document.querySelector('.dt-expense-toolbar')));

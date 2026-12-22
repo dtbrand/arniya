@@ -2320,3 +2320,10 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - The endpoint rolls back failed capture settlement and marks the webhook event failed so the provider can retry, but prior endpoint coverage only exercised successful replay.
 - Added a real HTTP regression that forces one SQLite order-payment update to fail. The first signed delivery returns retryable HTTP 503 without retaining a capture; after removing the fixture fault, the same event is reclaimed and settles exactly once with a processed webhook record.
 - Validation: Cashfree webhook integration suite (8/8), PHP syntax check, and `git diff --check` pass. No production records or provider credentials were used.
+
+## 345. Follow-up — preserve expense idempotency keys across page reloads
+
+- The operating-expense form kept its retry key only in page memory. After a successful ledger commit with a lost HTTP response, a refresh generated a new key and could record a duplicate expense or reversal.
+- The form now stores only a random idempotency key and SHA-256 payload fingerprint in session storage, so matching retries after reload use the original key. Changed payloads rotate to a new key, successful responses clear the key, and unavailable secure storage fails closed before sending a mutation.
+- Added JavaScript regression tests for reload recovery, payload normalization and changes, reversal scoping, cleanup after confirmed success, and unavailable session storage.
+- Validation: expense idempotency JavaScript suite (4/4), operating-expense ledger suite, admin security suite, full JavaScript unit suite, PHP syntax, and `git diff --check` pass. No production ledger rows were changed.

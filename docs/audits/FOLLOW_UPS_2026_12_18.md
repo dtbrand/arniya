@@ -1208,3 +1208,10 @@
 - The endpoint is expected to roll back a capture transaction when order settlement fails, mark the webhook event failed, and allow Cashfree to retry the same signed event. Existing tests covered replay after success but did not exercise recovery after a durable processing failure.
 - Extended the isolated HTTP/SQLite regression to reject one order-payment update with a temporary trigger. It verifies the first delivery returns retryable HTTP 503 with no saved capture or paid order, the webhook event is marked failed, and the same signed event succeeds after the simulated fault is removed. It confirms one captured row and a processed event after retry.
 - Validation: Cashfree webhook integration suite (8/8), PHP syntax check, and `git diff --check` passed. The transient failure is confined to a disposable SQLite fixture; no live payment or production row was accessed.
+
+## 523. Preserve expense idempotency keys across page reloads
+
+- Expense create/reversal retries reused their key only while the current page remained open. If the server committed a ledger row but its response was lost and the administrator refreshed, the next submission generated a new key and could append the same financial entry again.
+- Expense requests now store a random retry key plus a SHA-256 fingerprint in tab-scoped session storage. Matching normalized payloads reuse the key after reload; changed payloads receive a new key; confirmed saves clear the saved request state. If secure fingerprinting or session storage is unavailable, the page sends no mutation.
+- Added JavaScript unit coverage for reload recovery, normalized payload matching, changed-payload rotation, per-entry reversal keys, confirmed-save cleanup, and storage failure. Updated the admin security assertion for the persistent helper.
+- Validation: expense idempotency JavaScript suite (4/4), operating-expense ledger suite, admin security suite, full JavaScript unit suite, PHP syntax, and `git diff --check` passed. Tests use in-memory session storage and local database fixtures only.
