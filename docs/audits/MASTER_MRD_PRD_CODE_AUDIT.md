@@ -2517,3 +2517,9 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - General Store Settings allowed admins to save `store_title` and `store_tagline`, but the storefront header displayed only the DT monogram image and never consumed either value.
 - Added a shared brand-settings loader and wired the desktop header to display the saved title and tagline beside the logo. The compact mobile header keeps the logo only, while its accessible label, image alt text, and hover title use the configured identity. Values are HTML-escaped before output and use documented defaults when saved fields are blank or unavailable.
 - Validation: settings schema/CSRF suite, PHP syntax checks, PHPStan, and `git diff --check`. Tests use local SQLite settings fixtures; no production settings were accessed or changed.
+
+## 377. Follow-up — apply the configured order prefix to new orders
+
+- General Store Settings exposed an order-number prefix, but `OrderManager` ignored it and generated every new order with a hardcoded `DT-ORD-` prefix.
+- New order IDs now read the saved prefix, validate it against a bounded alphanumeric/hyphen/underscore format, and append a random 16-character suffix. The settings API rejects unsafe prefixes, and the editor documents the accepted format. Existing orders and explicitly supplied order numbers are not rewritten.
+- Validation: Settings schema/CSRF suite (31/31), OrderManager PHPUnit suite, API security suite (399/399), PHP syntax, PHPStan, and `git diff --check`. Tests use local SQLite fixtures; no production order data was accessed or changed.

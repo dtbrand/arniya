@@ -200,6 +200,11 @@ class OrderManagerTest extends TestCase
                 updated_by TEXT DEFAULT 'Admin',
                 created_at TEXT
             );
+
+            CREATE TABLE settings (
+                key_name TEXT PRIMARY KEY,
+                value TEXT NOT NULL DEFAULT ''
+            );
         ");
 
         $this->sqlitePdo = $pdo;
@@ -232,6 +237,21 @@ class OrderManagerTest extends TestCase
         $this->assertEquals(2110.00, $order['pricing']['gst']);
         $this->assertEquals(44310.00, $order['pricing']['grand_total']);
         $this->assertStringContainsString('Namaste Radhika Textiles ji!', $order['whatsapp_notice']);
+    }
+
+    public function testNewOrdersUseTheConfiguredSafePrefix(): void
+    {
+        $pdo = $this->createSqliteDatabase();
+        $pdo->exec("INSERT INTO settings (key_name, value) VALUES ('order_prefix', 'CUSTOM-')");
+
+        $result = OrderManager::createOrder([
+            'customer_name' => 'Prefix Test Customer',
+            'customer_phone' => '9876543210',
+            'items' => []
+        ]);
+
+        $this->assertFalse($result['success']);
+        $this->assertMatchesRegularExpression('/^CUSTOM-[A-F0-9]{16}$/D', $result['order_number']);
     }
 
     public function testIdempotencyKeyCannotExceedTheDatabaseColumnWidth(): void
@@ -336,7 +356,6 @@ class OrderManagerTest extends TestCase
     public function testInMemorySqliteOrderCreationAndStockDecrement(): void
     {
         $pdo = $this->createSqliteDatabase();
-        $pdo->exec("CREATE TABLE settings (key_name TEXT PRIMARY KEY, value TEXT NOT NULL)");
         $pdo->prepare('INSERT INTO settings (key_name, value) VALUES (?, ?)')->execute(['tax_rate', '12.5']);
 
         // 1. Insert customer

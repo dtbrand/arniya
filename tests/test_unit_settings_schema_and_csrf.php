@@ -3,8 +3,10 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/_sqlite_compat.php';
 require_once __DIR__ . '/../src/StorefrontBrandSettings.php';
+require_once __DIR__ . '/../src/OrderNumberSettings.php';
 
 use DTBrand\StorefrontBrandSettings;
+use DTBrand\OrderNumberSettings;
 
 $checks = 0;
 $failed = 0;
@@ -25,6 +27,7 @@ $generalSettingsPage = (string)file_get_contents(__DIR__ . '/../admin/settings/g
 $shippingSettingsPage = (string)file_get_contents(__DIR__ . '/../admin/settings/shipping.php');
 $settingsShared = (string)file_get_contents(__DIR__ . '/../admin/settings/_shared.php');
 $storefrontHeader = (string)file_get_contents(__DIR__ . '/../includes/shophader.php');
+$orderManager = (string)file_get_contents(__DIR__ . '/../src/OrderManager.php');
 $cartManagerSource = (string)file_get_contents(__DIR__ . '/../src/CartManager.php');
 $assert(!str_contains($installer, "DROP TABLE IF EXISTS `settings`"), 'installer does not drop the persisted settings table');
 $assert(str_contains($installer, "CHANGE COLUMN `key` `key_name`"), 'installer upgrades the legacy settings key column in place');
@@ -41,6 +44,7 @@ $assert(str_contains($settingsApi, "dt_api_require_admin('change store settings'
 $assert(str_contains($settingsApi, "'company_gstin' => ''") && str_contains($settingsApi, "'company_address' => ''") && !str_contains($settingsApi, '24AAACV1234F1Z5'), 'settings mock response does not invent a legal tax ID or registered address');
 $assert(str_contains($companySettingsPage, "dt_set('company_gstin', '')") && str_contains($companySettingsPage, "dt_set('company_address', '')") && str_contains($companySettingsPage, "dt_set('company_state', '')"), 'company settings leave unverified legal identity fields blank');
 $assert(str_contains($generalSettingsPage, "dt_set('support_email', '')") && !str_contains($generalSettingsPage, 'admin@jaihanumantex.in'), 'general settings do not invent a support email address');
+$assert(str_contains($generalSettingsPage, 'maxlength="30"') && str_contains($generalSettingsPage, 'Order IDs use this prefix plus a unique suffix') && str_contains($settingsApi, "require_once __DIR__ . '/../src/OrderNumberSettings.php'") && str_contains($settingsApi, 'OrderNumberSettings::isValidPrefix') && str_contains($orderManager, 'OrderNumberSettings::generate($pdo)'), 'configured order prefix is validated and used by order creation');
 $assert(str_contains($storefrontHeader, 'StorefrontBrandSettings::load') && str_contains($storefrontHeader, '$shopHeaderBrandTitle') && str_contains($storefrontHeader, '$shopHeaderBrandTagline') && str_contains($storefrontHeader, 'ENT_QUOTES, \'UTF-8\''), 'store title and tagline are rendered from saved settings with HTML escaping');
 $assert(str_contains($storefrontHeader, '.header-brand-copy') && str_contains($storefrontHeader, 'display: none;'), 'storefront brand copy is hidden in the compact mobile header');
 $assert(str_contains($shippingSettingsPage, "dt_set('warehouse_address', '')") && str_contains($shippingSettingsPage, "dt_set('warehouse_pincode', '')") && !str_contains($shippingSettingsPage, "dt_set('warehouse_address', 'Ring Road Textile Market"), 'shipping settings do not invent the dispatch origin');
@@ -65,6 +69,11 @@ $assert($savedBrand === ['title' => 'Saved DT Brand', 'tagline' => 'Textile made
 $pdo->exec("UPDATE settings SET value='' WHERE key_name='store_tagline'");
 $brandWithBlankTagline = StorefrontBrandSettings::load($pdo, ['tagline' => 'Default brand tagline']);
 $assert($brandWithBlankTagline['title'] === 'Saved DT Brand' && $brandWithBlankTagline['tagline'] === 'Default brand tagline', 'blank brand fields fall back to the configured storefront defaults');
+$pdo->exec("INSERT INTO settings (key_name, value) VALUES ('order_prefix', 'CUSTOM-')");
+$customOrderNumber = OrderNumberSettings::generate($pdo);
+$assert(preg_match('/^CUSTOM-[A-F0-9]{16}$/D', $customOrderNumber) === 1, 'new order numbers use the saved prefix with a unique random suffix');
+$pdo->exec("UPDATE settings SET value='../unsafe' WHERE key_name='order_prefix'");
+$assert(OrderNumberSettings::loadPrefix($pdo) === OrderNumberSettings::DEFAULT_PREFIX, 'invalid saved order prefixes fall back to the safe default');
 
 echo "{$checks} checks, {$failed} failures\n";
 exit($failed === 0 ? 0 : 1);

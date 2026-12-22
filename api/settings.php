@@ -34,6 +34,7 @@ if (!in_array($method, ['GET', 'POST'], true)) {
 }
 
 require_once __DIR__ . '/../src/Database.php';
+require_once __DIR__ . '/../src/OrderNumberSettings.php';
 require_once __DIR__ . '/_guard.php';
 
 use DTBrand\Database;
@@ -133,6 +134,17 @@ if ($method === 'POST') {
             http_response_code(400);
             echo json_encode(['success' => false, 'message' => 'A settings value is too long.']);
             exit;
+        }
+        if ($key === 'order_prefix') {
+            $value = trim($value);
+            if ($value !== '' && \DTBrand\OrderNumberSettings::isValidPrefix($value) === false) {
+                http_response_code(400);
+                echo json_encode([
+                    'success' => false,
+                    'message' => 'Order prefix must use 1–30 letters, numbers, hyphens, or underscores and start with a letter or number.'
+                ]);
+                exit;
+            }
         }
         if (in_array($key, $cmsSettingsEditorKeys, true)) {
             $containsCmsSettings = true;

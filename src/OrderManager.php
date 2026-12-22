@@ -6,6 +6,7 @@ require_once __DIR__ . '/Database.php';
 require_once __DIR__ . '/PricingCalculator.php';
 require_once __DIR__ . '/PaymentManager.php';
 require_once __DIR__ . '/PhoneNumber.php';
+require_once __DIR__ . '/OrderNumberSettings.php';
 
 /**
  * OrderManager — Multi-Channel Order Processing, Stock Management & Fulfillment Engine
@@ -291,7 +292,11 @@ class OrderManager
      */
     public static function createOrder(array $orderData): array
     {
-        $orderNumber = !empty($orderData['order_number']) ? trim((string)$orderData['order_number']) : ('DT-ORD-' . strtoupper(substr(uniqid(), -6)));
+        $pdo = Database::getConnection();
+        $liveDb = ($pdo !== null && !Database::isMockMode());
+        $orderNumber = !empty($orderData['order_number'])
+            ? trim((string)$orderData['order_number'])
+            : OrderNumberSettings::generate($pdo);
         $items = $orderData['items'] ?? [];
         $idempotencyKey = trim((string)($orderData['idempotency_key'] ?? ''));
         if (strlen($idempotencyKey) > 64) {
@@ -305,10 +310,6 @@ class OrderManager
                 'message' => 'The idempotency key must not exceed 64 characters.',
             ];
         }
-
-        $pdo = Database::getConnection();
-        $liveDb = ($pdo !== null && !Database::isMockMode());
-
         // This cache only models idempotency when no durable database exists.
         // A live request must always compare against the persisted order and
         // its line items, even when it repeats a key in the same PHP process.

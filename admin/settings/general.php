@@ -84,7 +84,8 @@ echo dt_set_save_button(); ?>
                     </div>
                     <div class="adm-form-group">
                         <label class="adm-form-label">Order Number Prefix</label>
-                        <input type="text" class="adm-form-input" id="dtSet-order_prefix" value="<?= htmlspecialchars(dt_set('order_prefix', 'DT-ORD-')) ?>">
+                        <input type="text" class="adm-form-input" id="dtSet-order_prefix" maxlength="30" value="<?= htmlspecialchars(dt_set('order_prefix', 'DT-ORD-')) ?>" aria-describedby="orderPrefixHelp">
+                        <small id="orderPrefixHelp" style="display:block; margin-top:5px; color:#64748B; font-size:11px;">Order IDs use this prefix plus a unique suffix. Use 1–30 letters, numbers, hyphens, or underscores.</small>
                     </div>
                     <div class="adm-form-group">
                         <label class="adm-form-label">Currency &amp; Timezone</label>
