@@ -11,8 +11,10 @@ require_once $__dtg;
  * labels.php — Internal shipment address sheet (not a carrier label)
  */
 require_once __DIR__ . '/../../src/Database.php';
+require_once __DIR__ . '/../../src/DispatchOriginSettings.php';
 
 use DTBrand\Database;
+use DTBrand\DispatchOriginSettings;
 
 $page_title = "Shipping Labels & Dispatch Manifest Studio";
 $active_nav = "shipping";
@@ -64,10 +66,16 @@ $isCod = $payMethod !== '' && (stripos($payMethod, 'cod') !== false || stripos($
 
 preg_match('/\b\d{6}\b/', $shippingAddress, $pinMatch);
 $pincode = $pinMatch[0] ?? 'Not recorded';
-$sellerName = trim((string)(getenv('BUSINESS_NAME') ?: '')) ?: 'Not recorded';
-$sellerAddress = trim((string)(getenv('BUSINESS_ADDRESS') ?: '')) ?: 'Not recorded';
-$sellerGstin = trim((string)(getenv('BUSINESS_GSTIN') ?: '')) ?: 'Not recorded';
-$sellerPhone = trim((string)(getenv('BUSINESS_PHONE') ?: '')) ?: 'Not recorded';
+$dispatchOrigin = DispatchOriginSettings::load(Database::isMockMode() ? null : $pdo, [
+    'name' => getenv('BUSINESS_NAME') ?: '',
+    'address' => getenv('BUSINESS_ADDRESS') ?: '',
+    'gstin' => getenv('BUSINESS_GSTIN') ?: '',
+    'phone' => getenv('BUSINESS_PHONE') ?: ''
+]);
+$sellerName = $dispatchOrigin['name'];
+$sellerAddress = $dispatchOrigin['address'];
+$sellerGstin = $dispatchOrigin['gstin'];
+$sellerPhone = $dispatchOrigin['phone'];
 
 $rupeeSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px; display:inline-block;"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"></path></svg>';
 ?>

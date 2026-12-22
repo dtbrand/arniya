@@ -70,6 +70,7 @@ echo dt_set_save_button(); ?>
                     <div class="adm-form-group full" style="grid-column:1/-1;">
                         <label class="adm-form-label">Warehouse Depot Address *</label>
                         <input type="text" class="adm-form-input" id="dtSet-warehouse_address" required placeholder="Enter the dispatch origin address" value="<?= htmlspecialchars(dt_set('warehouse_address', '')) ?>">
+                        <small style="display:block; margin-top:5px; color:#64748B;">Used as the shipper return address on internal shipment sheets. The environment address is used only when no saved address is available.</small>
                     </div>
                     <div class="adm-form-group">
                         <label class="adm-form-label">City</label>

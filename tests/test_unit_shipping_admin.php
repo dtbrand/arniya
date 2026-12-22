@@ -4,9 +4,10 @@
  * DT Brand's & Jai Hanuman Tex — Surat Logistics Depot
  */
 
-require_once __DIR__ . '/../src/Database.php';
+require_once __DIR__ . '/../src/DispatchOriginSettings.php';
+require_once __DIR__ . '/_sqlite_compat.php';
 
-use DTBrand\Database;
+use DTBrand\DispatchOriginSettings;
 
 $testsPassed = 0;
 $testsFailed = 0;
@@ -152,6 +153,44 @@ dt_assert("methods.php marks carrier test action unavailable without a live conn
 echo "\n4. Testing Internal Address Sheet Data Integrity...\n";
 
 $labelsContent = file_get_contents(__DIR__ . '/../admin/shipping/labels.php');
+dt_assert("labels.php renders the saved dispatch origin through the shared settings loader",
+    strpos($labelsContent, 'DispatchOriginSettings::load') !== false
+        && strpos($labelsContent, 'htmlspecialchars($sellerAddress, ENT_QUOTES, \'UTF-8\')') !== false
+);
+$dispatchSettingsPdo = dt_test_sqlite_pdo();
+$dispatchSettingsPdo->exec('CREATE TABLE settings (key_name TEXT PRIMARY KEY, value TEXT)');
+$dispatchSettingsPdo->exec("INSERT INTO settings (key_name, value) VALUES
+    ('warehouse_address', 'Unit 8, Textile Market'),
+    ('warehouse_city', 'Surat'),
+    ('warehouse_state', 'Gujarat'),
+    ('warehouse_pincode', '395002')");
+$dispatchOrigin = DispatchOriginSettings::load($dispatchSettingsPdo, [
+    'name' => 'DT Brands',
+    'address' => 'Environment fallback address',
+    'gstin' => 'Not configured',
+    'phone' => 'Not configured'
+]);
+dt_assert('Saved dispatch address, city, state, and valid PIN are used on the address sheet',
+    $dispatchOrigin['address'] === "Unit 8, Textile Market\nSurat, Gujarat\nPIN: 395002"
+);
+$dispatchSettingsPdo->exec('DELETE FROM settings');
+$dispatchSettingsPdo->exec("INSERT INTO settings (key_name, value) VALUES
+    ('warehouse_city', 'Surat'),
+    ('warehouse_pincode', '395002')");
+$environmentDispatchOrigin = DispatchOriginSettings::load($dispatchSettingsPdo, [
+    'address' => 'Environment fallback address'
+]);
+dt_assert('Environment dispatch address remains the fallback until a saved warehouse street address exists',
+    $environmentDispatchOrigin['address'] === 'Environment fallback address'
+);
+$dispatchSettingsPdo->exec('DELETE FROM settings');
+$dispatchSettingsPdo->exec("INSERT INTO settings (key_name, value) VALUES
+    ('warehouse_address', 'Unit 8, Textile Market'),
+    ('warehouse_pincode', '012345')");
+$invalidPinDispatchOrigin = DispatchOriginSettings::load($dispatchSettingsPdo);
+dt_assert('An invalid saved PIN is omitted from the printed dispatch address',
+    $invalidPinDispatchOrigin['address'] === 'Unit 8, Textile Market'
+);
 dt_assert("labels.php identifies an internal sheet, not a carrier label",
     strpos($labelsContent, 'NOT A CARRIER LABEL') !== false
 );
