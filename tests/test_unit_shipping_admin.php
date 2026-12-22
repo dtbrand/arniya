@@ -436,12 +436,12 @@ dt_assert("Shared ledger reader normalizes migrated legacy provider, payload, ev
 );
 $developerWebhookUi = file_get_contents(__DIR__ . '/../admin/developer/webhooks.php');
 $developerApiSource = file_get_contents(__DIR__ . '/../api/developer.php');
-dt_assert("HMAC sandbox has no baked-in signing secret and rejects empty secret submissions",
+dt_assert("HMAC sandbox has no baked-in signing secret and strictly validates Cashfree timestamps",
     strpos($developerWebhookUi, 'type="password" id="hmacSecret"') !== false
         && strpos($developerWebhookUi, 'dtbrand_webhook_secret_key_2026') === false
         && strpos($developerApiSource, "\$secret = \$readDeveloperText(\$_POST, 'secret', '', 1024);") !== false
         && strpos($developerApiSource, 'Enter a test signing secret.') !== false
-        && strpos($developerApiSource, "preg_match('/^[0-9]{1,20}$/', \$timestamp)") !== false
+        && strpos($developerApiSource, "preg_match('/^[0-9]{1,20}$/D', \$timestamp)") !== false
         && strpos($developerApiSource, "\$_POST['secret'] ?? 'test_secret_123'") === false
 );
 dt_assert("Developer webhook ledger recognizes processed carrier callbacks and exposes carrier filters",

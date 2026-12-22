@@ -2376,4 +2376,4 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 
 - The Developer HMAC sandbox validated Cashfree timestamps with a pattern whose `$` anchor can match before a final newline in PHP. That could produce a header sample containing extra timestamp data.
 - Timestamp validation now uses an absolute end anchor. The API regression confirms a trailing newline is rejected as an invalid timestamp.
-- Validation: Developer & API Admin suite (80/80), changed-file PHP syntax, Prettier, and `git diff --check`; no webhook or provider request was sent.
+- Validation: Developer & API Admin suite (80/80), Shipping Admin suite (115/115), changed-file PHP syntax, Prettier, and `git diff --check`; no webhook or provider request was sent.

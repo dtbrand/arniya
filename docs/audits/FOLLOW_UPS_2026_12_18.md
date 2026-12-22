@@ -1264,4 +1264,4 @@
 
 - The HMAC sandbox checked Cashfree timestamps with a `$`-anchored numeric pattern. PHP permits `$` to match just before a final newline, so an API caller could submit a timestamp with trailing newline data and receive a malformed generated header.
 - The sandbox now requires the numeric timestamp to end at the actual end of input. Added a regression that sends a timestamp with a trailing newline and requires a validation error.
-- Validation: Developer & API Admin suite (80/80), changed-file PHP syntax, Prettier, and `git diff --check`; no webhook or provider request was sent.
+- Validation: Developer & API Admin suite (80/80), Shipping Admin suite (115/115), changed-file PHP syntax, Prettier, and `git diff --check`; no webhook or provider request was sent.
