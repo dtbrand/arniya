@@ -17,6 +17,11 @@ $isHomePage = (
     (isset($isHome) && $isHome === true) || 
     (isset($isHomePage) && $isHomePage === true)
 );
+require_once __DIR__ . '/../src/Database.php';
+require_once __DIR__ . '/../src/StorefrontBrandSettings.php';
+$shopHeaderBrand = \DTBrand\StorefrontBrandSettings::load(\DTBrand\Database::getConnection());
+$shopHeaderBrandTitle = htmlspecialchars($shopHeaderBrand['title'], ENT_QUOTES, 'UTF-8');
+$shopHeaderBrandTagline = htmlspecialchars($shopHeaderBrand['tagline'], ENT_QUOTES, 'UTF-8');
 ?>
 <style>
 /* ── Shop Header ─────────────────────────────────────────── */
@@ -370,6 +375,32 @@ $isHomePage = (
     letter-spacing: 0.24em;
     text-transform: uppercase;
     margin-top: 2px;
+}
+.header-brand-copy {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-width: 0;
+    max-width: 205px;
+    margin-left: 9px;
+}
+.header-brand-copy .header-brand-name {
+    overflow: hidden;
+    color: #111827;
+    font-size: 0.94rem;
+    letter-spacing: 0.025em;
+    line-height: 1.2;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.header-brand-copy .header-brand-tagline {
+    overflow: hidden;
+    color: #64748B;
+    font-size: 0.55rem;
+    letter-spacing: 0.07em;
+    line-height: 1.35;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 /* ── Center: Amazon-Style Always Open Search Bar (Desktop) ── */
@@ -1276,6 +1307,9 @@ body.mobile-search-open #mobileBottomBar {
         max-width: 135px !important;
         object-fit: contain;
     }
+    .header-brand-copy {
+        display: none;
+    }
     .shop-back-btn {
         padding: 4px 9px;
         font-size: 0.70rem;
@@ -1399,8 +1433,12 @@ body.mobile-search-open #mobileBottomBar {
             </a>
             <?php endif; ?>
 
-            <a href="/" class="header-brand-link" style="display:inline-flex; align-items:center; text-decoration:none;">
-                <img src="/assets/images/logo.png" onerror="this.onerror=null; this.src='/assets/images/no-image.svg';" alt="DT Brand's Ethnic Luxury" class="header-brand-real-logo" style="height:34px; width:auto; max-width:160px; object-fit:contain;">
+            <a href="/" class="header-brand-link" style="display:inline-flex; align-items:center; text-decoration:none;" aria-label="<?= $shopHeaderBrandTitle ?> — <?= $shopHeaderBrandTagline ?>" title="<?= $shopHeaderBrandTitle ?> — <?= $shopHeaderBrandTagline ?>">
+                <img src="/assets/images/logo.png" onerror="this.onerror=null; this.src='/assets/images/no-image.svg';" alt="<?= $shopHeaderBrandTitle ?>" class="header-brand-real-logo" style="height:34px; width:auto; max-width:160px; object-fit:contain;">
+                <span class="header-brand-copy" aria-hidden="true">
+                    <span class="header-brand-name"><?= $shopHeaderBrandTitle ?></span>
+                    <span class="header-brand-tagline"><?= $shopHeaderBrandTagline ?></span>
+                </span>
             </a>
         </div>
 

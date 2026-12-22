@@ -2511,3 +2511,9 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - Company & Legal Profile settings were saved, but the printable order summary hard-coded “GSTIN: Not recorded” and fixed support contact details. Saved legal name, GSTIN, address, and support contacts therefore did not appear on the document.
 - Added a shared company-profile loader that prefers saved settings and uses environment values only when the setting row is absent; explicitly cleared fields stay “Not recorded.” The summary now displays escaped legal identity, registered address, GSTIN, and saved support contacts while retaining an explicit “not a tax invoice” label. PAN is not included in the printout. Company Settings now describes this current use without claiming statutory invoice generation.
 - Validation: order-status/document regression suite, Shipping Admin suite (121/121), PHP syntax checks, PHPStan, PHP CS Fixer on the new service, and `git diff --check` passed. Tests used local SQLite fixtures only.
+
+## 376. Follow-up — render the saved store identity in the storefront header
+
+- General Store Settings allowed admins to save `store_title` and `store_tagline`, but the storefront header displayed only the DT monogram image and never consumed either value.
+- Added a shared brand-settings loader and wired the desktop header to display the saved title and tagline beside the logo. The compact mobile header keeps the logo only, while its accessible label, image alt text, and hover title use the configured identity. Values are HTML-escaped before output and use documented defaults when saved fields are blank or unavailable.
+- Validation: settings schema/CSRF suite, PHP syntax checks, PHPStan, and `git diff --check`. Tests use local SQLite settings fixtures; no production settings were accessed or changed.
