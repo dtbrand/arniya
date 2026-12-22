@@ -24,7 +24,7 @@ $contactSettings = [];
 $contactSettingsReadStatus = 'unavailable';
 try {
     if (Database::getConnection() !== null && !Database::isMockMode()) {
-        foreach (Database::query('SELECT key_name, `value` FROM settings WHERE key_name LIKE "contact_%" OR key_name = "whatsapp_number"') as $r) {
+        foreach (Database::query('SELECT key_name, `value` FROM settings WHERE key_name LIKE "contact_%" OR key_name IN ("whatsapp_number", "support_email")') as $r) {
             $contactSettings[$r['key_name']] = (string)$r['value'];
         }
         $contactSettingsReadStatus = 'database';
@@ -43,9 +43,17 @@ function getContactVal(string $k, string $def, array $settings): string {
 }
 
 $showroomAddress = getContactVal('contact_showroom_address', '', $contactSettings);
-$whatsappHotline = PublicContactSettings::resolveWhatsApp($contactSettings)['display'];
+$whatsappOverride = PublicContactSettings::resolveWhatsAppOverride($contactSettings);
+$defaultWhatsApp = PublicContactSettings::resolveWhatsApp([
+    'whatsapp_number' => $contactSettings['whatsapp_number'] ?? ''
+])['display'];
 $wholesaleLine = getContactVal('contact_wholesale_line', '', $contactSettings);
-$supportEmail = getContactVal('contact_support_email', '', $contactSettings);
+$supportEmailOverride = PublicContactSettings::resolveSupportEmail([
+    'contact_support_email' => $contactSettings['contact_support_email'] ?? ''
+]);
+$defaultSupportEmail = PublicContactSettings::resolveSupportEmail([
+    'support_email' => $contactSettings['support_email'] ?? ''
+]);
 $wholesaleEmail = getContactVal('contact_wholesale_email', '', $contactSettings);
 $businessHours = getContactVal('contact_business_hours', '', $contactSettings);
 $gstin = getContactVal('contact_gstin', '', $contactSettings);
@@ -106,8 +114,9 @@ $gstin = getContactVal('contact_gstin', '', $contactSettings);
                         </div>
 
                         <div>
-                            <label style="font-size:0.75rem; font-weight:700; color:#181512; display:block; margin-bottom:4px;">Official WhatsApp Concierge Hotline (overrides General default) *</label>
-                            <input type="text" id="contact_whatsapp_hotline" name="contact_whatsapp_hotline" value="<?php echo htmlspecialchars($whatsappHotline); ?>" required <?= $contactCanEdit ? '' : 'disabled aria-disabled="true"' ?> style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; padding:0 12px; font-weight:700; box-sizing:border-box;">
+                            <label style="font-size:0.75rem; font-weight:700; color:#181512; display:block; margin-bottom:4px;">Official WhatsApp Concierge Hotline (overrides General default)</label>
+                            <input type="tel" id="contact_whatsapp_hotline" name="contact_whatsapp_hotline" value="<?php echo htmlspecialchars($whatsappOverride, ENT_QUOTES, 'UTF-8'); ?>" placeholder="Uses General default" aria-describedby="contactWhatsAppDefaultHelp" <?= $contactCanEdit ? '' : 'disabled aria-disabled="true"' ?> style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; padding:0 12px; font-weight:700; box-sizing:border-box;">
+                            <small id="contactWhatsAppDefaultHelp" style="display:block; margin-top:5px; color:#64748B; font-size:11px;">Leave blank to use the General WhatsApp number: <?= htmlspecialchars($defaultWhatsApp, ENT_QUOTES, 'UTF-8') ?>.</small>
                         </div>
 
                         <div>
@@ -116,8 +125,9 @@ $gstin = getContactVal('contact_gstin', '', $contactSettings);
                         </div>
 
                         <div>
-                            <label style="font-size:0.75rem; font-weight:700; color:#181512; display:block; margin-bottom:4px;">Support Email Address *</label>
-                            <input type="email" id="contact_support_email" name="contact_support_email" value="<?php echo htmlspecialchars($supportEmail); ?>" placeholder="Not recorded" <?= $contactCanEdit ? '' : 'disabled aria-disabled="true"' ?> style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; padding:0 12px; font-weight:600; box-sizing:border-box;">
+                            <label style="font-size:0.75rem; font-weight:700; color:#181512; display:block; margin-bottom:4px;">Contact Support Email (overrides General default)</label>
+                            <input type="email" id="contact_support_email" name="contact_support_email" value="<?php echo htmlspecialchars($supportEmailOverride, ENT_QUOTES, 'UTF-8'); ?>" placeholder="<?= $defaultSupportEmail !== '' ? 'Uses General default' : 'Not recorded' ?>" aria-describedby="contactSupportEmailDefaultHelp" <?= $contactCanEdit ? '' : 'disabled aria-disabled="true"' ?> style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; padding:0 12px; font-weight:600; box-sizing:border-box;">
+                            <small id="contactSupportEmailDefaultHelp" style="display:block; margin-top:5px; color:#64748B; font-size:11px;">Leave blank to use the General support email<?= $defaultSupportEmail !== '' ? ': ' . htmlspecialchars($defaultSupportEmail, ENT_QUOTES, 'UTF-8') : '' ?>.</small>
                         </div>
 
                         <div>

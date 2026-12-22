@@ -13,12 +13,15 @@ final class PublicContactSettings
      */
     public static function resolveWhatsApp(array $settings, string $fallback = '+91 70463 63528'): array
     {
-        foreach (['contact_whatsapp_hotline', 'whatsapp_number'] as $key) {
-            $candidate = self::plainText($settings[$key] ?? '');
-            $digits = preg_replace('/[^0-9]/', '', $candidate) ?? '';
-            if ($digits !== '') {
-                return ['display' => $candidate, 'target' => $digits];
-            }
+        $override = self::resolveWhatsAppOverride($settings);
+        if ($override !== '') {
+            return ['display' => $override, 'target' => preg_replace('/[^0-9]/', '', $override) ?? ''];
+        }
+
+        $candidate = self::plainText($settings['whatsapp_number'] ?? '');
+        $digits = preg_replace('/[^0-9]/', '', $candidate) ?? '';
+        if ($digits !== '') {
+            return ['display' => $candidate, 'target' => $digits];
         }
 
         $fallback = self::plainText($fallback);
@@ -29,6 +32,28 @@ final class PublicContactSettings
         }
 
         return ['display' => $fallback, 'target' => $fallbackDigits];
+    }
+
+    /** @param array<string, mixed> $settings */
+    public static function resolveWhatsAppOverride(array $settings): string
+    {
+        $candidate = self::plainText($settings['contact_whatsapp_hotline'] ?? '');
+        $digits = preg_replace('/[^0-9]/', '', $candidate) ?? '';
+        return $digits !== '' ? $candidate : '';
+    }
+
+    /** @param array<string, mixed> $settings */
+    public static function resolveSupportEmail(array $settings, string $fallback = ''): string
+    {
+        foreach (['contact_support_email', 'support_email'] as $key) {
+            $candidate = self::plainText($settings[$key] ?? '');
+            if ($candidate !== '' && filter_var($candidate, FILTER_VALIDATE_EMAIL) !== false) {
+                return $candidate;
+            }
+        }
+
+        $fallback = self::plainText($fallback);
+        return $fallback !== '' && filter_var($fallback, FILTER_VALIDATE_EMAIL) !== false ? $fallback : '';
     }
 
     private static function plainText(mixed $value): string

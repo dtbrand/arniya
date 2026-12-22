@@ -56,10 +56,13 @@ $assert(str_contains($settingsApi, "dt_api_require_admin('change store settings'
 $assert(str_contains($settingsApi, "'company_gstin' => ''") && str_contains($settingsApi, "'company_address' => ''") && !str_contains($settingsApi, '24AAACV1234F1Z5'), 'settings mock response does not invent a legal tax ID or registered address');
 $assert(str_contains($companySettingsPage, "dt_set('company_gstin', '')") && str_contains($companySettingsPage, "dt_set('company_address', '')") && str_contains($companySettingsPage, "dt_set('company_state', '')"), 'company settings leave unverified legal identity fields blank');
 $assert(str_contains($generalSettingsPage, "dt_set('support_email', '')") && !str_contains($generalSettingsPage, 'admin@jaihanumantex.in'), 'general settings do not invent a support email address');
+$assert(str_contains($generalSettingsPage, 'defaultSupportEmailHelp') && str_contains($contactEditor, 'overrides General default'), 'general support email is documented as the public fallback for the Contact CMS override');
 $assert(str_contains($generalSettingsPage, 'maxlength="30"') && str_contains($generalSettingsPage, 'Order IDs use this prefix plus a unique suffix') && str_contains($settingsApi, "require_once __DIR__ . '/../src/OrderNumberSettings.php'") && str_contains($settingsApi, 'OrderNumberSettings::isValidPrefix') && str_contains($orderManager, 'OrderNumberSettings::generate($pdo)'), 'configured order prefix is validated and used by order creation');
 $assert(str_contains($generalSettingsPage, "dt_set('store_title', dt_set('site_name'") && str_contains($adminDashboard, "\$admSettings['store_title'] ?? (\$admSettings['site_name'] ?? '')"), 'general and dashboard editors prefer the canonical store title with a legacy fallback');
 $assert(str_contains($generalSettingsPage, "'whatsapp_number'") && str_contains($generalSettingsPage, 'id="dtSet-whatsapp_number"') && str_contains($contactEditor, 'overrides General default'), 'general WhatsApp fallback is editable and the specific Contact CMS override is documented');
 $assert(str_contains($contactPage, 'PublicContactSettings::resolveWhatsApp') && str_contains($aboutPage, 'PublicContactSettings::resolveWhatsApp') && str_contains($shippingPage, 'PublicContactSettings::resolveWhatsApp') && str_contains($footerPartial, 'PublicContactSettings::resolveWhatsApp'), 'contact, about, shipping, and footer links share the configured WhatsApp fallback');
+$assert(str_contains($contactPage, 'PublicContactSettings::resolveSupportEmail') && str_contains($footerPartial, 'PublicContactSettings::resolveSupportEmail') && str_contains($contactEditor, 'PublicContactSettings::resolveSupportEmail'), 'public Contact, footer, and CMS editor share the saved support email fallback');
+$assert(str_contains($contactEditor, 'PublicContactSettings::resolveWhatsAppOverride') && str_contains($contactEditor, 'Leave blank to use the General WhatsApp number') && str_contains($contactEditor, 'Leave blank to use the General support email'), 'blank CMS contact overrides remain blank so General defaults stay dynamically linked');
 $assert(str_contains($homePage, "og:site_name\" content=\"<?= htmlspecialchars(\$storefrontBrand['title']") && str_contains($shopPage, "og:site_name\" content=\"<?= htmlspecialchars(\$storefrontBrand['title']") && str_contains($productPage, "og:site_name\" content=\"<?= htmlspecialchars(\$storefrontBrand['title']"), 'homepage, shop, and product social metadata use the saved escaped store name');
 $assert(str_contains($storefrontHeader, 'StorefrontBrandSettings::load') && str_contains($storefrontHeader, '$shopHeaderBrandTitle') && str_contains($storefrontHeader, '$shopHeaderBrandTagline') && str_contains($storefrontHeader, 'ENT_QUOTES, \'UTF-8\''), 'store title and tagline are rendered from saved settings with HTML escaping');
 $assert(str_contains($storefrontHeader, '.header-brand-copy') && str_contains($storefrontHeader, 'display: none;'), 'storefront brand copy is hidden in the compact mobile header');
@@ -97,6 +100,22 @@ $defaultWhatsApp = PublicContactSettings::resolveWhatsApp([
     'whatsapp_number' => '+91 70000 22222'
 ]);
 $assert($specificWhatsApp['target'] === '917000011111' && $defaultWhatsApp['target'] === '917000022222', 'specific contact hotline overrides the saved general WhatsApp fallback');
+$whatsappOverride = PublicContactSettings::resolveWhatsAppOverride(['contact_whatsapp_hotline' => '+91 70000 11111']);
+$noWhatsAppOverride = PublicContactSettings::resolveWhatsAppOverride(['contact_whatsapp_hotline' => '']);
+$assert($whatsappOverride === '+91 70000 11111' && $noWhatsAppOverride === '', 'CMS WhatsApp editor can preserve an empty override and keep the General default active');
+$specificSupportEmail = PublicContactSettings::resolveSupportEmail([
+    'contact_support_email' => 'contact@example.in',
+    'support_email' => 'general@example.in'
+]);
+$defaultSupportEmail = PublicContactSettings::resolveSupportEmail([
+    'contact_support_email' => '',
+    'support_email' => 'general@example.in'
+]);
+$invalidOverrideSupportEmail = PublicContactSettings::resolveSupportEmail([
+    'contact_support_email' => 'invalid email',
+    'support_email' => 'general@example.in'
+]);
+$assert($specificSupportEmail === 'contact@example.in' && $defaultSupportEmail === 'general@example.in' && $invalidOverrideSupportEmail === 'general@example.in', 'valid Contact CMS email overrides General email and invalid override falls back safely');
 $pdo->exec("INSERT INTO settings (key_name, value) VALUES ('order_prefix', 'CUSTOM-')");
 $customOrderNumber = OrderNumberSettings::generate($pdo);
 $assert(preg_match('/^CUSTOM-[A-F0-9]{16}$/D', $customOrderNumber) === 1, 'new order numbers use the saved prefix with a unique random suffix');

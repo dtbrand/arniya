@@ -1568,6 +1568,31 @@ run_test("Sec55.4m2a: Store and CMS setting writes require their own RBAC grants
         && (int)($mixed['inspect'][0]['total'] ?? -1) === 0;
 });
 
+run_test("Sec55.4m2b: Store and public CMS email settings reject malformed addresses", function() {
+    $csrf = 'settings-email-validation-csrf';
+    $session = [
+        'admin_logged_in' => true,
+        'admin_user' => ['id' => 1, 'role' => 'super_admin'],
+        'csrf_token' => $csrf,
+    ];
+    $schema = [
+        'CREATE TABLE settings (id INTEGER PRIMARY KEY AUTOINCREMENT, key_name TEXT UNIQUE NOT NULL, value TEXT, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)',
+    ];
+    $general = invoke_endpoint('api/settings.php', $session, [], [
+        'settings' => ['support_email' => 'bad address'], 'csrf_token' => $csrf
+    ], [], $schema, 'SELECT COUNT(*) AS total FROM settings');
+    $contact = invoke_endpoint('api/settings.php', $session, [], [
+        'settings' => ['contact_support_email' => 'not-an-email'], 'csrf_token' => $csrf
+    ], [], $schema, 'SELECT COUNT(*) AS total FROM settings');
+
+    return $general['status'] === 400
+        && ($general['json']['error'] ?? '') === 'invalid_email'
+        && (int)($general['inspect'][0]['total'] ?? -1) === 0
+        && $contact['status'] === 400
+        && ($contact['json']['error'] ?? '') === 'invalid_email'
+        && (int)($contact['inspect'][0]['total'] ?? -1) === 0;
+});
+
 run_test("Sec55.4m3: Database backup actions reject method mismatches before filesystem access", function() {
     $superAdmin = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin']];
     $downloadPost = invoke_endpoint('api/backup_download.php', $superAdmin, [], [], ['REQUEST_METHOD' => 'POST']);

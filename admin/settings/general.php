@@ -85,7 +85,8 @@ echo dt_set_save_button(); ?>
                     </div>
                     <div class="adm-form-group">
                         <label class="adm-form-label">Support Email</label>
-                        <input type="email" class="adm-form-input" id="dtSet-support_email" placeholder="Not recorded" value="<?= htmlspecialchars(dt_set('support_email', '')) ?>">
+                        <input type="email" class="adm-form-input" id="dtSet-support_email" placeholder="Not recorded" value="<?= htmlspecialchars(dt_set('support_email', '')) ?>" aria-describedby="defaultSupportEmailHelp">
+                        <small id="defaultSupportEmailHelp" style="display:block; margin-top:5px; color:#64748B; font-size:11px;">Used on public contact links when the Contact Information Editor has no specific support email.</small>
                     </div>
                     <div class="adm-form-group">
                         <label class="adm-form-label">Order Number Prefix</label>

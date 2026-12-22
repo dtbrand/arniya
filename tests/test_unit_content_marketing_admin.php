@@ -88,10 +88,12 @@ assertTest(str_contains($aboutEditorSource, 'disabled aria-disabled="true"')
     && !str_contains($aboutEditorSource, 'published live!'),
     'About editor disables writes on unavailable storage and reports only successful persistence');
 assertTest(str_contains($contactEditorSource, "getContactVal('contact_showroom_address', '', \$contactSettings)")
-    && str_contains($contactEditorSource, "getContactVal('contact_support_email', '', \$contactSettings)")
+    && str_contains($contactEditorSource, "'contact_support_email' => \$contactSettings['contact_support_email'] ?? ''")
+    && str_contains($contactEditorSource, 'PublicContactSettings::resolveSupportEmail([')
+    && str_contains($contactEditorSource, 'PublicContactSettings::resolveWhatsAppOverride($contactSettings)')
     && !str_contains($contactEditorSource, '24AAACG1289F1Z4')
     && !str_contains($contactEditorSource, 'Ring Road Textile Market, Surat, Gujarat - 395002'),
-    'Contact editor does not prefill unverified address, email, or GSTIN values');
+    'Contact editor uses saved support email values without inventing unverified address or GSTIN values');
 assertTest(str_contains($contactEditorSource, '$contactCanEdit')
     && str_contains($contactEditorSource, "checkCurrentPermission('marketing', 'edit')")
     && str_contains($contactEditorSource, "checkCurrentPermission('marketing', 'publish')")

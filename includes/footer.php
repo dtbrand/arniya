@@ -10,17 +10,17 @@ $footerEmail = 'care@jaihanumantex.in';
 
 if (class_exists('\DTBrand\Database')) {
     try {
-        $ftRows = \DTBrand\Database::query('SELECT key_name, `value` FROM settings WHERE key_name IN ("contact_showroom_address", "contact_whatsapp_hotline", "contact_support_email", "whatsapp_number")');
+        $ftRows = \DTBrand\Database::query('SELECT key_name, `value` FROM settings WHERE key_name IN ("contact_showroom_address", "contact_whatsapp_hotline", "contact_support_email", "whatsapp_number", "support_email")');
         $footerContactSettings = [];
         foreach ($ftRows as $fr) {
             $fv = trim((string)$fr['value']);
             if ($fv !== '') {
                 if ($fr['key_name'] === 'contact_showroom_address') $footerShowroom = $fv;
-                if ($fr['key_name'] === 'contact_support_email') $footerEmail = $fv;
                 $footerContactSettings[(string)$fr['key_name']] = $fv;
             }
         }
         $footerPhone = \DTBrand\PublicContactSettings::resolveWhatsApp($footerContactSettings, $footerPhone)['display'];
+        $footerEmail = \DTBrand\PublicContactSettings::resolveSupportEmail($footerContactSettings, $footerEmail);
     } catch (\Throwable $e) {}
 }
 $footerCleanPhone = \DTBrand\PublicContactSettings::resolveWhatsApp([], $footerPhone)['target'];

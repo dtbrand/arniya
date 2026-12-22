@@ -135,6 +135,18 @@ if ($method === 'POST') {
             echo json_encode(['success' => false, 'message' => 'A settings value is too long.']);
             exit;
         }
+        if (in_array($key, ['support_email', 'contact_support_email', 'contact_wholesale_email'], true)) {
+            $value = trim($value);
+            if ($value !== '' && filter_var($value, FILTER_VALIDATE_EMAIL) === false) {
+                http_response_code(400);
+                echo json_encode([
+                    'success' => false,
+                    'error' => 'invalid_email',
+                    'message' => 'Enter a valid email address or leave the field blank.'
+                ]);
+                exit;
+            }
+        }
         if ($key === 'order_prefix') {
             $value = trim($value);
             if ($value !== '' && \DTBrand\OrderNumberSettings::isValidPrefix($value) === false) {
