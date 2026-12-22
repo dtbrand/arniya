@@ -97,8 +97,10 @@ try {
         $objectAdminPdo->exec($fixture['create']);
         try {
             $blocked = $manager->createSnapshot();
+            $appGrantRows = $pdo->query('SHOW GRANTS FOR CURRENT_USER()')->fetchAll(PDO::FETCH_COLUMN);
             $assert(empty($blocked['success']) && str_contains((string)($blocked['message'] ?? ''), "cannot omit database {$objectLabel}"),
-                "Candidate snapshot did not fail closed when the schema contained {$objectLabel}.");
+                "Candidate snapshot did not fail closed when the schema contained {$objectLabel}. Response: "
+                . (string)($blocked['message'] ?? 'No message returned.') . ' Grants: ' . implode(' | ', $appGrantRows));
         } finally {
             try {
                 $objectAdminPdo->exec($fixture['drop']);
