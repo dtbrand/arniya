@@ -23,8 +23,10 @@ if (!in_array($method, ['GET', 'POST'], true)) {
 }
 
 require_once __DIR__ . '/../src/Database.php';
+require_once __DIR__ . '/../src/DispatchOriginSettings.php';
 
 use DTBrand\Database;
+use DTBrand\DispatchOriginSettings;
 
 $isValidShippingMoney = static function (mixed $value, float $maximum): bool {
     if (is_int($value) || is_float($value)) {
@@ -880,10 +882,12 @@ try {
         $paymentMethod = trim((string)($orderData['payment_method'] ?? ''));
         $isCod = $paymentMethod !== '' && stripos($paymentMethod, 'cod') !== false;
         $totalAmount = isset($orderData['total_amount']) && is_numeric($orderData['total_amount']) ? (float)$orderData['total_amount'] : null;
-        $envValue = static function (string $key): string {
-            $value = getenv($key);
-            return $value !== false && trim($value) !== '' ? trim($value) : 'Not recorded';
-        };
+        $dispatchOrigin = DispatchOriginSettings::load($pdo, [
+            'name' => getenv('BUSINESS_NAME') ?: '',
+            'address' => getenv('BUSINESS_ADDRESS') ?: '',
+            'gstin' => getenv('BUSINESS_GSTIN') ?: '',
+            'phone' => getenv('BUSINESS_PHONE') ?: ''
+        ]);
 
         if (!logShippingAudit($pdo, 'ADDRESS_SHEET_VIEW', $carrier !== '' ? $carrier : null, $tracking !== '' ? $tracking : null, $orderData['order_number'] ?? '', 'Prepared internal address sheet from saved order data. No carrier label or barcode was generated.')) {
             http_response_code(503);
@@ -902,10 +906,10 @@ try {
                 'carrier' => $carrier !== '' ? $carrier : 'Not assigned',
                 'barcode_svg_text' => null,
                 'origin' => [
-                    'company' => $envValue('BUSINESS_NAME'),
-                    'address' => $envValue('BUSINESS_ADDRESS'),
-                    'gstin' => $envValue('BUSINESS_GSTIN'),
-                    'phone' => $envValue('BUSINESS_PHONE')
+                    'company' => $dispatchOrigin['name'],
+                    'address' => $dispatchOrigin['address'],
+                    'gstin' => $dispatchOrigin['gstin'],
+                    'phone' => $dispatchOrigin['phone']
                 ],
                 'destination' => [
                     'consignee' => trim((string)($orderData['customer_name'] ?? '')) ?: 'Not recorded',

@@ -2499,3 +2499,9 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - `default_courier` was editable in Shipping Settings but had no current consumer, while its label claimed it was printed on dispatch notices. This could make an admin setting appear saved and operational when it was not.
 - The setting is now described as an optional preference and shown as an escaped suggestion in the order-status dialog. The actual carrier field remains empty until staff enters the carrier that issued the AWB; neither the saved preference nor the dialog books a shipment.
 - Validation: Shipping Admin suite (120/120), order status regression suite, PHP syntax checks, PHPStan, and `git diff --check` passed. Tests use local fixtures; no shipment or carrier API was used.
+
+## 374. Follow-up — keep the shipping address-sheet API aligned with saved origin settings
+
+- The printable admin sheet used saved warehouse settings after Section 372, but the `generate_label` API response still returned `BUSINESS_ADDRESS` directly from the environment. Consumers of the JSON endpoint could therefore show a different dispatch origin from the admin page.
+- The API now uses the same dispatch-origin loader as the printable page, so saved warehouse fields and the environment fallback resolve identically. Carrier labels and bookings remain unavailable and are not implied by this endpoint.
+- Validation: Shipping Admin suite (121/121), PHP syntax checks, PHPStan, and `git diff --check` passed. Tests use local SQLite settings; no production orders or carrier service were accessed.

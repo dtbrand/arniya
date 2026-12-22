@@ -163,6 +163,11 @@ dt_assert("labels.php renders the saved dispatch origin through the shared setti
     strpos($labelsContent, 'DispatchOriginSettings::load') !== false
         && strpos($labelsContent, 'htmlspecialchars($sellerAddress, ENT_QUOTES, \'UTF-8\')') !== false
 );
+dt_assert('generate_label API returns the same saved origin as the printable shipment sheet',
+    str_contains($shippingApiForRates, 'DispatchOriginSettings::load($pdo')
+        && str_contains($shippingApiForRates, "'address' => \$dispatchOrigin['address']")
+        && str_contains($shippingApiForRates, "'company' => \$dispatchOrigin['name']")
+);
 $dispatchSettingsPdo = dt_test_sqlite_pdo();
 $dispatchSettingsPdo->exec('CREATE TABLE settings (key_name TEXT PRIMARY KEY, value TEXT)');
 $dispatchSettingsPdo->exec("INSERT INTO settings (key_name, value) VALUES
