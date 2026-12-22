@@ -96,6 +96,8 @@ try {
     $transactionInsert->execute(['ORDER-CF-FULL', 'CF-ORDER-FULL']);
     $orderInsert->execute(['ORDER-CF-CROSS', 0]);
     $transactionInsert->execute(['ORDER-CF-CROSS', 'CF-ORDER-CROSS']);
+    $orderInsert->execute(['ORDER-CF-RETRY', 1]);
+    $transactionInsert->execute(['ORDER-CF-RETRY', 'CF-ORDER-RETRY']);
     $pdo->prepare("INSERT INTO payment_transactions (order_number, gateway, amount, currency, status, gateway_order_id, gateway_payment_id) VALUES (?, 'razorpay', 10.00, 'INR', 'captured', ?, ?)")
         ->execute(['ORDER-CF-CROSS', 'RZP-ORDER-CROSS', 'RZP-PAY-CROSS']);
 
@@ -239,6 +241,50 @@ try {
         $passed,
         $failed,
         json_encode([$crossResponse, $crossOrder, $crossCaptureNotes])
+    );
+
+    $retryPayload = [
+        'id' => 'evt-cf-transient-retry',
+        'type' => 'PAYMENT_SUCCESS_WEBHOOK',
+        'data' => [
+            'order' => ['order_id' => 'CF-ORDER-RETRY', 'order_amount' => 10.00, 'order_currency' => 'INR'],
+            'payment' => ['cf_payment_id' => 'CF-PAY-RETRY', 'payment_status' => 'SUCCESS', 'payment_amount' => 10.00, 'payment_currency' => 'INR'],
+        ],
+    ];
+    $retryBody = json_encode($retryPayload, JSON_THROW_ON_ERROR);
+    $pdo->exec("CREATE TRIGGER reject_cashfree_retry_settlement BEFORE UPDATE OF payment_status ON orders
+        WHEN OLD.order_number = 'ORDER-CF-RETRY' AND NEW.payment_status = 'paid'
+        BEGIN SELECT RAISE(ABORT, 'simulated transient order write failure'); END");
+    $failedRetryResponse = cashfreeTestRequest($port, $retryBody, $secret, $timestamp);
+    $failedRetryOrder = $pdo->query("SELECT payment_status, stock_decremented FROM orders WHERE order_number = 'ORDER-CF-RETRY'")->fetch(PDO::FETCH_ASSOC);
+    $failedRetryCaptureCount = (int)$pdo->query("SELECT COUNT(*) FROM payment_transactions WHERE order_number = 'ORDER-CF-RETRY' AND status = 'captured'")->fetchColumn();
+    $failedRetryEventStatus = $pdo->query("SELECT status FROM payment_webhooks WHERE gateway = 'cashfree' AND event_id = 'evt-cf-transient-retry'")->fetchColumn();
+    cashfreeTestAssert(
+        $failedRetryResponse['status'] === 503
+            && ($failedRetryOrder['payment_status'] ?? '') === 'pending'
+            && (int)($failedRetryOrder['stock_decremented'] ?? -1) === 1
+            && $failedRetryCaptureCount === 0
+            && $failedRetryEventStatus === 'FAILED',
+        'Transient settlement failure rolls back capture settlement and leaves the event retryable.',
+        $passed,
+        $failed,
+        json_encode([$failedRetryResponse, $failedRetryOrder, $failedRetryCaptureCount, $failedRetryEventStatus])
+    );
+
+    $pdo->exec('DROP TRIGGER reject_cashfree_retry_settlement');
+    $retriedResponse = cashfreeTestRequest($port, $retryBody, $secret, $timestamp);
+    $retriedOrder = $pdo->query("SELECT payment_status, stock_decremented FROM orders WHERE order_number = 'ORDER-CF-RETRY'")->fetch(PDO::FETCH_ASSOC);
+    $retriedCaptureCount = (int)$pdo->query("SELECT COUNT(*) FROM payment_transactions WHERE order_number = 'ORDER-CF-RETRY' AND status = 'captured'")->fetchColumn();
+    $retriedEventStatus = $pdo->query("SELECT status FROM payment_webhooks WHERE gateway = 'cashfree' AND event_id = 'evt-cf-transient-retry'")->fetchColumn();
+    cashfreeTestAssert(
+        $retriedResponse['status'] === 200
+            && ($retriedOrder['payment_status'] ?? '') === 'paid'
+            && $retriedCaptureCount === 1
+            && $retriedEventStatus === 'PROCESSED',
+        'The same signed Cashfree event can retry after a transient failure and settles once.',
+        $passed,
+        $failed,
+        json_encode([$retriedResponse, $retriedOrder, $retriedCaptureCount, $retriedEventStatus, file_get_contents($serverLog)])
     );
 
     $fullPayload = [

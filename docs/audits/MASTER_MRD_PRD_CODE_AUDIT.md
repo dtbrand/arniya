@@ -2314,3 +2314,9 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - The endpoint now records correlated capture evidence and acknowledges it after durable storage. It keeps the order pending and stock unchanged for mismatched amounts/currencies or any additional capture from this or another gateway; payment reconciliation surfaces the unpaid capture for operator review. The saved order check still finds the original full-order attempt after partial rows are added. Storage failures remain retryable.
 - Added a loopback endpoint regression with temporary SQLite data for partial and follow-up captures, cross-gateway capture, full capture, payment reconciliation, and replay. Candidate Quality runs the integration suite with SQLite enabled.
 - Validation: Cashfree webhook integration suite (6/6), Payment Admin suite (198/198), API Security suite (388/388), full PHPUnit (289 tests / 1,783 assertions), PHP syntax checks, Prettier, and `git diff --check` pass. No live provider or production records were accessed.
+
+## 344. Follow-up — verify Cashfree event recovery after transient settlement failure
+
+- The endpoint rolls back failed capture settlement and marks the webhook event failed so the provider can retry, but prior endpoint coverage only exercised successful replay.
+- Added a real HTTP regression that forces one SQLite order-payment update to fail. The first signed delivery returns retryable HTTP 503 without retaining a capture; after removing the fixture fault, the same event is reclaimed and settles exactly once with a processed webhook record.
+- Validation: Cashfree webhook integration suite (8/8), PHP syntax check, and `git diff --check` pass. No production records or provider credentials were used.
