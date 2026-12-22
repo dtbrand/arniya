@@ -1980,7 +1980,7 @@ HTML;
             $schema = (string)$this->pdo->query('SELECT DATABASE()')->fetchColumn();
             if ($schema === '') return false;
             $grantRows = $this->pdo->query('SHOW GRANTS FOR CURRENT_USER()')->fetchAll(\PDO::FETCH_COLUMN);
-            $schemaScope = '`' . str_replace('`', '``', $schema) . '`.*';
+            $schemaScope = '`' . str_replace(['\\', '`', '%', '_'], ['\\\\', '``', '\\%', '\\_'], $schema) . '`.*';
             $hasGrant = static function (array $privileges, bool $globalOnly = false) use ($grantRows, $schemaScope): bool {
                 foreach ($grantRows as $grantRow) {
                     if (!preg_match('/^GRANT\\s+(.+?)\\s+ON\\s+(.+?)\\s+TO\\s+/i', (string)$grantRow, $matches)) continue;
