@@ -21,7 +21,7 @@ require_once $__dtg;
 
 $page_title = "General Store Settings";
 $active_nav = "settings";
-$dtKeys = ['store_title', 'store_tagline', 'support_phone', 'support_email', 'order_prefix'];
+$dtKeys = ['store_title', 'store_tagline', 'support_phone', 'whatsapp_number', 'support_email', 'order_prefix'];
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -75,8 +75,13 @@ echo dt_set_save_button(); ?>
                         <input type="text" class="adm-form-input" id="dtSet-store_tagline" value="<?= htmlspecialchars(dt_set('store_tagline', 'Premium Ethnic Wear, Reseller & Wholesale Hub')) ?>">
                     </div>
                     <div class="adm-form-group">
-                        <label class="adm-form-label">Support WhatsApp Number</label>
+                        <label class="adm-form-label">Support Phone for Order Summaries</label>
                         <input type="text" class="adm-form-input" id="dtSet-support_phone" value="<?= htmlspecialchars(dt_set('support_phone', '917046363528')) ?>">
+                    </div>
+                    <div class="adm-form-group">
+                        <label class="adm-form-label">Default Support WhatsApp Number</label>
+                        <input type="tel" class="adm-form-input" id="dtSet-whatsapp_number" value="<?= htmlspecialchars(dt_set('whatsapp_number', '917046363528')) ?>" aria-describedby="defaultWhatsAppHelp">
+                        <small id="defaultWhatsAppHelp" style="display:block; margin-top:5px; color:#64748B; font-size:11px;">Used on public contact links when the Contact Information Editor has no specific hotline.</small>
                     </div>
                     <div class="adm-form-group">
                         <label class="adm-form-label">Support Email</label>

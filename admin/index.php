@@ -2592,7 +2592,7 @@ Offer: {Verified Offer}</textarea>
                                     <input type="text" name="company_address" id="admSetAddress" class="adm-form-input" value="<?= htmlspecialchars($admSettings['company_address'] ?? '', ENT_QUOTES, 'UTF-8') ?>" placeholder="Not recorded" <?= $dashboardCanSaveStoreProfile ? '' : 'disabled aria-disabled="true"' ?>>
                                 </div>
                                 <div class="adm-form-group">
-                                    <label class="adm-form-label" for="admSetWhatsapp">Support WhatsApp Number</label>
+                                    <label class="adm-form-label" for="admSetWhatsapp">Default Support WhatsApp Number</label>
                                     <input type="tel" name="whatsapp_number" id="admSetWhatsapp" class="adm-form-input" value="<?= htmlspecialchars($admSettings['whatsapp_number'] ?? '', ENT_QUOTES, 'UTF-8') ?>" placeholder="Not recorded" <?= $dashboardCanSaveStoreProfile ? '' : 'disabled aria-disabled="true"' ?>>
                                 </div>
                                 <div class="adm-form-group">

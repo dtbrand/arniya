@@ -12,7 +12,9 @@ require_once $__dtg;
  * DT Brand's & Jai Hanuman Tex
  */
 require_once __DIR__ . '/../../src/Database.php';
+require_once __DIR__ . '/../../src/PublicContactSettings.php';
 use DTBrand\Database;
+use DTBrand\PublicContactSettings;
 
 $page_title = "Contact & Showroom Info Editor";
 $active_nav = "cms";
@@ -22,7 +24,7 @@ $contactSettings = [];
 $contactSettingsReadStatus = 'unavailable';
 try {
     if (Database::getConnection() !== null && !Database::isMockMode()) {
-        foreach (Database::query('SELECT key_name, `value` FROM settings WHERE key_name LIKE "contact_%"') as $r) {
+        foreach (Database::query('SELECT key_name, `value` FROM settings WHERE key_name LIKE "contact_%" OR key_name = "whatsapp_number"') as $r) {
             $contactSettings[$r['key_name']] = (string)$r['value'];
         }
         $contactSettingsReadStatus = 'database';
@@ -41,7 +43,7 @@ function getContactVal(string $k, string $def, array $settings): string {
 }
 
 $showroomAddress = getContactVal('contact_showroom_address', '', $contactSettings);
-$whatsappHotline = getContactVal('contact_whatsapp_hotline', '+91 70463 63528', $contactSettings);
+$whatsappHotline = PublicContactSettings::resolveWhatsApp($contactSettings)['display'];
 $wholesaleLine = getContactVal('contact_wholesale_line', '', $contactSettings);
 $supportEmail = getContactVal('contact_support_email', '', $contactSettings);
 $wholesaleEmail = getContactVal('contact_wholesale_email', '', $contactSettings);
@@ -104,7 +106,7 @@ $gstin = getContactVal('contact_gstin', '', $contactSettings);
                         </div>
 
                         <div>
-                            <label style="font-size:0.75rem; font-weight:700; color:#181512; display:block; margin-bottom:4px;">Official WhatsApp Concierge Hotline *</label>
+                            <label style="font-size:0.75rem; font-weight:700; color:#181512; display:block; margin-bottom:4px;">Official WhatsApp Concierge Hotline (overrides General default) *</label>
                             <input type="text" id="contact_whatsapp_hotline" name="contact_whatsapp_hotline" value="<?php echo htmlspecialchars($whatsappHotline); ?>" required <?= $contactCanEdit ? '' : 'disabled aria-disabled="true"' ?> style="width:100%; height:38px; border:1.5px solid #EAE5D9; border-radius:8px; padding:0 12px; font-weight:700; box-sizing:border-box;">
                         </div>
 

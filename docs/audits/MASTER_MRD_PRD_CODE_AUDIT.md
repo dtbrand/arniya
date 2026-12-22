@@ -2530,3 +2530,9 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - The settings API now mirrors either accepted brand-name key to both keys and rejects conflicting values. General Settings, the dashboard, the storefront header, and Open Graph site-name fields now resolve the canonical saved title with a legacy `site_name` fallback; rendered metadata remains HTML-escaped.
 - Removed redundant nullable product-list fallbacks flagged in the same PHPStan pass so the updated storefront pages analyse cleanly.
 - Validation: Settings schema/CSRF suite (35/35), API security regression suite (399/399), OrderManager PHPUnit suite (31/31), PHP syntax checks, PHPStan (0 errors), and `git diff --check`. Tests use local settings fixtures; no production brand profile was read or changed.
+
+## 379. Follow-up — use the saved default WhatsApp number on public contact links
+
+- General Store Settings and the admin dashboard saved `whatsapp_number`, but public Contact, About, Shipping, and footer links read only the separate `contact_whatsapp_hotline` CMS key. The General page also mislabeled `support_phone`, which is used in order summaries, as the public WhatsApp field.
+- General Settings now exposes both the order-summary support phone and the default WhatsApp number as separate fields. Public contact links prefer the explicit Contact CMS hotline and fall back to the saved General WhatsApp number; the CMS editor labels that override. A shared resolver produces the display value and `wa.me` target consistently across public pages and the footer.
+- Validation: Settings schema/CSRF suite (38/38), API security suite (399/399), PHP syntax checks, PHPStan (0 errors), and `git diff --check`. Tests use local number fixtures; no messages were sent and no live contact settings were accessed.

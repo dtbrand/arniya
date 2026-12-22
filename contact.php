@@ -5,14 +5,16 @@
  */
 require_once __DIR__ . '/src/Database.php';
 require_once __DIR__ . '/src/Auth.php';
+require_once __DIR__ . '/src/PublicContactSettings.php';
 use DTBrand\Database;
 use DTBrand\Auth;
+use DTBrand\PublicContactSettings;
 
 Auth::initSession();
 
 $contactSettings = [];
 try {
-    foreach (Database::query('SELECT key_name, `value` FROM settings WHERE key_name LIKE "contact_%"') as $r) {
+    foreach (Database::query('SELECT key_name, `value` FROM settings WHERE key_name LIKE "contact_%" OR key_name = "whatsapp_number"') as $r) {
         $contactSettings[$r['key_name']] = (string)$r['value'];
     }
 } catch (\Throwable $e) {}
@@ -23,13 +25,13 @@ function getContactVal(string $k, string $def, array $settings): string {
 }
 
 $showroomAddress = getContactVal('contact_showroom_address', '', $contactSettings);
-$whatsappHotline = getContactVal('contact_whatsapp_hotline', '+91 70463 63528', $contactSettings);
+$publicWhatsApp = PublicContactSettings::resolveWhatsApp($contactSettings);
+$whatsappHotline = $publicWhatsApp['display'];
 $wholesaleLine = getContactVal('contact_wholesale_line', '', $contactSettings);
 $supportEmail = getContactVal('contact_support_email', '', $contactSettings);
 $businessHours = getContactVal('contact_business_hours', '', $contactSettings);
 
-$cleanPhone = preg_replace('/[^0-9]/', '', $whatsappHotline);
-if (!$cleanPhone) $cleanPhone = '917046363528';
+$cleanPhone = $publicWhatsApp['target'];
 
 $pageTitle = "Contact Atelier & Concierge — DT Brand's & Jai Hanuman Tex";
 ?>

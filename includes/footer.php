@@ -3,24 +3,27 @@
  * includes/footer.php — Master Luxury Desktop & Mobile Footer
  * DT Brand's & Jai Hanuman Tex — Surat Handloom Atelier
  */
+require_once __DIR__ . '/../src/PublicContactSettings.php';
 $footerShowroom = 'Ring Road, Surat Textile Market, Surat, Gujarat 395002';
 $footerPhone = '+91 70463 63528';
 $footerEmail = 'care@jaihanumantex.in';
 
 if (class_exists('\DTBrand\Database')) {
     try {
-        $ftRows = \DTBrand\Database::query('SELECT key_name, `value` FROM settings WHERE key_name IN ("contact_showroom_address", "contact_whatsapp_hotline", "contact_support_email")');
+        $ftRows = \DTBrand\Database::query('SELECT key_name, `value` FROM settings WHERE key_name IN ("contact_showroom_address", "contact_whatsapp_hotline", "contact_support_email", "whatsapp_number")');
+        $footerContactSettings = [];
         foreach ($ftRows as $fr) {
             $fv = trim((string)$fr['value']);
             if ($fv !== '') {
                 if ($fr['key_name'] === 'contact_showroom_address') $footerShowroom = $fv;
-                if ($fr['key_name'] === 'contact_whatsapp_hotline') $footerPhone = $fv;
                 if ($fr['key_name'] === 'contact_support_email') $footerEmail = $fv;
+                $footerContactSettings[(string)$fr['key_name']] = $fv;
             }
         }
+        $footerPhone = \DTBrand\PublicContactSettings::resolveWhatsApp($footerContactSettings, $footerPhone)['display'];
     } catch (\Throwable $e) {}
 }
-$footerCleanPhone = preg_replace('/[^0-9]/', '', $footerPhone) ?: '917046363528';
+$footerCleanPhone = \DTBrand\PublicContactSettings::resolveWhatsApp([], $footerPhone)['target'];
 require_once __DIR__ . '/../src/BannerRenderer.php';
 ?>
 <link rel="stylesheet" href="/assets/css/footer.css?v=<?= @filemtime(__DIR__ . '/../assets/css/footer.css') ?: '3.3.0' ?>">

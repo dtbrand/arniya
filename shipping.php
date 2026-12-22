@@ -4,16 +4,18 @@
  */
 require_once __DIR__ . '/src/Database.php';
 require_once __DIR__ . '/src/Auth.php';
+require_once __DIR__ . '/src/PublicContactSettings.php';
 
 use DTBrand\Auth;
 use DTBrand\Database;
+use DTBrand\PublicContactSettings;
 
 Auth::initSession();
 
 $contactSettings = [];
 try {
     if (Database::getConnection() !== null && !Database::isMockMode()) {
-        foreach (Database::query('SELECT key_name, `value` FROM settings WHERE key_name = "contact_whatsapp_hotline"') as $row) {
+        foreach (Database::query('SELECT key_name, `value` FROM settings WHERE key_name IN ("contact_whatsapp_hotline", "whatsapp_number")') as $row) {
             $contactSettings[(string)$row['key_name']] = trim((string)($row['value'] ?? ''));
         }
     }
@@ -21,9 +23,9 @@ try {
     // The confirmed official WhatsApp contact below remains available if storage is offline.
 }
 
-$whatsappHotline = $contactSettings['contact_whatsapp_hotline'] ?? '';
-if ($whatsappHotline === '') $whatsappHotline = '+91 70463 63528';
-$cleanPhone = preg_replace('/[^0-9]/', '', $whatsappHotline) ?: '917046363528';
+$publicWhatsApp = PublicContactSettings::resolveWhatsApp($contactSettings);
+$whatsappHotline = $publicWhatsApp['display'];
+$cleanPhone = $publicWhatsApp['target'];
 $pageTitle = "Shipping & Delivery Information — DT Brand's & Jai Hanuman Tex";
 ?>
 <!DOCTYPE html>

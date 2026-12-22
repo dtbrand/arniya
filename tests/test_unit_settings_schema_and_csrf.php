@@ -4,9 +4,11 @@ declare(strict_types=1);
 require_once __DIR__ . '/_sqlite_compat.php';
 require_once __DIR__ . '/../src/StorefrontBrandSettings.php';
 require_once __DIR__ . '/../src/OrderNumberSettings.php';
+require_once __DIR__ . '/../src/PublicContactSettings.php';
 
 use DTBrand\StorefrontBrandSettings;
 use DTBrand\OrderNumberSettings;
+use DTBrand\PublicContactSettings;
 
 $checks = 0;
 $failed = 0;
@@ -32,6 +34,11 @@ $adminDashboard = (string)file_get_contents(__DIR__ . '/../admin/index.php');
 $homePage = (string)file_get_contents(__DIR__ . '/../index.php');
 $shopPage = (string)file_get_contents(__DIR__ . '/../shop.php');
 $productPage = (string)file_get_contents(__DIR__ . '/../product.php');
+$contactPage = (string)file_get_contents(__DIR__ . '/../contact.php');
+$aboutPage = (string)file_get_contents(__DIR__ . '/../about-us.php');
+$shippingPage = (string)file_get_contents(__DIR__ . '/../shipping.php');
+$footerPartial = (string)file_get_contents(__DIR__ . '/../includes/footer.php');
+$contactEditor = (string)file_get_contents(__DIR__ . '/../admin/cms/contact.php');
 $cartManagerSource = (string)file_get_contents(__DIR__ . '/../src/CartManager.php');
 $assert(!str_contains($installer, "DROP TABLE IF EXISTS `settings`"), 'installer does not drop the persisted settings table');
 $assert(str_contains($installer, "CHANGE COLUMN `key` `key_name`"), 'installer upgrades the legacy settings key column in place');
@@ -51,6 +58,8 @@ $assert(str_contains($companySettingsPage, "dt_set('company_gstin', '')") && str
 $assert(str_contains($generalSettingsPage, "dt_set('support_email', '')") && !str_contains($generalSettingsPage, 'admin@jaihanumantex.in'), 'general settings do not invent a support email address');
 $assert(str_contains($generalSettingsPage, 'maxlength="30"') && str_contains($generalSettingsPage, 'Order IDs use this prefix plus a unique suffix') && str_contains($settingsApi, "require_once __DIR__ . '/../src/OrderNumberSettings.php'") && str_contains($settingsApi, 'OrderNumberSettings::isValidPrefix') && str_contains($orderManager, 'OrderNumberSettings::generate($pdo)'), 'configured order prefix is validated and used by order creation');
 $assert(str_contains($generalSettingsPage, "dt_set('store_title', dt_set('site_name'") && str_contains($adminDashboard, "\$admSettings['store_title'] ?? (\$admSettings['site_name'] ?? '')"), 'general and dashboard editors prefer the canonical store title with a legacy fallback');
+$assert(str_contains($generalSettingsPage, "'whatsapp_number'") && str_contains($generalSettingsPage, 'id="dtSet-whatsapp_number"') && str_contains($contactEditor, 'overrides General default'), 'general WhatsApp fallback is editable and the specific Contact CMS override is documented');
+$assert(str_contains($contactPage, 'PublicContactSettings::resolveWhatsApp') && str_contains($aboutPage, 'PublicContactSettings::resolveWhatsApp') && str_contains($shippingPage, 'PublicContactSettings::resolveWhatsApp') && str_contains($footerPartial, 'PublicContactSettings::resolveWhatsApp'), 'contact, about, shipping, and footer links share the configured WhatsApp fallback');
 $assert(str_contains($homePage, "og:site_name\" content=\"<?= htmlspecialchars(\$storefrontBrand['title']") && str_contains($shopPage, "og:site_name\" content=\"<?= htmlspecialchars(\$storefrontBrand['title']") && str_contains($productPage, "og:site_name\" content=\"<?= htmlspecialchars(\$storefrontBrand['title']"), 'homepage, shop, and product social metadata use the saved escaped store name');
 $assert(str_contains($storefrontHeader, 'StorefrontBrandSettings::load') && str_contains($storefrontHeader, '$shopHeaderBrandTitle') && str_contains($storefrontHeader, '$shopHeaderBrandTagline') && str_contains($storefrontHeader, 'ENT_QUOTES, \'UTF-8\''), 'store title and tagline are rendered from saved settings with HTML escaping');
 $assert(str_contains($storefrontHeader, '.header-brand-copy') && str_contains($storefrontHeader, 'display: none;'), 'storefront brand copy is hidden in the compact mobile header');
@@ -79,6 +88,15 @@ $assert($brandWithBlankTagline['title'] === 'Saved DT Brand' && $brandWithBlankT
 $pdo->exec("DELETE FROM settings WHERE key_name='store_title'");
 $legacyBrand = StorefrontBrandSettings::load($pdo);
 $assert($legacyBrand['title'] === 'DT Brands', 'legacy site_name remains a fallback for storefront branding');
+$specificWhatsApp = PublicContactSettings::resolveWhatsApp([
+    'contact_whatsapp_hotline' => '+91 70000 11111',
+    'whatsapp_number' => '+91 70000 22222'
+]);
+$defaultWhatsApp = PublicContactSettings::resolveWhatsApp([
+    'contact_whatsapp_hotline' => '',
+    'whatsapp_number' => '+91 70000 22222'
+]);
+$assert($specificWhatsApp['target'] === '917000011111' && $defaultWhatsApp['target'] === '917000022222', 'specific contact hotline overrides the saved general WhatsApp fallback');
 $pdo->exec("INSERT INTO settings (key_name, value) VALUES ('order_prefix', 'CUSTOM-')");
 $customOrderNumber = OrderNumberSettings::generate($pdo);
 $assert(preg_match('/^CUSTOM-[A-F0-9]{16}$/D', $customOrderNumber) === 1, 'new order numbers use the saved prefix with a unique random suffix');

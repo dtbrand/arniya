@@ -4,8 +4,10 @@
  */
 require_once __DIR__ . '/src/Database.php';
 require_once __DIR__ . '/src/Auth.php';
+require_once __DIR__ . '/src/PublicContactSettings.php';
 use DTBrand\Database;
 use DTBrand\Auth;
+use DTBrand\PublicContactSettings;
 
 Auth::initSession();
 
@@ -13,7 +15,7 @@ $contactSettings = [];
 $aboutContentReadStatus = 'unavailable';
 try {
     if (Database::getConnection() !== null && !Database::isMockMode()) {
-        foreach (Database::query('SELECT key_name, `value` FROM settings WHERE key_name LIKE "contact_%" OR key_name LIKE "about_%"') as $r) {
+        foreach (Database::query('SELECT key_name, `value` FROM settings WHERE key_name LIKE "contact_%" OR key_name LIKE "about_%" OR key_name = "whatsapp_number"') as $r) {
             $contactSettings[$r['key_name']] = (string)$r['value'];
         }
         $aboutContentReadStatus = 'database';
@@ -28,17 +30,15 @@ function getContactSetting(string $k, string $def, array $settings): string {
 }
 
 $showroomAddress    = getContactSetting('contact_showroom_address', '', $contactSettings);
-$whatsappHotline    = getContactSetting('contact_whatsapp_hotline', '+91 70463 63528', $contactSettings);
+$publicWhatsApp     = PublicContactSettings::resolveWhatsApp($contactSettings);
+$whatsappHotline    = $publicWhatsApp['display'];
 $aboutHeadline      = getContactSetting('about_headline', "About DT Brand's", $contactSettings);
 $aboutNarrative     = getContactSetting('about_narrative', '', $contactSettings);
 $aboutLoomsStat     = getContactSetting('about_looms_stat', '', $contactSettings);
 $aboutEstablished   = getContactSetting('about_wholesale_stat', '', $contactSettings);
 $aboutMetaDesc      = getContactSetting('about_meta_desc', "Learn about DT Brand's and Jai Hanuman Tex.", $contactSettings);
 
-$cleanPhone = preg_replace('/[^0-9]/', '', $whatsappHotline);
-if (!$cleanPhone) {
-    $cleanPhone = '917046363528';
-}
+$cleanPhone = $publicWhatsApp['target'];
 
 $pageTitle = "About DT Brand's & Jai Hanuman Tex";
 ?>
