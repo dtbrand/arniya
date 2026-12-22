@@ -265,12 +265,33 @@ $active_subnav = "overview";
     </div>
 </div>
 <script>
+function dtInventoryQuickAdjustRequestKey(prodId, delta) {
+    const storageKey = `dt:inventory:quick-adjust:v1:${prodId}:${delta}`;
+    try {
+        let key = sessionStorage.getItem(storageKey) || '';
+        if (!/^[a-f0-9]{64}$/i.test(key)) {
+            const bytes = new Uint8Array(32);
+            crypto.getRandomValues(bytes);
+            key = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+            sessionStorage.setItem(storageKey, key);
+        }
+        return { key, storageKey };
+    } catch (error) {
+        return null;
+    }
+}
+
 function quickAdjustStock(prodId, delta, sku) {
     const valEl = document.getElementById('stock-val-' + prodId);
     const badgeEl = document.getElementById('stock-badge-' + prodId);
     const row = valEl ? valEl.closest('tr') : null;
     const buttons = row ? Array.from(row.querySelectorAll('button')) : [];
     if (buttons.some(button => button.disabled)) return;
+    const requestKey = dtInventoryQuickAdjustRequestKey(prodId, delta);
+    if (!requestKey) {
+        if (typeof window.showToast === 'function') window.showToast('A persistent safe retry key is unavailable. Enable site storage before adjusting stock.', 'error');
+        return;
+    }
     buttons.forEach(button => { button.disabled = true; });
 
     const params = new URLSearchParams();
@@ -279,12 +300,17 @@ function quickAdjustStock(prodId, delta, sku) {
     params.append('adjustment', delta);
     params.append('reason', `Quick ${delta > 0 ? '+' : ''}${delta} adjustment from inventory overview`);
     params.append('movement_type', 'adjustment');
+    params.append('idempotency_key', requestKey.key);
     window.dtAdminFetch('/api/products.php', { method: 'POST', body: params })
         .then(async res => ({ res, data: await res.json() }))
         .then(({ res, data }) => {
             if (!res.ok || !data || !data.success || !Number.isInteger(Number(data.new_stock))) {
+                if (data && data.error === 'idempotency_key_reused') {
+                    try { sessionStorage.removeItem(requestKey.storageKey); } catch (storageError) {}
+                }
                 throw new Error(data && data.message ? data.message : 'Stock adjustment was not saved.');
             }
+            try { sessionStorage.removeItem(requestKey.storageKey); } catch (error) {}
             const newQty = Number(data.new_stock);
             if (valEl) {
                 valEl.textContent = newQty + ' units';

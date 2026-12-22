@@ -1169,3 +1169,10 @@
 - Inward receipt submissions now carry a session-persisted random key, and the form fails closed if browser storage cannot preserve it across retries. The API requires a well-formed key; `ProductCatalog::adjustStock()` stores its hash and a request fingerprint in the same transaction as stock and ledger changes. Matching retries return the original result without another adjustment; changed payloads return 409, and missing migration storage fails closed with 503. Existing rows remain untouched.
 - Added a metadata-guarded migration and isolated MySQL CI check for both columns, the unique key, reruns, and unchanged movement history.
 - Validation: Inventory Ledger suite 67/67, API Security suite 385/385, full PHP lint 2,245/2,245, inline JavaScript syntax check, and `git diff --check` pass. No production inventory rows or databases were changed.
+
+## 517. Make manual stock dispatches and reconciliations retry-safe
+
+- The inward-stock endpoint already required a persisted request key, but manual outward dispatch, physical reconciliation, inventory overview quick-adjust, and the legacy product quick-adjust caller could still apply the same stock mutation twice after a lost response.
+- Every manual `adjust_stock` API call now requires a valid 64-character request key. Dispatch, reconciliation, overview, and product-list callers keep that key across uncertain retries and rotate it after a confirmed success or an explicit key/payload conflict. The API also rejects a blank reason for explicit physical-count reconciliation; the adjustment form no longer supplies a hidden default reason. Stock movement replay and missing-schema messages now describe all movement types.
+- Added regression coverage for missing outward keys, blank reconciliation reasons, caller wiring, and duplicate outward/reconciliation requests producing only one ledger entry and stock change.
+- Validation: Inventory Ledger suite 70/70, API Security suite 385/385, PHP syntax checks for changed files, `node --check admin/products/products.js`, and `git diff --check` pass. No production inventory rows or databases were changed.

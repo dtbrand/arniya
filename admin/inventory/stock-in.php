@@ -166,6 +166,22 @@ let inwardIdempotencyStorageReady = false;
     }
 })();
 
+function rotateInwardIdempotencyKey() {
+    try {
+        const storageKey = 'dt:inventory:inward:idempotency:v1';
+        const bytes = new Uint8Array(32);
+        crypto.getRandomValues(bytes);
+        const nextKey = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+        document.getElementById('inwardIdempotencyKey').value = nextKey;
+        sessionStorage.setItem(storageKey, nextKey);
+        inwardIdempotencyStorageReady = true;
+    } catch (error) {
+        document.getElementById('inwardIdempotencyKey').value = '';
+        inwardIdempotencyStorageReady = false;
+        try { sessionStorage.removeItem('dt:inventory:inward:idempotency:v1'); } catch (storageError) {}
+    }
+}
+
 function handleStockInward(e) {
     e.preventDefault();
     const select = document.getElementById('inwardProductSelect');
@@ -220,19 +236,11 @@ function handleStockInward(e) {
     window.dtAdminFetch('/api/products.php', { method: 'POST', body: params })
         .then(async res => ({ res, data: await res.json() }))
         .then(({ res, data }) => {
-            if (!res.ok || !data.success) throw new Error(data.message || 'Inward stock was not saved.');
-            try {
-                const storageKey = 'dt:inventory:inward:idempotency:v1';
-                const nextKeyBytes = new Uint8Array(32);
-                crypto.getRandomValues(nextKeyBytes);
-                const nextKey = Array.from(nextKeyBytes, byte => byte.toString(16).padStart(2, '0')).join('');
-                document.getElementById('inwardIdempotencyKey').value = nextKey;
-                sessionStorage.setItem(storageKey, nextKey);
-                inwardIdempotencyStorageReady = true;
-            } catch (error) {
-                document.getElementById('inwardIdempotencyKey').value = '';
-                try { sessionStorage.removeItem('dt:inventory:inward:idempotency:v1'); } catch (storageError) {}
+            if (!res.ok || !data || !data.success) {
+                if (data && data.error === 'idempotency_key_reused') rotateInwardIdempotencyKey();
+                throw new Error(data && data.message ? data.message : 'Inward stock was not saved.');
             }
+            rotateInwardIdempotencyKey();
             if (typeof window.showToast === 'function') window.showToast(data.message || `Recorded +${qty} pcs for "${title}".`, 'success');
             setTimeout(() => { window.location.href = '/admin/inventory/ledger.php'; }, 600);
         })

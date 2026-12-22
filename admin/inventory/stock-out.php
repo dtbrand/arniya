@@ -23,6 +23,7 @@ $inventoryCatalog = dt_inventory_read_catalog();
 $inventoryAvailable = $inventoryCatalog['available'];
 $products = $inventoryCatalog['products'];
 $inventoryWritable = $inventoryAvailable && $products !== [];
+$initialIdempotencyKey = bin2hex(random_bytes(32));
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -85,6 +86,7 @@ $inventoryWritable = $inventoryAvailable && $products !== [];
                     <span class="adm-badge" style="background:#FEF2F2; color:#DC2626; border:1px solid #FCA5A5; font-weight:700; font-size:11.5px;">Inventory Ledger Movement</span>
                 </div>
                 <form id="stockOutwardForm" onsubmit="handleStockOutward(event)" style="padding:18px 20px;">
+                    <input type="hidden" id="outwardIdempotencyKey" value="<?= htmlspecialchars($initialIdempotencyKey, ENT_QUOTES, 'UTF-8') ?>">
                     <div class="dt-stock-grid">
                         <div class="adm-form-group">
                             <label class="adm-form-label" style="font-weight:700; font-size:0.75rem; color:#181512; margin-bottom:4px; display:block;">Select Saree SKU / Product *</label>
@@ -190,6 +192,37 @@ if ($pdo !== null && !\DTBrand\Database::isMockMode()) {
 </div>
 
 <script>
+let outwardIdempotencyStorageReady = false;
+(() => {
+    const keyInput = document.getElementById('outwardIdempotencyKey');
+    if (!keyInput) return;
+    try {
+        const storageKey = 'dt:inventory:outward:idempotency:v1';
+        const savedKey = sessionStorage.getItem(storageKey);
+        if (/^[a-f0-9]{64}$/i.test(savedKey || '')) keyInput.value = savedKey;
+        else if (/^[a-f0-9]{64}$/i.test(keyInput.value)) sessionStorage.setItem(storageKey, keyInput.value);
+        outwardIdempotencyStorageReady = sessionStorage.getItem(storageKey) === keyInput.value;
+    } catch (error) {
+        outwardIdempotencyStorageReady = false;
+    }
+})();
+
+function rotateOutwardIdempotencyKey() {
+    try {
+        const storageKey = 'dt:inventory:outward:idempotency:v1';
+        const bytes = new Uint8Array(32);
+        crypto.getRandomValues(bytes);
+        const nextKey = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+        document.getElementById('outwardIdempotencyKey').value = nextKey;
+        sessionStorage.setItem(storageKey, nextKey);
+        outwardIdempotencyStorageReady = true;
+    } catch (error) {
+        document.getElementById('outwardIdempotencyKey').value = '';
+        outwardIdempotencyStorageReady = false;
+        try { sessionStorage.removeItem('dt:inventory:outward:idempotency:v1'); } catch (storageError) {}
+    }
+}
+
 function handleStockOutward(e) {
     e.preventDefault();
     const select = document.getElementById('outwardProductSelect');
@@ -204,6 +237,7 @@ function handleStockOutward(e) {
     }
     const qty = Number(document.getElementById('outwardQty').value);
     const reason = document.getElementById('outwardReason').value.trim();
+    const idempotencyKey = document.getElementById('outwardIdempotencyKey')?.value || '';
     const button = e.submitter;
     const originalButton = button ? button.innerHTML : '';
     if (!Number.isInteger(qty) || qty < 1 || qty > 500) {
@@ -214,6 +248,10 @@ function handleStockOutward(e) {
         if (typeof window.showToast === 'function') window.showToast('Enter the actual purpose or dispatch reference.', 'error');
         return;
     }
+    if (!/^[a-f0-9]{64}$/i.test(idempotencyKey) || !outwardIdempotencyStorageReady) {
+        if (typeof window.showToast === 'function') window.showToast('A persistent safe retry key is unavailable. Enable site storage and reload before saving stock.', 'error');
+        return;
+    }
     if (button) { button.disabled = true; button.textContent = 'Saving outward stock...'; }
 
     const params = new URLSearchParams();
@@ -222,12 +260,17 @@ function handleStockOutward(e) {
     params.append('adjustment', -qty);
     params.append('reason', reason);
     params.append('movement_type', 'outward');
+    params.append('idempotency_key', idempotencyKey);
     if (variantId) params.append('variant_id', variantId);
 
     window.dtAdminFetch('/api/products.php', { method: 'POST', body: params })
         .then(async res => ({ res, data: await res.json() }))
         .then(({ res, data }) => {
-            if (!res.ok || !data.success) throw new Error(data.message || 'Outward stock was not saved.');
+            if (!res.ok || !data || !data.success) {
+                if (data && data.error === 'idempotency_key_reused') rotateOutwardIdempotencyKey();
+                throw new Error(data && data.message ? data.message : 'Outward stock was not saved.');
+            }
+            rotateOutwardIdempotencyKey();
             if (typeof window.showToast === 'function') window.showToast(data.message || `Deducted ${qty} pcs for "${title}".`, 'success');
             setTimeout(() => { window.location.href = '/admin/inventory/ledger.php'; }, 600);
         })

@@ -4780,19 +4780,19 @@ run_test("Sec55.4fb1: Stock API infers omitted movement types without contradict
     $schema = [
         'CREATE TABLE products (id INTEGER PRIMARY KEY, stock_qty INTEGER NOT NULL, title TEXT, sku TEXT)',
         "INSERT INTO products VALUES (1,10,'Inventory test item','INV-TEST-1')",
-        'CREATE TABLE inventory_ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER, variant_id INTEGER NULL, sku TEXT, movement_type TEXT, previous_qty INTEGER, adjustment_qty INTEGER, new_qty INTEGER, reason TEXT, reference_id TEXT, operator TEXT, created_at TEXT)',
+        'CREATE TABLE inventory_ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER, variant_id INTEGER NULL, sku TEXT, movement_type TEXT, previous_qty INTEGER, adjustment_qty INTEGER, new_qty INTEGER, reason TEXT, reference_id TEXT, idempotency_hash CHAR(64) NULL UNIQUE, request_fingerprint CHAR(64) NULL, operator TEXT, created_at TEXT)',
     ];
     $badInward = invoke_endpoint('api/products.php', $session, [], [
-        'action' => 'adjust_stock', 'id' => 1, 'delta' => -2, 'reason' => 'Inward receipt correction', 'csrf_token' => 'test-csrf'
+        'action' => 'adjust_stock', 'id' => 1, 'delta' => -2, 'reason' => 'Inward receipt correction', 'idempotency_key' => str_repeat('1', 64), 'csrf_token' => 'test-csrf'
     ], [], $schema, 'SELECT stock_qty FROM products WHERE id = 1');
     $badOutward = invoke_endpoint('api/products.php', $session, [], [
-        'action' => 'adjust_stock', 'id' => 1, 'delta' => 2, 'reason' => 'Outward dispatch correction', 'csrf_token' => 'test-csrf'
+        'action' => 'adjust_stock', 'id' => 1, 'delta' => 2, 'reason' => 'Outward dispatch correction', 'idempotency_key' => str_repeat('2', 64), 'csrf_token' => 'test-csrf'
     ], [], $schema, 'SELECT stock_qty FROM products WHERE id = 1');
     $validAdjustment = invoke_endpoint('api/products.php', $session, [], [
-        'action' => 'adjust_stock', 'id' => 1, 'delta' => -2, 'reason' => 'Physical count reconciliation', 'csrf_token' => 'test-csrf'
+        'action' => 'adjust_stock', 'id' => 1, 'delta' => -2, 'reason' => 'Physical count reconciliation', 'idempotency_key' => str_repeat('c', 64), 'csrf_token' => 'test-csrf'
     ], [], $schema, 'SELECT movement_type, adjustment_qty, previous_qty, new_qty FROM inventory_ledger');
     $neutralOutward = invoke_endpoint('api/products.php', $session, [], [
-        'action' => 'adjust_stock', 'id' => 1, 'delta' => -2, 'reason' => 'Admin quick adjustment', 'csrf_token' => 'test-csrf'
+        'action' => 'adjust_stock', 'id' => 1, 'delta' => -2, 'reason' => 'Admin quick adjustment', 'idempotency_key' => str_repeat('d', 64), 'csrf_token' => 'test-csrf'
     ], [], $schema, 'SELECT movement_type, adjustment_qty FROM inventory_ledger');
 
     return $badInward['status'] === 400
@@ -4851,6 +4851,14 @@ run_test("Sec55.4fc1: Stock API validates receipt unit cost and restricts it to 
         'action' => 'adjust_stock', 'id' => 1, 'delta' => 1, 'movement_type' => 'inward',
         'csrf_token' => 'test-csrf'
     ]);
+    $missingOutwardIdempotencyKey = invoke_endpoint('api/products.php', $session, [], [
+        'action' => 'adjust_stock', 'id' => 1, 'delta' => -1, 'movement_type' => 'outward',
+        'csrf_token' => 'test-csrf'
+    ]);
+    $blankAdjustmentReason = invoke_endpoint('api/products.php', $session, [], [
+        'action' => 'adjust_stock', 'id' => 1, 'delta' => 1, 'movement_type' => 'adjustment',
+        'reason' => '   ', 'idempotency_key' => str_repeat('e', 64), 'csrf_token' => 'test-csrf'
+    ]);
     $legacySchema = [
         'CREATE TABLE products (id INTEGER PRIMARY KEY, stock_qty INTEGER NOT NULL, title TEXT, sku TEXT)',
         "INSERT INTO products VALUES (1,10,'Inventory test item','INV-TEST-1')",
@@ -4870,6 +4878,10 @@ run_test("Sec55.4fc1: Stock API validates receipt unit cost and restricts it to 
         && ($oversizedReference['json']['field'] ?? '') === 'reference_id'
         && $missingIdempotencyKey['status'] === 400
         && ($missingIdempotencyKey['json']['error'] ?? '') === 'idempotency_key_required'
+        && $missingOutwardIdempotencyKey['status'] === 400
+        && ($missingOutwardIdempotencyKey['json']['error'] ?? '') === 'idempotency_key_required'
+        && $blankAdjustmentReason['status'] === 400
+        && ($blankAdjustmentReason['json']['error'] ?? '') === 'adjustment_reason_required'
         && $missingIdempotencySchema['status'] === 503
         && ($missingIdempotencySchema['json']['error'] ?? '') === 'idempotency_schema_unavailable'
         && (int)($missingIdempotencySchema['inspect'][0]['stock_qty'] ?? -1) === 10;

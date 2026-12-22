@@ -3005,7 +3005,7 @@ class ProductCatalog
                 && (!self::tableHasColumn($pdo, 'inventory_ledger', 'idempotency_hash')
                     || !self::tableHasColumn($pdo, 'inventory_ledger', 'request_fingerprint'))) {
                 $rollbackAdjustment();
-                return ['success' => false, 'error' => 'idempotency_schema_unavailable', 'message' => 'Retry-safe stock receipt storage is not ready. No stock was changed.'];
+                return ['success' => false, 'error' => 'idempotency_schema_unavailable', 'message' => 'Retry-safe stock movement storage is not ready. No stock was changed.'];
             }
 
             $resolveReplay = static function (array $priorMovement) use ($requestFingerprint): array {
@@ -3020,7 +3020,7 @@ class ProductCatalog
                     'previous_stock' => (int)$priorMovement['previous_qty'],
                     'adjustment' => (int)$priorMovement['adjustment_qty'],
                     'new_stock' => (int)$priorMovement['new_qty'],
-                    'message' => 'This stock receipt was already recorded. No additional quantity was added.'
+                    'message' => 'This stock movement was already recorded. No additional stock change was applied.'
                 ];
             };
 

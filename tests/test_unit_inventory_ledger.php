@@ -241,7 +241,7 @@ $inventoryFormsHonorApi = true;
 foreach ($inventoryFormFiles as $inventoryFormFile) {
     $inventoryForm = file_get_contents(__DIR__ . '/../admin/inventory/' . $inventoryFormFile);
     $inventoryFormsHonorApi = $inventoryFormsHonorApi
-        && str_contains($inventoryForm, '!res.ok || !data.success')
+        && str_contains($inventoryForm, '!res.ok || !data || !data.success')
         && str_contains($inventoryForm, 'No success was confirmed');
 }
 assert_test($inventoryFormsHonorApi, "Inventory forms display API failures and do not redirect as if stock was saved");
@@ -378,6 +378,26 @@ assert_test(
         && str_contains($inventoryIdempotencyMigration, 'uq_inv_ledger_idempotency')
         && str_contains($schemaSql, '`request_fingerprint` CHAR(64) NULL DEFAULT NULL'),
     "Stock receipt form, API, product manager, and schema share retry-safe receipt keys"
+);
+assert_test(
+    str_contains($stockOutPage, 'id="outwardIdempotencyKey"')
+        && str_contains($stockOutPage, "params.append('idempotency_key', idempotencyKey)")
+        && str_contains($adjustmentPage, 'id="adjustIdempotencyKey"')
+        && str_contains($adjustmentPage, "params.append('idempotency_key', idempotencyKey)")
+        && str_contains($adjustmentPage, "const reason = document.getElementById('adjustReasonInput').value.trim()")
+        && str_contains($adjustmentPage, 'Enter the verified stock discrepancy and audit reason.')
+        && str_contains($inventoryOverview, 'dtInventoryQuickAdjustRequestKey')
+        && str_contains($inventoryOverview, "params.append('idempotency_key', requestKey.key)")
+        && str_contains($inventoryOverview, 'dt:inventory:quick-adjust:v1:')
+        && str_contains($productApi, 'A valid retry-safe request key is required for manual stock changes.'),
+    "Dispatch, reconciliation, and quick stock changes require persistent retry keys and a verified reason"
+);
+$productAdminJs = (string)file_get_contents(__DIR__ . '/../admin/products/products.js');
+assert_test(
+    str_contains($productAdminJs, "params.set('idempotency_key', idempotencyKey)")
+        && str_contains($productAdminJs, 'dt:products:stock-adjust:v1:')
+        && str_contains($productAdminJs, "sessionStorage.removeItem(storageKey)"),
+    "Legacy product quick-adjust caller preserves retry identity until confirmed success"
 );
 $ledgerPage = (string)file_get_contents(__DIR__ . '/../admin/inventory/ledger.php');
 assert_test(
@@ -526,6 +546,33 @@ assert_test(($firstReceipt['success'] ?? false)
     && (int)$idempotentStockDb->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn() === 13
     && (int)$idempotentStockDb->query('SELECT COUNT(*) FROM inventory_ledger')->fetchColumn() === 1,
     "Duplicate receipt retries return the saved success, while reused keys with changed quantities cannot adjust stock");
+
+$manualMovementDb = new \PDO('sqlite::memory:');
+$manualMovementDb->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
+$manualMovementDb->exec("CREATE TABLE products (id INTEGER PRIMARY KEY, stock_qty INTEGER NOT NULL, title TEXT, sku TEXT);
+    CREATE TABLE product_variants (id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL, stock_qty INTEGER NOT NULL, sku TEXT);
+    CREATE TABLE inventory_ledger (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER, variant_id INTEGER NULL, sku TEXT,
+        movement_type TEXT, previous_qty INTEGER, adjustment_qty INTEGER, receipt_unit_cost DECIMAL(12,2) NULL,
+        new_qty INTEGER, reason TEXT, reference_id TEXT, idempotency_hash CHAR(64) NULL UNIQUE,
+        request_fingerprint CHAR(64) NULL, operator TEXT, created_at TEXT
+    );
+    INSERT INTO products VALUES (1, 20, 'Manual movement item', 'MANUAL-1');");
+Database::setPdo($manualMovementDb, false);
+$adjustmentKey = str_repeat('f', 64);
+$outwardKey = str_repeat('9', 64);
+$firstAdjustment = ProductCatalog::adjustStock(1, -2, 'Verified count correction', 'Unit Test', null, 'COUNT-1', 'adjustment', null, $adjustmentKey);
+$replayedAdjustment = ProductCatalog::adjustStock(1, -2, 'Verified count correction', 'Unit Test', null, 'COUNT-1', 'adjustment', null, $adjustmentKey);
+$firstOutward = ProductCatalog::adjustStock(1, -3, 'Dispatch order OUT-1', 'Unit Test', null, 'OUT-1', 'outward', null, $outwardKey);
+$replayedOutward = ProductCatalog::adjustStock(1, -3, 'Dispatch order OUT-1', 'Unit Test', null, 'OUT-1', 'outward', null, $outwardKey);
+assert_test(($firstAdjustment['success'] ?? false)
+    && ($replayedAdjustment['idempotent_replay'] ?? false)
+    && ($firstOutward['success'] ?? false)
+    && ($replayedOutward['idempotent_replay'] ?? false)
+    && str_contains((string)($replayedOutward['message'] ?? ''), 'stock movement')
+    && (int)$manualMovementDb->query('SELECT stock_qty FROM products WHERE id = 1')->fetchColumn() === 15
+    && (int)$manualMovementDb->query('SELECT COUNT(*) FROM inventory_ledger')->fetchColumn() === 2,
+    "Dispatch and physical-count retries do not repeat stock reductions or ledger movements");
 
 $limitReplayDb = new \PDO('sqlite::memory:');
 $limitReplayDb->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);

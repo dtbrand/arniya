@@ -430,6 +430,11 @@ try {
                 echo json_encode(['success' => false, 'message' => 'Movement type does not match the quantity direction; no stock was changed.'], JSON_PRETTY_PRINT);
                 exit;
             }
+            if ($movementType === 'adjustment' && $reason === '') {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'error' => 'adjustment_reason_required', 'message' => 'A verified audit reason is required for stock reconciliation.'], JSON_PRETTY_PRINT);
+                exit;
+            }
             $rawReceiptUnitCost = $data['receipt_unit_cost'] ?? null;
             $receiptUnitCost = null;
             if ($rawReceiptUnitCost !== null && $rawReceiptUnitCost !== '') {
@@ -464,16 +469,13 @@ try {
                 echo json_encode(['success' => false, 'error' => 'invalid_variant_id', 'message' => 'Variant ID must be a positive integer.'], JSON_PRETTY_PRINT);
                 exit;
             }
-            $idempotencyKey = null;
-            if ($movementType === 'inward') {
-                $rawIdempotencyKey = $data['idempotency_key'] ?? null;
-                if (!is_string($rawIdempotencyKey) || !preg_match('/^[a-fA-F0-9]{64}$/D', trim($rawIdempotencyKey))) {
-                    http_response_code(400);
-                    echo json_encode(['success' => false, 'error' => 'idempotency_key_required', 'message' => 'A valid retry-safe request key is required for inward stock receipts.'], JSON_PRETTY_PRINT);
-                    exit;
-                }
-                $idempotencyKey = trim($rawIdempotencyKey);
+            $rawIdempotencyKey = $data['idempotency_key'] ?? null;
+            if (!is_string($rawIdempotencyKey) || !preg_match('/^[a-fA-F0-9]{64}$/D', trim($rawIdempotencyKey))) {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'error' => 'idempotency_key_required', 'message' => 'A valid retry-safe request key is required for manual stock changes.'], JSON_PRETTY_PRINT);
+                exit;
             }
+            $idempotencyKey = trim($rawIdempotencyKey);
             $res = ProductCatalog::adjustStock($targetId, $delta, $reason, $operator, $variantId, $ref, $movementType, $receiptUnitCost, $idempotencyKey);
             if (($res['error'] ?? '') === 'invalid_movement_direction') {
                 http_response_code(400);

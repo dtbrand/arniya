@@ -298,18 +298,44 @@
 
         // ── Quick Adjust Stock ──
         adjustStock: function (prodId, delta, reason, onDone) {
+            const storageKey = `dt:products:stock-adjust:v1:${prodId}:${delta}`;
+            let idempotencyKey = '';
+            try {
+                idempotencyKey = sessionStorage.getItem(storageKey) || '';
+                if (!/^[a-f0-9]{64}$/i.test(idempotencyKey)) {
+                    const bytes = new Uint8Array(32);
+                    crypto.getRandomValues(bytes);
+                    idempotencyKey = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+                    sessionStorage.setItem(storageKey, idempotencyKey);
+                }
+            } catch (error) {
+                DTProducts.showToast('A persistent safe retry key is unavailable. Enable site storage before adjusting stock.', 'error');
+                return;
+            }
+            const params = new URLSearchParams();
+            params.set('action', 'adjust_stock');
+            params.set('id', String(prodId));
+            params.set('delta', String(delta));
+            params.set('reason', reason || 'Admin Quick Adjust');
+            params.set('idempotency_key', idempotencyKey);
             DTProducts.adminFetch('/api/products.php', {
                 method: 'POST',
-                body: `action=adjust_stock&id=${encodeURIComponent(prodId)}&delta=${encodeURIComponent(delta)}&reason=${encodeURIComponent(reason || 'Admin Quick Adjust')}`
+                body: params
             })
-            .then(res => res.json())
-            .then(data => {
-                if (data.success) {
-                    DTProducts.showToast(`Stock adjusted by ${delta > 0 ? '+' : ''}${delta} units`, 'success');
-                    if (onDone) onDone(data);
-                } else {
-                    DTProducts.showToast(data.message || 'Stock adjustment failed', 'error');
+            .then(async res => ({ res, data: await res.json() }))
+            .then(({ res, data }) => {
+                if (!res.ok || !data.success) {
+                    if (data && data.error === 'idempotency_key_reused') {
+                        try { sessionStorage.removeItem(storageKey); } catch (storageError) {}
+                    }
+                    throw new Error(data.message || 'Stock adjustment was not saved.');
                 }
+                try { sessionStorage.removeItem(storageKey); } catch (error) {}
+                DTProducts.showToast(data.message || `Stock adjusted by ${delta > 0 ? '+' : ''}${delta} units`, 'success');
+                if (onDone) onDone(data);
+            })
+            .catch(error => {
+                DTProducts.showToast(error.message || 'Stock adjustment failed. No change was confirmed.', 'error');
             });
         },
 
