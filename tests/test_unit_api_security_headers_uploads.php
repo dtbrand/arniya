@@ -570,6 +570,37 @@ run_test("Sec55.3d: WhatsApp audience endpoint supports all contact tiers", func
         && $wrongMethod['status'] === 405 && ($wrongMethod['json']['error'] ?? '') === 'method_not_allowed';
 });
 
+run_test("Sec55.3d2: WhatsApp audience pages disclose totals and expose every saved contact through both routes", function() {
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 5, 'role' => 'support_staff']];
+    $setup = [
+        'DELETE FROM customers',
+        "WITH RECURSIVE audience_rows(row_no) AS (SELECT 1 UNION ALL SELECT row_no + 1 FROM audience_rows WHERE row_no < 501)
+         INSERT INTO customers (id, name, phone, type, status, kyc_status, lifetime_spend, password_hash)
+         SELECT row_no + 1000, 'Synthetic audience ' || row_no, '9191' || printf('%06d', row_no), 'retail', 'active', 'unverified', 600 - row_no, 'test-hash'
+         FROM audience_rows",
+    ];
+    $responses = [];
+    foreach (['standalone' => 'api/whatsapp/audience.php', 'legacy' => 'api/whatsapp.php'] as $routeType => $route) {
+        $get = $routeType === 'legacy' ? ['action' => 'get_audience', 'type' => 'retail', 'page' => '1'] : ['type' => 'retail', 'page' => '1'];
+        $nextGet = array_merge($get, ['page' => '2']);
+        $first = invoke_endpoint($route, $session, $get, [], [], $setup);
+        $second = invoke_endpoint($route, $session, $nextGet, [], [], $setup);
+        $responses[$routeType] = [$first, $second];
+    }
+    $badPage = invoke_endpoint('api/whatsapp/audience.php', $session, ['type' => 'retail', 'page' => ['2']]);
+    foreach ($responses as [$first, $second]) {
+        if ($first['status'] !== 200 || $second['status'] !== 200
+            || ($first['json']['count'] ?? 0) !== 500 || ($first['json']['total_count'] ?? 0) !== 501
+            || ($first['json']['page'] ?? 0) !== 1 || ($first['json']['has_more'] ?? false) !== true
+            || count($first['json']['customers'] ?? []) !== 500
+            || ($second['json']['count'] ?? 0) !== 1 || ($second['json']['total_count'] ?? 0) !== 501
+            || ($second['json']['page'] ?? 0) !== 2 || ($second['json']['has_more'] ?? true) !== false
+            || count($second['json']['customers'] ?? []) !== 1) return false;
+    }
+    return $badPage['status'] === 400
+        && ($badPage['json']['error'] ?? '') === 'invalid_page';
+});
+
 run_test("Sec55.3d1: WhatsApp inbox is admin-gated, bounded, and serves stored threads", function() {
     $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin']];
     $setup = [

@@ -37,6 +37,17 @@ if (!in_array($type, $allowed, true)) {
     echo json_encode(['success' => false, 'message' => 'Unknown audience type. Use: ' . implode(', ', $allowed) . '.']);
     exit;
 }
+$rawPage = $_GET['page'] ?? '1';
+if ((!is_string($rawPage) && !is_int($rawPage))
+    || preg_match('/^[1-9][0-9]{0,4}$/D', (string)$rawPage) !== 1
+    || (int)$rawPage > 10000) {
+    http_response_code(400);
+    echo json_encode(['success' => false, 'error' => 'invalid_page', 'message' => 'Page must be a positive integer within the supported range.']);
+    exit;
+}
+$page = (int)$rawPage;
+$pageSize = 500;
+$offset = ($page - 1) * $pageSize;
 
 $customers = [];
 $pdo = Database::getConnection();
@@ -51,23 +62,35 @@ if ($pdo === null || Database::isMockMode()) {
 }
 
 try {
+    $where = "status = 'active' AND phone != ''";
+    $params = [];
+    if ($type !== 'all') {
+        $where .= ' AND type = ?';
+        $params[] = $type;
+    }
+    $countStmt = $pdo->prepare("SELECT COUNT(*) FROM customers WHERE {$where}");
+    $countStmt->execute($params);
+    $totalCount = (int)$countStmt->fetchColumn();
+
     if ($type === 'all') {
         $stmt = $pdo->prepare(
             "SELECT name, phone FROM customers
              WHERE status = 'active' AND phone != ''
              ORDER BY lifetime_spend DESC, id ASC
-             LIMIT 500"
+             LIMIT 500 OFFSET :offset"
         );
-        $stmt->execute();
+        $stmt->bindValue(':offset', $offset, \PDO::PARAM_INT);
     } else {
         $stmt = $pdo->prepare(
             "SELECT name, phone FROM customers
-             WHERE type = ? AND status = 'active' AND phone != ''
+             WHERE type = :type AND status = 'active' AND phone != ''
              ORDER BY lifetime_spend DESC, id ASC
-             LIMIT 500"
+             LIMIT 500 OFFSET :offset"
         );
-        $stmt->execute([$type]);
+        $stmt->bindValue(':type', $type, \PDO::PARAM_STR);
+        $stmt->bindValue(':offset', $offset, \PDO::PARAM_INT);
     }
+    $stmt->execute();
     $customers = $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
 } catch (\Throwable $e) {
     error_log('WhatsApp broadcast audience query failed: ' . $e->getMessage());
@@ -80,6 +103,11 @@ echo json_encode([
     'success' => true,
     'type' => $type,
     'count' => count($customers),
+    'returned_count' => count($customers),
+    'total_count' => $totalCount,
+    'page' => $page,
+    'limit' => $pageSize,
+    'has_more' => $offset + count($customers) < $totalCount,
     'demo' => false,
     'customers' => $customers
 ]);

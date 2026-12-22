@@ -100,6 +100,14 @@ assertWaTest(
         && str_contains($waBroadcastAdminSource, 'No sample counts are shown.')
 );
 assertWaTest(
+    'Broadcast link builder pages beyond 500 contacts and reports loaded versus total counts',
+    str_contains($waBroadcastAdminSource, 'result.has_more !== true')
+        && str_contains($waBroadcastAdminSource, 'Loaded ${Math.min(state.loaded, state.totalCount)} of ${state.totalCount} active contacts.')
+        && str_contains($waBroadcastAdminSource, 'Load next 500 contacts')
+        && str_contains((string)file_get_contents(__DIR__ . '/../api/whatsapp/audience.php'), "'total_count' => \$totalCount")
+        && str_contains((string)file_get_contents(__DIR__ . '/../api/whatsapp.php'), "'has_more' => \$offset + count(\$contacts) < \$totalCount")
+);
+assertWaTest(
     'WhatsApp templates report storage source and do not invent approval or provider receipts',
     str_contains($waTemplatesAdminSource, 'NotificationManager::getLastTemplatesDataStatus()')
         && str_contains($waTemplatesAdminSource, 'NotificationManager::getLastLogsDataStatus()')

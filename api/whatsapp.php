@@ -150,13 +150,30 @@ try {
 
     // ── 3. GET AUDIENCE CONTACT LIST ──
     if ($action === 'get_audience' || $action === 'audience') {
-        $type = strtolower(trim((string)($data['type'] ?? ($data['audience'] ?? 'all'))));
+        $rawType = $data['type'] ?? ($data['audience'] ?? 'all');
+        if (!is_string($rawType) || strlen($rawType) > 20) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_audience']);
+            exit;
+        }
+        $type = strtolower(trim($rawType));
         $allowedAudiences = ['all', 'wholesale', 'reseller', 'retailer', 'retail'];
         if (!in_array($type, $allowedAudiences, true)) {
             http_response_code(400);
             echo json_encode(['success' => false, 'error' => 'invalid_audience']);
             exit;
         }
+        $rawPage = $data['page'] ?? '1';
+        if ((!is_string($rawPage) && !is_int($rawPage))
+            || preg_match('/^[1-9][0-9]{0,4}$/D', (string)$rawPage) !== 1
+            || (int)$rawPage > 10000) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_page', 'message' => 'Page must be a positive integer within the supported range.']);
+            exit;
+        }
+        $page = (int)$rawPage;
+        $pageSize = 500;
+        $offset = ($page - 1) * $pageSize;
         $pdo = Database::getConnection();
         if ($pdo === null || Database::isMockMode()) {
             http_response_code(503);
@@ -169,15 +186,20 @@ try {
         }
 
         try {
+            $typeClause = $type === 'all' ? '' : ' AND type = :type';
+            $countStmt = $pdo->prepare("SELECT COUNT(*) FROM customers WHERE status = 'active' AND phone != ''{$typeClause}");
+            if ($type !== 'all') $countStmt->bindValue(':type', $type, \PDO::PARAM_STR);
+            $countStmt->execute();
+            $totalCount = (int)$countStmt->fetchColumn();
+
             $sql = "SELECT id, name, phone, type, status, COALESCE(lifetime_spend, 0) AS spend
                     FROM customers
-                    WHERE status = 'active' AND phone != ''";
-            if ($type !== 'all') {
-                $sql .= ' AND type = ?';
-            }
-            $sql .= ' ORDER BY lifetime_spend DESC, id ASC LIMIT 500';
+                    WHERE status = 'active' AND phone != ''{$typeClause}
+                    ORDER BY lifetime_spend DESC, id ASC LIMIT 500 OFFSET :offset";
             $stmt = $pdo->prepare($sql);
-            $stmt->execute($type === 'all' ? [] : [$type]);
+            if ($type !== 'all') $stmt->bindValue(':type', $type, \PDO::PARAM_STR);
+            $stmt->bindValue(':offset', $offset, \PDO::PARAM_INT);
+            $stmt->execute();
             $contacts = $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
         } catch (\Throwable $e) {
             error_log('WhatsApp audience query failed: ' . $e->getMessage());
@@ -190,6 +212,11 @@ try {
             'success' => true,
             'type' => $type,
             'count' => count($contacts),
+            'returned_count' => count($contacts),
+            'total_count' => $totalCount,
+            'page' => $page,
+            'limit' => $pageSize,
+            'has_more' => $offset + count($contacts) < $totalCount,
             'customers' => $contacts
         ]);
         exit;

@@ -247,45 +247,82 @@ function applyPresetTemplate() {
     DTWhatsApp.syncMockup('dtWaMsg', 'bcastMockupBody');
 }
 
+let dtWaAudienceRequestState = null;
+
 function buildBroadcastLinks() {
-    const esc = value => String(value == null ? '' : value).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[ch]));
     const type = document.getElementById('dtWaAudience').value;
     const msg = document.getElementById('dtWaMsg').value.trim();
     const out = document.getElementById('dtWaOut');
-    if (!type) return;
+    if (!type || !out) return;
 
+    const state = { type, msg, page: 1, loaded: 0, totalCount: 0, loading: false };
+    dtWaAudienceRequestState = state;
     out.style.display = 'block';
-    out.innerHTML = '<div style="color:#64748B;">Loading active customer contacts…</div>';
+    out.innerHTML = '<div data-audience-summary role="status" style="color:#64748B;">Loading active customer contacts…</div>'
+        + '<div data-audience-links></div>'
+        + '<div data-audience-error role="alert" style="color:#B91C1C; margin-top:8px;"></div>'
+        + '<button type="button" data-audience-more class="wa-btn-pale" style="margin-top:10px; min-height:36px;" hidden>Load next 500 contacts</button>';
+    out.querySelector('[data-audience-more]').addEventListener('click', () => loadBroadcastAudiencePage(state));
+    loadBroadcastAudiencePage(state);
+}
 
-    fetch('/api/whatsapp/audience.php?type=' + encodeURIComponent(type), { credentials: 'same-origin' })
-        .then(r => r.json())
-        .then(d => {
-            if (d && d.success === false) {
-                out.textContent = d.message || 'Failed to fetch contacts';
-                return;
-            }
-            const customers = d.customers || [];
-            if (!customers.length) {
-                out.innerHTML = '<div style="color:#64748B;">No matching customers with phone numbers.</div>';
-                return;
-            }
-            let html = '<div style="font-weight:700; margin-bottom:8px; color:#111827;">' + customers.length + ' 1-Click WhatsApp Action Links:</div>';
-            customers.forEach(c => {
-                let phone = String(c.phone || '').replace(/[^0-9]/g, '');
-                if (phone.length === 10) phone = '91' + phone;
-                const link = 'https://wa.me/' + phone + '?text=' + encodeURIComponent(msg);
-                html += `
-                    <div style="display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid #F1F5F9;">
-                        <span><strong>${esc(c.name)}</strong> <small style="color:#64748B;">(+${phone})</small></span>
-                        <a href="${link}" target="_blank" rel="noopener" class="wa-btn-emerald" style="padding:3px 8px; font-size:11px;">Open Chat &rarr;</a>
-                    </div>
-                `;
-            });
-            out.innerHTML = html;
-        })
-        .catch(() => {
-            out.innerHTML = '<div style="color:#DC2626;">Could not reach the server.</div>';
+async function loadBroadcastAudiencePage(state) {
+    if (state.loading || dtWaAudienceRequestState !== state) return;
+    const out = document.getElementById('dtWaOut');
+    const summary = out?.querySelector('[data-audience-summary]');
+    const links = out?.querySelector('[data-audience-links]');
+    const error = out?.querySelector('[data-audience-error]');
+    const more = out?.querySelector('[data-audience-more]');
+    if (!summary || !links || !error || !more) return;
+
+    state.loading = true;
+    more.disabled = true;
+    more.textContent = state.loaded > 0 ? 'Loading next contacts…' : 'Loading contacts…';
+    error.textContent = '';
+    try {
+        const query = new URLSearchParams({ type: state.type, page: String(state.page) });
+        const response = await fetch('/api/whatsapp/audience.php?' + query.toString(), { credentials: 'same-origin' });
+        const result = await response.json().catch(() => null);
+        if (!response.ok || !result || result.success !== true) {
+            throw new Error(result?.message || 'Customer contacts could not be loaded.');
+        }
+        if (!Array.isArray(result.customers)
+            || !Number.isSafeInteger(result.total_count) || result.total_count < 0
+            || result.page !== state.page) {
+            throw new Error('The audience response was incomplete. Refresh and retry.');
+        }
+
+        const esc = value => String(value == null ? '' : value).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[ch]));
+        let html = '';
+        result.customers.forEach(customer => {
+            let phone = String(customer.phone || '').replace(/[^0-9]/g, '');
+            if (phone.length === 10) phone = '91' + phone;
+            const validPhone = /^[1-9][0-9]{7,14}$/.test(phone);
+            const contactAction = validPhone
+                ? `<a href="https://wa.me/${phone}?text=${encodeURIComponent(state.msg)}" target="_blank" rel="noopener" class="wa-btn-emerald" style="padding:3px 8px; font-size:11px;">Open Chat &rarr;</a>`
+                : '<span style="color:#92400E; font-size:11px;">No valid WhatsApp number</span>';
+            html += `<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:6px 0; border-bottom:1px solid #F1F5F9;">
+                <span><strong>${esc(customer.name)}</strong> <small style="color:#64748B;">${validPhone ? '(+' + phone + ')' : ''}</small></span>
+                ${contactAction}
+            </div>`;
         });
+        links.insertAdjacentHTML('beforeend', html);
+        state.loaded += result.customers.length;
+        state.totalCount = result.total_count;
+        state.page += 1;
+        summary.textContent = state.totalCount === 0
+            ? 'No matching customers with phone numbers.'
+            : `Loaded ${Math.min(state.loaded, state.totalCount)} of ${state.totalCount} active contacts.`;
+        more.hidden = result.has_more !== true;
+        more.textContent = 'Load next 500 contacts';
+    } catch (requestError) {
+        error.textContent = requestError instanceof Error ? requestError.message : 'Customer contacts could not be loaded.';
+        more.hidden = false;
+        more.textContent = state.loaded > 0 ? 'Retry next page' : 'Retry loading contacts';
+    } finally {
+        state.loading = false;
+        if (dtWaAudienceRequestState === state) more.disabled = false;
+    }
 }
 </script>
 </body>
