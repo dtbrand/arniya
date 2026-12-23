@@ -1326,3 +1326,9 @@
 - The public KYC status response treated any active customer account as KYC verified. An active retail account whose retailer application was pending could therefore receive contradictory `kyc_status: pending` and `is_verified: true` values.
 - `is_verified` now becomes true only for the explicit `kyc_status: verified` state. Added a regression for an active account with pending KYC.
 - Validation: API Security suite (406/406), changed-file PHP syntax, and `git diff --check`; only synthetic customer data was used.
+
+## 542. Keep retailer contact and shop names in their own fields
+
+- Retailer KYC submission appended the shop name to the contact's `name` and left `business_name` unchanged for existing customers. The endpoint now saves the contact name and optional shop name separately for both new and existing records; omitting a shop name preserves the saved business name.
+- Added synthetic API regressions for new-account insertion and existing-account update, including persisted contact name, business name, and pending KYC status.
+- Validation: API Security suite (406/406), changed-file PHP syntax, and `git diff --check`; no production customer data was used.

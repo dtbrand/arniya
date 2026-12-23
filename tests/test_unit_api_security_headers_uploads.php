@@ -4271,6 +4271,7 @@ run_test("Sec55.4z4b1: Retailer KYC validates phone, requires persistent storage
         'action' => 'apply_kyc',
         'csrf_token' => 'retailer-kyc-test-csrf',
         'name' => 'KYC Test Retailer',
+        'shop_name' => 'KYC Test Shop',
         'phone' => '123',
     ];
     $invalidPhone = invoke_endpoint('api/retailer.php', $session, [], $basePost, [], [], null, true);
@@ -4295,8 +4296,8 @@ run_test("Sec55.4z4b1: Retailer KYC validates phone, requires persistent storage
         id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, business_name TEXT NULL, phone TEXT NOT NULL UNIQUE,
         email TEXT NULL, type TEXT NOT NULL, city TEXT NULL, state TEXT NULL, tier TEXT NULL,
         credit_limit NUMERIC DEFAULT 0, outstanding_balance NUMERIC DEFAULT 0, total_orders INTEGER DEFAULT 0,
-        lifetime_spend NUMERIC DEFAULT 0, commission_rate NUMERIC DEFAULT 0, gstin TEXT NULL, pan TEXT NULL,
-        status TEXT NOT NULL, created_at TEXT NULL, kyc_status TEXT NOT NULL DEFAULT 'unverified'
+        lifetime_spend NUMERIC DEFAULT 0, commission_rate NUMERIC DEFAULT 0, gstin TEXT NULL, gst_verified INTEGER DEFAULT 0, pan TEXT NULL,
+        status TEXT NOT NULL, created_at TEXT NULL, kyc_status TEXT NOT NULL DEFAULT 'unverified', password_hash TEXT NULL
     )";
     $saved = invoke_endpoint(
         'api/retailer.php',
@@ -4305,7 +4306,24 @@ run_test("Sec55.4z4b1: Retailer KYC validates phone, requires persistent storage
         $unavailablePost,
         ['REMOTE_ADDR' => $applicationIp],
         ['DROP TABLE customers', $customerSchema],
-        'SELECT phone FROM customers',
+        'SELECT phone, name, business_name FROM customers',
+        false,
+        true
+    );
+    $existingPhone = '9' . str_pad((string)random_int(0, 999999999), 9, '0', STR_PAD_LEFT);
+    $existingUpdate = invoke_endpoint(
+        'api/retailer.php',
+        ['csrf_token' => 'retailer-kyc-test-csrf', 'user' => ['id' => 201, 'type' => 'retail']],
+        [],
+        array_merge($basePost, ['name' => 'Updated Contact', 'shop_name' => 'Updated Textile Shop', 'phone' => $existingPhone]),
+        ['REMOTE_ADDR' => '203.0.113.' . random_int(1, 254)],
+        [
+            'DROP TABLE customers',
+            $customerSchema,
+            "INSERT INTO customers (id, name, business_name, phone, email, type, city, state, tier, credit_limit, outstanding_balance, total_orders, lifetime_spend, commission_rate, gstin, gst_verified, pan, status, created_at, kyc_status, password_hash)
+             VALUES (201, 'Original Contact', 'Original Shop', '" . $existingPhone . "', NULL, 'retail', NULL, NULL, NULL, 0, 0, 0, 0, 0, NULL, 0, NULL, 'active', CURRENT_TIMESTAMP, 'unverified', 'kyc-test-password-hash')",
+        ],
+        'SELECT name, business_name, phone, kyc_status FROM customers WHERE id = 201',
         false,
         true
     );
@@ -4368,6 +4386,12 @@ run_test("Sec55.4z4b1: Retailer KYC validates phone, requires persistent storage
         && ($saved['json']['success'] ?? false) === true
         && ($saved['json']['phone'] ?? '') === $applicationPhone
         && ($saved['inspect'][0]['phone'] ?? '') === $applicationPhone
+        && ($saved['inspect'][0]['name'] ?? '') === 'KYC Test Retailer'
+        && ($saved['inspect'][0]['business_name'] ?? '') === 'KYC Test Shop'
+        && $existingUpdate['status'] === 200
+        && ($existingUpdate['inspect'][0]['name'] ?? '') === 'Updated Contact'
+        && ($existingUpdate['inspect'][0]['business_name'] ?? '') === 'Updated Textile Shop'
+        && ($existingUpdate['inspect'][0]['kyc_status'] ?? '') === 'pending'
         && $statusUnavailable['status'] === 503
         && ($statusUnavailable['json']['error'] ?? '') === 'customer_storage_unavailable'
         && $statusInvalidPhone['status'] === 400
@@ -4385,6 +4409,7 @@ run_test("Sec55.4z4b1: Retailer KYC validates phone, requires persistent storage
             'storage_unavailable' => [$unavailable['status'], $unavailable['json']],
             'lookup_unavailable' => [$failedLookup['status'], $failedLookup['json'], $failedLookup['inspect']],
             'saved' => [$saved['status'], $saved['json'], $saved['inspect']],
+            'existing_update' => [$existingUpdate['status'], $existingUpdate['json'], $existingUpdate['inspect']],
             'application_throttle' => array_map(static fn(array $response): array => [$response['status'], $response['json']['error'] ?? null], $applicationThrottleResponses),
             'status_unavailable' => [$statusUnavailable['status'], $statusUnavailable['json']],
             'status_invalid_phone' => [$statusInvalidPhone['status'], $statusInvalidPhone['json']],

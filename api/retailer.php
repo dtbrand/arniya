@@ -554,12 +554,14 @@ try {
         if ($existing) {
             $stmt = $pdo->prepare("
                 UPDATE customers
-                SET name = ?, email = COALESCE(?, email), gstin = COALESCE(?, gstin), pan = COALESCE(?, pan),
+                SET name = ?, business_name = COALESCE(?, business_name), email = COALESCE(?, email),
+                    gstin = COALESCE(?, gstin), pan = COALESCE(?, pan),
                     city = COALESCE(?, city), state = COALESCE(?, state), kyc_status = 'pending'
                 WHERE id = ?
             ");
             $stmt->execute([
-                $name . ($shopName ? " ({$shopName})" : ''),
+                $name,
+                $shopName ?: null,
                 $email ?: null,
                 $gstin ?: null,
                 $pan ?: null,
@@ -574,7 +576,7 @@ try {
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'B2B Verified Tier 1', 'pending', NOW())
             ");
             $stmt->execute([
-                $name . ($shopName ? " ({$shopName})" : ''),
+                $name,
                 $shopName ?: null,
                 $phone,
                 $email ?: null,
