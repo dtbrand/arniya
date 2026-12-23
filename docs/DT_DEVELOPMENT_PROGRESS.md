@@ -2,17 +2,18 @@
 
 **Updated:** 2026-12-23 (Asia/Kolkata)  
 **Branch:** `main`  
-**Starting revision for this pass:** `5c5d25689cc9a458fe87e3a56b903d82cf404e56`
+**Starting revision for this pass:** `ce68f87904004119b49783ae78ecfa94ceb5a260`
 
 This is the working progress record for the V8 project audit supplied on 2026-12-23. The supplied mirror describes a repository snapshot from 2026-12-18, so its findings are treated as leads and rechecked against the current source before being called open or fixed.
 
 ## Completed in this pass
 
-| Area                     | Change                                                                                                                                                                                      | Evidence                                           |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| WhatsApp link generation | Bounded link type, UTF-8 text fields, and INR amount input; order links require a valid order number. Decimal amounts keep paise instead of rounding to whole rupees.                       | `api/whatsapp.php`; regression `Sec55.3b2`         |
-| API security             | Added malformed type, oversized text, fractional-paise, missing order number, and valid decimal amount cases.                                                                               | `tests/test_unit_api_security_headers_uploads.php` |
-| Quality checks           | API security suite: 420/420; PHPUnit: 315 tests and 2,002 assertions; PHP lint: 690 files, 0 errors; PHPStan on `api/whatsapp.php`: pass; WhatsApp API tests: 12/12; WhatsApp suite: 49/49. | Commands run on this working tree with PHP 8.5.13  |
+| Area                     | Change                                                                                                                                                                                                  | Evidence                                           |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| WhatsApp link generation | Bounded link type, UTF-8 text fields, and INR amount input; order links require a valid order number. Decimal amounts keep paise instead of rounding to whole rupees.                                   | `api/whatsapp.php`; regression `Sec55.3b2`         |
+| Admin permissions        | `archive products` and `restore product` now resolve to dedicated RBAC actions instead of falling through to `edit`; delete intent still takes precedence.                                              | `api/_guard.php`; regression `Sec55.3a2e`          |
+| API security             | Added malformed type, oversized text, fractional-paise, missing order number, and valid decimal amount cases.                                                                                           | `tests/test_unit_api_security_headers_uploads.php` |
+| Quality checks           | Current pass: API security 421/421; PHPUnit 315 tests / 2,002 assertions; PHP lint 690 files / 0 errors; PHPStan on `api/_guard.php`: pass. Previous pass: WhatsApp API 12/12 and WhatsApp suite 49/49. | Commands run on this working tree with PHP 8.5.13  |
 
 Earlier commits already on `main` include trade KYC/role enforcement and coupon preview identity binding (`ca06476b`, `cef5e6d1`, `5c5d2568`). Their existence is recorded from Git history; this pass did not re-run every earlier test group.
 

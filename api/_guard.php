@@ -136,7 +136,9 @@ if (!function_exists('dt_api_require_admin')) {
             'manage[_ -]?settings|settings|configuration|developer console|database|security tools|system governance' => 'manage_settings',
             'manage[_ -]?integrations|integrations|webhook' => 'manage_integrations',
             'view[_ -]?audit|audit ledger|audit logs|audit log' => 'view_logs',
+            'restore|unarchive' => 'restore',
             'delete|remove|bulk delete' => 'delete',
+            'archive' => 'archive',
             'create|add|new|insert' => 'create',
             'update|edit|save|change|reply|note|address|status|rate|zone|label|test' => 'edit'
         ];

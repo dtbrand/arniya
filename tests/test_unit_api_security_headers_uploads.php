@@ -479,6 +479,23 @@ run_test("Sec55.3a2b: Brand CRUD intents map to their distinct permission action
     return $result;
 });
 
+run_test("Sec55.3a2e: Archive and restore intents map to their dedicated RBAC actions", function() {
+    $originalMethod = $_SERVER['REQUEST_METHOD'] ?? null;
+    $originalGet = $_GET ?? [];
+    $originalPost = $_POST ?? [];
+    $_SERVER['REQUEST_METHOD'] = 'POST';
+    $_GET = [];
+    $_POST = [];
+    $result = dt_api_permission_action('archive products') === 'archive'
+        && dt_api_permission_action('restore product') === 'restore'
+        && dt_api_permission_action('unarchive product') === 'restore'
+        && dt_api_permission_action('delete archived products') === 'delete';
+    if ($originalMethod === null) unset($_SERVER['REQUEST_METHOD']); else $_SERVER['REQUEST_METHOD'] = $originalMethod;
+    $_GET = $originalGet;
+    $_POST = $originalPost;
+    return $result;
+});
+
 run_test("Sec55.3a2c: Brand reads and deletions enforce the caller's product permissions", function() {
     $catalogStaff = ['admin_logged_in' => true, 'admin_user' => ['id' => 3, 'role' => 'catalog_staff'], 'csrf_token' => 'test-csrf'];
     $restrictedStaff = ['admin_logged_in' => true, 'admin_user' => ['id' => 4, 'role' => 'staff']];
