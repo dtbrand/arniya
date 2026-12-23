@@ -389,6 +389,35 @@ run_test("Sec55.3b1: WhatsApp writes reject GET and require POST plus CSRF", fun
         && ($read['json']['success'] ?? false) === true;
 });
 
+run_test("Sec55.3b2: Public WhatsApp links bound input and preserve paise", function() {
+    $oversizedText = invoke_endpoint('api/whatsapp.php', null, [
+        'action' => 'generate_link', 'text' => str_repeat('x', 2001)
+    ]);
+    $arrayType = invoke_endpoint('api/whatsapp.php', null, [
+        'action' => 'generate_link', 'type' => ['order']
+    ]);
+    $invalidPrice = invoke_endpoint('api/whatsapp.php', null, [
+        'action' => 'generate_link', 'type' => 'product_enquiry', 'price' => '12.345'
+    ]);
+    $missingOrder = invoke_endpoint('api/whatsapp.php', null, [
+        'action' => 'generate_link', 'type' => 'order'
+    ]);
+    $validPrice = invoke_endpoint('api/whatsapp.php', null, [
+        'action' => 'generate_link', 'type' => 'product_enquiry', 'product_name' => 'Silk Saree', 'price' => '1234.50'
+    ]);
+
+    return $oversizedText['status'] === 400
+        && ($oversizedText['json']['error'] ?? '') === 'invalid_link_field'
+        && $arrayType['status'] === 400
+        && ($arrayType['json']['error'] ?? '') === 'invalid_link_type'
+        && $invalidPrice['status'] === 400
+        && ($invalidPrice['json']['error'] ?? '') === 'invalid_link_price'
+        && $missingOrder['status'] === 400
+        && ($missingOrder['json']['error'] ?? '') === 'invalid_order_number'
+        && $validPrice['status'] === 200
+        && str_contains((string)($validPrice['json']['message'] ?? ''), '₹1,234.50');
+});
+
 run_test("Sec55.3a1: Guarded API proxy paths resolve to their permission modules", function() {
     $expected = [
         '/api/products/index.php' => 'products',

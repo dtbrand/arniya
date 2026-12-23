@@ -116,21 +116,71 @@ try {
 
     // ── 2. GENERATE DIRECT ORDER / ENQUIRY LINK ──
     if ($action === 'generate_link') {
-        $type = $data['type'] ?? 'general';
-        $pName = trim((string)($data['product_name'] ?? ''));
-        $pSku = trim((string)($data['product_sku'] ?? ''));
-        $price = (float)($data['price'] ?? 0);
-        $orderNumber = trim((string)($data['order_number'] ?? ''));
-        $customerName = trim((string)($data['customer_name'] ?? ''));
-        $customText = trim((string)($data['text'] ?? ''));
+        $rawType = $data['type'] ?? 'general';
+        $linkTextFields = [
+            'product_name' => 200,
+            'product_sku' => 100,
+            'order_number' => 128,
+            'customer_name' => 150,
+            'text' => 2000,
+        ];
+        if (!is_string($rawType) || strlen($rawType) > 32) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_link_type', 'message' => 'WhatsApp link type must be bounded plain text.']);
+            exit;
+        }
+        $type = strtolower(trim($rawType));
+        if (!in_array($type, ['general', 'order', 'product_enquiry', 'wholesale_lot'], true)) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_link_type', 'message' => 'Choose a supported WhatsApp link type.']);
+            exit;
+        }
+
+        $linkFields = [];
+        foreach ($linkTextFields as $field => $maxLength) {
+            $value = $data[$field] ?? '';
+            if (!is_string($value) || strlen($value) > $maxLength || preg_match('//u', $value) !== 1) {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'error' => 'invalid_link_field', 'field' => $field, 'message' => 'WhatsApp link text must be valid UTF-8 within the supported length.']);
+                exit;
+            }
+            $linkFields[$field] = trim($value);
+        }
+
+        $rawPrice = $data['price'] ?? 0;
+        $priceIsValid = (is_int($rawPrice) || is_float($rawPrice) || is_string($rawPrice))
+            && is_numeric($rawPrice) && is_finite((float)$rawPrice)
+            && (float)$rawPrice >= 0 && (float)$rawPrice <= 9999999999.99;
+        if (is_string($rawPrice)) {
+            $priceIsValid = preg_match('/^(?:0|[1-9][0-9]{0,9})(?:\.[0-9]{1,2})?$/D', trim($rawPrice)) === 1;
+        } elseif (is_float($rawPrice) && $priceIsValid) {
+            $priceIsValid = abs(($rawPrice * 100) - round($rawPrice * 100)) < 0.000001;
+        }
+        if (!$priceIsValid) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_link_price', 'field' => 'price', 'message' => 'WhatsApp link price must be a finite non-negative INR amount.']);
+            exit;
+        }
+
+        $pName = $linkFields['product_name'];
+        $pSku = $linkFields['product_sku'];
+        $price = (float)$rawPrice;
+        $orderNumber = $linkFields['order_number'];
+        $customerName = $linkFields['customer_name'];
+        $customText = $linkFields['text'];
+        if ($type === 'order' && ($orderNumber === '' || preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $orderNumber) !== 1)) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_order_number', 'field' => 'order_number', 'message' => 'Order links require a valid order number.']);
+            exit;
+        }
 
         $msg = '';
         if (!empty($customText)) {
             $msg = $customText;
         } elseif ($type === 'order') {
-            $msg = "Namaste DT Brand's,\nI want to confirm Order #{$orderNumber}.\nCustomer: {$customerName}\nAmount: ₹" . number_format($price) . "\nPlease confirm dispatch!";
+            $msg = "Namaste DT Brand's,\nI want to confirm Order #{$orderNumber}.\nCustomer: {$customerName}\nAmount: ₹" . number_format($price, 2, '.', ',') . "\nPlease confirm dispatch!";
         } elseif ($type === 'product_enquiry') {
-            $msg = "Namaste DT Brand's,\nI am interested in buying:\n*Product:* {$pName}\n*SKU:* {$pSku}\n*Price:* ₹" . number_format($price) . "\nPlease share available colors & ready stock.";
+            $msg = "Namaste DT Brand's,\nI am interested in buying:\n*Product:* {$pName}\n*SKU:* {$pSku}\n*Price:* ₹" . number_format($price, 2, '.', ',') . "\nPlease share available colors & ready stock.";
         } elseif ($type === 'wholesale_lot') {
             $msg = "Namaste DT Brand's Surat Mill,\nI want to purchase a Wholesale Master Bale / Lot for *{$pName}* (SKU: {$pSku}).\nPlease share factory rate card & MOQ.";
         } else {
