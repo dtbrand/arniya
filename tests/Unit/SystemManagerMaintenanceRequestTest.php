@@ -59,4 +59,26 @@ final class SystemManagerMaintenanceRequestTest extends TestCase
         $this->pdo->exec("UPDATE feature_flags SET is_enabled = 0 WHERE flag_key = 'maintenance_mode'");
         $this->assertFalse($manager->checkRequestMaintenance('198.51.100.9'));
     }
+
+    public function testExplicitOffSettingOverridesAndSynchronizesLegacyMaintenanceFlag(): void
+    {
+        $this->pdo->exec("INSERT INTO settings (key_name, value) VALUES ('maintenance_mode', '0')");
+        $this->pdo->exec("INSERT INTO feature_flags (flag_key, title, is_enabled) VALUES ('maintenance_mode', 'Maintenance', 1)");
+        $manager = SystemManager::getInstance($this->pdo);
+
+        $this->assertFalse($manager->isMaintenanceActive(), 'An explicit off setting must override a stale enabled registry row.');
+        $result = $manager->toggleMaintenanceMode(false);
+
+        $this->assertTrue($result['success']);
+        $this->assertFalse($manager->isMaintenanceActive());
+        $this->assertSame(0, (int)$this->pdo->query("SELECT is_enabled FROM feature_flags WHERE flag_key = 'maintenance_mode'")->fetchColumn());
+    }
+
+    public function testExplicitNullMaintenanceSettingDoesNotFallBackToLegacyFlag(): void
+    {
+        $this->pdo->exec("INSERT INTO settings (key_name, value) VALUES ('maintenance_mode', NULL)");
+        $this->pdo->exec("INSERT INTO feature_flags (flag_key, title, is_enabled) VALUES ('maintenance_mode', 'Maintenance', 1)");
+
+        $this->assertFalse(SystemManager::getInstance($this->pdo)->isMaintenanceActive());
+    }
 }

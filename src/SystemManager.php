@@ -284,10 +284,12 @@ class SystemManager
             $ownsTransaction = !$this->pdo->inTransaction();
             try {
                 if ($ownsTransaction) $this->pdo->beginTransaction();
-                $stmt = $this->pdo->prepare(
-                    'INSERT INTO `settings` (`key_name`, `value`) VALUES (?, ?)
-                     ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)'
-                );
+                $upsertSql = $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite'
+                    ? 'INSERT INTO `settings` (`key_name`, `value`) VALUES (?, ?)
+                       ON CONFLICT(`key_name`) DO UPDATE SET `value` = excluded.`value`'
+                    : 'INSERT INTO `settings` (`key_name`, `value`) VALUES (?, ?)
+                       ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)';
+                $stmt = $this->pdo->prepare($upsertSql);
                 foreach ($kv as $k => $v) {
                     $key = trim((string)$k);
                     if ($key === '' || strlen($key) > 100) continue;
@@ -1569,8 +1571,21 @@ class SystemManager
      */
     public function isMaintenanceActive(): bool
     {
-        return $this->getSetting('maintenance_mode', '0') === '1'
-            || $this->isFeatureEnabled('maintenance_mode', false);
+        if ($this->pdo !== null && !Database::isMockMode()) {
+            try {
+                $setting = $this->pdo->prepare('SELECT `value` FROM `settings` WHERE `key_name` = ? LIMIT 1');
+                $setting->execute(['maintenance_mode']);
+                $settingValue = $setting->fetchColumn();
+                if ($settingValue !== false) {
+                    return (string)($settingValue ?? '') === '1';
+                }
+            } catch (\Throwable $e) {
+                // A readable legacy feature flag may still provide state if
+                // the maintenance settings row cannot be read.
+            }
+        }
+
+        return $this->isFeatureEnabled('maintenance_mode', false);
     }
 
     /**
@@ -1594,6 +1609,18 @@ class SystemManager
 
         $settingsResult = $this->updateSettings($updates, $adminId);
         if (empty($settingsResult['success'])) return ['success' => false, 'maintenance_mode' => null, 'message' => $settingsResult['message'] ?? 'Maintenance settings could not be saved.'];
+
+        // Keep the legacy registry mirror aligned when it exists. The saved
+        // settings row remains authoritative, so an unavailable registry can
+        // never keep an explicitly disabled site in maintenance mode.
+        try {
+            if ($this->isSystemTableAvailable('feature_flags')) {
+                $flagUpdate = $this->pdo->prepare('UPDATE `feature_flags` SET `is_enabled` = ? WHERE `flag_key` = ?');
+                $flagUpdate->execute([$active ? 1 : 0, 'maintenance_mode']);
+            }
+        } catch (\Throwable $e) {
+            error_log('Maintenance feature-flag mirror could not be synchronized.');
+        }
 
         AuditManager::getInstance()->log(
             'system',

@@ -40,17 +40,17 @@ final class PublicMaintenanceGate
             while ($row = $stmt->fetch(\PDO::FETCH_ASSOC)) {
                 $settings[(string)$row['key_name']] = (string)($row['value'] ?? '');
             }
-            $maintenanceActive = ($settings['maintenance_mode'] ?? '0') === '1';
-
-            if (!$maintenanceActive) {
+            $legacyFlagEnabled = null;
+            if (!array_key_exists('maintenance_mode', $settings)) {
                 try {
                     $flag = $pdo->prepare('SELECT `is_enabled` FROM `feature_flags` WHERE `flag_key` = ? LIMIT 1');
                     $flag->execute(['maintenance_mode']);
-                    $maintenanceActive = (int)$flag->fetchColumn() === 1;
+                    $legacyFlagEnabled = (int)$flag->fetchColumn() === 1;
                 } catch (\Throwable $e) {
-                    $maintenanceActive = false;
+                    $legacyFlagEnabled = false;
                 }
             }
+            $maintenanceActive = self::resolveMaintenanceState($settings, $legacyFlagEnabled);
             if (!$maintenanceActive) {
                 return;
             }
@@ -73,6 +73,16 @@ final class PublicMaintenanceGate
         if ($manager->checkRequestMaintenance($remoteAddress, $requestBypass, $sessionUser)) {
             $manager->renderMaintenanceSplash();
         }
+    }
+
+    /** An explicit settings row wins; the flag remains a fallback for pre-settings installs. */
+    public static function resolveMaintenanceState(array $settings, ?bool $legacyFlagEnabled): bool
+    {
+        if (array_key_exists('maintenance_mode', $settings)) {
+            return $settings['maintenance_mode'] === '1';
+        }
+
+        return $legacyFlagEnabled ?? false;
     }
 
     public static function shouldEnforcePath(string $path): bool

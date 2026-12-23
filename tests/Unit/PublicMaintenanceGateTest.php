@@ -47,4 +47,13 @@ final class PublicMaintenanceGateTest extends TestCase
             $this->assertFalse(PublicMaintenanceGate::shouldEnforcePath($path), $path . ' stays available during maintenance');
         }
     }
+
+    public function testExplicitMaintenanceSettingOverridesLegacyFeatureFlagFallback(): void
+    {
+        $this->assertFalse(PublicMaintenanceGate::resolveMaintenanceState(['maintenance_mode' => '0'], true));
+        $this->assertTrue(PublicMaintenanceGate::resolveMaintenanceState(['maintenance_mode' => '1'], false));
+        $this->assertFalse(PublicMaintenanceGate::resolveMaintenanceState(['maintenance_mode' => null], true));
+        $this->assertTrue(PublicMaintenanceGate::resolveMaintenanceState([], true));
+        $this->assertFalse(PublicMaintenanceGate::resolveMaintenanceState([], false));
+    }
 }

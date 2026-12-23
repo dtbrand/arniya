@@ -2595,3 +2595,10 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - Schedule updates now require an implemented handler in both the SystemManager service and API. The admin page hides the schedule editor for unsupported jobs and labels scheduling unavailable; supported job controls remain available.
 - Added unit, API, and cron-surface regressions proving an unsupported job's schedule and next-run values stay unchanged.
 - Validation: Cron schedule suite, API security suite, complete PHPUnit suite, admin regression suite, PHPStan, changed-file PHP syntax checks, and `git diff --check`.
+
+## 389. Follow-up — let the protected maintenance setting turn maintenance off
+
+- Maintenance activation accepted either `settings.maintenance_mode = 1` or an enabled legacy `feature_flags` row. The protected toggle changed only the settings row, so an enabled legacy row could keep the public gate active after an administrator selected Off.
+- An explicit maintenance settings row now takes priority in both SystemManager and the public request gate; the feature flag is a fallback only when that setting is absent. The protected toggle also synchronizes an existing registry mirror while the effective state remains controlled by the settings row.
+- Made the shared settings upsert use the active database driver's conflict syntax, then added service and public-gate regressions for explicit-off precedence, legacy fallback, and stale registry synchronization.
+- Validation: PHPUnit, settings/schema suite, API security suite, admin regression suite, PHPStan, changed-file PHP syntax checks, and `git diff --check`.
