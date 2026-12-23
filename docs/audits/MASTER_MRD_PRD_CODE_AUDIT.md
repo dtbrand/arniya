@@ -2581,3 +2581,10 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - Restricted the SystemManager settings contract to maintenance message, ETA, and IP allowlist fields. The legacy action name remains for the live maintenance form; other legacy write sections and section-specific reads now return `invalid_settings_section`. Existing database rows are not deleted, and the dedicated owner APIs and pages remain unchanged.
 - Updated settings-shape and API regressions to cover every retired section, rejection before persistence, maintenance read failures, and the maintenance-only section shape.
 - Validation: PHPUnit (305 tests, 1,919 assertions), API security suite (404/404), admin regression suite (181/181), settings/schema suite (47/47), PHPStan (0 errors), PHP syntax checks, and `git diff --check`.
+
+## 387. Follow-up — stop claiming that system-log retention is active
+
+- The System Logs page displayed the saved `log_retention_days` value as an active retention policy, but no system-log cleanup job consumed that setting. The generic Security settings writer is now retired, and no supported control configures automatic system-log retention.
+- Removed the stale setting read and labeled the log viewer `Automatic retention: off`, with a tooltip that explains logs remain until an administrator flushes them.
+- Added a settings/schema regression so the page cannot present the unenforced legacy value as active.
+- Validation: settings/schema suite (48/48), API security suite, complete PHPUnit suite, PHPStan, changed-file PHP syntax checks, and `git diff --check`.

@@ -28,6 +28,7 @@ $companySettingsPage = (string)file_get_contents(__DIR__ . '/../admin/settings/c
 $generalSettingsPage = (string)file_get_contents(__DIR__ . '/../admin/settings/general.php');
 $shippingSettingsPage = (string)file_get_contents(__DIR__ . '/../admin/settings/shipping.php');
 $settingsShared = (string)file_get_contents(__DIR__ . '/../admin/settings/_shared.php');
+$systemLogsPage = (string)file_get_contents(__DIR__ . '/../admin/system/logs.php');
 $storefrontHeader = (string)file_get_contents(__DIR__ . '/../includes/shophader.php');
 $orderManager = (string)file_get_contents(__DIR__ . '/../src/OrderManager.php');
 $adminDashboard = (string)file_get_contents(__DIR__ . '/../admin/index.php');
@@ -48,6 +49,7 @@ $assert(!str_contains($settingsPage, "\$_SERVER['REQUEST_METHOD'] === 'POST'") &
 $assert(str_contains($settingsPage, "WHERE `key_name` IN ('store_title', 'site_name', 'company_gstin', 'whatsapp_number', 'support_phone')") && !str_contains($settingsPage, 'FROM settings")->fetchAll'), 'settings overview reads only displayed non-secret profile keys');
 $assert(str_contains($settingsPage, '/admin/settings/general.php') && str_contains($settingsPage, '/admin/settings/company.php') && str_contains($settingsPage, '/admin/settings/shipping.php'), 'settings overview routes profile changes to dedicated editors');
 $assert(str_contains($settingsPage, 'Currency and timezone are fixed for this store.') && !str_contains($settingsPage, 'timezones, and support contacts'), 'settings overview does not claim the fixed timezone is editable');
+$assert(str_contains($systemLogsPage, 'Automatic retention: off') && !str_contains($systemLogsPage, "getSetting('log_retention_days')"), 'system logs do not display an unenforced retention setting as active');
 $assert(str_contains($settingsPage, "'Not recorded'") && !str_contains($settingsPage, 'support@jaihanumantex.in') && !str_contains($settingsPage, 'Ring Road Textile Market'), 'settings overview does not invent missing contact or dispatch values');
 $assert(str_contains($settingsApi, "'success' => false") && str_contains($settingsApi, "'error' => 'storage_unavailable'") && str_contains($settingsApi, 'Settings were not saved because persistent database storage is unavailable.'), 'settings API rejects mock-mode writes instead of reporting fake success');
 $assert(str_contains($settingsApi, '$settingsEditorKeys = [') && str_contains($settingsApi, '!in_array($key, $settingsEditorKeys, true)') && str_contains($settingsApi, 'in_array($singleKey, $settingsEditorKeys, true)') && str_contains($settingsApi, 'One or more settings fields are unsupported.'), 'settings API rejects unknown reads and writes outside the supported editors');

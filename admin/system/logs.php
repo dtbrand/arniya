@@ -45,7 +45,6 @@ $logResult = $sm->getSystemLogs($level ?: null, $limit, $search ?: null);
 $logs = $logResult['logs'] ?? [];
 $logsAvailable = !empty($logResult['available']);
 $logReadStatus = $logResult['read_status'] ?? ($logsAvailable ? 'database' : 'unavailable');
-$retentionDays = $sm->getSetting('log_retention_days');
 
 $active_nav    = 'system';
 $active_subnav = 'logs';
@@ -133,7 +132,7 @@ $page_title    = 'System Logs — DT Brand\'s';
                         <span class="sys-live-dot" id="tailDot" style="display:none;"></span>
                         Log Entries (<?= count($logs) ?> shown)
                     </h3>
-                    <span style="font-size:11px;color:#94A3B8;font-weight:600;">Retention: <?= $retentionDays !== null && $retentionDays !== '' ? htmlspecialchars($retentionDays) . ' days' : 'Not configured' ?></span>
+                    <span title="System logs are not automatically deleted. Use Flush Logs to remove entries." style="font-size:11px;color:#94A3B8;font-weight:600;">Automatic retention: off</span>
                 </div>
                 <div class="sys-table-wrap">
                     <table class="sys-table" id="sysLogTable">
