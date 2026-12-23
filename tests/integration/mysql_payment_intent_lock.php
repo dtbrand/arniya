@@ -48,13 +48,19 @@ if (!function_exists('proc_open')) {
 
 $pdo = $connect();
 $orderNumber = 'DT-PAYLOCK-' . strtoupper(bin2hex(random_bytes(6)));
+$customerId = 0;
 $child = null;
 try {
+    $customerPhone = '98765' . str_pad((string)random_int(0, 99999), 5, '0', STR_PAD_LEFT);
+    $insertCustomer = $pdo->prepare('INSERT INTO customers (name, phone) VALUES (?, ?)');
+    $insertCustomer->execute(['Payment Lock Test', $customerPhone]);
+    $customerId = (int)$pdo->lastInsertId();
+
     $insertOrder = $pdo->prepare(
-        "INSERT INTO orders (order_number, customer_name, customer_phone, subtotal, total_amount, shipping_address, payment_method, payment_status)
-         VALUES (?, 'Payment Lock Test', '9876543210', 100.00, 100.00, 'Candidate-only test address', 'razorpay', 'pending')"
+        "INSERT INTO orders (order_number, customer_id, customer_name, customer_phone, subtotal, total_amount, shipping_address, payment_method, payment_status)
+         VALUES (?, ?, 'Payment Lock Test', ?, 100.00, 100.00, 'Candidate-only test address', 'razorpay', 'pending')"
     );
-    $insertOrder->execute([$orderNumber]);
+    $insertOrder->execute([$orderNumber, $customerId, $customerPhone]);
 
     $pdo->beginTransaction();
     $parentLock = $pdo->prepare('SELECT id FROM orders WHERE order_number = ? LIMIT 1 FOR UPDATE');
@@ -100,4 +106,5 @@ try {
     }
     $pdo->prepare('DELETE FROM payment_transactions WHERE order_number = ?')->execute([$orderNumber]);
     $pdo->prepare('DELETE FROM orders WHERE order_number = ?')->execute([$orderNumber]);
+    if ($customerId > 0) $pdo->prepare('DELETE FROM customers WHERE id = ?')->execute([$customerId]);
 }
