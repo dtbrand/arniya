@@ -424,10 +424,8 @@ try {
         $email = trim((string)($data['email'] ?? ''));
         $city = trim((string)($data['city'] ?? ''));
         $state = trim((string)($data['state'] ?? ''));
-        $gstin = strtoupper(trim((string)($data['gstin'] ?? '')));
-        $pan = strtoupper(trim((string)($data['pan'] ?? '')));
 
-        if (empty($name) && (!empty($gstin) || isset($data['company_name']))) {
+        if (empty($name) && (isset($data['gstin']) || isset($data['gst_number']) || isset($data['company_name']))) {
             $name = trim((string)($data['company_name'] ?? ($currentUser['name'] ?? '')));
         }
 
@@ -457,15 +455,18 @@ try {
             exit;
         }
 
-        $res = Auth::updateProfile($userId, [
+        $profileData = [
             'name' => $name,
             'phone' => $phone,
             'email' => $email,
             'city' => $city,
-            'state' => $state,
-            'gstin' => $gstin,
-            'pan' => $pan
-        ]);
+            'state' => $state
+        ];
+        if (array_key_exists('gstin', $data) || array_key_exists('gst_number', $data)) {
+            $profileData['gstin'] = $data['gstin'] ?? $data['gst_number'] ?? '';
+        }
+        if (array_key_exists('pan', $data)) $profileData['pan'] = $data['pan'];
+        $res = Auth::updateProfile($userId, $profileData);
 
         if (!$res['success']) {
             http_response_code(400);
@@ -505,52 +506,11 @@ try {
             exit;
         }
 
-        $compName = trim((string)($data['company_name'] ?? ($data['name'] ?? '')));
-        $gstin = strtoupper(preg_replace('/\s+/', '', (string)($data['gstin'] ?? ($data['gst_number'] ?? ''))));
-        $pan = strtoupper(preg_replace('/\s+/', '', (string)($data['pan'] ?? '')));
-
-        if (!empty($gstin) && !preg_match('/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/', $gstin)) {
-            http_response_code(400);
-            echo json_encode(['success' => false, 'error' => 'Invalid GSTIN format (e.g. 24AAAAA0000A1Z5)']);
-            exit;
-        }
-        if ($gstin !== '' && ($compName === '' || strlen($compName) > 150)) {
-            http_response_code(400);
-            echo json_encode(['success' => false, 'error' => 'Enter the registered business name for this GSTIN.']);
-            exit;
-        }
-
-        // User-entered GSTIN is format-checked only. Keep verification only if
-        // this is the same non-empty number already verified by an admin.
-        $existingTaxProfile = CustomerManager::getById($userId);
-        $sameVerifiedGstin = $gstin !== ''
-            && strtoupper((string)($existingTaxProfile['gstin'] ?? '')) === $gstin
-            && !empty($existingTaxProfile['gst_verified']);
-        $updateData = ['gstin' => $gstin, 'pan' => $pan];
-        if (!empty($compName)) {
-            $updateData['business_name'] = $compName;
-        }
-
-        $res = Auth::updateProfile($userId, $updateData);
-        if (!$res['success']) {
-            http_response_code(400);
-            echo json_encode(['success' => false, 'error' => $res['message']]);
-            exit;
-        }
-
-        $freshUser = CustomerManager::getById($userId);
-
-        echo json_encode([
-            'success' => true,
-            'message' => $sameVerifiedGstin
-                ? 'Tax profile updated. The existing GSTIN verification status was retained.'
-                : 'Tax profile updated. GSTIN format was checked; government registration was not verified.',
-            'gstin' => $gstin,
-            'gst_verified' => $sameVerifiedGstin,
-            'pan' => $pan,
-            'company_name' => $compName,
-            'user' => $freshUser
-        ]);
+        $taxResult = dt_b2b_save_customer_tax_profile($userId, $data);
+        $taxStatus = (int)($taxResult['status'] ?? 500);
+        unset($taxResult['status']);
+        http_response_code($taxStatus);
+        echo json_encode($taxResult);
         exit;
     }
 

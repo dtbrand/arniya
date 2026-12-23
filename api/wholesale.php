@@ -311,11 +311,8 @@ try {
         $email = trim((string)($data['email'] ?? ''));
         $city = trim((string)($data['city'] ?? ''));
         $state = trim((string)($data['state'] ?? ''));
-        $gstin = strtoupper(trim((string)($data['gstin'] ?? '')));
-        $pan = strtoupper(trim((string)($data['pan'] ?? '')));
-
         // If this request is only changing GST details
-        if (empty($name) && (!empty($gstin) || isset($data['company_name']))) {
+        if (empty($name) && (isset($data['gstin']) || isset($data['gst_number']) || isset($data['company_name']))) {
             $name = trim((string)($data['company_name'] ?? ($currentUser['name'] ?? '')));
         }
 
@@ -325,15 +322,18 @@ try {
             exit;
         }
 
-        $res = Auth::updateProfile($userId, [
+        $profileData = [
             'name' => $name,
             'phone' => $phone,
             'email' => $email,
             'city' => $city,
-            'state' => $state,
-            'gstin' => $gstin,
-            'pan' => $pan
-        ]);
+            'state' => $state
+        ];
+        if (array_key_exists('gstin', $data) || array_key_exists('gst_number', $data)) {
+            $profileData['gstin'] = $data['gstin'] ?? $data['gst_number'] ?? '';
+        }
+        if (array_key_exists('pan', $data)) $profileData['pan'] = $data['pan'];
+        $res = Auth::updateProfile($userId, $profileData);
 
         if (!$res['success']) {
             http_response_code(400);
@@ -376,38 +376,11 @@ try {
             exit;
         }
 
-        $compName = trim((string)($data['company_name'] ?? ($data['name'] ?? '')));
-        $gstin = strtoupper(preg_replace('/\s+/', '', (string)($data['gstin'] ?? ($data['gst_number'] ?? ''))));
-        $pan = strtoupper(preg_replace('/\s+/', '', (string)($data['pan'] ?? '')));
-
-        if (!empty($gstin) && !preg_match('/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/', $gstin)) {
-            http_response_code(400);
-            echo json_encode(['success' => false, 'error' => 'Invalid 15-character GSTIN format (e.g. 24AAAAA0000A1Z5)']);
-            exit;
-        }
-
-        $updateData = ['gstin' => $gstin, 'pan' => $pan];
-        if (!empty($compName)) {
-            $updateData['name'] = $compName;
-        }
-
-        $res = Auth::updateProfile($userId, $updateData);
-        if (!$res['success']) {
-            http_response_code(400);
-            echo json_encode(['success' => false, 'error' => $res['message']]);
-            exit;
-        }
-
-        $freshUser = CustomerManager::getById($userId);
-
-        echo json_encode([
-            'success' => true,
-            'message' => 'GST & Business Tax Configuration updated in live database!',
-            'gstin' => $gstin,
-            'pan' => $pan,
-            'company_name' => $compName,
-            'user' => $freshUser
-        ]);
+        $taxResult = dt_b2b_save_customer_tax_profile($userId, $data);
+        $taxStatus = (int)($taxResult['status'] ?? 500);
+        unset($taxResult['status']);
+        http_response_code($taxStatus);
+        echo json_encode($taxResult);
         exit;
     }
 

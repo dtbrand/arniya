@@ -409,7 +409,7 @@
             }
 
             var btn = e && e.target ? e.target.querySelector('button[type="submit"]') : null;
-            if (btn) { btn.disabled = true; btn.textContent = 'Verifying & Saving...'; }
+            if (btn) { btn.disabled = true; btn.textContent = 'Saving Tax Profile...'; }
 
             fetch('/api/wholesale.php', {
                 method: 'POST',
@@ -427,21 +427,28 @@
             .then(function(res) {
                 if (btn) { btn.disabled = false; btn.textContent = 'Save Tax Profile'; }
                 if (res.success) {
-                    var userRaw = localStorage.getItem('dtbrands_user');
-                    var user = userRaw ? JSON.parse(userRaw) : {};
-                    user.companyName = compName;
-                    user.company_name = compName;
-                    user.gst_number = gstin;
-                    user.gstin = gstin;
+                    var user = {};
+                    try { user = JSON.parse(localStorage.getItem('dtbrands_user') || '{}') || {}; } catch (storageError) {}
+                    if (res.user && typeof res.user === 'object') user = Object.assign(user, res.user);
+                    var savedCompanyName = typeof res.company_name === 'string' ? res.company_name : (user.business_name || compName);
+                    var savedGstin = typeof res.gstin === 'string' ? res.gstin : '';
+                    user.companyName = savedCompanyName;
+                    user.company_name = savedCompanyName;
+                    user.business_name = savedCompanyName;
+                    user.gst_number = savedGstin;
+                    user.gstin = savedGstin;
+                    if (typeof res.pan === 'string') user.pan = res.pan;
+                    if (typeof res.gst_verified === 'boolean') user.gst_verified = res.gst_verified;
+                    if (typeof res.kyc_status === 'string') user.kyc_status = res.kyc_status;
                     user.gst_type = isGst ? 'gst' : 'non_gst';
                     localStorage.setItem('dtbrands_user', JSON.stringify(user));
 
                     var bFull = document.getElementById('addrPreviewBillingFull');
-                    if (bFull && gstin) {
+                    if (bFull) {
                         var base = bFull.textContent.split('(GSTIN:')[0].trim();
-                        bFull.textContent = base + ' (GSTIN: ' + String(gstin) + ')';
+                        bFull.textContent = base + (savedGstin ? ' (GSTIN: ' + savedGstin + ')' : '');
                     }
-                    window.showWsToast('GST Tax profile updated in live database!', 'success');
+                    window.showWsToast(res.message || 'Tax profile saved.', 'success');
                 } else {
                     window.showWsToast(res.error || 'Invalid GST details', 'error');
                 }

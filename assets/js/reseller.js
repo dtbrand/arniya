@@ -474,13 +474,16 @@ window.animateTargetGauge = animateTargetGauge;
             .then(function(res) {
                 if (btn) { btn.disabled = false; btn.textContent = 'Save Tax Profile'; }
                 if (res.success) {
-                    var user = Object.assign({}, window.b2bUser || {}, res.user || {});
-                    user.companyName = res.company_name || compName || user.business_name || '';
+                    var savedUser = res.user && typeof res.user === 'object' ? res.user : {};
+                    var user = Object.assign({}, window.b2bUser || {}, savedUser);
+                    user.companyName = typeof res.company_name === 'string' ? res.company_name : (user.business_name || compName || '');
                     user.company_name = user.companyName;
                     user.business_name = user.companyName;
-                    user.gst_number = res.gstin || '';
-                    user.gstin = res.gstin || '';
+                    user.gst_number = typeof res.gstin === 'string' ? res.gstin : '';
+                    user.gstin = user.gst_number;
+                    if (typeof res.pan === 'string') user.pan = res.pan;
                     user.gst_verified = !!res.gst_verified;
+                    if (typeof res.kyc_status === 'string') user.kyc_status = res.kyc_status;
                     user.gst_type = isGst ? 'gst' : 'non_gst';
                     window.b2bUser = user;
                     try { localStorage.setItem('dtbrands_user', JSON.stringify(user)); } catch (storageError) {}

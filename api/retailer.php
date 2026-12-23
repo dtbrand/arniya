@@ -231,10 +231,8 @@ try {
         $email = trim((string)($data['email'] ?? ''));
         $city = trim((string)($data['city'] ?? ''));
         $state = trim((string)($data['state'] ?? ''));
-        $gstin = strtoupper(trim((string)($data['gstin'] ?? '')));
-        $pan = strtoupper(trim((string)($data['pan'] ?? '')));
 
-        if (empty($name) && (!empty($gstin) || isset($data['company_name']))) {
+        if (empty($name) && (isset($data['gstin']) || isset($data['gst_number']) || isset($data['company_name']))) {
             $name = trim((string)($data['company_name'] ?? ($currentUser['name'] ?? '')));
         }
 
@@ -244,15 +242,18 @@ try {
             exit;
         }
 
-        $res = Auth::updateProfile($userId, [
+        $profileData = [
             'name' => $name,
             'phone' => $phone,
             'email' => $email,
             'city' => $city,
-            'state' => $state,
-            'gstin' => $gstin,
-            'pan' => $pan
-        ]);
+            'state' => $state
+        ];
+        if (array_key_exists('gstin', $data) || array_key_exists('gst_number', $data)) {
+            $profileData['gstin'] = $data['gstin'] ?? $data['gst_number'] ?? '';
+        }
+        if (array_key_exists('pan', $data)) $profileData['pan'] = $data['pan'];
+        $res = Auth::updateProfile($userId, $profileData);
 
         if (!$res['success']) {
             http_response_code(400);
@@ -294,63 +295,11 @@ try {
             exit;
         }
 
-        $compName = trim((string)($data['company_name'] ?? ($data['name'] ?? '')));
-        $gstin = strtoupper(preg_replace('/\s+/', '', (string)($data['gstin'] ?? ($data['gst_number'] ?? ''))));
-        $pan = strtoupper(preg_replace('/\s+/', '', (string)($data['pan'] ?? '')));
-
-        if (!empty($gstin) && !preg_match('/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/', $gstin)) {
-            http_response_code(400);
-            echo json_encode(['success' => false, 'error' => 'Invalid GSTIN format (e.g. 24AAAAA0000A1Z5)']);
-            exit;
-        }
-        if ($pan !== '' && !preg_match('/^[A-Z]{5}[0-9]{4}[A-Z]$/', $pan)) {
-            http_response_code(400);
-            echo json_encode(['success' => false, 'error' => 'invalid_pan', 'message' => 'Enter a valid 10-character PAN.']);
-            exit;
-        }
-
-        $existingTaxProfile = CustomerManager::getById($userId);
-        if ($existingTaxProfile === null) {
-            $taxProfileLookupStatus = CustomerManager::getLookupStatus();
-            http_response_code(in_array($taxProfileLookupStatus, ['found', 'not_found'], true) ? 404 : 503);
-            echo json_encode(['success' => false, 'error' => 'tax_profile_unavailable', 'message' => 'The saved tax profile could not be confirmed. Please retry shortly.']);
-            exit;
-        }
-        $existingType = strtolower(trim((string)($existingTaxProfile['type'] ?? '')));
-        $effectivePan = array_key_exists('pan', $data) ? $pan : strtoupper(trim((string)($existingTaxProfile['pan'] ?? '')));
-        if ($gstin === '' && in_array($existingType, ['wholesale', 'wholesaler', 'retailer', 'reseller'], true)
-            && !preg_match('/^[A-Z]{5}[0-9]{4}[A-Z]$/', $effectivePan)) {
-            http_response_code(409);
-            echo json_encode(['success' => false, 'error' => 'trade_identity_required', 'message' => 'Keep a valid PAN on this trade account before removing its GSTIN.']);
-            exit;
-        }
-
-        $updateData = ['gstin' => $gstin];
-        if (array_key_exists('pan', $data)) {
-            $updateData['pan'] = $pan;
-        }
-        if (!empty($compName)) {
-            $updateData['business_name'] = $compName;
-        }
-
-        $res = Auth::updateProfile($userId, $updateData);
-        if (!$res['success']) {
-            http_response_code(400);
-            echo json_encode(['success' => false, 'error' => $res['message']]);
-            exit;
-        }
-
-        $freshUser = CustomerManager::getById($userId);
-
-        echo json_encode([
-            'success' => true,
-            'message' => 'GST and business tax profile saved.',
-            'gstin' => $freshUser['gstin'] ?? $gstin,
-            'pan' => $freshUser['pan'] ?? $pan,
-            'company_name' => $freshUser['business_name'] ?? $compName,
-            'kyc_status' => $freshUser['kyc_status'] ?? null,
-            'user' => $freshUser
-        ]);
+        $taxResult = dt_b2b_save_customer_tax_profile($userId, $data);
+        $taxStatus = (int)($taxResult['status'] ?? 500);
+        unset($taxResult['status']);
+        http_response_code($taxStatus);
+        echo json_encode($taxResult);
         exit;
     }
 

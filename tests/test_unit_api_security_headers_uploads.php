@@ -4566,6 +4566,136 @@ run_test("Sec55.4z4b5: Trade KYC reset compares old identity values before the S
     return str_contains($authSource, 'array_unshift($fields, $kycStatusAssignment);')
         && str_contains($authSource, '$params = array_merge($kycIdentityParams, $params);');
 });
+run_test("Sec55.4z4b6: Contact profile saves preserve omitted GST and PAN across all B2B portals", function() {
+    $schema = "CREATE TABLE customers (
+        id INTEGER PRIMARY KEY, name TEXT NOT NULL, business_name TEXT NULL, phone TEXT NOT NULL UNIQUE,
+        email TEXT NULL, type TEXT NOT NULL, city TEXT NULL, state TEXT NULL, tier TEXT NULL,
+        credit_limit NUMERIC DEFAULT 0, outstanding_balance NUMERIC DEFAULT 0, total_orders INTEGER DEFAULT 0,
+        lifetime_spend NUMERIC DEFAULT 0, commission_rate NUMERIC DEFAULT 0, gstin TEXT NULL,
+        gst_verified INTEGER DEFAULT 0, pan TEXT NULL, status TEXT NOT NULL, created_at TEXT NULL,
+        kyc_status TEXT NOT NULL DEFAULT 'unverified', password_hash TEXT NULL
+    )";
+    $addresses = "CREATE TABLE addresses (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL, address_line1 TEXT, address_line2 TEXT,
+        city TEXT, state TEXT, pincode TEXT, address_type TEXT, is_default INTEGER DEFAULT 0
+    )";
+    $responses = [];
+    foreach ([
+        ['api/retailer.php', 'retailer', 301],
+        ['api/wholesale.php', 'wholesale', 302],
+        ['api/reseller.php', 'reseller', 303],
+        ['api/auth.php', 'retailer', 304],
+    ] as [$endpoint, $type, $id]) {
+        $token = 'profile-tax-preserve-' . $id;
+        $responses[] = invoke_endpoint(
+            $endpoint,
+            ['csrf_token' => $token, 'user' => ['id' => $id, 'type' => $type, 'status' => 'active']],
+            [],
+            ['action' => 'update_profile', 'csrf_token' => $token, 'name' => 'Updated Contact', 'phone' => '9876500' . str_pad((string)$id, 3, '0', STR_PAD_LEFT), 'email' => 'updated-' . $id . '@example.test'],
+            [],
+            [
+                'DROP TABLE customers',
+                $schema,
+                'DROP TABLE IF EXISTS addresses',
+                $addresses,
+                sprintf("INSERT INTO customers (id,name,business_name,phone,email,type,city,state,tier,credit_limit,outstanding_balance,total_orders,lifetime_spend,commission_rate,gstin,gst_verified,pan,status,created_at,kyc_status,password_hash) VALUES (%d,'Original Contact','Original Trade Name','9876500%03d','old-%d@example.test','%s','Surat','Gujarat','Verified',0,0,0,0,0,'24AAAAA0000A1Z5',1,'ABCDE1234F','active',CURRENT_TIMESTAMP,'verified','test-profile-password')", (int)$id, (int)$id, (int)$id, $type)
+            ],
+            'SELECT name,business_name,gstin,gst_verified,pan,kyc_status FROM customers WHERE id = ' . (int)$id
+        );
+    }
+
+    foreach ($responses as $response) {
+        if ($response['status'] !== 200 || ($response['json']['success'] ?? false) !== true) return false;
+        $row = $response['inspect'][0] ?? [];
+        if (($row['gstin'] ?? '') !== '24AAAAA0000A1Z5' || (int)($row['gst_verified'] ?? 0) !== 1
+            || ($row['pan'] ?? '') !== 'ABCDE1234F' || ($row['kyc_status'] ?? '') !== 'verified'
+            || ($row['business_name'] ?? '') !== 'Original Trade Name') return false;
+    }
+    return count($responses) === 4;
+});
+run_test("Sec55.4z4b7: Shared B2B tax save preserves PAN and saves firm names without replacing contacts", function() {
+    $schema = "CREATE TABLE customers (
+        id INTEGER PRIMARY KEY, name TEXT NOT NULL, business_name TEXT NULL, phone TEXT NOT NULL UNIQUE,
+        email TEXT NULL, type TEXT NOT NULL, city TEXT NULL, state TEXT NULL, tier TEXT NULL,
+        credit_limit NUMERIC DEFAULT 0, outstanding_balance NUMERIC DEFAULT 0, total_orders INTEGER DEFAULT 0,
+        lifetime_spend NUMERIC DEFAULT 0, commission_rate NUMERIC DEFAULT 0, gstin TEXT NULL,
+        gst_verified INTEGER DEFAULT 0, pan TEXT NULL, status TEXT NOT NULL, created_at TEXT NULL,
+        kyc_status TEXT NOT NULL DEFAULT 'unverified', password_hash TEXT NULL
+    )";
+    $addresses = "CREATE TABLE addresses (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL, address_line1 TEXT, address_line2 TEXT,
+        city TEXT, state TEXT, pincode TEXT, address_type TEXT, is_default INTEGER DEFAULT 0
+    )";
+    $responses = [];
+    foreach ([
+        ['api/retailer.php', 'retailer', 311],
+        ['api/wholesale.php', 'wholesale', 312],
+        ['api/reseller.php', 'reseller', 313],
+    ] as [$endpoint, $type, $id]) {
+        $token = 'tax-profile-preserve-' . $id;
+        $responses[] = invoke_endpoint(
+            $endpoint,
+            ['csrf_token' => $token, 'user' => ['id' => $id, 'type' => $type, 'status' => 'active']],
+            [],
+            ['action' => 'update_gst', 'csrf_token' => $token, 'company_name' => 'Updated Textile House', 'gstin' => '24BBBBB1111B1Z6'],
+            [],
+            [
+                'DROP TABLE customers',
+                $schema,
+                'DROP TABLE IF EXISTS addresses',
+                $addresses,
+                sprintf("INSERT INTO customers (id,name,business_name,phone,email,type,city,state,tier,credit_limit,outstanding_balance,total_orders,lifetime_spend,commission_rate,gstin,gst_verified,pan,status,created_at,kyc_status,password_hash) VALUES (%d,'Personal Contact','Old Textile House','9876500%03d','old-%d@example.test','%s','Surat','Gujarat','Verified',0,0,0,0,0,'24AAAAA0000A1Z5',1,'ABCDE1234F','active',CURRENT_TIMESTAMP,'verified','test-tax-password')", (int)$id, (int)$id, (int)$id, $type)
+            ],
+            'SELECT name,business_name,gstin,gst_verified,pan,kyc_status FROM customers WHERE id = ' . (int)$id
+        );
+    }
+
+    foreach ($responses as $response) {
+        if ($response['status'] !== 200 || ($response['json']['success'] ?? false) !== true
+            || ($response['json']['pan'] ?? '') !== 'ABCDE1234F'
+            || ($response['json']['company_name'] ?? '') !== 'Updated Textile House'
+            || ($response['json']['kyc_status'] ?? '') !== 'pending') return false;
+        $row = $response['inspect'][0] ?? [];
+        if (($row['name'] ?? '') !== 'Personal Contact' || ($row['business_name'] ?? '') !== 'Updated Textile House'
+            || ($row['gstin'] ?? '') !== '24BBBBB1111B1Z6' || (int)($row['gst_verified'] ?? 1) !== 0
+            || ($row['pan'] ?? '') !== 'ABCDE1234F' || ($row['kyc_status'] ?? '') !== 'pending') return false;
+    }
+    return count($responses) === 3;
+});
+run_test("Sec55.4z4b8: Tax save preserves both identifiers when callers update only the firm name", function() {
+    $schema = "CREATE TABLE customers (
+        id INTEGER PRIMARY KEY, name TEXT NOT NULL, business_name TEXT NULL, phone TEXT NOT NULL UNIQUE,
+        email TEXT NULL, type TEXT NOT NULL, city TEXT NULL, state TEXT NULL, tier TEXT NULL,
+        credit_limit NUMERIC DEFAULT 0, outstanding_balance NUMERIC DEFAULT 0, total_orders INTEGER DEFAULT 0,
+        lifetime_spend NUMERIC DEFAULT 0, commission_rate NUMERIC DEFAULT 0, gstin TEXT NULL,
+        gst_verified INTEGER DEFAULT 0, pan TEXT NULL, status TEXT NOT NULL, created_at TEXT NULL,
+        kyc_status TEXT NOT NULL DEFAULT 'unverified', password_hash TEXT NULL
+    )";
+    $response = invoke_endpoint(
+        'api/wholesale.php',
+        ['csrf_token' => 'tax-business-only-test', 'user' => ['id' => 321, 'type' => 'wholesale', 'status' => 'active']],
+        [],
+        ['action' => 'update_gst', 'csrf_token' => 'tax-business-only-test', 'company_name' => 'Renamed Textile House'],
+        [],
+        [
+            'DROP TABLE customers',
+            $schema,
+            'DROP TABLE IF EXISTS addresses',
+            "CREATE TABLE addresses (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL, address_line1 TEXT, address_line2 TEXT, city TEXT, state TEXT, pincode TEXT, address_type TEXT, is_default INTEGER DEFAULT 0)",
+            "INSERT INTO customers (id,name,business_name,phone,email,type,city,state,tier,credit_limit,outstanding_balance,total_orders,lifetime_spend,commission_rate,gstin,gst_verified,pan,status,created_at,kyc_status,password_hash) VALUES (321,'Personal Contact','Old Textile House','9876500321','old-321@example.test','wholesale','Surat','Gujarat','Verified',0,0,0,0,0,'24AAAAA0000A1Z5',1,'ABCDE1234F','active',CURRENT_TIMESTAMP,'verified','test-tax-password')"
+        ],
+        'SELECT name,business_name,gstin,gst_verified,pan,kyc_status FROM customers WHERE id = 321'
+    );
+    $row = $response['inspect'][0] ?? [];
+    return $response['status'] === 200
+        && ($response['json']['success'] ?? false) === true
+        && ($row['name'] ?? '') === 'Personal Contact'
+        && ($row['business_name'] ?? '') === 'Renamed Textile House'
+        && ($row['gstin'] ?? '') === '24AAAAA0000A1Z5'
+        && (int)($row['gst_verified'] ?? 0) === 1
+        && ($row['pan'] ?? '') === 'ABCDE1234F'
+        && ($row['kyc_status'] ?? '') === 'pending';
+});
 run_test("Sec55.4z4c: Reseller portal rejects malformed customer selectors and contact fields", function() {
     $userId = invoke_endpoint('api/reseller.php', null, ['action' => 'get_dashboard', 'user_id' => ['1']]);
     $phone = invoke_endpoint('api/reseller.php', null, ['action' => 'get_dashboard', 'phone' => ['9876543210']]);

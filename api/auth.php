@@ -84,7 +84,7 @@ try {
 
     $textFieldsByAction = [
         'login' => ['identity', 'phone', 'email', 'password'],
-        'update_profile' => ['name', 'phone', 'email', 'city', 'state', 'gstin', 'pan'],
+        'update_profile' => ['name', 'phone', 'email', 'city', 'state', 'gstin', 'gst_number', 'pan'],
         'change_password' => ['current_password', 'new_password'],
         'forgot_password' => ['identity', 'phone', 'email'],
         'reset_password' => ['token', 'new_password'],
@@ -169,15 +169,18 @@ try {
             echo json_encode(['success' => false, 'message' => 'Please sign in to update your profile.']);
             exit;
         }
-        $res = Auth::updateProfile((int)$current['id'], [
+        $profileData = [
             'name'  => trim($data['name'] ?? ''),
             'phone' => trim($data['phone'] ?? ''),
             'email' => trim($data['email'] ?? ''),
             'city'  => trim($data['city'] ?? ''),
-            'state' => trim($data['state'] ?? ''),
-            'gstin' => trim($data['gstin'] ?? ''),
-            'pan'   => trim($data['pan'] ?? '')
-        ]);
+            'state' => trim($data['state'] ?? '')
+        ];
+        if (array_key_exists('gstin', $data) || array_key_exists('gst_number', $data)) {
+            $profileData['gstin'] = trim($data['gstin'] ?? $data['gst_number'] ?? '');
+        }
+        if (array_key_exists('pan', $data)) $profileData['pan'] = trim($data['pan']);
+        $res = Auth::updateProfile((int)$current['id'], $profileData);
         if (!$res['success']) {
             http_response_code(400);
         } else {

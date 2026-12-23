@@ -23,6 +23,92 @@ if (!function_exists('dt_b2b_is_valid_wallet_amount_input')) {
     }
 }
 
+if (!function_exists('dt_b2b_save_customer_tax_profile')) {
+    /** Save a customer tax identity without dropping omitted identifiers or claiming external GST verification. */
+    function dt_b2b_save_customer_tax_profile(int $customerId, array $payload): array
+    {
+        if ($customerId <= 0) {
+            return ['success' => false, 'status' => 400, 'error' => 'invalid_customer', 'message' => 'A valid customer account is required.'];
+        }
+
+        $companyName = trim((string)($payload['company_name'] ?? ($payload['name'] ?? '')));
+        $hasGstin = array_key_exists('gstin', $payload) || array_key_exists('gst_number', $payload);
+        $gstin = strtoupper(preg_replace('/\s+/', '', (string)($payload['gstin'] ?? ($payload['gst_number'] ?? ''))));
+        $hasPan = array_key_exists('pan', $payload);
+        $pan = strtoupper(preg_replace('/\s+/', '', (string)($payload['pan'] ?? '')));
+
+        if ($gstin !== '' && !preg_match('/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/', $gstin)) {
+            return ['success' => false, 'status' => 400, 'error' => 'invalid_gstin', 'message' => 'Enter a valid 15-character GSTIN.'];
+        }
+        if ($hasPan && $pan !== '' && !preg_match('/^[A-Z]{5}[0-9]{4}[A-Z]$/', $pan)) {
+            return ['success' => false, 'status' => 400, 'error' => 'invalid_pan', 'message' => 'Enter a valid 10-character PAN.'];
+        }
+        $companyNameLength = function_exists('mb_strlen') ? mb_strlen($companyName, 'UTF-8') : strlen($companyName);
+        if ($companyNameLength > 150 || ($gstin !== '' && $companyName === '')) {
+            return ['success' => false, 'status' => 400, 'error' => 'invalid_business_name', 'message' => 'Enter the registered business name for this GSTIN (150 characters or fewer).'];
+        }
+
+        $existing = \DTBrand\CustomerManager::getById($customerId);
+        if ($existing === null) {
+            $lookupStatus = \DTBrand\CustomerManager::getLookupStatus();
+            $notFound = in_array($lookupStatus, ['found', 'not_found'], true);
+            return [
+                'success' => false,
+                'status' => $notFound ? 404 : 503,
+                'error' => $notFound ? 'customer_not_found' : 'tax_profile_unavailable',
+                'message' => $notFound ? 'The customer account was not found.' : 'The saved tax profile could not be confirmed. Please retry shortly.'
+            ];
+        }
+
+        $tradeTypes = ['wholesale', 'wholesaler', 'retailer', 'reseller'];
+        $accountType = strtolower(trim((string)($existing['type'] ?? '')));
+        $effectiveGstin = $hasGstin ? $gstin : strtoupper(trim((string)($existing['gstin'] ?? '')));
+        $effectivePan = $hasPan ? $pan : strtoupper(trim((string)($existing['pan'] ?? '')));
+        if ($effectiveGstin === '' && in_array($accountType, $tradeTypes, true) && !preg_match('/^[A-Z]{5}[0-9]{4}[A-Z]$/', $effectivePan)) {
+            return ['success' => false, 'status' => 409, 'error' => 'trade_identity_required', 'message' => 'Keep a valid PAN on this trade account before removing its GSTIN.'];
+        }
+
+        $updateData = [];
+        if ($hasGstin) $updateData['gstin'] = $gstin;
+        if ($hasPan) $updateData['pan'] = $pan;
+        if ($companyName !== '') $updateData['business_name'] = $companyName;
+        if ($updateData === []) {
+            return ['success' => false, 'status' => 400, 'error' => 'empty_tax_update', 'message' => 'Provide at least one tax profile field to save.'];
+        }
+
+        $save = \DTBrand\Auth::updateProfile($customerId, $updateData);
+        if (empty($save['success'])) {
+            return ['success' => false, 'status' => 503, 'error' => 'tax_profile_save_failed', 'message' => 'The tax profile could not be saved. Please retry shortly.'];
+        }
+
+        $fresh = \DTBrand\CustomerManager::getById($customerId);
+        if ($fresh === null) {
+            return ['success' => false, 'status' => 503, 'error' => 'tax_profile_saved_unconfirmed', 'message' => 'The tax profile was submitted but its saved state could not be confirmed. Reload the page before retrying.'];
+        }
+
+        $kycStatus = strtolower(trim((string)($fresh['kyc_status'] ?? 'unverified')));
+        if (in_array($accountType, $tradeTypes, true) && $kycStatus === 'pending') {
+            $message = 'Tax profile saved. Trade account KYC is pending administrator review.';
+        } elseif (!empty($fresh['gst_verified'])) {
+            $message = 'Tax profile saved. Existing administrator GSTIN verification is retained.';
+        } else {
+            $message = 'Tax profile saved. GSTIN format was checked; government registration was not verified by this form.';
+        }
+
+        return [
+            'success' => true,
+            'status' => 200,
+            'message' => $message,
+            'gstin' => (string)($fresh['gstin'] ?? ''),
+            'gst_verified' => !empty($fresh['gst_verified']),
+            'pan' => (string)($fresh['pan'] ?? ''),
+            'company_name' => (string)($fresh['business_name'] ?? ''),
+            'kyc_status' => $kycStatus,
+            'user' => $fresh
+        ];
+    }
+}
+
 if (!function_exists('dt_b2b_list_pending_wallet_requests')) {
     /** Return one stable ID-ordered page of pending admin-review wallet requests with an exact count. */
     function dt_b2b_list_pending_wallet_requests(\PDO $pdo, int $requestedPage): array
