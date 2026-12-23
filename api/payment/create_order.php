@@ -196,6 +196,290 @@ $persistPaymentIntent = static function (array $intent): bool {
     return PaymentManager::recordTransaction($intent) > 0;
 };
 
+// Serialize every payment method on the order row. The DB stores provider
+// reservations before network calls so retries can resume or reconcile them.
+$expectedIntent = [
+    'direct_upi' => ['direct_upi', 'upi'],
+    'razorpay' => ['razorpay', 'online'],
+    'cashfree' => ['cashfree', 'cashfree_pg'],
+    'cod' => ['cod', 'cash_on_delivery'],
+    'whatsapp' => ['whatsapp_pay', 'whatsapp'],
+    'whatsapp_pay' => ['whatsapp_pay', 'whatsapp'],
+    'bank_wire' => ['direct_upi', 'bank_wire'],
+    'neft' => ['direct_upi', 'bank_wire'],
+];
+[$intentLedgerGateway, $intentLedgerMethod] = $expectedIntent[$gateway];
+$providerReservationId = 0;
+$providerOrderIdToCreate = '';
+$newProviderReservation = false;
+$rejectPaymentStart = static function (int $status, array $payload) use ($db): void {
+    if ($db->inTransaction()) {
+        try { $db->rollBack(); } catch (\Throwable $rollbackError) {}
+    }
+    http_response_code($status);
+    echo json_encode($payload);
+    exit;
+};
+
+try {
+    $db->beginTransaction();
+    $lockClause = $db->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+    $lockedOrderStmt = $db->prepare('SELECT order_number, customer_id, customer_name, customer_phone, total_amount, payment_fee, payment_status, payment_method FROM orders WHERE order_number = ? LIMIT 1' . $lockClause);
+    $lockedOrderStmt->execute([$orderNumber]);
+    $lockedOrder = $lockedOrderStmt->fetch(\PDO::FETCH_ASSOC);
+    if (!$lockedOrder || strtolower((string)($lockedOrder['payment_status'] ?? '')) !== 'pending') {
+        $rejectPaymentStart(409, ['success' => false, 'error' => 'This order is no longer awaiting payment.']);
+    }
+    $lockedStoredMethod = strtolower(trim((string)($lockedOrder['payment_method'] ?? '')));
+    if ($lockedStoredMethod !== '' && !in_array($lockedStoredMethod, $gatewayMethods[$gateway], true)) {
+        $rejectPaymentStart(409, ['success' => false, 'error' => 'Selected gateway does not match the payment method saved on the order.']);
+    }
+    $lockedCustomerId = (int)($lockedOrder['customer_id'] ?? 0);
+    $lockedOwner = ($userId > 0 && $lockedCustomerId > 0 && $userId === $lockedCustomerId)
+        || ($userId > 0 && $phoneDigits($currentUser['phone'] ?? '') !== ''
+            && $phoneDigits($currentUser['phone'] ?? '') === $phoneDigits($lockedOrder['customer_phone'] ?? ''));
+    if (!$isAdmin && !$lockedOwner && !$hasGuestSessionAccess) {
+        $rejectPaymentStart(403, ['success' => false, 'error' => 'You cannot initialize payment for this order.']);
+    }
+
+    $order = $lockedOrder;
+    $amount = round((float)($lockedOrder['total_amount'] ?? 0), 2);
+    $customerName = trim((string)($lockedOrder['customer_name'] ?? ''));
+    $customerPhone = trim((string)($lockedOrder['customer_phone'] ?? ''));
+    if ($amount <= 0) $rejectPaymentStart(409, ['success' => false, 'error' => 'The saved order total is invalid.']);
+    if ($gateway === 'cod') {
+        $lockedCodConfig = is_array($gatewayConfig['config'] ?? null) ? $gatewayConfig['config'] : [];
+        $lockedMinimum = max(0.0, (float)($lockedCodConfig['min_order'] ?? 0));
+        $lockedMaximum = max(0.0, (float)($lockedCodConfig['max_order'] ?? 0));
+        if (($lockedMinimum > 0 && $amount < $lockedMinimum) || ($lockedMaximum > 0 && $amount > $lockedMaximum)) {
+            $rejectPaymentStart(409, ['success' => false, 'error' => 'This order total is outside the Cash on Delivery limits. Please choose another method.']);
+        }
+    }
+
+    $capturedPaymentStmt = $db->prepare(
+        "SELECT id FROM payment_transactions WHERE order_number = ? AND status = 'captured' ORDER BY id DESC LIMIT 1"
+    );
+    $capturedPaymentStmt->execute([$orderNumber]);
+    if ($capturedPaymentStmt->fetchColumn() !== false) {
+        $rejectPaymentStart(409, [
+            'success' => false,
+            'error' => 'payment_reconciliation_required',
+            'message' => 'A captured payment is already recorded for this order. Payment reconciliation is pending; do not retry payment. Contact support if the order does not update.'
+        ]);
+    }
+
+    $pendingStmt = $db->prepare(
+        "SELECT id, gateway, payment_method, gateway_order_id, amount, currency, status FROM payment_transactions
+         WHERE order_number = ? AND status IN ('pending', 'authorized') ORDER BY id DESC"
+    );
+    $pendingStmt->execute([$orderNumber]);
+    $pendingAttempts = $pendingStmt->fetchAll(\PDO::FETCH_ASSOC);
+    if (count($pendingAttempts) > 1) {
+        $rejectPaymentStart(409, ['success' => false, 'error' => 'payment_reconciliation_required', 'message' => 'Multiple payment attempts already exist for this order. Contact support before retrying payment.']);
+    }
+
+    if ($pendingAttempts !== []) {
+        $existingAttempt = $pendingAttempts[0];
+        if (strtolower((string)$existingAttempt['status']) === 'authorized') {
+            $rejectPaymentStart(409, ['success' => false, 'error' => 'payment_reconciliation_required', 'message' => 'A payment is already authorized for this order. Do not retry payment; contact support if the order has not updated.']);
+        }
+        if (strtolower((string)$existingAttempt['gateway']) !== $intentLedgerGateway
+            || strtolower((string)$existingAttempt['payment_method']) !== $intentLedgerMethod) {
+            $rejectPaymentStart(409, ['success' => false, 'error' => 'payment_in_progress', 'message' => 'A different payment method is already active for this order. Resume that attempt or contact support before changing methods.']);
+        }
+        if (abs((float)$existingAttempt['amount'] - $amount) > 0.009
+            || strtoupper(trim((string)$existingAttempt['currency'])) !== 'INR') {
+            $rejectPaymentStart(409, ['success' => false, 'error' => 'payment_reconciliation_required', 'message' => 'The saved payment attempt does not match the current order total. Contact support before retrying.']);
+        }
+
+        if ($gateway === 'razorpay') {
+            // Release the order-row lock before the provider lookup. Any
+            // concurrent retry sees the same durable reservation and only
+            // performs a read/recovery lookup; it cannot create a new one.
+            $db->commit();
+            $existingGatewayOrderId = trim((string)($existingAttempt['gateway_order_id'] ?? ''));
+            if ($existingGatewayOrderId !== '') {
+                $existingProviderOrder = PaymentManager::fetchRazorpayOrder($existingGatewayOrderId);
+                if (empty($existingProviderOrder['success'])) {
+                    $rejectPaymentStart(503, ['success' => false, 'error' => 'payment_status_unavailable', 'message' => 'The saved Razorpay attempt could not be verified. Do not start another payment yet.']);
+                }
+            } else {
+                $receiptLookup = PaymentManager::fetchRazorpayOrdersByReceipt(PaymentManager::razorpayReceiptForOrder($orderNumber));
+                if (empty($receiptLookup['success'])) {
+                    $rejectPaymentStart(503, ['success' => false, 'error' => 'payment_status_unavailable', 'message' => 'The saved Razorpay reservation could not be verified. Do not start another payment yet.']);
+                }
+                $receiptOrders = $receiptLookup['orders'] ?? [];
+                if (count($receiptOrders) !== 1) {
+                    $rejectPaymentStart(count($receiptOrders) > 1 ? 409 : 503, ['success' => false, 'error' => count($receiptOrders) > 1 ? 'payment_reconciliation_required' : 'payment_status_unavailable', 'message' => 'The saved Razorpay reservation needs provider reconciliation before another request can continue.']);
+                }
+                $existingProviderOrder = $receiptOrders[0];
+                $existingProviderOrder['gateway_order_id'] = (string)($existingProviderOrder['id'] ?? '');
+                $existingProviderOrder['key_id'] = $receiptLookup['key_id'] ?? '';
+                $existingProviderOrder['amount_paise'] = (int)($existingProviderOrder['amount'] ?? 0);
+                $existingProviderOrder['currency'] = strtoupper((string)($existingProviderOrder['currency'] ?? ''));
+                $existingProviderOrder['status'] = strtolower((string)($existingProviderOrder['status'] ?? ''));
+                if ($existingProviderOrder['gateway_order_id'] === '') {
+                    $rejectPaymentStart(503, ['success' => false, 'error' => 'payment_status_unavailable', 'message' => 'Razorpay did not return an order ID for the saved reservation.']);
+                }
+            }
+            if ((int)($existingProviderOrder['amount_paise'] ?? 0) !== (int)round($amount * 100)
+                || strtoupper((string)($existingProviderOrder['currency'] ?? '')) !== 'INR') {
+                $rejectPaymentStart(409, ['success' => false, 'error' => 'payment_reconciliation_required', 'message' => 'The saved Razorpay order does not match the current order total. Contact support before retrying.']);
+            }
+            if (($existingProviderOrder['status'] ?? '') === 'paid') {
+                $rejectPaymentStart(409, ['success' => false, 'error' => 'payment_reconciliation_required', 'message' => 'Razorpay reports this order as paid. Do not retry payment; contact support if the order has not updated.']);
+            }
+            if (!in_array(($existingProviderOrder['status'] ?? ''), ['created', 'attempted'], true)) {
+                $rejectPaymentStart(409, ['success' => false, 'error' => 'payment_attempt_unavailable', 'message' => 'The saved Razorpay attempt cannot be resumed. Contact support before retrying.']);
+            }
+            if (trim((string)($existingAttempt['gateway_order_id'] ?? '')) === '') {
+                $attachProviderOrder = $db->prepare("UPDATE payment_transactions SET gateway_order_id = ? WHERE id = ? AND gateway = 'razorpay' AND status = 'pending' AND gateway_order_id IS NULL");
+                $attachProviderOrder->execute([$existingProviderOrder['gateway_order_id'], (int)$existingAttempt['id']]);
+                $storedOrderId = $db->prepare('SELECT gateway_order_id FROM payment_transactions WHERE id = ? AND gateway = ? AND status = ?');
+                $storedOrderId->execute([(int)$existingAttempt['id'], 'razorpay', 'pending']);
+                if (!hash_equals((string)$existingProviderOrder['gateway_order_id'], (string)$storedOrderId->fetchColumn())) {
+                    $rejectPaymentStart(503, ['success' => false, 'error' => 'payment_reservation_failed', 'message' => 'Razorpay order could not be attached to its saved reservation. Contact support before retrying.']);
+                }
+            }
+            echo json_encode([
+                'success' => true, 'gateway' => 'razorpay',
+                'gateway_order_id' => $existingProviderOrder['gateway_order_id'],
+                'key_id' => $existingProviderOrder['key_id'],
+                'amount_paise' => $existingProviderOrder['amount_paise'],
+                'currency' => 'INR', 'resumed' => true
+            ]);
+            exit;
+        }
+
+        if ($gateway === 'cashfree') {
+            $db->commit();
+            $existingGatewayOrderId = trim((string)($existingAttempt['gateway_order_id'] ?? ''));
+            if ($existingGatewayOrderId === '') {
+                $rejectPaymentStart(409, ['success' => false, 'error' => 'payment_reconciliation_required', 'message' => 'The saved Cashfree reservation is incomplete. Contact support before retrying.']);
+            }
+            $existingProviderOrder = PaymentManager::fetchCashfreeOrder($existingGatewayOrderId);
+            if (empty($existingProviderOrder['success']) && (int)($existingProviderOrder['http_status'] ?? 0) === 404) {
+                $providerReservationId = (int)$existingAttempt['id'];
+                $providerOrderIdToCreate = $existingGatewayOrderId;
+            } elseif (empty($existingProviderOrder['success'])) {
+                $rejectPaymentStart(503, ['success' => false, 'error' => 'payment_status_unavailable', 'message' => 'The saved Cashfree attempt could not be verified. Do not start another payment yet.']);
+            } else {
+                if (abs((float)($existingProviderOrder['order_amount'] ?? 0) - $amount) > 0.009
+                    || strtoupper((string)($existingProviderOrder['order_currency'] ?? '')) !== 'INR') {
+                    $rejectPaymentStart(409, ['success' => false, 'error' => 'payment_reconciliation_required', 'message' => 'The saved Cashfree order does not match the current order total. Contact support before retrying.']);
+                }
+                $cashfreeStatus = strtoupper((string)($existingProviderOrder['order_status'] ?? ''));
+                if ($cashfreeStatus === 'ACTIVE' && trim((string)($existingProviderOrder['payment_session_id'] ?? '')) !== '') {
+                    echo json_encode([
+                        'success' => true, 'gateway' => 'cashfree',
+                        'payment_session_id' => $existingProviderOrder['payment_session_id'],
+                        'cf_order_id' => $existingGatewayOrderId,
+                        'environment' => $existingProviderOrder['environment'], 'resumed' => true
+                    ]);
+                    exit;
+                }
+                if ($cashfreeStatus === 'PAID') {
+                    $rejectPaymentStart(409, ['success' => false, 'error' => 'payment_reconciliation_required', 'message' => 'Cashfree reports this order as paid. Do not retry payment; contact support if the order has not updated.']);
+                }
+                if (!in_array($cashfreeStatus, ['EXPIRED', 'TERMINATED'], true)) {
+                    $rejectPaymentStart(409, ['success' => false, 'error' => 'payment_attempt_unavailable', 'message' => 'The saved Cashfree attempt cannot be resumed or safely replaced. Contact support before retrying.']);
+                }
+                $db->beginTransaction();
+                $retryLockClause = $db->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+                $retryOrderStmt = $db->prepare('SELECT total_amount, payment_status, payment_method FROM orders WHERE order_number = ? LIMIT 1' . $retryLockClause);
+                $retryOrderStmt->execute([$orderNumber]);
+                $retryOrder = $retryOrderStmt->fetch(\PDO::FETCH_ASSOC);
+                if (!$retryOrder || strtolower((string)($retryOrder['payment_status'] ?? '')) !== 'pending'
+                    || abs((float)($retryOrder['total_amount'] ?? 0) - $amount) > 0.009
+                    || !in_array(strtolower((string)($retryOrder['payment_method'] ?? '')), $gatewayMethods['cashfree'], true)) {
+                    $rejectPaymentStart(409, ['success' => false, 'error' => 'payment_reconciliation_required', 'message' => 'The order changed while checking the expired Cashfree session. Refresh and contact support if this continues.']);
+                }
+                $retryCaptureStmt = $db->prepare("SELECT id FROM payment_transactions WHERE order_number = ? AND status = 'captured' LIMIT 1");
+                $retryCaptureStmt->execute([$orderNumber]);
+                if ($retryCaptureStmt->fetchColumn() !== false) {
+                    $rejectPaymentStart(409, ['success' => false, 'error' => 'payment_reconciliation_required', 'message' => 'A captured payment is already recorded for this order. Do not retry payment.']);
+                }
+                $retryAttemptStmt = $db->prepare("SELECT id FROM payment_transactions WHERE id = ? AND order_number = ? AND gateway = 'cashfree' AND status = 'pending' AND gateway_order_id = ? LIMIT 1");
+                $retryAttemptStmt->execute([(int)$existingAttempt['id'], $orderNumber, $existingGatewayOrderId]);
+                if ($retryAttemptStmt->fetchColumn() === false) {
+                    $rejectPaymentStart(409, ['success' => false, 'error' => 'payment_in_progress', 'message' => 'The Cashfree attempt changed while it was being checked. Retry the current saved attempt.']);
+                }
+                $retireAttempt = $db->prepare("UPDATE payment_transactions SET status = 'failed' WHERE id = ? AND status = 'pending'");
+                $retireAttempt->execute([(int)$existingAttempt['id']]);
+                if ($retireAttempt->rowCount() !== 1) {
+                    $rejectPaymentStart(503, ['success' => false, 'error' => 'payment_status_unavailable', 'message' => 'The expired Cashfree attempt could not be retired safely.']);
+                }
+                $providerOrderIdToCreate = PaymentManager::newCashfreeOrderId($orderNumber);
+                $providerReservationId = PaymentManager::recordTransaction([
+                    'order_number' => $orderNumber,
+                    'customer_name' => $customerName,
+                    'customer_phone' => $customerPhone,
+                    'gateway' => 'cashfree',
+                    'payment_method' => 'cashfree_pg',
+                    'amount' => $amount,
+                    'currency' => 'INR',
+                    'status' => 'pending',
+                    'gateway_order_id' => $providerOrderIdToCreate,
+                    'webhook_payload' => ['ip' => $clientIp, 'user_agent' => $userAgent, 'timestamp' => time(), 'intent' => 'provider_order_reserved'],
+                    'notes' => 'Payment Order Reserved'
+                ]);
+                if ($providerReservationId <= 0) {
+                    $rejectPaymentStart(503, ['success' => false, 'error' => 'payment_reservation_failed', 'message' => 'A new Cashfree attempt could not be reserved safely. Contact support before retrying.']);
+                }
+                $newProviderReservation = true;
+                $db->commit();
+            }
+        } else {
+            $db->commit();
+            if ($gateway === 'direct_upi') {
+                echo json_encode(['success' => true, 'gateway' => 'direct_upi', 'data' => PaymentManager::generateUpiPayload($orderNumber, $amount, $customerName), 'resumed' => true]);
+            } elseif ($gateway === 'cod') {
+                $fee = max(0.0, (float)($lockedOrder['payment_fee'] ?? 0));
+                echo json_encode(['success' => true, 'gateway' => 'cod', 'order_number' => $orderNumber, 'handling_fee' => $fee, 'total_amount' => $amount, 'resumed' => true]);
+            } elseif (in_array($gateway, ['whatsapp', 'whatsapp_pay'], true)) {
+                echo json_encode(['success' => true, 'gateway' => 'whatsapp_pay', 'order_number' => $orderNumber, 'amount' => $amount, 'resumed' => true]);
+            } else {
+                echo json_encode(['success' => true, 'gateway' => 'bank_wire', 'order_number' => $orderNumber, 'amount' => $amount, 'resumed' => true]);
+            }
+            exit;
+        }
+    }
+
+    if (in_array($gateway, ['razorpay', 'cashfree'], true)) {
+        if ($providerReservationId === 0) {
+            $providerOrderIdToCreate = $gateway === 'cashfree' ? PaymentManager::newCashfreeOrderId($orderNumber) : '';
+            $providerReservationId = PaymentManager::recordTransaction([
+                'order_number' => $orderNumber,
+                'customer_name' => $customerName,
+                'customer_phone' => $customerPhone,
+                'gateway' => $intentLedgerGateway,
+                'payment_method' => $intentLedgerMethod,
+                'amount' => $amount,
+                'currency' => 'INR',
+                'status' => 'pending',
+                'gateway_order_id' => $providerOrderIdToCreate !== '' ? $providerOrderIdToCreate : null,
+                'webhook_payload' => ['ip' => $clientIp, 'user_agent' => $userAgent, 'timestamp' => time(), 'intent' => 'provider_order_reserved'],
+                'notes' => 'Payment Order Reserved'
+            ]);
+            if ($providerReservationId <= 0) {
+                $rejectPaymentStart(503, ['success' => false, 'error' => 'payment_reservation_failed', 'message' => 'The payment attempt could not be reserved safely. Please retry.']);
+            }
+            $newProviderReservation = true;
+        }
+        if ($db->inTransaction()) $db->commit();
+    }
+} catch (\Throwable $e) {
+    if ($db->inTransaction()) {
+        try { $db->rollBack(); } catch (\Throwable $rollbackError) {}
+    }
+    error_log('Payment intent serialization failed: ' . $e->getMessage());
+    http_response_code(503);
+    echo json_encode(['success' => false, 'error' => 'payment_status_unavailable', 'message' => 'Payment history could not be checked safely. Do not retry yet; please contact support.']);
+    exit;
+}
+
+$paymentResponseBufferLevel = ob_get_level();
+ob_start();
 try {
     switch ($gateway) {
         case 'direct_upi':
@@ -230,65 +514,111 @@ try {
             break;
 
         case 'razorpay':
-            $res = PaymentManager::createRazorpayOrder($orderNumber, $amount, $customerEmail, $customerPhone);
-            if ($res['success']) {
-                if (!$persistPaymentIntent([
-                    'order_number'     => $orderNumber,
-                    'customer_name'    => $customerName,
-                    'customer_phone'   => $customerPhone,
-                    'gateway'          => 'razorpay',
-                    'payment_method'   => 'online',
-                    'amount'           => $amount,
-                    'currency'         => 'INR',
-                    'status'           => 'pending',
-                    'gateway_order_id' => $res['gateway_order_id'] ?? null,
-                    'webhook_payload'  => [
-                        'ip'         => $clientIp,
-                        'user_agent' => $userAgent,
-                        'timestamp'  => time()
-                    ],
-                    'notes'            => 'Razorpay Order Created'
-                ])) {
+            $receiptLookup = PaymentManager::fetchRazorpayOrdersByReceipt(PaymentManager::razorpayReceiptForOrder($orderNumber));
+            if (empty($receiptLookup['success'])) {
+                if (!empty($receiptLookup['configuration_error'])) {
+                    $failReservation = $db->prepare("UPDATE payment_transactions SET status = 'failed', notes = 'Razorpay configuration unavailable before order creation' WHERE id = ? AND gateway = 'razorpay' AND status = 'pending' AND gateway_order_id IS NULL");
+                    $failReservation->execute([$providerReservationId]);
+                }
+                http_response_code(503);
+                echo json_encode(['success' => false, 'error' => 'payment_status_unavailable', 'message' => 'Razorpay could not confirm the saved payment reservation. Please retry later.']);
+                break;
+            }
+            $receiptOrders = $receiptLookup['orders'] ?? [];
+            if (count($receiptOrders) > 1) {
+                http_response_code(409);
+                echo json_encode(['success' => false, 'error' => 'payment_reconciliation_required', 'message' => 'Multiple Razorpay orders share this receipt. Contact support before retrying payment.']);
+                break;
+            }
+            if ($receiptOrders !== []) {
+                $existingProviderOrder = $receiptOrders[0];
+                $existingGatewayOrderId = trim((string)($existingProviderOrder['id'] ?? ''));
+                $existingStatus = strtolower((string)($existingProviderOrder['status'] ?? ''));
+                if ($existingGatewayOrderId === ''
+                    || (int)($existingProviderOrder['amount'] ?? 0) !== (int)round($amount * 100)
+                    || strtoupper((string)($existingProviderOrder['currency'] ?? '')) !== 'INR') {
+                    http_response_code(409);
+                    echo json_encode(['success' => false, 'error' => 'payment_reconciliation_required', 'message' => 'The Razorpay order found for this receipt does not match the saved order total. Contact support before retrying.']);
+                    break;
+                }
+                if ($existingStatus === 'paid') {
+                    http_response_code(409);
+                    echo json_encode(['success' => false, 'error' => 'payment_reconciliation_required', 'message' => 'Razorpay reports this order as paid. Do not retry payment; contact support if the order has not updated.']);
+                    break;
+                }
+                if (!in_array($existingStatus, ['created', 'attempted'], true)) {
+                    http_response_code(409);
+                    echo json_encode(['success' => false, 'error' => 'payment_attempt_unavailable', 'message' => 'The Razorpay order cannot be resumed. Contact support before retrying.']);
+                    break;
+                }
+                $providerUpdate = $db->prepare("UPDATE payment_transactions SET gateway_order_id = ?, notes = 'Razorpay Order Created' WHERE id = ? AND gateway = 'razorpay' AND status = 'pending' AND gateway_order_id IS NULL");
+                $providerUpdate->execute([$existingGatewayOrderId, $providerReservationId]);
+                $storedOrderId = $db->prepare('SELECT gateway_order_id FROM payment_transactions WHERE id = ? AND gateway = ? AND status = ?');
+                $storedOrderId->execute([$providerReservationId, 'razorpay', 'pending']);
+                if (!hash_equals($existingGatewayOrderId, (string)$storedOrderId->fetchColumn())) {
                     http_response_code(503);
-                    echo json_encode(['success' => false, 'error' => 'Payment order was created but could not be safely recorded. Please contact support before retrying.']);
+                    echo json_encode(['success' => false, 'error' => 'payment_reservation_failed', 'message' => 'The Razorpay order could not be attached to its saved reservation. Contact support before retrying.']);
                     break;
                 }
                 echo json_encode([
-                    'success'          => true,
-                    'gateway'          => 'razorpay',
-                    'gateway_order_id' => $res['gateway_order_id'],
-                    'key_id'           => $res['key_id'],
-                    'amount_paise'     => $res['amount_paise'],
-                    'currency'         => $res['currency']
+                    'success' => true, 'gateway' => 'razorpay',
+                    'gateway_order_id' => $existingGatewayOrderId,
+                    'key_id' => $receiptLookup['key_id'],
+                    'amount_paise' => (int)$existingProviderOrder['amount'],
+                    'currency' => 'INR', 'resumed' => !$newProviderReservation
                 ]);
-            } else {
-                http_response_code(400);
-                echo json_encode($res);
+                break;
             }
+
+            if (!$newProviderReservation) {
+                http_response_code(503);
+                echo json_encode(['success' => false, 'error' => 'payment_status_unavailable', 'message' => 'The saved Razorpay reservation has no matching provider order yet. Contact support before retrying.']);
+                break;
+            }
+            $res = PaymentManager::createRazorpayOrder($orderNumber, $amount, $customerEmail, $customerPhone);
+            if (empty($res['success'])) {
+                $httpStatus = (int)($res['http_status'] ?? 0);
+                $configurationError = !empty($res['configuration_error']);
+                if (PaymentManager::shouldRetireProviderReservation($res)) {
+                    $failReservation = $db->prepare("UPDATE payment_transactions SET status = 'failed', notes = 'Razorpay rejected the order request' WHERE id = ? AND status = 'pending' AND gateway_order_id IS NULL");
+                    $failReservation->execute([$providerReservationId]);
+                }
+                $retryable = !empty($res['ambiguous']) || $httpStatus === 0 || in_array($httpStatus, [408, 425], true);
+                http_response_code($configurationError || $retryable ? 503 : ($httpStatus === 429 ? 429 : 400));
+                echo json_encode(['success' => false, 'error' => ($retryable || $configurationError) ? 'payment_status_unavailable' : 'razorpay_order_rejected', 'message' => ($retryable || $configurationError) ? 'Razorpay order creation could not be confirmed. Retry this same order later or contact support.' : 'Razorpay rejected the order request. Please contact support.']);
+                break;
+            }
+            $providerUpdate = $db->prepare("UPDATE payment_transactions SET gateway_order_id = ?, notes = 'Razorpay Order Created' WHERE id = ? AND gateway = 'razorpay' AND status = 'pending' AND gateway_order_id IS NULL");
+            $providerUpdate->execute([(string)$res['gateway_order_id'], $providerReservationId]);
+            $storedOrderId = $db->prepare('SELECT gateway_order_id FROM payment_transactions WHERE id = ? AND gateway = ? AND status = ?');
+            $storedOrderId->execute([$providerReservationId, 'razorpay', 'pending']);
+            if (!hash_equals((string)$res['gateway_order_id'], (string)$storedOrderId->fetchColumn())) {
+                http_response_code(503);
+                echo json_encode(['success' => false, 'error' => 'payment_reservation_failed', 'message' => 'Razorpay order was created and is held for reconciliation. Contact support before retrying.']);
+                break;
+            }
+            echo json_encode([
+                'success' => true, 'gateway' => 'razorpay',
+                'gateway_order_id' => $res['gateway_order_id'], 'key_id' => $res['key_id'],
+                'amount_paise' => $res['amount_paise'], 'currency' => $res['currency']
+            ]);
             break;
 
         case 'cashfree':
-            $res = PaymentManager::createCashfreeOrder($orderNumber, $amount, $customerPhone, $customerName, $customerEmail);
+            $res = PaymentManager::createCashfreeOrder($orderNumber, $amount, $customerPhone, $customerName, $customerEmail, $providerOrderIdToCreate);
             if ($res['success']) {
-                if (!$persistPaymentIntent([
-                    'order_number'     => $orderNumber,
-                    'customer_name'    => $customerName,
-                    'customer_phone'   => $customerPhone,
-                    'gateway'          => 'cashfree',
-                    'payment_method'   => 'cashfree_pg',
-                    'amount'           => $amount,
-                    'currency'         => 'INR',
-                    'status'           => 'pending',
-                    'gateway_order_id' => $res['cf_order_id'] ?? null,
-                    'webhook_payload'  => [
-                        'ip'         => $clientIp,
-                        'user_agent' => $userAgent,
-                        'timestamp'  => time()
-                    ],
-                    'notes'            => 'Cashfree Session Created'
-                ])) {
+                if (!hash_equals((string)$providerOrderIdToCreate, (string)($res['cf_order_id'] ?? ''))) {
                     http_response_code(503);
-                    echo json_encode(['success' => false, 'error' => 'Payment session was created but could not be safely recorded. Please contact support before retrying.']);
+                    echo json_encode(['success' => false, 'error' => 'payment_reservation_failed', 'message' => 'Cashfree order did not match its saved reservation. Contact support before retrying.']);
+                    break;
+                }
+                $providerUpdate = $db->prepare("UPDATE payment_transactions SET notes = 'Cashfree Session Created' WHERE id = ? AND gateway = 'cashfree' AND status = 'pending' AND gateway_order_id = ?");
+                $providerUpdate->execute([$providerReservationId, $providerOrderIdToCreate]);
+                $storedOrderId = $db->prepare('SELECT gateway_order_id FROM payment_transactions WHERE id = ? AND gateway = ? AND status = ?');
+                $storedOrderId->execute([$providerReservationId, 'cashfree', 'pending']);
+                if (!hash_equals((string)$providerOrderIdToCreate, (string)$storedOrderId->fetchColumn())) {
+                    http_response_code(503);
+                    echo json_encode(['success' => false, 'error' => 'payment_reservation_failed', 'message' => 'Cashfree session was created but its reservation could not be confirmed. Contact support before retrying.']);
                     break;
                 }
                 echo json_encode([
@@ -299,8 +629,15 @@ try {
                     'environment'        => $res['environment']
                 ]);
             } else {
-                http_response_code(400);
-                echo json_encode($res);
+                $providerStatus = (int)($res['http_status'] ?? 0);
+                $configurationError = !empty($res['configuration_error']);
+                if (PaymentManager::shouldRetireProviderReservation($res, true)) {
+                    $failReservation = $db->prepare("UPDATE payment_transactions SET status = 'failed', notes = 'Cashfree rejected the order request' WHERE id = ? AND gateway = 'cashfree' AND status = 'pending' AND gateway_order_id = ?");
+                    $failReservation->execute([$providerReservationId, $providerOrderIdToCreate]);
+                }
+                $retryable = !empty($res['ambiguous']) || $providerStatus === 0 || in_array($providerStatus, [408, 425, 429], true);
+                http_response_code($retryable || $configurationError ? 503 : 400);
+                echo json_encode(['success' => false, 'error' => ($retryable || $configurationError) ? 'payment_status_unavailable' : 'cashfree_order_rejected', 'message' => ($retryable || $configurationError) ? 'Cashfree order creation could not be confirmed. Retry this same order later; do not select another payment method.' : 'Cashfree rejected the order request. Please contact support.']);
             }
             break;
 
@@ -394,7 +731,17 @@ try {
             http_response_code(400);
             echo json_encode(['success' => false, 'error' => 'Unsupported payment gateway: ' . $gateway]);
     }
+    $paymentResponse = ob_get_clean();
+    if ($db->inTransaction()) {
+        if ((int)http_response_code() >= 400) $db->rollBack();
+        else $db->commit();
+    }
+    echo $paymentResponse;
 } catch (\Throwable $e) {
+    while (ob_get_level() > $paymentResponseBufferLevel) ob_end_clean();
+    if ($db->inTransaction()) {
+        try { $db->rollBack(); } catch (\Throwable $rollbackError) {}
+    }
     error_log('Payment order creation API failure: ' . $e->getMessage());
     http_response_code(500);
     echo json_encode(['success' => false, 'error' => 'Payment could not be started. Please try again shortly.']);

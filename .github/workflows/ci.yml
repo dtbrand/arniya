@@ -221,6 +221,9 @@ jobs:
       - name: Verify Candidate Database Backup and Restore Round Trip
         run: php tests/integration/mysql_backup_restore_roundtrip.php
 
+      - name: Verify Payment Intent Order-Row Concurrency Lock
+        run: php tests/integration/mysql_payment_intent_lock.php
+
       - name: Seed Disposable Browser Fixtures
         run: php .github/scripts/seed-e2e-candidate.php
 

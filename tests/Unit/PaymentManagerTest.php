@@ -172,6 +172,45 @@ class PaymentManagerTest extends TestCase
         $this->assertNull($nonExistent);
     }
 
+    public function testCashfreeOrderIdsStayWithinProviderRulesAndAreUniquePerAttempt(): void
+    {
+        $first = PaymentManager::newCashfreeOrderId(str_repeat('ORDER-', 20));
+        $second = PaymentManager::newCashfreeOrderId(str_repeat('ORDER-', 20));
+        $idempotencyKey = PaymentManager::cashfreeIdempotencyKey($first);
+
+        $this->assertMatchesRegularExpression('/^[A-Za-z0-9_-]{3,45}$/D', $first);
+        $this->assertLessThanOrEqual(45, strlen($first));
+        $this->assertNotSame($first, $second, 'Separate Cashfree attempts must receive distinct provider order IDs.');
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{8}-[a-f0-9]{4}-5[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/D', $idempotencyKey);
+        $this->assertSame($idempotencyKey, PaymentManager::cashfreeIdempotencyKey($first), 'A saved Cashfree order must keep the same idempotency key across retries.');
+        $this->assertNotSame($idempotencyKey, PaymentManager::cashfreeIdempotencyKey($second));
+        $receipt = PaymentManager::razorpayReceiptForOrder(str_repeat('ORDER-', 20));
+        $this->assertLessThanOrEqual(40, strlen($receipt));
+        $this->assertSame($receipt, PaymentManager::razorpayReceiptForOrder(str_repeat('ORDER-', 20)));
+    }
+
+    public function testProviderReservationsRetireOnlyAfterDefinitiveRejections(): void
+    {
+        $this->assertTrue(PaymentManager::shouldRetireProviderReservation(['configuration_error' => true]));
+        $this->assertTrue(PaymentManager::shouldRetireProviderReservation(['http_status' => 400]));
+        $this->assertTrue(PaymentManager::shouldRetireProviderReservation(['http_status' => 422]));
+
+        foreach ([0, 408, 409, 425, 429, 500, 503] as $status) {
+            $this->assertFalse(
+                PaymentManager::shouldRetireProviderReservation(['http_status' => $status, 'ambiguous' => true]),
+                'Ambiguous or transient provider responses must keep their durable reservation.'
+            );
+        }
+        foreach ([408, 425] as $status) {
+            $this->assertFalse(
+                PaymentManager::shouldRetireProviderReservation(['http_status' => $status]),
+                'Retryable provider responses must preserve the same saved attempt.'
+            );
+        }
+        $this->assertTrue(PaymentManager::shouldRetireProviderReservation(['http_status' => 429]));
+        $this->assertFalse(PaymentManager::shouldRetireProviderReservation(['http_status' => 429], true));
+    }
+
     public function testGetPublicConfigMasksSecrets(): void
     {
         $public = PaymentManager::getPublicConfig();

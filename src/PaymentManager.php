@@ -224,7 +224,8 @@ class PaymentManager
         if (empty($keyId) || empty($keySecret)) {
             return [
                 'success' => false,
-                'error'   => 'Razorpay API credentials not configured.'
+                'error' => 'Razorpay API credentials not configured.',
+                'configuration_error' => true
             ];
         }
         $testKeyMismatch = (!empty($rzpGate['is_test_mode']) && str_starts_with($keyId, 'rzp_live_'))
@@ -232,15 +233,19 @@ class PaymentManager
         if ($testKeyMismatch) {
             return [
                 'success' => false,
-                'error' => 'Razorpay key ID does not match the selected test or live mode.'
+                'error' => 'Razorpay key ID does not match the selected test or live mode.',
+                'configuration_error' => true
             ];
+        }
+        if (!function_exists('curl_init')) {
+            return ['success' => false, 'error' => 'Razorpay HTTP client is unavailable.', 'configuration_error' => true];
         }
 
         $amountInPaise = (int)round($amount * 100);
         $payload = [
             'amount'          => $amountInPaise,
             'currency'        => 'INR',
-            'receipt'         => $orderNumber,
+            'receipt'         => self::razorpayReceiptForOrder($orderNumber),
             'payment_capture' => 1,
             'notes'           => [
                 'order_number' => $orderNumber,
@@ -260,6 +265,7 @@ class PaymentManager
 
         $res = curl_exec($ch);
         $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlError = curl_error($ch);
         curl_close($ch);
 
         $json = json_decode((string)$res, true) ?: [];
@@ -276,8 +282,116 @@ class PaymentManager
 
         return [
             'success' => false,
-            'error'   => $json['error']['description'] ?? 'Failed to initialize Razorpay order.'
+            'error' => $json['error']['description'] ?? 'Failed to initialize Razorpay order.',
+            'http_status' => (int)$httpCode,
+            'ambiguous' => $res === false || (int)$httpCode >= 500 || (int)$httpCode === 409,
+            'transport_error' => $curlError !== ''
         ];
+    }
+
+    /** Fetch the provider's canonical order before resuming a saved checkout attempt. */
+    public static function fetchRazorpayOrder(string $gatewayOrderId): array
+    {
+        $gate = self::getGateway('razorpay');
+        $cfg = $gate['config'] ?? [];
+        $keyId = trim((string)($cfg['key_id'] ?? (getenv('RAZORPAY_KEY_ID') ?: '')));
+        $keySecret = trim((string)($cfg['key_secret'] ?? (getenv('RAZORPAY_KEY_SECRET') ?: '')));
+        $gatewayOrderId = trim($gatewayOrderId);
+        if ($keyId === '' || $keySecret === '' || $gatewayOrderId === '' || !function_exists('curl_init')) {
+            return ['success' => false, 'error' => 'Razorpay order lookup is unavailable.'];
+        }
+
+        $ch = curl_init('https://api.razorpay.com/v1/orders/' . rawurlencode($gatewayOrderId));
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_USERPWD => $keyId . ':' . $keySecret,
+            CURLOPT_HTTPHEADER => ['Accept: application/json'],
+            CURLOPT_TIMEOUT => 15,
+            CURLOPT_SSL_VERIFYPEER => true
+        ]);
+        $response = curl_exec($ch);
+        $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlError = curl_error($ch);
+        curl_close($ch);
+        if ($response === false || $httpCode < 200 || $httpCode >= 300) {
+            error_log('Razorpay order lookup failed: ' . ($curlError !== '' ? $curlError : 'HTTP ' . $httpCode));
+            return ['success' => false, 'error' => 'Razorpay order status could not be verified.'];
+        }
+
+        $json = json_decode((string)$response, true);
+        if (!is_array($json) || !hash_equals($gatewayOrderId, (string)($json['id'] ?? ''))) {
+            return ['success' => false, 'error' => 'Razorpay returned an invalid order response.'];
+        }
+
+        return [
+            'success' => true,
+            'gateway_order_id' => (string)$json['id'],
+            'amount_paise' => (int)($json['amount'] ?? 0),
+            'currency' => strtoupper((string)($json['currency'] ?? '')),
+            'status' => strtolower((string)($json['status'] ?? '')),
+            'key_id' => $keyId
+        ];
+    }
+
+    /** Keep a stable Razorpay receipt within its 40-character provider limit. */
+    public static function razorpayReceiptForOrder(string $orderNumber): string
+    {
+        $orderNumber = trim($orderNumber);
+        return strlen($orderNumber) <= 40 ? $orderNumber : 'dt_' . substr(hash('sha256', $orderNumber), 0, 32);
+    }
+
+    /**
+     * Retire a provider reservation only when creation definitely did not
+     * succeed. Transient and ambiguous responses must keep the same attempt.
+     */
+    public static function shouldRetireProviderReservation(array $result, bool $supportsIdempotentRetry = false): bool
+    {
+        if (!empty($result['configuration_error'])) return true;
+        $status = (int)($result['http_status'] ?? 0);
+        if (!empty($result['ambiguous']) || $status < 400 || $status >= 500) return false;
+        if (in_array($status, [408, 425], true)) return false;
+        return !($supportsIdempotentRetry && $status === 429);
+    }
+
+    /** Recover a Razorpay order when a local reservation survived a process interruption. */
+    public static function fetchRazorpayOrdersByReceipt(string $receipt): array
+    {
+        $gate = self::getGateway('razorpay');
+        $cfg = $gate['config'] ?? [];
+        $keyId = trim((string)($cfg['key_id'] ?? (getenv('RAZORPAY_KEY_ID') ?: '')));
+        $keySecret = trim((string)($cfg['key_secret'] ?? (getenv('RAZORPAY_KEY_SECRET') ?: '')));
+        $receipt = trim($receipt);
+        if ($keyId === '' || $keySecret === '' || $receipt === '' || !function_exists('curl_init')) {
+            return ['success' => false, 'configuration_error' => true, 'error' => 'Razorpay order lookup is unavailable.'];
+        }
+
+        $url = 'https://api.razorpay.com/v1/orders?' . http_build_query(['count' => 100, 'receipt' => $receipt]);
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_USERPWD => $keyId . ':' . $keySecret,
+            CURLOPT_HTTPHEADER => ['Accept: application/json'],
+            CURLOPT_TIMEOUT => 15,
+            CURLOPT_SSL_VERIFYPEER => true
+        ]);
+        $response = curl_exec($ch);
+        $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlError = curl_error($ch);
+        curl_close($ch);
+        if ($response === false || $httpCode < 200 || $httpCode >= 300) {
+            error_log('Razorpay receipt lookup failed: ' . ($curlError !== '' ? $curlError : 'HTTP ' . $httpCode));
+            return ['success' => false, 'error' => 'Razorpay order status could not be verified.'];
+        }
+
+        $json = json_decode((string)$response, true);
+        if (!is_array($json) || !is_array($json['items'] ?? null)) {
+            return ['success' => false, 'error' => 'Razorpay returned an invalid order list.'];
+        }
+        $orders = [];
+        foreach ($json['items'] as $item) {
+            if (is_array($item) && hash_equals($receipt, (string)($item['receipt'] ?? ''))) $orders[] = $item;
+        }
+        return ['success' => true, 'orders' => $orders, 'key_id' => $keyId];
     }
 
     /**
@@ -589,7 +703,7 @@ class PaymentManager
     /**
      * Create Cashfree Order
      */
-    public static function createCashfreeOrder(string $orderNumber, float $amount, string $customerPhone, string $customerName = 'Customer', string $customerEmail = 'customer@dtbrands.com'): array
+    public static function createCashfreeOrder(string $orderNumber, float $amount, string $customerPhone, string $customerName = 'Customer', string $customerEmail = 'customer@dtbrands.com', string $gatewayOrderId = ''): array
     {
         $cfGate = self::getGateway('cashfree');
         $cfg = $cfGate['config'] ?? [];
@@ -598,16 +712,17 @@ class PaymentManager
         $secretKey = trim((string)($cfg['secret_key'] ?? (getenv('CASHFREE_SECRET_KEY') ?: '')));
         $isTest = !empty($cfGate['is_test_mode']);
 
-        if (empty($appId) || empty($secretKey)) {
+        if (empty($appId) || empty($secretKey) || !function_exists('curl_init')) {
             return [
                 'success' => false,
-                'error'   => 'Cashfree API credentials not configured.'
+                'error' => 'Cashfree API credentials or HTTP client are not configured.',
+                'configuration_error' => true
             ];
         }
 
         $baseUrl = $isTest ? 'https://sandbox.cashfree.com/pg' : 'https://api.cashfree.com/pg';
         $payload = [
-            'order_id'       => $orderNumber . '_' . time(),
+            'order_id'       => $gatewayOrderId !== '' ? $gatewayOrderId : self::newCashfreeOrderId($orderNumber),
             'order_amount'   => (float)number_format($amount, 2, '.', ''),
             'order_currency' => 'INR',
             'customer_details' => [
@@ -630,7 +745,8 @@ class PaymentManager
                 'Content-Type: application/json',
                 'x-client-id: ' . $appId,
                 'x-client-secret: ' . $secretKey,
-                'x-api-version: 2023-08-01'
+                'x-api-version: 2023-08-01',
+                'x-idempotency-key: ' . self::cashfreeIdempotencyKey($payload['order_id'])
             ],
             CURLOPT_TIMEOUT        => 15
         ]);
@@ -641,7 +757,8 @@ class PaymentManager
 
         $json = json_decode((string)$res, true) ?: [];
 
-        if ($httpCode >= 200 && $httpCode < 300 && !empty($json['payment_session_id'])) {
+        if ($httpCode >= 200 && $httpCode < 300 && !empty($json['payment_session_id'])
+            && hash_equals((string)$payload['order_id'], (string)($json['order_id'] ?? ''))) {
             return [
                 'success'            => true,
                 'payment_session_id' => $json['payment_session_id'],
@@ -652,7 +769,75 @@ class PaymentManager
 
         return [
             'success' => false,
-            'error'   => $json['message'] ?? 'Failed to initialize Cashfree payment session.'
+            'error' => $json['message'] ?? 'Failed to initialize Cashfree payment session.',
+            'http_status' => (int)$httpCode,
+            'ambiguous' => $res === false || (int)$httpCode >= 500 || (int)$httpCode === 409
+        ];
+    }
+
+    /** Cashfree order IDs are limited to 45 safe characters and must be unique per attempt. */
+    public static function newCashfreeOrderId(string $orderNumber): string
+    {
+        return 'dt_' . substr(hash('sha256', trim($orderNumber)), 0, 18) . '_' . bin2hex(random_bytes(10));
+    }
+
+    /** Derive one valid Cashfree idempotency UUID for each saved provider order ID. */
+    public static function cashfreeIdempotencyKey(string $gatewayOrderId): string
+    {
+        $hex = substr(hash('sha256', 'cashfree-order:' . trim($gatewayOrderId)), 0, 32);
+        $hex[12] = '5';
+        $hex[16] = dechex((hexdec($hex[16]) & 0x03) | 0x08);
+        return substr($hex, 0, 8) . '-' . substr($hex, 8, 4) . '-' . substr($hex, 12, 4) . '-' . substr($hex, 16, 4) . '-' . substr($hex, 20, 12);
+    }
+
+    /** Fetch an existing Cashfree order to safely resume or retire a saved attempt. */
+    public static function fetchCashfreeOrder(string $gatewayOrderId): array
+    {
+        $gate = self::getGateway('cashfree');
+        $cfg = $gate['config'] ?? [];
+        $appId = trim((string)($cfg['app_id'] ?? (getenv('CASHFREE_APP_ID') ?: '')));
+        $secretKey = trim((string)($cfg['secret_key'] ?? (getenv('CASHFREE_SECRET_KEY') ?: '')));
+        $gatewayOrderId = trim($gatewayOrderId);
+        if ($appId === '' || $secretKey === '' || $gatewayOrderId === '' || !function_exists('curl_init')) {
+            return ['success' => false, 'error' => 'Cashfree order lookup is unavailable.'];
+        }
+
+        $isTest = !empty($gate['is_test_mode']);
+        $baseUrl = $isTest ? 'https://sandbox.cashfree.com/pg' : 'https://api.cashfree.com/pg';
+        $ch = curl_init($baseUrl . '/orders/' . rawurlencode($gatewayOrderId));
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HTTPHEADER => [
+                'Accept: application/json',
+                'x-client-id: ' . $appId,
+                'x-client-secret: ' . $secretKey,
+                'x-api-version: 2023-08-01'
+            ],
+            CURLOPT_TIMEOUT => 15,
+            CURLOPT_SSL_VERIFYPEER => true
+        ]);
+        $response = curl_exec($ch);
+        $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlError = curl_error($ch);
+        curl_close($ch);
+        if ($response === false || $httpCode < 200 || $httpCode >= 300) {
+            error_log('Cashfree order lookup failed: ' . ($curlError !== '' ? $curlError : 'HTTP ' . $httpCode));
+            return ['success' => false, 'http_status' => $httpCode, 'error' => 'Cashfree order status could not be verified.'];
+        }
+
+        $json = json_decode((string)$response, true);
+        if (!is_array($json) || !hash_equals($gatewayOrderId, (string)($json['order_id'] ?? ''))) {
+            return ['success' => false, 'error' => 'Cashfree returned an invalid order response.'];
+        }
+
+        return [
+            'success' => true,
+            'cf_order_id' => (string)$json['order_id'],
+            'payment_session_id' => (string)($json['payment_session_id'] ?? ''),
+            'order_amount' => (float)($json['order_amount'] ?? 0),
+            'order_currency' => strtoupper((string)($json['order_currency'] ?? '')),
+            'order_status' => strtoupper((string)($json['order_status'] ?? '')),
+            'environment' => $isTest ? 'sandbox' : 'production'
         ];
     }
 

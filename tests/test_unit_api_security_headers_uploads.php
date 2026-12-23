@@ -7955,6 +7955,71 @@ run_test("Sec61.9a: Captured payment evidence blocks a second gateway intent whi
     return true;
 });
 
+run_test("Sec61.9c: Authorized and duplicate provider intents block new payable attempts", function() {
+    $orderNumber = 'ORDER-PROVIDER-INTENT-GUARD';
+    $session = [
+        'csrf_token' => 'provider-intent-csrf',
+        '_checkout_order_access' => [$orderNumber => time()],
+    ];
+    $invokeFixture = static function (array $attempts, string $requestedGateway = 'razorpay') use ($session, $orderNumber): array {
+        $setup = [
+            "CREATE TABLE orders (id INTEGER PRIMARY KEY, order_number TEXT UNIQUE, customer_id INTEGER NULL, total_amount NUMERIC NOT NULL, payment_fee NUMERIC NOT NULL DEFAULT 0, payment_status TEXT NOT NULL, payment_method TEXT NOT NULL, payment_gateway TEXT NULL, gateway_payment_id TEXT NULL, customer_name TEXT, customer_phone TEXT)",
+            "INSERT INTO orders (id, order_number, total_amount, payment_status, payment_method, customer_name, customer_phone) VALUES (1, '{$orderNumber}', 250.00, 'pending', 'online', 'Guest Buyer', '9876543210')",
+            "CREATE TABLE payment_gateways (id INTEGER PRIMARY KEY, gateway_key TEXT, name TEXT, description TEXT, is_active INTEGER, is_test_mode INTEGER, is_recommended INTEGER, config_json TEXT, sort_order INTEGER, updated_at TEXT)",
+            "INSERT INTO payment_gateways (gateway_key, name, description, is_active, is_test_mode, is_recommended, config_json, sort_order) VALUES ('razorpay', 'Razorpay Test', 'Test provider', 1, 1, 0, '{\"key_id\":\"rzp_test_api\",\"key_secret\":\"unit-test-secret\"}', 1)",
+            "INSERT INTO payment_gateways (gateway_key, name, description, is_active, is_test_mode, is_recommended, config_json, sort_order) VALUES ('cashfree', 'Cashfree Test', 'Test provider', 1, 1, 0, '{\"app_id\":\"cf_test_api\",\"secret_key\":\"unit-test-secret\"}', 2)",
+            "CREATE TABLE payment_transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, order_number TEXT NOT NULL, gateway TEXT NOT NULL, payment_method TEXT NOT NULL, status TEXT NOT NULL, amount NUMERIC NOT NULL, currency TEXT NOT NULL, gateway_order_id TEXT, gateway_payment_id TEXT)",
+        ];
+        foreach ($attempts as $attempt) {
+            $setup[] = "INSERT INTO payment_transactions (order_number, gateway, payment_method, status, amount, currency, gateway_order_id) VALUES ('{$orderNumber}', 'razorpay', 'online', '{$attempt['status']}', 250.00, 'INR', '{$attempt['gateway_order_id']}')";
+        }
+        return invoke_endpoint('api/payment/create_order.php', $session, [], [
+            'gateway' => $requestedGateway, 'order_number' => $orderNumber, 'csrf_token' => 'provider-intent-csrf'
+        ], [], $setup,
+            "SELECT COUNT(*) AS attempt_count FROM payment_transactions WHERE order_number = '{$orderNumber}'");
+    };
+
+    $authorized = $invokeFixture([['status' => 'authorized', 'gateway_order_id' => 'rzp-authorized-1']]);
+    if ($authorized['status'] !== 409
+        || ($authorized['json']['error'] ?? '') !== 'payment_reconciliation_required'
+        || (int)($authorized['inspect'][0]['attempt_count'] ?? 0) !== 1) return false;
+
+    $duplicates = $invokeFixture([
+        ['status' => 'pending', 'gateway_order_id' => 'rzp-pending-1'],
+        ['status' => 'pending', 'gateway_order_id' => 'rzp-pending-2'],
+    ]);
+    if ($duplicates['status'] !== 409
+        || ($duplicates['json']['error'] ?? '') !== 'payment_reconciliation_required'
+        || (int)($duplicates['inspect'][0]['attempt_count'] ?? 0) !== 2) return false;
+
+    $crossGateway = $invokeFixture([['status' => 'pending', 'gateway_order_id' => 'rzp-pending-cross']], 'cashfree');
+    return $crossGateway['status'] === 409
+        && ($crossGateway['json']['error'] ?? '') === 'payment_in_progress'
+        && (int)($crossGateway['inspect'][0]['attempt_count'] ?? 0) === 1;
+});
+
+run_test("Sec61.9d: Provider reservation is persisted before network creation and safely failed on missing credentials", function() {
+    $orderNumber = 'ORDER-PROVIDER-RESERVATION';
+    $session = ['csrf_token' => 'provider-reservation-csrf', '_checkout_order_access' => [$orderNumber => time()]];
+    $setup = [
+        "CREATE TABLE orders (id INTEGER PRIMARY KEY, order_number TEXT UNIQUE, customer_id INTEGER NULL, total_amount NUMERIC NOT NULL, payment_fee NUMERIC NOT NULL DEFAULT 0, payment_status TEXT NOT NULL, payment_method TEXT NOT NULL, payment_gateway TEXT NULL, gateway_payment_id TEXT NULL, customer_name TEXT, customer_phone TEXT)",
+        "INSERT INTO orders (id, order_number, total_amount, payment_status, payment_method, customer_name, customer_phone) VALUES (1, '{$orderNumber}', 250.00, 'pending', 'online', 'Guest Buyer', '9876543210')",
+        "CREATE TABLE payment_gateways (id INTEGER PRIMARY KEY, gateway_key TEXT, name TEXT, description TEXT, is_active INTEGER, is_test_mode INTEGER, is_recommended INTEGER, config_json TEXT, sort_order INTEGER, updated_at TEXT)",
+        "INSERT INTO payment_gateways (gateway_key, name, description, is_active, is_test_mode, is_recommended, config_json, sort_order) VALUES ('razorpay', 'Razorpay Test', 'Test provider', 1, 1, 0, '{}', 1)",
+        "CREATE TABLE payment_transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NULL, order_number TEXT NOT NULL, customer_id INTEGER NULL, customer_name TEXT NULL, customer_phone TEXT NULL, gateway TEXT NOT NULL, payment_method TEXT NOT NULL, amount NUMERIC NOT NULL, currency TEXT NOT NULL, status TEXT NOT NULL, gateway_order_id TEXT NULL, gateway_payment_id TEXT NULL, gateway_signature TEXT NULL, utr_reference TEXT NULL, webhook_payload TEXT NULL, notes TEXT NULL)",
+    ];
+    $result = invoke_endpoint('api/payment/create_order.php', $session, [], [
+        'gateway' => 'razorpay', 'order_number' => $orderNumber, 'csrf_token' => 'provider-reservation-csrf'
+    ], [], $setup,
+        "SELECT status, gateway_order_id, notes FROM payment_transactions WHERE order_number = '{$orderNumber}' ORDER BY id DESC LIMIT 1");
+    $ok = $result['status'] === 503
+        && ($result['json']['error'] ?? '') === 'payment_status_unavailable'
+        && ($result['inspect'][0]['status'] ?? '') === 'failed'
+        && ($result['inspect'][0]['gateway_order_id'] ?? null) === null
+        && str_contains((string)($result['inspect'][0]['notes'] ?? ''), 'configuration');
+    return $ok;
+});
+
 run_test("Sec61.9b: Admin captured-payment reconciliation validates evidence, settles stock atomically, and audits retries", function() {
     $admin = [
         'csrf_token' => 'test-csrf',
