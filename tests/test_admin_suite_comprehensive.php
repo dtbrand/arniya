@@ -179,6 +179,7 @@ if ($activePdo === null || Database::isMockMode()) {
             password TEXT,
             password_hash TEXT,
             type TEXT DEFAULT 'customer',
+            requested_trade_type TEXT DEFAULT NULL,
             tier TEXT,
             city TEXT,
             state TEXT,

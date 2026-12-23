@@ -64,7 +64,7 @@ class CustomerManager
 
         try {
             $stmt = $db->query("
-                SELECT `id`, `name`, `business_name`, `phone`, `email`, `type`, `kyc_status`, `city`, `state`, `tier`,
+                SELECT `id`, `name`, `business_name`, `phone`, `email`, `type`, `requested_trade_type`, `kyc_status`, `city`, `state`, `tier`,
                        `credit_limit`, `outstanding_balance`, `total_orders`,
                        `lifetime_spend`, `commission_rate`, `gstin`, `pan`,
                        `status`, `created_at`
@@ -91,6 +91,7 @@ class CustomerManager
                 'phone'               => (string)($r['phone'] ?? ''),
                 'email'               => (string)($r['email'] ?? ''),
                 'type'                => (string)($r['type'] ?? 'retail'),
+                'requested_trade_type' => (string)($r['requested_trade_type'] ?? ''),
                 'kyc_status'          => (string)($r['kyc_status'] ?? 'unverified'),
                 'city'                => (string)($r['city'] ?? ''),
                 'state'               => (string)($r['state'] ?? ''),
@@ -129,7 +130,7 @@ class CustomerManager
             // Targeted lookup. This used to filter getAll(), which read every
             // row in the customers table to find one.
             $stmt = $pdo->prepare("
-                SELECT `id`, `name`, `business_name`, `phone`, `email`, `type`, `city`, `state`, `tier`,
+                SELECT `id`, `name`, `business_name`, `phone`, `email`, `type`, `requested_trade_type`, `city`, `state`, `tier`,
                        `credit_limit`, `outstanding_balance`, `total_orders`,
                        `lifetime_spend`, `commission_rate`, `gstin`, `gst_verified`, `pan`, `kyc_status`,
                        `status`, `created_at`
@@ -171,6 +172,7 @@ class CustomerManager
             'phone'               => (string)($r['phone'] ?? ''),
             'email'               => (string)($r['email'] ?? ''),
             'type'                => (string)($r['type'] ?? 'retail'),
+            'requested_trade_type' => (string)($r['requested_trade_type'] ?? ''),
             'city'                => (string)($address['city'] ?? ($r['city'] ?? '')),
             'state'               => (string)($address['state'] ?? ($r['state'] ?? '')),
             'pincode'             => (string)($address['pincode'] ?? ''),
@@ -430,14 +432,17 @@ class CustomerManager
                 $data['phone'] = $phoneKey;
             }
 
-            $currentStmt = $pdo->prepare("SELECT type, status, kyc_status, business_name, gstin, pan FROM customers WHERE id = ? LIMIT 1");
+            $currentStmt = $pdo->prepare("SELECT type, requested_trade_type, status, kyc_status, business_name, gstin, pan FROM customers WHERE id = ? LIMIT 1");
             $currentStmt->execute([$id]);
             $current = $currentStmt->fetch(\PDO::FETCH_ASSOC);
             if (!$current) return ['success' => false, 'message' => 'That customer no longer exists.'];
 
             $nextType = (string)($data['type'] ?? $current['type'] ?? 'retail');
             $nextStatus = (string)($data['status'] ?? $current['status'] ?? 'active');
-            $isTrade = in_array(strtolower($nextType), ['wholesale', 'wholesaler', 'retailer', 'reseller'], true);
+            $isRetailerApplication = strtolower((string)($current['type'] ?? '')) === 'retail'
+                && strtolower((string)($current['requested_trade_type'] ?? '')) === 'retailer'
+                && strtolower($nextType) === 'retail';
+            $isTrade = in_array(strtolower($nextType), ['wholesale', 'wholesaler', 'retailer', 'reseller'], true) || $isRetailerApplication;
             $typeChanged = isset($data['type']) && $nextType !== (string)($current['type'] ?? '');
             $activating = $nextStatus === 'active' && strtolower((string)($current['status'] ?? '')) !== 'active';
             if ($isTrade && ($typeChanged || $activating) && strtolower((string)($current['kyc_status'] ?? 'unverified')) !== 'verified') {
@@ -456,7 +461,7 @@ class CustomerManager
             if ($isTrade && ($gstinChanged || $panChanged) && $nextGstin === '' && $nextPan === '') {
                 return ['success' => false, 'message' => 'A trade account must keep a valid GSTIN or PAN.'];
             }
-            if ($isTrade && $tradeIdentityChanged && strtolower($nextStatus) !== 'suspended') {
+            if ($isTrade && !$isRetailerApplication && $tradeIdentityChanged && strtolower($nextStatus) !== 'suspended') {
                 // A changed legal identity requires a new review. Force pending
                 // even if an admin form submitted the prior active status too.
                 $data['status'] = 'pending';
@@ -464,6 +469,9 @@ class CustomerManager
 
             $fields = [];
             $params = [];
+            if (isset($data['type']) && strtolower((string)$data['type']) !== 'retail') {
+                $fields[] = "`requested_trade_type` = NULL";
+            }
             if ($isTrade && $tradeIdentityChanged) {
                 $fields[] = "`kyc_status` = 'pending'";
                 if ($gstinChanged) $fields[] = "`gst_verified` = 0";
@@ -493,7 +501,9 @@ class CustomerManager
             }
             $message = 'Customer updated successfully!';
             if ($isTrade && $tradeIdentityChanged) {
-                $message = 'Trade identity changed. KYC review is pending and trade access is paused until approval.';
+                $message = $isRetailerApplication
+                    ? 'Retailer application identity changed. KYC review is pending; existing retail access remains active.'
+                    : 'Trade identity changed. KYC review is pending and trade access is paused until approval.';
                 if ($gstinChanged) $message .= ' GSTIN administrator verification was cleared.';
             }
             return ['success' => true, 'id' => $id, 'message' => $message];
@@ -614,10 +624,13 @@ class CustomerManager
 
         try {
             if ($status === 'active') {
-                $review = $pdo->prepare("SELECT type, kyc_status FROM customers WHERE id = ? LIMIT 1");
+                $review = $pdo->prepare("SELECT type, requested_trade_type, kyc_status FROM customers WHERE id = ? LIMIT 1");
                 $review->execute([$id]);
                 $row = $review->fetch(\PDO::FETCH_ASSOC);
                 if (!$row) return false;
+                $isRetailerApplication = strtolower((string)($row['type'] ?? '')) === 'retail'
+                    && strtolower((string)($row['requested_trade_type'] ?? '')) === 'retailer';
+                if ($isRetailerApplication) return false; // Only the audited application approval may promote this account.
                 if (in_array(strtolower((string)($row['type'] ?? '')), ['wholesale', 'retailer', 'reseller'], true)
                     && strtolower((string)($row['kyc_status'] ?? 'unverified')) !== 'verified') {
                     return false;
@@ -664,7 +677,10 @@ class CustomerManager
                     return false;
                 }
             }
-            $stmt = $pdo->prepare("UPDATE customers SET type = ? WHERE id = ?");
+            $typeSql = $type === 'retail'
+                ? "UPDATE customers SET type = ? WHERE id = ?"
+                : "UPDATE customers SET type = ?, requested_trade_type = NULL WHERE id = ?";
+            $stmt = $pdo->prepare($typeSql);
             $stmt->execute([$type, $id]);
             if ($stmt->rowCount() > 0) return true;
 
@@ -673,6 +689,33 @@ class CustomerManager
             $current = $chk->fetchColumn();
             return $current !== false && strtolower((string)$current) === $type;
         } catch (\Exception $e) {
+            return false;
+        }
+    }
+
+    /** Approve a retail customer's explicitly requested retailer role after KYC review. */
+    public static function approveRetailerApplication(int $id): bool
+    {
+        if ($id <= 0) return false;
+        $pdo = Database::getConnection();
+        if ($pdo === null || Database::isMockMode()) return false;
+
+        try {
+            $stmt = $pdo->prepare("UPDATE customers
+                SET type = 'retailer', requested_trade_type = NULL, status = 'active'
+                WHERE id = ? AND type = 'retail' AND requested_trade_type = 'retailer' AND kyc_status = 'verified'");
+            $stmt->execute([$id]);
+            if ($stmt->rowCount() === 1) return true;
+
+            $check = $pdo->prepare("SELECT type, requested_trade_type, status, kyc_status FROM customers WHERE id = ? LIMIT 1");
+            $check->execute([$id]);
+            $row = $check->fetch(\PDO::FETCH_ASSOC);
+            return $row && strtolower((string)$row['type']) === 'retailer'
+                && ($row['requested_trade_type'] ?? null) === null
+                && strtolower((string)$row['status']) === 'active'
+                && strtolower((string)$row['kyc_status']) === 'verified';
+        } catch (\Throwable $e) {
+            error_log('Retailer application approval failed: ' . $e->getMessage());
             return false;
         }
     }
@@ -687,11 +730,13 @@ class CustomerManager
         if ($pdo === null || Database::isMockMode()) return false;
         try {
             if ($status === 'verified' && self::getKycVerificationBlockReason($id) !== null) return false;
-            $lookup = $pdo->prepare("SELECT type, status, gstin FROM customers WHERE id = ? LIMIT 1");
+            $lookup = $pdo->prepare("SELECT type, requested_trade_type, status, gstin FROM customers WHERE id = ? LIMIT 1");
             $lookup->execute([$id]);
             $customer = $lookup->fetch(\PDO::FETCH_ASSOC);
             if (!$customer) return false;
             $isTrade = in_array(strtolower((string)($customer['type'] ?? '')), ['wholesale', 'retailer', 'reseller'], true);
+            $isRetailerApplication = strtolower((string)($customer['type'] ?? '')) === 'retail'
+                && strtolower((string)($customer['requested_trade_type'] ?? '')) === 'retailer';
             // A previously active trade account must not keep trade access after
             // an administrator withdraws or rejects its KYC verification.
             $nextAccountStatus = (string)$customer['status'];
@@ -699,9 +744,13 @@ class CustomerManager
                 $nextAccountStatus = $status === 'rejected' ? 'suspended' : 'pending';
             }
             $gstin = strtoupper(preg_replace('/\\s+/', '', (string)($customer['gstin'] ?? '')));
-            $gstVerified = $status === 'verified' && $isTrade
+            $gstVerified = $status === 'verified' && ($isTrade || $isRetailerApplication)
                 && preg_match('/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/', $gstin) === 1 ? 1 : 0;
-            $stmt = $pdo->prepare("UPDATE customers SET kyc_status = ?, status = ?, gst_verified = ? WHERE id = ?");
+            $clearRejectedRetailerRequest = $isRetailerApplication && $status === 'rejected';
+            $updateSql = $clearRejectedRetailerRequest
+                ? "UPDATE customers SET kyc_status = ?, status = ?, gst_verified = ?, requested_trade_type = NULL WHERE id = ?"
+                : "UPDATE customers SET kyc_status = ?, status = ?, gst_verified = ? WHERE id = ?";
+            $stmt = $pdo->prepare($updateSql);
             $stmt->execute([$status, $nextAccountStatus, $gstVerified, $id]);
             if ($stmt->rowCount() > 0) return true;
             $check = $pdo->prepare("SELECT kyc_status, status, gst_verified FROM customers WHERE id = ? LIMIT 1");
@@ -723,11 +772,14 @@ class CustomerManager
         $pdo = Database::getConnection();
         if ($pdo === null || Database::isMockMode()) return 'Customer database is unavailable.';
         try {
-            $stmt = $pdo->prepare("SELECT type, gstin, pan FROM customers WHERE id = ? LIMIT 1");
+            $stmt = $pdo->prepare("SELECT type, requested_trade_type, gstin, pan FROM customers WHERE id = ? LIMIT 1");
             $stmt->execute([$id]);
             $customer = $stmt->fetch(\PDO::FETCH_ASSOC);
             if (!$customer) return 'Customer not found.';
-            if (!in_array(strtolower((string)($customer['type'] ?? '')), ['wholesale', 'retailer', 'reseller'], true)) return null;
+            $isTrade = in_array(strtolower((string)($customer['type'] ?? '')), ['wholesale', 'retailer', 'reseller'], true);
+            $isRetailerApplication = strtolower((string)($customer['type'] ?? '')) === 'retail'
+                && strtolower((string)($customer['requested_trade_type'] ?? '')) === 'retailer';
+            if (!$isTrade && !$isRetailerApplication) return null;
             $gstin = strtoupper(preg_replace('/\s+/', '', (string)($customer['gstin'] ?? '')));
             $pan = strtoupper(preg_replace('/\s+/', '', (string)($customer['pan'] ?? '')));
             if ($gstin === '' && $pan === '') return 'Add a GSTIN or PAN before marking trade KYC verified.';

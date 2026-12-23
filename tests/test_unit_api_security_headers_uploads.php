@@ -78,8 +78,8 @@ function invoke_endpoint(string $scriptRelativePath, ?array $session = null, arr
     $code .= "\$testPdo->exec(\"CREATE TABLE admin_sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT UNIQUE, user_id INTEGER, user_name TEXT, role TEXT, ip_address TEXT, user_agent TEXT, device_type TEXT, status TEXT, last_activity TEXT, created_at TEXT)\");\n";
     $code .= "\$testPdo->exec(\"CREATE TABLE admin_role_permissions (role_slug TEXT, module TEXT, action TEXT)\");\n";
     $code .= "\$testPdo->exec(\"CREATE TABLE security_events (id INTEGER PRIMARY KEY AUTOINCREMENT, category TEXT, severity TEXT, actor_id INTEGER, actor_name TEXT, description TEXT, metadata_json TEXT, ip_address TEXT, user_agent TEXT, created_at TEXT)\");\n";
-    $code .= "\$testPdo->exec(\"CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, phone TEXT, type TEXT, status TEXT, kyc_status TEXT DEFAULT 'unverified', lifetime_spend NUMERIC, password_hash TEXT)\");\n";
-    $code .= "\$testPdo->exec(\"INSERT INTO customers VALUES (1,'Wholesale Test','919100000001','wholesale','active','verified',1000,'api-test-password-1'),(2,'Retail Test','919100000002','retail','active','unverified',500,'api-test-password-2'),(3,'Reseller Test','919100000003','reseller','active','verified',750,'api-test-password-3'),(5,'Wishlist Customer','919100000005','retail','active','unverified',0,'api-test-password-5')\");\n";
+    $code .= "\$testPdo->exec(\"CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, phone TEXT, type TEXT, requested_trade_type TEXT NULL, status TEXT, kyc_status TEXT DEFAULT 'unverified', lifetime_spend NUMERIC, password_hash TEXT)\");\n";
+    $code .= "\$testPdo->exec(\"INSERT INTO customers VALUES (1,'Wholesale Test','919100000001','wholesale',NULL,'active','verified',1000,'api-test-password-1'),(2,'Retail Test','919100000002','retail',NULL,'active','unverified',500,'api-test-password-2'),(3,'Reseller Test','919100000003','reseller',NULL,'active','verified',750,'api-test-password-3'),(5,'Wishlist Customer','919100000005','retail',NULL,'active','unverified',0,'api-test-password-5')\");\n";
     $code .= "\$testPdo->exec(\"CREATE TABLE customer_whatsapp_marketing_consent_events (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL, consent_state TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'account_settings', recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)\");\n";
     foreach ($setupSql as $setupStatement) {
         if (is_string($setupStatement) && trim($setupStatement) !== '') {
@@ -2225,7 +2225,7 @@ run_test("Sec55.4r12: Customer profile edits are atomic and audit only safe snap
         && str_contains($action, '$customerAuditSnapshot($beforeUpdate)')
         && str_contains($action, '$pdo->beginTransaction()')
         && str_contains($action, '$pdo->rollBack()')
-        && str_contains($customersApi, "['type', 'tier', 'status', 'credit_limit', 'outstanding_balance', 'commission_rate']")
+        && str_contains($customersApi, "['type', 'requested_trade_type', 'tier', 'status', 'credit_limit', 'outstanding_balance', 'commission_rate']")
         && str_contains($action, "'error' => 'balance_requires_ledger'")
         && !str_contains($action, "'outstanding_balance' => 'financial terms'");
 });
@@ -2530,6 +2530,63 @@ run_test("Sec55.4r14a: KYC queue includes active retail customers awaiting KYC r
     $queue = (string)file_get_contents(__DIR__ . '/../admin/customers/pending.php');
     return str_contains($queue, "WHERE `type` IN ('retail', 'retailer', 'wholesale', 'reseller')")
         && str_contains($queue, "AND (`status` = 'pending' OR `kyc_status` = 'pending')");
+});
+
+run_test("Sec55.4r14b: Retailer application approval waits for verified KYC and preserves rejected retail accounts", function() {
+    $retailerApi = (string)file_get_contents(__DIR__ . '/../api/retailer.php');
+    $customersApi = (string)file_get_contents(__DIR__ . '/../api/customers.php');
+    $manager = (string)file_get_contents(__DIR__ . '/../src/CustomerManager.php');
+    $queue = (string)file_get_contents(__DIR__ . '/../admin/customers/pending.php');
+    $migration = (string)file_get_contents(__DIR__ . '/../database/migrations/2026_12_23_000002_add_requested_trade_type.sql');
+    return str_contains($retailerApi, "requested_trade_type = CASE WHEN type = 'retail' THEN 'retailer' ELSE NULL END")
+        && str_contains($customersApi, 'CustomerManager::approveRetailerApplication($targetId)')
+        && str_contains($manager, "requested_trade_type = 'retailer' AND kyc_status = 'verified'")
+        && str_contains($manager, '$clearRejectedRetailerRequest = $isRetailerApplication && $status === \'rejected\';')
+        && str_contains($queue, "'Retailer Application'")
+        && str_contains($queue, "'Reject Application'")
+        && str_contains($migration, "ADD COLUMN `requested_trade_type` ENUM('retailer', 'wholesale', 'reseller')");
+});
+
+run_test("Sec55.4r14c: Admin approval promotes a verified retail application and commits its role audit", function() {
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin'], 'csrf_token' => 'retailer-approval-csrf'];
+    $customerSchema = "CREATE TABLE customers (
+        id INTEGER PRIMARY KEY, name TEXT NOT NULL, business_name TEXT NULL, phone TEXT NOT NULL,
+        email TEXT NULL, type TEXT NOT NULL, requested_trade_type TEXT NULL, city TEXT NULL, state TEXT NULL, tier TEXT NULL,
+        credit_limit NUMERIC DEFAULT 0, outstanding_balance NUMERIC DEFAULT 0, total_orders INTEGER DEFAULT 0,
+        lifetime_spend NUMERIC DEFAULT 0, commission_rate NUMERIC DEFAULT 0, gstin TEXT NULL,
+        gst_verified INTEGER DEFAULT 0, pan TEXT NULL, status TEXT NOT NULL, created_at TEXT NULL,
+        kyc_status TEXT NOT NULL DEFAULT 'unverified', password_hash TEXT NULL
+    )";
+    $auditSchema = "CREATE TABLE audit_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, correlation_id TEXT NULL, user_id INTEGER NULL,
+        user_name TEXT DEFAULT 'system', actor_role TEXT DEFAULT 'admin', action TEXT NOT NULL,
+        entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, old_values TEXT NULL, new_values TEXT NULL,
+        status TEXT NOT NULL DEFAULT 'success', details TEXT NULL, ip_address TEXT NULL,
+        user_agent TEXT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    )";
+    $response = invoke_endpoint('api/customers.php', $session, [], [
+        'action' => 'update_status', 'id' => '202', 'status' => 'active', 'csrf_token' => 'retailer-approval-csrf',
+    ], [], [
+        'DROP TABLE customers',
+        $customerSchema,
+        $auditSchema,
+        "INSERT INTO customers (id,name,phone,type,requested_trade_type,status,kyc_status,gstin,gst_verified,pan) VALUES (202,'Retail Applicant','9876500202','retail','retailer','active','verified','24AAAAA0000A1Z5',1,'ABCDE1234F')",
+    ], "SELECT type, requested_trade_type, status, kyc_status,
+        (SELECT COUNT(*) FROM audit_logs WHERE action='customer_status_updated' AND entity_id='202') AS audit_count,
+        (SELECT old_values FROM audit_logs WHERE action='customer_status_updated' AND entity_id='202' LIMIT 1) AS old_values,
+        (SELECT new_values FROM audit_logs WHERE action='customer_status_updated' AND entity_id='202' LIMIT 1) AS new_values
+        FROM customers WHERE id=202");
+    $saved = $response['inspect'][0] ?? [];
+    return $response['status'] === 200
+        && ($response['json']['success'] ?? false) === true
+        && ($response['json']['type'] ?? '') === 'retailer'
+        && ($saved['type'] ?? '') === 'retailer'
+        && array_key_exists('requested_trade_type', $saved) && $saved['requested_trade_type'] === null
+        && ($saved['status'] ?? '') === 'active'
+        && ($saved['kyc_status'] ?? '') === 'verified'
+        && (int)($saved['audit_count'] ?? 0) === 1
+        && str_contains((string)($saved['old_values'] ?? ''), '"type":"retail"')
+        && str_contains((string)($saved['new_values'] ?? ''), '"type":"retailer"');
 });
 
 run_test("Sec55.4r7: Checkout cart names and metadata render as text instead of HTML", function() {
@@ -4300,7 +4357,7 @@ run_test("Sec55.4z4b1: Retailer KYC validates phone, requires persistent storage
 
     $customerSchema = "CREATE TABLE customers (
         id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, business_name TEXT NULL, phone TEXT NOT NULL UNIQUE,
-        email TEXT NULL, type TEXT NOT NULL, city TEXT NULL, state TEXT NULL, tier TEXT NULL,
+        email TEXT NULL, type TEXT NOT NULL, requested_trade_type TEXT NULL, city TEXT NULL, state TEXT NULL, tier TEXT NULL,
         credit_limit NUMERIC DEFAULT 0, outstanding_balance NUMERIC DEFAULT 0, total_orders INTEGER DEFAULT 0,
         lifetime_spend NUMERIC DEFAULT 0, commission_rate NUMERIC DEFAULT 0, gstin TEXT NULL, gst_verified INTEGER DEFAULT 0, pan TEXT NULL,
         status TEXT NOT NULL, created_at TEXT NULL, kyc_status TEXT NOT NULL DEFAULT 'unverified', password_hash TEXT NULL
@@ -4329,7 +4386,7 @@ run_test("Sec55.4z4b1: Retailer KYC validates phone, requires persistent storage
             "INSERT INTO customers (id, name, business_name, phone, email, type, city, state, tier, credit_limit, outstanding_balance, total_orders, lifetime_spend, commission_rate, gstin, gst_verified, pan, status, created_at, kyc_status, password_hash)
              VALUES (201, 'Original Contact', 'Original Shop', '" . $existingPhone . "', NULL, 'retail', NULL, NULL, NULL, 0, 0, 0, 0, 0, NULL, 0, NULL, 'active', CURRENT_TIMESTAMP, 'unverified', 'kyc-test-password-hash')",
         ],
-        'SELECT name, business_name, phone, kyc_status FROM customers WHERE id = 201',
+        'SELECT name, business_name, phone, kyc_status, requested_trade_type FROM customers WHERE id = 201',
         false,
         true
     );
@@ -4358,11 +4415,11 @@ run_test("Sec55.4z4b1: Retailer KYC validates phone, requires persistent storage
         'DROP TABLE customers',
         "CREATE TABLE customers (
             id INTEGER PRIMARY KEY, name TEXT, business_name TEXT, phone TEXT, email TEXT, type TEXT,
-            city TEXT, state TEXT, tier TEXT, credit_limit NUMERIC, outstanding_balance NUMERIC,
+            requested_trade_type TEXT NULL, city TEXT, state TEXT, tier TEXT, credit_limit NUMERIC, outstanding_balance NUMERIC,
             total_orders INTEGER, lifetime_spend NUMERIC, commission_rate NUMERIC, gstin TEXT,
             gst_verified INTEGER, pan TEXT, status TEXT, created_at TEXT, kyc_status TEXT
         )",
-        "INSERT INTO customers VALUES (99, 'Private KYC Name', NULL, '" . $statusPhoneNumber . "', NULL, 'retailer', NULL, NULL,
+        "INSERT INTO customers VALUES (99, 'Private KYC Name', NULL, '" . $statusPhoneNumber . "', NULL, 'retailer', NULL, NULL, NULL,
             'KYC Pending', 0, 0, 0, 0, 0, NULL, 0, NULL, 'active', CURRENT_TIMESTAMP, 'pending')",
     ]);
     $statusInvalidPhone = invoke_endpoint('api/retailer.php', null, [
@@ -4398,6 +4455,7 @@ run_test("Sec55.4z4b1: Retailer KYC validates phone, requires persistent storage
         && ($existingUpdate['inspect'][0]['name'] ?? '') === 'Updated Contact'
         && ($existingUpdate['inspect'][0]['business_name'] ?? '') === 'Updated Textile Shop'
         && ($existingUpdate['inspect'][0]['kyc_status'] ?? '') === 'pending'
+        && ($existingUpdate['inspect'][0]['requested_trade_type'] ?? '') === 'retailer'
         && $statusUnavailable['status'] === 503
         && ($statusUnavailable['json']['error'] ?? '') === 'customer_storage_unavailable'
         && $statusInvalidPhone['status'] === 400
@@ -4428,7 +4486,7 @@ run_test("Sec55.4z4b1: Retailer KYC validates phone, requires persistent storage
 run_test("Sec55.4z4b2: Retailer GST profile saves business name without replacing the contact name", function() {
     $schema = "CREATE TABLE customers (
         id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, business_name TEXT NULL, phone TEXT NOT NULL UNIQUE,
-        email TEXT NULL, type TEXT NOT NULL, city TEXT NULL, state TEXT NULL, tier TEXT NULL,
+        email TEXT NULL, type TEXT NOT NULL, requested_trade_type TEXT NULL, city TEXT NULL, state TEXT NULL, tier TEXT NULL,
         credit_limit NUMERIC DEFAULT 0, outstanding_balance NUMERIC DEFAULT 0, total_orders INTEGER DEFAULT 0,
         lifetime_spend NUMERIC DEFAULT 0, commission_rate NUMERIC DEFAULT 0, gstin TEXT NULL,
         gst_verified INTEGER DEFAULT 0, pan TEXT NULL, status TEXT NOT NULL, created_at TEXT NULL,
@@ -4564,12 +4622,13 @@ run_test("Sec55.4z4b4: Trade portal pages use live active-and-KYC-verified sessi
 run_test("Sec55.4z4b5: Trade KYC reset compares old identity values before the SQL update changes them", function() {
     $authSource = (string)file_get_contents(__DIR__ . '/../src/Auth.php');
     return str_contains($authSource, 'array_unshift($fields, $kycStatusAssignment);')
-        && str_contains($authSource, '$params = array_merge($kycIdentityParams, $params);');
+        && str_contains($authSource, '$params = array_merge($kycIdentityParams, $params);')
+        && str_contains($authSource, "LOWER(COALESCE(`requested_trade_type`, '')) = 'retailer'");
 });
 run_test("Sec55.4z4b6: Contact profile saves preserve omitted GST and PAN across all B2B portals", function() {
     $schema = "CREATE TABLE customers (
         id INTEGER PRIMARY KEY, name TEXT NOT NULL, business_name TEXT NULL, phone TEXT NOT NULL UNIQUE,
-        email TEXT NULL, type TEXT NOT NULL, city TEXT NULL, state TEXT NULL, tier TEXT NULL,
+        email TEXT NULL, type TEXT NOT NULL, requested_trade_type TEXT NULL, city TEXT NULL, state TEXT NULL, tier TEXT NULL,
         credit_limit NUMERIC DEFAULT 0, outstanding_balance NUMERIC DEFAULT 0, total_orders INTEGER DEFAULT 0,
         lifetime_spend NUMERIC DEFAULT 0, commission_rate NUMERIC DEFAULT 0, gstin TEXT NULL,
         gst_verified INTEGER DEFAULT 0, pan TEXT NULL, status TEXT NOT NULL, created_at TEXT NULL,
@@ -4616,7 +4675,7 @@ run_test("Sec55.4z4b6: Contact profile saves preserve omitted GST and PAN across
 run_test("Sec55.4z4b7: Shared B2B tax save preserves PAN and saves firm names without replacing contacts", function() {
     $schema = "CREATE TABLE customers (
         id INTEGER PRIMARY KEY, name TEXT NOT NULL, business_name TEXT NULL, phone TEXT NOT NULL UNIQUE,
-        email TEXT NULL, type TEXT NOT NULL, city TEXT NULL, state TEXT NULL, tier TEXT NULL,
+        email TEXT NULL, type TEXT NOT NULL, requested_trade_type TEXT NULL, city TEXT NULL, state TEXT NULL, tier TEXT NULL,
         credit_limit NUMERIC DEFAULT 0, outstanding_balance NUMERIC DEFAULT 0, total_orders INTEGER DEFAULT 0,
         lifetime_spend NUMERIC DEFAULT 0, commission_rate NUMERIC DEFAULT 0, gstin TEXT NULL,
         gst_verified INTEGER DEFAULT 0, pan TEXT NULL, status TEXT NOT NULL, created_at TEXT NULL,
@@ -4665,7 +4724,7 @@ run_test("Sec55.4z4b7: Shared B2B tax save preserves PAN and saves firm names wi
 run_test("Sec55.4z4b8: Tax save preserves both identifiers when callers update only the firm name", function() {
     $schema = "CREATE TABLE customers (
         id INTEGER PRIMARY KEY, name TEXT NOT NULL, business_name TEXT NULL, phone TEXT NOT NULL UNIQUE,
-        email TEXT NULL, type TEXT NOT NULL, city TEXT NULL, state TEXT NULL, tier TEXT NULL,
+        email TEXT NULL, type TEXT NOT NULL, requested_trade_type TEXT NULL, city TEXT NULL, state TEXT NULL, tier TEXT NULL,
         credit_limit NUMERIC DEFAULT 0, outstanding_balance NUMERIC DEFAULT 0, total_orders INTEGER DEFAULT 0,
         lifetime_spend NUMERIC DEFAULT 0, commission_rate NUMERIC DEFAULT 0, gstin TEXT NULL,
         gst_verified INTEGER DEFAULT 0, pan TEXT NULL, status TEXT NOT NULL, created_at TEXT NULL,

@@ -501,6 +501,11 @@ try {
             echo json_encode(['success' => false, 'error' => 'Invalid GSTIN format (e.g. 24AAAAA0000A1Z5)']);
             exit;
         }
+        if (!empty($pan) && !preg_match('/^[A-Z]{5}[0-9]{4}[A-Z]$/', $pan)) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_pan', 'message' => 'Enter a valid 10-character PAN.']);
+            exit;
+        }
 
         $clientIp = filter_var($_SERVER['REMOTE_ADDR'] ?? '', FILTER_VALIDATE_IP) ?: 'unknown';
         \RateLimiter::enforce('retailer_kyc_apply_ip', $clientIp, 30, 15);
@@ -525,12 +530,21 @@ try {
             echo json_encode(['success' => false, 'error' => 'This phone is already registered. Please sign in to submit or update KYC details.']);
             exit;
         }
+        $existingType = strtolower((string)($existing['type'] ?? ''));
+        if ($existing && !in_array($existingType, ['retail', 'retailer'], true)) {
+            http_response_code(409);
+            echo json_encode(['success' => false, 'error' => 'account_type_conflict', 'message' => 'This account already has a different trade role. Contact the administrator to review the account type.']);
+            exit;
+        }
         if ($existing) {
             $stmt = $pdo->prepare("
                 UPDATE customers
                 SET name = ?, business_name = COALESCE(?, business_name), email = COALESCE(?, email),
                     gstin = COALESCE(?, gstin), pan = COALESCE(?, pan),
-                    city = COALESCE(?, city), state = COALESCE(?, state), kyc_status = 'pending'
+                    city = COALESCE(?, city), state = COALESCE(?, state), kyc_status = 'pending',
+                    requested_trade_type = CASE WHEN type = 'retail' THEN 'retailer' ELSE NULL END,
+                    status = CASE WHEN type = 'retailer' THEN 'pending' ELSE status END,
+                    gst_verified = CASE WHEN type = 'retailer' THEN 0 ELSE gst_verified END
                 WHERE id = ?
             ");
             $stmt->execute([

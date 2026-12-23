@@ -16,7 +16,7 @@ $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
 $pdo->sqliteCreateFunction('NOW', static fn(): string => date('Y-m-d H:i:s'));
 $pdo->exec("CREATE TABLE customers (
     id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, business_name TEXT, phone TEXT NOT NULL UNIQUE,
-    email TEXT DEFAULT '', password_hash TEXT, type TEXT DEFAULT 'retail', tier TEXT DEFAULT 'Standard',
+    email TEXT DEFAULT '', password_hash TEXT, type TEXT DEFAULT 'retail', requested_trade_type TEXT DEFAULT NULL, tier TEXT DEFAULT 'Standard',
     city TEXT DEFAULT '', state TEXT DEFAULT '', gstin TEXT, pan TEXT, status TEXT DEFAULT 'active',
     kyc_status TEXT DEFAULT 'unverified', credit_limit REAL DEFAULT 0, outstanding_balance REAL DEFAULT 0,
     gst_verified INTEGER DEFAULT 0, created_at TEXT, last_login TEXT

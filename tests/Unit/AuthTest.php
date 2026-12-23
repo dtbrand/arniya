@@ -66,6 +66,7 @@ class AuthTest extends TestCase
                 email TEXT DEFAULT '',
                 password_hash TEXT DEFAULT NULL,
                 type TEXT DEFAULT 'customer',
+                requested_trade_type TEXT DEFAULT NULL,
                 tier TEXT DEFAULT 'Standard',
                 city TEXT DEFAULT '',
                 state TEXT DEFAULT '',
@@ -815,6 +816,17 @@ class AuthTest extends TestCase
         $this->assertFalse($invalidPhoneUpdate['success']);
         $this->assertSame('invalid_phone', $invalidPhoneUpdate['error']);
         $this->assertSame('9123456789', $phoneAfterInvalidUpdate);
+
+        $pdo->prepare("INSERT INTO customers (name, phone, type, requested_trade_type, kyc_status, business_name, gstin, status) VALUES (?, ?, 'retail', 'retailer', 'verified', ?, ?, 'active')")
+            ->execute(['Retail Applicant', '9000012346', 'Original Shop', '24AAACT1234F1Z5']);
+        $retailerApplicationId = (int)$pdo->lastInsertId();
+        $retailerApplicationEdit = Auth::updateProfile($retailerApplicationId, ['business_name' => 'Changed Shop']);
+        $retailerApplication = $pdo->query("SELECT type, requested_trade_type, kyc_status, status FROM customers WHERE id = " . $retailerApplicationId)->fetch(PDO::FETCH_ASSOC);
+        $this->assertTrue($retailerApplicationEdit['success']);
+        $this->assertSame('retail', $retailerApplication['type']);
+        $this->assertSame('retailer', $retailerApplication['requested_trade_type']);
+        $this->assertSame('pending', $retailerApplication['kyc_status']);
+        $this->assertSame('active', $retailerApplication['status']);
 
         // 2. Change Password with wrong old password -> fails
         $badOld = Auth::changePassword($customerId, 'WrongOldPass', 'NewPass@456');

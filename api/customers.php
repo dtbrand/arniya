@@ -161,7 +161,7 @@ $persistCustomerAudit = static function (\PDO $pdo, AuditManager $audit, string 
 };
 $customerAuditSnapshot = static function (array $customer): array {
     $snapshot = [];
-    foreach (['type', 'tier', 'status', 'credit_limit', 'outstanding_balance', 'commission_rate'] as $field) {
+    foreach (['type', 'requested_trade_type', 'tier', 'status', 'credit_limit', 'outstanding_balance', 'commission_rate'] as $field) {
         if (array_key_exists($field, $customer)) $snapshot[$field] = $customer[$field];
     }
     return $snapshot;
@@ -438,23 +438,34 @@ try {
             $pdo = Database::getConnection();
             $ownsTransaction = $pdo !== null && !$pdo->inTransaction();
             $statusFailureCode = 503;
+            $isRetailerApplication = strtolower((string)($statusBefore['type'] ?? '')) === 'retail'
+                && strtolower((string)($statusBefore['requested_trade_type'] ?? '')) === 'retailer';
+            $promotesRetailerApplication = $newStatus === 'active' && $isRetailerApplication;
             try {
                 if ($pdo === null) throw new \RuntimeException('Customer database is unavailable.');
                 if ($ownsTransaction) $pdo->beginTransaction();
-                $ok = CustomerManager::updateStatus($targetId, $newStatus);
+                $ok = $promotesRetailerApplication
+                    ? CustomerManager::approveRetailerApplication($targetId)
+                    : CustomerManager::updateStatus($targetId, $newStatus);
                 if (!$ok) {
                     $statusFailureCode = 400;
                     throw new \RuntimeException('Customer status could not be updated.');
                 }
                 $previousStatus = strtolower((string)($statusBefore['status'] ?? 'unknown'));
-                if ($previousStatus !== $newStatus) {
+                if ($previousStatus !== $newStatus || $promotesRetailerApplication) {
                     $statusLogId = $statusAudit->log([
                         'action' => 'customer_status_updated',
                         'entity_type' => 'customer',
                         'entity_id' => (string)$targetId,
-                        'old_values' => ['account_status' => $previousStatus],
-                        'new_values' => ['account_status' => $newStatus],
-                        'details' => 'Customer account status changed through the admin customer API.',
+                        'old_values' => ['account_status' => $previousStatus] + ($promotesRetailerApplication ? [
+                            'type' => 'retail', 'requested_trade_type' => 'retailer',
+                        ] : []),
+                        'new_values' => ['account_status' => $newStatus] + ($promotesRetailerApplication ? [
+                            'type' => 'retailer', 'requested_trade_type' => null,
+                        ] : []),
+                        'details' => $promotesRetailerApplication
+                            ? 'Retailer application approved after KYC verification through the admin customer API.'
+                            : 'Customer account status changed through the admin customer API.',
                     ]);
                     $statusAuditCheck = $pdo->prepare("SELECT id FROM audit_logs WHERE id = ? AND action = ? AND entity_type = ? AND entity_id = ? LIMIT 1");
                     $statusAuditCheck->execute([$statusLogId, 'customer_status_updated', 'customer', (string)$targetId]);
@@ -466,7 +477,7 @@ try {
             } catch (\Throwable $e) {
                 if ($ownsTransaction && $pdo && $pdo->inTransaction()) $pdo->rollBack();
                 error_log('Customer status change and audit failed: ' . $e->getMessage());
-                if ($newStatus === 'active' && in_array(strtolower((string)($statusBefore['type'] ?? '')), ['wholesale', 'retailer', 'reseller'], true)
+                if ($newStatus === 'active' && (in_array(strtolower((string)($statusBefore['type'] ?? '')), ['wholesale', 'retailer', 'reseller'], true) || $isRetailerApplication)
                     && strtolower((string)($statusBefore['kyc_status'] ?? 'unverified')) !== 'verified') {
                     $statusFailureCode = 409;
                 }
@@ -476,7 +487,7 @@ try {
                     : 'Account status could not be saved with its audit record. No change was committed.'], JSON_PRETTY_PRINT);
                 exit;
             }
-            echo json_encode(['success' => true, 'id' => $targetId, 'status' => $newStatus], JSON_PRETTY_PRINT);
+            echo json_encode(['success' => true, 'id' => $targetId, 'status' => $newStatus, 'type' => $promotesRetailerApplication ? 'retailer' : (string)($statusBefore['type'] ?? '')], JSON_PRETTY_PRINT);
             exit;
         }
 
@@ -545,11 +556,15 @@ try {
                     'old_values' => [
                         'kyc_status' => (string)($beforeKyc['kyc_status'] ?? 'unverified'),
                         'account_status' => (string)($beforeKyc['status'] ?? 'unknown'),
+                        'type' => (string)($beforeKyc['type'] ?? 'retail'),
+                        'requested_trade_type' => (string)($beforeKyc['requested_trade_type'] ?? ''),
                         'gst_verified' => (bool)($beforeKyc['gst_verified'] ?? false),
                     ],
                     'new_values' => [
                         'kyc_status' => $newKycStatus,
                         'account_status' => (string)($afterKyc['status'] ?? 'unknown'),
+                        'type' => (string)($afterKyc['type'] ?? 'retail'),
+                        'requested_trade_type' => (string)($afterKyc['requested_trade_type'] ?? ''),
                         'gst_verified' => (bool)($afterKyc['gst_verified'] ?? false),
                     ],
                     'details' => 'KYC decision recorded from the trade account approval queue.' . ($reviewNote !== '' ? ' Review note: ' . $reviewNote : ''),
@@ -592,7 +607,10 @@ try {
                 $targetId,
                 'customer_type_updated',
                 static fn(): bool => CustomerManager::updateType($targetId, $newType),
-                static fn(array $customer): array => ['type' => (string)($customer['type'] ?? '')],
+                static fn(array $customer): array => [
+                    'type' => (string)($customer['type'] ?? ''),
+                    'requested_trade_type' => (string)($customer['requested_trade_type'] ?? ''),
+                ],
                 'Verify trade KYC before assigning an active wholesale, retailer, or reseller account.',
                 409
             );

@@ -958,7 +958,7 @@ class Auth
                     $kycIdentityParams[] = ($pan !== '' ? $pan : '');
                 }
                 if ($kycIdentityConditions !== []) {
-                    $kycStatusAssignment = "`kyc_status` = CASE WHEN LOWER(COALESCE(`type`, 'retail')) IN ('wholesale', 'wholesaler', 'retailer', 'reseller') AND (" . implode(' OR ', $kycIdentityConditions) . ") THEN 'pending' ELSE `kyc_status` END";
+                    $kycStatusAssignment = "`kyc_status` = CASE WHEN (LOWER(COALESCE(`type`, 'retail')) IN ('wholesale', 'wholesaler', 'retailer', 'reseller') OR (LOWER(COALESCE(`type`, 'retail')) = 'retail' AND LOWER(COALESCE(`requested_trade_type`, '')) = 'retailer')) AND (" . implode(' OR ', $kycIdentityConditions) . ") THEN 'pending' ELSE `kyc_status` END";
                     // MySQL evaluates single-table UPDATE assignments left to right, so
                     // check the old identity before assigning its new business/tax values.
                     array_unshift($fields, $kycStatusAssignment);

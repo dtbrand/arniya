@@ -174,6 +174,7 @@ CREATE TABLE IF NOT EXISTS `customers` (
     `email` VARCHAR(150),
     `password_hash` VARCHAR(255) DEFAULT NULL,
     `type` ENUM('retail', 'wholesale', 'reseller', 'retailer') DEFAULT 'retail',
+    `requested_trade_type` ENUM('retailer', 'wholesale', 'reseller') DEFAULT NULL,
     `city` VARCHAR(100),
     `state` VARCHAR(100),
     `tier` VARCHAR(50) DEFAULT 'Standard',

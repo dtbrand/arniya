@@ -2616,3 +2616,11 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - KYC submission now rejects invalid phone values, persists normalized digits, returns HTTP 503 when storage is unavailable, and stops before writes when the existing-customer lookup fails. KYC status reads use the same normalized, state-aware lookup and no longer convert storage outages into a successful `unverified` response.
 - Added endpoint regressions for invalid phones, unavailable storage, lookup errors, canonical saved values, restricted status responses, and saved KYC status reads.
 - Validation: retailer KYC endpoint regressions, API security suite, full PHPUnit suite, customer/admin regressions, PHPStan, PHP syntax, and `git diff --check`.
+
+## 392. Follow-up — complete retailer applications for existing retail customers
+
+- Existing retail customers could submit retailer KYC and appear in the admin queue, but the review action changed only KYC/account status. A verified applicant stayed `type=retail` after approval and never received retailer pricing. Changing the role at submission would have granted the wrong access while review was pending.
+- Added nullable `customers.requested_trade_type` and an idempotent migration. Retailer applications now preserve the retail role while recording the requested role. KYC verification validates the submitted GSTIN/PAN, and an explicit, audited admin approval atomically promotes the account to retailer and clears the request. Rejection closes the application while keeping the existing retail account active.
+- Identity edits through the admin profile, customer self-service, and B2B tax profile now restart KYC review for a pending retailer application. They clear stale GST verification when the GSTIN changes and preserve retail access during review. The admin queue labels retailer applications clearly and offers application rejection without suspending the retail account.
+- Added CustomerManager, Auth, API-security, admin, and migration regressions, including a real API test for promotion plus its durable role/status audit.
+- Validation: PHPUnit (315 tests, 2,002 assertions), API security suite (417/417), admin regression suite (181/181), customer-management suite (100/100), retailer phone-identity suite (7/7), PHP syntax checks, and `git diff --check`.

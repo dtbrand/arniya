@@ -64,6 +64,7 @@ $sqlite->exec("
         pan TEXT DEFAULT '',
         kyc_status TEXT DEFAULT 'unverified',
         type TEXT DEFAULT 'retail',
+        requested_trade_type TEXT DEFAULT NULL,
         tier TEXT DEFAULT '',
         city TEXT DEFAULT '',
         state TEXT DEFAULT '',

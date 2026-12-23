@@ -62,9 +62,12 @@ if (!function_exists('dt_b2b_save_customer_tax_profile')) {
 
         $tradeTypes = ['wholesale', 'wholesaler', 'retailer', 'reseller'];
         $accountType = strtolower(trim((string)($existing['type'] ?? '')));
+        $isRetailerApplication = $accountType === 'retail'
+            && strtolower(trim((string)($existing['requested_trade_type'] ?? ''))) === 'retailer';
+        $isTradeAccount = in_array($accountType, $tradeTypes, true) || $isRetailerApplication;
         $effectiveGstin = $hasGstin ? $gstin : strtoupper(trim((string)($existing['gstin'] ?? '')));
         $effectivePan = $hasPan ? $pan : strtoupper(trim((string)($existing['pan'] ?? '')));
-        if ($effectiveGstin === '' && in_array($accountType, $tradeTypes, true) && !preg_match('/^[A-Z]{5}[0-9]{4}[A-Z]$/', $effectivePan)) {
+        if ($effectiveGstin === '' && $isTradeAccount && !preg_match('/^[A-Z]{5}[0-9]{4}[A-Z]$/', $effectivePan)) {
             return ['success' => false, 'status' => 409, 'error' => 'trade_identity_required', 'message' => 'Keep a valid PAN on this trade account before removing its GSTIN.'];
         }
 
@@ -87,8 +90,10 @@ if (!function_exists('dt_b2b_save_customer_tax_profile')) {
         }
 
         $kycStatus = strtolower(trim((string)($fresh['kyc_status'] ?? 'unverified')));
-        if (in_array($accountType, $tradeTypes, true) && $kycStatus === 'pending') {
-            $message = 'Tax profile saved. Trade account KYC is pending administrator review.';
+        if ($isTradeAccount && $kycStatus === 'pending') {
+            $message = $isRetailerApplication
+                ? 'Tax profile saved. Retailer application KYC is pending administrator review; retail access remains active.'
+                : 'Tax profile saved. Trade account KYC is pending administrator review.';
         } elseif (!empty($fresh['gst_verified'])) {
             $message = 'Tax profile saved. Existing administrator GSTIN verification is retained.';
         } else {

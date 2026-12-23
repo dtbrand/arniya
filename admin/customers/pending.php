@@ -38,7 +38,7 @@ if ($pdo === null || Database::isMockMode()) {
 } else {
     try {
         $stmt = $pdo->query("
-            SELECT `id`, `name`, `business_name`, `phone`, `email`, `type`, `city`, `state`,
+            SELECT `id`, `name`, `business_name`, `phone`, `email`, `type`, `requested_trade_type`, `city`, `state`,
                    `gstin`, `pan`, `kyc_status`, `created_at`
             FROM `customers`
             WHERE `type` IN ('retail', 'retailer', 'wholesale', 'reseller')
@@ -124,6 +124,7 @@ $pendingCount = count($pendingRows);
                                 $rid = (int)$row['id'];
                                 $businessName = trim((string)($row['business_name'] ?? ''));
                                 $tier = strtolower((string)($row['type'] ?? 'retail'));
+                                $retailerApplication = $tier === 'retail' && strtolower((string)($row['requested_trade_type'] ?? '')) === 'retailer';
                                 $tierLabel = $tier === 'wholesale' ? 'Wholesale' : ($tier === 'reseller' ? 'Reseller' : ($tier === 'retailer' ? 'Retailer' : 'Retail'));
                                 $gstin = trim((string)($row['gstin'] ?? ''));
                                 $pan = trim((string)($row['pan'] ?? ''));
@@ -150,7 +151,7 @@ $pendingCount = count($pendingRows);
                                     <?php endif; ?>
                                 </td>
                                 <td>
-                                    <span class="adm-badge gold" style="font-size:0.68rem;"><?= htmlspecialchars($tierLabel) ?></span>
+                                    <span class="adm-badge gold" style="font-size:0.68rem;"><?= htmlspecialchars($retailerApplication ? 'Retailer Application' : $tierLabel) ?></span>
                                 </td>
                                 <td style="font-size:12px;">
                                     <?php if ($gstin !== '' || $pan !== ''): ?>
@@ -162,13 +163,15 @@ $pendingCount = count($pendingRows);
                                 </td>
                                 <td id="pendingKycCell_<?= $rid ?>" style="min-width:150px;">
                                     <span id="pendingKycBadge_<?= $rid ?>" class="dt-status-pill-clean <?= $kycStatus === 'verified' ? 'emerald' : ($kycStatus === 'rejected' ? 'crimson' : 'amber') ?>"><?= htmlspecialchars(strtoupper($kycStatus)) ?></span>
-                                    <?php if ($kycStatus !== 'verified'): ?>
+                                    <?php if ($kycStatus !== 'verified' || $retailerApplication): ?>
                                         <textarea id="kycReviewNote_<?= $rid ?>" maxlength="500" rows="2" aria-label="KYC review note for customer <?= $rid ?>" placeholder="Short reason only; do not enter personal data. Required for rejection." style="display:block;width:190px;max-width:100%;margin-top:6px;padding:6px;border:1px solid #D6D3D1;border-radius:6px;font:inherit;font-size:10px;resize:vertical;"></textarea>
                                         <div style="display:flex; gap:4px; margin-top:6px;">
-                                            <button type="button" class="dt-btn dt-btn-pale" style="height:25px; font-size:10px; <?= $kycIdentifierBlock !== '' ? 'opacity:.5;cursor:not-allowed;' : '' ?>" <?= $kycIdentifierBlock !== '' ? 'disabled title="' . htmlspecialchars($kycIdentifierBlock, ENT_QUOTES, 'UTF-8') . '"' : '' ?> onclick="dtReviewTradeKyc(<?= $rid ?>, 'verified', <?php echo htmlspecialchars(json_encode((string)($row['name'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">Mark Verified</button>
-                                            <button type="button" class="dt-btn dt-btn-pale" style="height:25px; font-size:10px; color:#b32d2e; border-color:#fca5a5;" onclick="dtReviewTradeKyc(<?= $rid ?>, 'rejected', <?php echo htmlspecialchars(json_encode((string)($row['name'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">Reject KYC</button>
+                                            <?php if ($kycStatus !== 'verified'): ?>
+                                                <button type="button" class="dt-btn dt-btn-pale" style="height:25px; font-size:10px; <?= $kycIdentifierBlock !== '' ? 'opacity:.5;cursor:not-allowed;' : '' ?>" <?= $kycIdentifierBlock !== '' ? 'disabled title="' . htmlspecialchars($kycIdentifierBlock, ENT_QUOTES, 'UTF-8') . '"' : '' ?> onclick="dtReviewTradeKyc(<?= $rid ?>, 'verified', <?php echo htmlspecialchars(json_encode((string)($row['name'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">Mark Verified</button>
+                                            <?php endif; ?>
+                                            <button type="button" class="dt-btn dt-btn-pale" style="height:25px; font-size:10px; color:#b32d2e; border-color:#fca5a5;" onclick="dtReviewTradeKyc(<?= $rid ?>, 'rejected', <?php echo htmlspecialchars(json_encode((string)($row['name'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)"><?= $kycStatus === 'verified' ? 'Reject Application' : 'Reject KYC' ?></button>
                                         </div>
-                                        <?php if ($kycIdentifierBlock !== ''): ?>
+                                        <?php if ($kycStatus !== 'verified' && $kycIdentifierBlock !== ''): ?>
                                             <a href="/admin/customers/edit.php?id=<?= $rid ?>" style="display:inline-block;margin-top:5px;font-size:10px;color:#8A681F;font-weight:700;">Edit business identity</a>
                                         <?php endif; ?>
                                     <?php endif; ?>
@@ -180,10 +183,12 @@ $pendingCount = count($pendingRows);
                                             onclick="dtDecideTradeAccount(<?= $rid ?>, 'active', <?php echo htmlspecialchars(json_encode((string)($row['name'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($tierLabel), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">
                                         Approve
                                     </button>
-                                    <button type="button" class="dt-btn dt-btn-pale" style="height:28px; font-size:11.5px; font-weight:700; color:#b32d2e; border-color:#fca5a5;"
-                                            onclick="dtDecideTradeAccount(<?= $rid ?>, 'suspended', <?php echo htmlspecialchars(json_encode((string)($row['name'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($tierLabel), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">
-                                        Reject
-                                    </button>
+                                    <?php if (!$retailerApplication): ?>
+                                        <button type="button" class="dt-btn dt-btn-pale" style="height:28px; font-size:11.5px; font-weight:700; color:#b32d2e; border-color:#fca5a5;"
+                                                onclick="dtDecideTradeAccount(<?= $rid ?>, 'suspended', <?php echo htmlspecialchars(json_encode((string)($row['name'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($tierLabel), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); ?>)">
+                                            Reject
+                                        </button>
+                                    <?php endif; ?>
                                 </td>
                             </tr>
                         <?php endforeach; ?>

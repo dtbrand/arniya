@@ -62,6 +62,7 @@ class CustomerManagerTest extends TestCase
                 pan TEXT DEFAULT '',
                 kyc_status TEXT DEFAULT 'unverified',
                 type TEXT DEFAULT 'retail',
+                requested_trade_type TEXT DEFAULT NULL,
                 tier TEXT DEFAULT '',
                 city TEXT DEFAULT '',
                 state TEXT DEFAULT '',
@@ -513,6 +514,62 @@ class CustomerManagerTest extends TestCase
         $this->assertTrue(CustomerManager::updateKycStatus($id, 'rejected'));
         $this->assertSame('suspended', CustomerManager::getById($id)['status']);
         $this->assertFalse((bool)CustomerManager::getById($id)['gst_verified'], 'Withdrawing trade KYC also withdraws the GST verification signal.');
+    }
+
+    public function testRetailerApplicationPromotionWaitsForKycAndAdminApproval(): void
+    {
+        $pdo = $this->createSqliteDatabase();
+        $created = CustomerManager::create([
+            'name' => 'Retail Applicant', 'phone' => '9877777702', 'type' => 'retail', 'status' => 'active'
+        ]);
+        $id = (int)$created['id'];
+        $pdo->prepare("UPDATE customers SET requested_trade_type = 'retailer', kyc_status = 'pending', gstin = ? WHERE id = ?")
+            ->execute(['24AAACT1234F1Z5', $id]);
+
+        $this->assertFalse(CustomerManager::approveRetailerApplication($id), 'KYC approval alone must not grant retailer role.');
+        $this->assertFalse(CustomerManager::updateStatus($id, 'active'), 'The generic status action must not bypass retailer application approval.');
+        $this->assertNull(CustomerManager::getKycVerificationBlockReason($id));
+        $this->assertTrue(CustomerManager::updateKycStatus($id, 'verified'));
+        $reviewed = CustomerManager::getById($id);
+        $this->assertSame('retail', $reviewed['type']);
+        $this->assertSame('retailer', $reviewed['requested_trade_type']);
+        $this->assertSame('active', $reviewed['status'], 'The existing retail account keeps its original access during the review.');
+        $this->assertTrue($reviewed['gst_verified']);
+
+        $identityEdit = CustomerManager::update($id, ['business_name' => 'Updated Retail Shop']);
+        $this->assertTrue($identityEdit['success']);
+        $afterIdentityEdit = CustomerManager::getById($id);
+        $this->assertSame('pending', $afterIdentityEdit['kyc_status']);
+        $this->assertSame('active', $afterIdentityEdit['status']);
+        $this->assertSame('retailer', $afterIdentityEdit['requested_trade_type']);
+        $this->assertFalse(CustomerManager::approveRetailerApplication($id), 'Changing submitted legal identity requires a fresh review.');
+        $this->assertTrue(CustomerManager::updateKycStatus($id, 'verified'));
+
+        $this->assertTrue(CustomerManager::approveRetailerApplication($id));
+        $approved = CustomerManager::getById($id);
+        $this->assertSame('retailer', $approved['type']);
+        $this->assertSame('', $approved['requested_trade_type']);
+        $this->assertSame('active', $approved['status']);
+        $this->assertSame('verified', $approved['kyc_status']);
+    }
+
+    public function testRejectedRetailerApplicationKeepsRetailAccessAndClearsRequest(): void
+    {
+        $pdo = $this->createSqliteDatabase();
+        $created = CustomerManager::create([
+            'name' => 'Retail Applicant', 'phone' => '9877777703', 'type' => 'retail', 'status' => 'active'
+        ]);
+        $id = (int)$created['id'];
+        $pdo->prepare("UPDATE customers SET requested_trade_type = 'retailer', kyc_status = 'pending', gstin = ? WHERE id = ?")
+            ->execute(['24AAACT1234F1Z5', $id]);
+
+        $this->assertTrue(CustomerManager::updateKycStatus($id, 'rejected'));
+        $rejected = CustomerManager::getById($id);
+        $this->assertSame('retail', $rejected['type']);
+        $this->assertSame('', $rejected['requested_trade_type']);
+        $this->assertSame('active', $rejected['status']);
+        $this->assertSame('rejected', $rejected['kyc_status']);
+        $this->assertFalse($rejected['gst_verified']);
     }
 
     public function testInMemorySqliteUpdateCreditLimit(): void
