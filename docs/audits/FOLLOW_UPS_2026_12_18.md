@@ -1357,3 +1357,9 @@
 - The wholesale tax form wrote its registered business name into the personal contact field. Retailer, wholesale, and reseller tax saves now share one server-side handler that preserves omitted PAN/GSTIN values, validates submitted GSTIN/PAN and business-name length, refuses removal of the last valid trade identifier, re-reviews changed business identity, and returns saved account data without claiming government GST verification.
 - Wholesale and reseller browser state now refreshes from the canonical API response, including saved GSTIN, PAN, KYC, and GST verification state.
 - Validation: API Security suite (414/414), changed-file PHP syntax, `node --check` for wholesale and reseller scripts, and `git diff --check`; all account records were synthetic.
+
+## 547. Reopen KYC after administrator edits to trade identity
+
+- The audited customer edit path could change a verified trade account's business name, GSTIN, or PAN while keeping its previous verified KYC and active status. Replacing GSTIN also left the previous administrator GST verification flag attached to the new number.
+- Customer updates now validate submitted GSTIN/PAN, prevent removing the final valid trade identifier, and move changed trade identities to pending KYC with pending account status. Changing GSTIN clears its administrator verification flag; changing only the business name or PAN retains verification of the unchanged GSTIN. The customer API's existing transaction and audit write still wrap the update.
+- Validation: API Security suite (415/415), CustomerManager PHPUnit (27 tests/140 assertions), changed-file PHP syntax, and `git diff --check`; all customer rows were synthetic.

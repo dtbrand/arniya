@@ -305,6 +305,76 @@ class CustomerManagerTest extends TestCase
         $this->assertEquals('27ABCDE1234F1Z5', $row['gstin']);
     }
 
+    public function testTradeIdentityEditsResetKycAndWithdrawStaleGstVerification(): void
+    {
+        $this->createSqliteDatabase();
+        $created = CustomerManager::create([
+            'name' => 'Trade Contact',
+            'business_name' => 'Original Textile House',
+            'phone' => '9844444491',
+            'type' => 'wholesale',
+        ]);
+        $id = (int)$created['id'];
+
+        $this->assertTrue(CustomerManager::update($id, [
+            'business_name' => 'Original Textile House',
+            'gstin' => '24AAAAA0000A1Z5',
+            'pan' => 'ABCDE1234F',
+        ])['success']);
+        $this->assertTrue(CustomerManager::updateKycStatus($id, 'verified'));
+        $this->assertTrue(CustomerManager::updateStatus($id, 'active'));
+
+        $sameIdentity = CustomerManager::update($id, [
+            'business_name' => 'Original Textile House',
+            'gstin' => '24AAAAA0000A1Z5',
+            'pan' => 'ABCDE1234F',
+        ]);
+        $this->assertTrue($sameIdentity['success']);
+        $this->assertSame('verified', CustomerManager::getById($id)['kyc_status']);
+        $this->assertSame('active', CustomerManager::getById($id)['status']);
+        $this->assertTrue(CustomerManager::getById($id)['gst_verified']);
+
+        $businessNameChanged = CustomerManager::update($id, ['business_name' => 'Updated Textile House']);
+        $this->assertTrue($businessNameChanged['success']);
+        $afterBusinessChange = CustomerManager::getById($id);
+        $this->assertSame('pending', $afterBusinessChange['kyc_status']);
+        $this->assertSame('pending', $afterBusinessChange['status']);
+        $this->assertTrue($afterBusinessChange['gst_verified'], 'Changing the firm name starts KYC review while retaining verification of the unchanged GSTIN itself.');
+
+        $this->assertTrue(CustomerManager::updateKycStatus($id, 'verified'));
+        $this->assertTrue(CustomerManager::updateStatus($id, 'active'));
+        $gstinChanged = CustomerManager::update($id, ['gstin' => '24BBBBB1111B1Z6']);
+        $this->assertTrue($gstinChanged['success']);
+        $afterGstinChange = CustomerManager::getById($id);
+        $this->assertSame('pending', $afterGstinChange['kyc_status']);
+        $this->assertSame('pending', $afterGstinChange['status']);
+        $this->assertFalse($afterGstinChange['gst_verified']);
+        $this->assertSame('ABCDE1234F', $afterGstinChange['pan']);
+    }
+
+    public function testTradeIdentityEditRejectsInvalidIdentifiersAndRemovingTheLastOne(): void
+    {
+        $this->createSqliteDatabase();
+        $created = CustomerManager::create([
+            'name' => 'Trade Contact',
+            'phone' => '9844444492',
+            'type' => 'reseller',
+        ]);
+        $id = (int)$created['id'];
+        $this->assertTrue(CustomerManager::update($id, ['gstin' => '24AAAAA0000A1Z5'])['success']);
+
+        $invalidGstin = CustomerManager::update($id, ['gstin' => 'not-a-gstin']);
+        $invalidPan = CustomerManager::update($id, ['pan' => 'BAD-PAN']);
+        $removeBoth = CustomerManager::update($id, ['gstin' => '', 'pan' => '']);
+        $saved = CustomerManager::getById($id);
+
+        $this->assertFalse($invalidGstin['success']);
+        $this->assertFalse($invalidPan['success']);
+        $this->assertFalse($removeBoth['success']);
+        $this->assertSame('24AAAAA0000A1Z5', $saved['gstin']);
+        $this->assertSame('', $saved['pan']);
+    }
+
     public function testUpdateNormalizesFormattedIndianPhoneNumber(): void
     {
         $pdo = $this->createSqliteDatabase();

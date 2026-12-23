@@ -7143,6 +7143,42 @@ run_test("Sec61.6f: Audited administrator KYC review controls GST verification",
         && (int)($saved['audit_count'] ?? 0) === 1;
 });
 
+run_test("Sec61.6j: Admin edits to verified trade identity force pending KYC and clear changed GST verification", function() {
+    $session = ['admin_logged_in' => true, 'admin_user' => ['id' => 1, 'role' => 'super_admin'], 'csrf_token' => 'test-csrf'];
+    $setup = [
+        'ALTER TABLE customers ADD COLUMN business_name TEXT',
+        'ALTER TABLE customers ADD COLUMN email TEXT',
+        'ALTER TABLE customers ADD COLUMN city TEXT',
+        'ALTER TABLE customers ADD COLUMN state TEXT',
+        'ALTER TABLE customers ADD COLUMN tier TEXT',
+        'ALTER TABLE customers ADD COLUMN credit_limit NUMERIC DEFAULT 0',
+        'ALTER TABLE customers ADD COLUMN outstanding_balance NUMERIC DEFAULT 0',
+        'ALTER TABLE customers ADD COLUMN total_orders INTEGER DEFAULT 0',
+        'ALTER TABLE customers ADD COLUMN commission_rate NUMERIC DEFAULT 0',
+        'ALTER TABLE customers ADD COLUMN gstin TEXT',
+        'ALTER TABLE customers ADD COLUMN gst_verified INTEGER NOT NULL DEFAULT 0',
+        'ALTER TABLE customers ADD COLUMN pan TEXT',
+        'ALTER TABLE customers ADD COLUMN created_at TEXT',
+        "UPDATE customers SET type='wholesale', status='active', kyc_status='verified', business_name='Old Textile House', gstin='24AAAAA0000A1Z5', pan='ABCDE1234F', gst_verified=1 WHERE id=1"
+    ];
+    $response = invoke_endpoint('api/customers.php', $session, [], [
+        'action' => 'update', 'id' => '1', 'business_name' => 'New Textile House',
+        'gstin' => '24BBBBB1111B1Z6', 'pan' => 'ABCDE1234F', 'status' => 'active', 'csrf_token' => 'test-csrf'
+    ], [], $setup,
+        "SELECT name,business_name,gstin,gst_verified,pan,kyc_status,status,(SELECT COUNT(*) FROM audit_logs WHERE action='customer_profile_updated' AND entity_id='1') AS audit_count FROM customers WHERE id=1");
+    $saved = $response['inspect'][0] ?? [];
+    return $response['status'] === 200
+        && ($response['json']['success'] ?? false) === true
+        && ($saved['name'] ?? '') === 'Wholesale Test'
+        && ($saved['business_name'] ?? '') === 'New Textile House'
+        && ($saved['gstin'] ?? '') === '24BBBBB1111B1Z6'
+        && (int)($saved['gst_verified'] ?? 1) === 0
+        && ($saved['pan'] ?? '') === 'ABCDE1234F'
+        && ($saved['kyc_status'] ?? '') === 'pending'
+        && ($saved['status'] ?? '') === 'pending'
+        && (int)($saved['audit_count'] ?? 0) === 1;
+});
+
 run_test("Sec61.6a: Trade-credit receipt action requires admin CSRF and validates positive INR paise amounts", function() {
     $anonymous = invoke_endpoint('api/customers.php', null, [], [
         'action' => 'record_credit_receipt', 'id' => '1', 'receipt_id' => 'receipt-test-0001',

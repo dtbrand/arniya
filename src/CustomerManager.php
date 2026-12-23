@@ -402,6 +402,20 @@ class CustomerManager
                 if ($businessNameLength > 150) return ['success' => false, 'message' => 'Business name must be 150 characters or fewer.'];
                 $data['business_name'] = trim((string)$data['business_name']);
             }
+            if (isset($data['gstin'])) {
+                if (!is_string($data['gstin'])) return ['success' => false, 'message' => 'Enter a valid 15-character GSTIN.'];
+                $data['gstin'] = strtoupper(preg_replace('/\s+/', '', $data['gstin']));
+                if ($data['gstin'] !== '' && preg_match('/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/', $data['gstin']) !== 1) {
+                    return ['success' => false, 'message' => 'Enter a valid 15-character GSTIN.'];
+                }
+            }
+            if (isset($data['pan'])) {
+                if (!is_string($data['pan'])) return ['success' => false, 'message' => 'Enter a valid 10-character PAN.'];
+                $data['pan'] = strtoupper(preg_replace('/\s+/', '', $data['pan']));
+                if ($data['pan'] !== '' && preg_match('/^[A-Z]{5}[0-9]{4}[A-Z]$/', $data['pan']) !== 1) {
+                    return ['success' => false, 'message' => 'Enter a valid 10-character PAN.'];
+                }
+            }
             // Phone is the customer's login identity. Keep admin profile edits
             // consistent with create(): accept supported Indian display formats,
             // but persist only the normalized 10-digit mobile number.
@@ -416,23 +430,44 @@ class CustomerManager
                 $data['phone'] = $phoneKey;
             }
 
-            if (isset($data['type']) || (($data['status'] ?? null) === 'active')) {
-                $currentStmt = $pdo->prepare("SELECT type, status, kyc_status FROM customers WHERE id = ? LIMIT 1");
-                $currentStmt->execute([$id]);
-                $current = $currentStmt->fetch(\PDO::FETCH_ASSOC);
-                if (!$current) return ['success' => false, 'message' => 'That customer no longer exists.'];
-                $nextType = (string)($data['type'] ?? $current['type'] ?? 'retail');
-                $nextStatus = (string)($data['status'] ?? $current['status'] ?? 'active');
-                $isTrade = in_array($nextType, ['wholesale', 'retailer', 'reseller'], true);
-                $typeChanged = isset($data['type']) && $nextType !== (string)($current['type'] ?? '');
-                $activating = $nextStatus === 'active' && strtolower((string)($current['status'] ?? '')) !== 'active';
-                if ($isTrade && ($typeChanged || $activating) && strtolower((string)($current['kyc_status'] ?? 'unverified')) !== 'verified') {
-                    return ['success' => false, 'message' => 'Verify trade KYC before changing this account to an active wholesale or reseller account.'];
-                }
+            $currentStmt = $pdo->prepare("SELECT type, status, kyc_status, business_name, gstin, pan FROM customers WHERE id = ? LIMIT 1");
+            $currentStmt->execute([$id]);
+            $current = $currentStmt->fetch(\PDO::FETCH_ASSOC);
+            if (!$current) return ['success' => false, 'message' => 'That customer no longer exists.'];
+
+            $nextType = (string)($data['type'] ?? $current['type'] ?? 'retail');
+            $nextStatus = (string)($data['status'] ?? $current['status'] ?? 'active');
+            $isTrade = in_array(strtolower($nextType), ['wholesale', 'wholesaler', 'retailer', 'reseller'], true);
+            $typeChanged = isset($data['type']) && $nextType !== (string)($current['type'] ?? '');
+            $activating = $nextStatus === 'active' && strtolower((string)($current['status'] ?? '')) !== 'active';
+            if ($isTrade && ($typeChanged || $activating) && strtolower((string)($current['kyc_status'] ?? 'unverified')) !== 'verified') {
+                return ['success' => false, 'message' => 'Verify trade KYC before changing this account to an active wholesale or reseller account.'];
+            }
+
+            $currentBusinessName = trim((string)($current['business_name'] ?? ''));
+            $currentGstin = strtoupper(preg_replace('/\s+/', '', (string)($current['gstin'] ?? '')));
+            $currentPan = strtoupper(preg_replace('/\s+/', '', (string)($current['pan'] ?? '')));
+            $nextGstin = isset($data['gstin']) ? (string)$data['gstin'] : $currentGstin;
+            $nextPan = isset($data['pan']) ? (string)$data['pan'] : $currentPan;
+            $businessNameChanged = isset($data['business_name']) && $currentBusinessName !== (string)$data['business_name'];
+            $gstinChanged = isset($data['gstin']) && $currentGstin !== $nextGstin;
+            $panChanged = isset($data['pan']) && $currentPan !== $nextPan;
+            $tradeIdentityChanged = $businessNameChanged || $gstinChanged || $panChanged;
+            if ($isTrade && ($gstinChanged || $panChanged) && $nextGstin === '' && $nextPan === '') {
+                return ['success' => false, 'message' => 'A trade account must keep a valid GSTIN or PAN.'];
+            }
+            if ($isTrade && $tradeIdentityChanged && strtolower($nextStatus) !== 'suspended') {
+                // A changed legal identity requires a new review. Force pending
+                // even if an admin form submitted the prior active status too.
+                $data['status'] = 'pending';
             }
 
             $fields = [];
             $params = [];
+            if ($isTrade && $tradeIdentityChanged) {
+                $fields[] = "`kyc_status` = 'pending'";
+                if ($gstinChanged) $fields[] = "`gst_verified` = 0";
+            }
             foreach (['name', 'business_name', 'phone', 'email', 'gstin', 'pan', 'type', 'tier', 'city', 'state', 'credit_limit', 'commission_rate', 'status'] as $f) {
                 if (isset($data[$f])) {
                     $fields[] = "`{$f}` = ?";
