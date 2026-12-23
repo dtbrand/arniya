@@ -207,11 +207,15 @@ class CustomerManager
      */
     public static function getByPhone(string $phone): ?array
     {
+        self::$customerAddressLookupStatus = 'not_applicable';
+        self::$customerLookupStatus = 'not_found';
         $phoneKey = PhoneNumber::normalizeIndianMobile($phone);
         if ($phoneKey === null) return null;
 
         $pdo = Database::getConnection();
         if ($pdo === null || Database::isMockMode()) {
+            self::$customerLookupStatus = 'unavailable';
+            self::$customerAddressLookupStatus = 'unavailable';
             return null;
         }
 
@@ -232,7 +236,9 @@ class CustomerManager
                     return self::getById((int)$r['id']);
                 }
             }
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
+            error_log('CustomerManager::getByPhone failed to read customer record: ' . $e->getMessage());
+            self::$customerLookupStatus = 'query_error';
             return null;
         }
         return null;

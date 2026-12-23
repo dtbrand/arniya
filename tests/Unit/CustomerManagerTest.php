@@ -320,6 +320,37 @@ class CustomerManagerTest extends TestCase
         $this->assertSame($id, CustomerManager::getByPhone('+91 98765 43210')['id']);
     }
 
+    public function testPhoneLookupRefreshesFoundMissingAndQueryErrorStates(): void
+    {
+        $pdo = $this->createSqliteDatabase();
+        $customer = CustomerManager::create(['name' => 'Phone Lookup Customer', 'phone' => '9876543210']);
+
+        $found = CustomerManager::getByPhone('+91 98765 43210');
+        $this->assertSame($customer['id'], $found['id'] ?? null);
+        $this->assertSame('found', CustomerManager::getLookupStatus());
+
+        $this->assertNull(CustomerManager::getByPhone('9876500000'));
+        $this->assertSame('not_found', CustomerManager::getLookupStatus());
+
+        $pdo->exec('DROP TABLE customers');
+        $this->assertNull(CustomerManager::getByPhone('9876543210'));
+        $this->assertSame('query_error', CustomerManager::getLookupStatus());
+    }
+
+    public function testInvalidAndUnavailablePhoneLookupsDoNotRetainPreviousState(): void
+    {
+        $this->createSqliteDatabase();
+        CustomerManager::create(['name' => 'Phone State Customer', 'phone' => '9876543210']);
+        $this->assertNotNull(CustomerManager::getByPhone('+91 98765 43210'));
+        $this->assertSame('found', CustomerManager::getLookupStatus());
+        $this->assertNull(CustomerManager::getByPhone('123'));
+        $this->assertSame('not_found', CustomerManager::getLookupStatus());
+
+        Database::setPdo(null, true);
+        $this->assertNull(CustomerManager::getByPhone('9876543210'));
+        $this->assertSame('unavailable', CustomerManager::getLookupStatus());
+    }
+
     public function testUpdateRejectsInvalidPhoneAndPreservesStoredIdentity(): void
     {
         $pdo = $this->createSqliteDatabase();

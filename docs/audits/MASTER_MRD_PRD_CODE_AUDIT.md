@@ -2602,3 +2602,10 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - An explicit maintenance settings row now takes priority in both SystemManager and the public request gate; the feature flag is a fallback only when that setting is absent. The protected toggle also synchronizes an existing registry mirror while the effective state remains controlled by the settings row.
 - Made the shared settings upsert use the active database driver's conflict syntax, then added service and public-gate regressions for explicit-off precedence, legacy fallback, and stale registry synchronization.
 - Validation: PHPUnit, settings/schema suite, API security suite, admin regression suite, PHPStan, changed-file PHP syntax checks, and `git diff --check`.
+
+## 390. Follow-up — refresh the customer phone-lookup read state
+
+- `CustomerManager::getByPhone()` returned `null` for invalid input, missing records, unavailable storage, and SQL errors without updating the shared lookup status. A prior successful lookup could therefore leave `getLookupStatus()` reporting `found` after the current phone lookup failed.
+- Phone lookups now set a fresh status on every path: `found`, `not_found`, `unavailable`, or `query_error`. Query exceptions are logged and marked as errors; address status is reset because phone lookup alone does not read the address table.
+- Added regressions for found-to-missing, invalid, unavailable, and SQL-error transitions.
+- Validation: focused CustomerManager tests, full PHPUnit suite, customer/admin regressions, PHPStan, changed-file PHP syntax checks, and `git diff --check`.
