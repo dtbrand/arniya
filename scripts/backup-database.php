@@ -108,7 +108,8 @@ if (file_exists($targetFile) && filesize($targetFile) > 30) {
     echo "SUCCESS: Database snapshot written successfully.\n";
     echo "Tables: {$tableCount} | Rows: {$rowCount} | Size: " . number_format(filesize($targetFile)) . " bytes\n";
     echo "SHA256: {$sha256}\n";
-    exit(0);
+    // Allow restore-test.php to inspect the snapshot when it includes us.
+    return;
 } else {
     echo "ERROR: Failed to write valid database snapshot.\n";
     exit(1);

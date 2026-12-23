@@ -13,7 +13,7 @@ use DTBrand\SystemManager;
 
 ob_start();
 
-$tmpBase = trim((string)(getenv('TMPDIR') ?: ''));
+$tmpBase = trim((string)(getenv('TMPDIR') ?: sys_get_temp_dir()));
 if ($tmpBase === '' || !is_dir($tmpBase) || !is_writable($tmpBase)) {
     fwrite(STDERR, "TMPDIR must point to a writable directory for this isolated test.\n");
     exit(1);
@@ -44,7 +44,9 @@ $assert = static function (bool $condition, string $message) use (&$checks, &$fa
 };
 
 try {
-    putenv('DT_RATE_LIMIT_DIR=' . $rateDir);
+    // Windows cannot validate POSIX 0700 on a custom directory. Use the
+    // application store with the randomized admin key cleared in finally.
+    putenv(PHP_OS_FAMILY === 'Windows' ? 'DT_RATE_LIMIT_DIR' : 'DT_RATE_LIMIT_DIR=' . $rateDir);
     $pdo = dt_test_sqlite_pdo();
     Database::setPdo($pdo, false);
     $pdo->exec('CREATE TABLE admin_users (id INTEGER PRIMARY KEY, password_hash TEXT NOT NULL)');

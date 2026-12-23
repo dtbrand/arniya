@@ -5,9 +5,13 @@
  */
 
 $backupDir = __DIR__ . '/../backups';
+if (is_link($backupDir)) {
+    fwrite(STDERR, "ERROR: Refusing a linked backup directory.\n");
+    exit(1);
+}
 if (!is_dir($backupDir)) {
     echo "NOTICE: No backups directory found yet. Creating for validation test.\n";
-    mkdir($backupDir, 0755, true);
+    if (!mkdir($backupDir, 0700, true) && !is_dir($backupDir)) exit(1);
 }
 
 // Generate test snapshot if none exists
@@ -19,6 +23,10 @@ if (empty($files)) {
 
 echo "=== DT Brand's Database Restore Integrity Test ===\n";
 $latest = end($files);
+if (!$latest || is_link($latest) || !is_file($latest) || !is_readable($latest)) {
+    fwrite(STDERR, "ERROR: Expected a readable, regular SQL snapshot.\n");
+    exit(1);
+}
 echo "Testing backup file: " . basename($latest) . "\n";
 
 $content = file_get_contents($latest);

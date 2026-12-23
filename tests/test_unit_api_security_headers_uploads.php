@@ -2540,8 +2540,8 @@ run_test("Sec55.4r23: All trade portal address mutations use shared ownership-sa
 });
 
 run_test("Sec55.4r24: Customer type and credit changes commit with verified audit records", function() {
-    $api = (string)file_get_contents(__DIR__ . '/../api/customers.php');
-    $manager = (string)file_get_contents(__DIR__ . '/../src/CustomerManager.php');
+    $api = str_replace("\r\n", "\n", (string)file_get_contents(__DIR__ . '/../api/customers.php'));
+    $manager = str_replace("\r\n", "\n", (string)file_get_contents(__DIR__ . '/../src/CustomerManager.php'));
     $typeStart = strpos($api, "if (\$action === 'update_type')");
     $creditStart = strpos($api, "if (\$action === 'update_credit')", $typeStart ?: 0);
     $end = strpos($api, "http_response_code(400);\n        echo json_encode(['success' => false, 'message' => 'Unsupported customer action.", $creditStart ?: 0);
@@ -2578,7 +2578,7 @@ run_test("Sec55.4r25: Customer API distinguishes empty reads from database failu
 });
 
 run_test("Sec55.4r26: Internal customer notes commit with metadata-only audit events", function() {
-    $api = (string)file_get_contents(__DIR__ . '/../api/customer_notes.php');
+    $api = str_replace("\r\n", "\n", (string)file_get_contents(__DIR__ . '/../api/customer_notes.php'));
     $createStart = strpos($api, "// ── CREATE ──\nif (\$method === 'POST')");
     $deleteStart = strpos($api, "if (\$method === 'DELETE')", $createStart ?: 0);
     if ($createStart === false || $deleteStart === false) return false;
@@ -3077,7 +3077,7 @@ run_test("Sec55.4s16: Shoppable reels restrict media kinds, protocols, and embed
 });
 
 run_test("Sec55.4s17: Product page does not serialize raw wholesaler variant pricing", function() {
-    $product = (string)file_get_contents(__DIR__ . '/../product.php');
+    $product = str_replace("\r\n", "\n", (string)file_get_contents(__DIR__ . '/../product.php'));
     $restrictedFieldsStart = strpos($product, "foreach ([\n            'customer_price'");
     $restrictedFieldsEnd = strpos($product, '] as $restrictedPriceField)', $restrictedFieldsStart === false ? 0 : $restrictedFieldsStart);
     if ($restrictedFieldsStart === false || $restrictedFieldsEnd === false) return false;
@@ -3996,15 +3996,29 @@ run_test("Sec55.4x4d: Authenticated customers can still save allowlisted profile
         && (int)($saved['gst_verified'] ?? -1) === 0;
 });
 
+// Windows cannot attest to mode 0700 for a custom counter directory.
+// Use unique documentation addresses and remove only this run's keys.
+function authFixtureAddress(string $action, string $identity = ''): string {
+    $ip = '2001:db8::' . bin2hex(random_bytes(2)) . ':' . bin2hex(random_bytes(2));
+    if (PHP_OS_FAMILY === 'Windows') {
+        register_shutdown_function(static function () use ($ip, $action, $identity): void {
+            require_once __DIR__ . '/../src/RateLimiter.php';
+            RateLimiter::clear($action, $ip);
+            if ($identity !== '') RateLimiter::clear($action, $ip . ':' . $identity);
+        });
+    }
+    return $ip;
+}
+
 run_test("Sec55.4x4f: Password recovery is generic, disabled safely, and reset actions are protected", function() {
     $previousRateLimitDirectory = getenv('DT_RATE_LIMIT_DIR');
     $rateLimitDirectory = rtrim((string)(getenv('TMPDIR') ?: sys_get_temp_dir()), '/\\') . DIRECTORY_SEPARATOR . 'dt_admin_recovery_test_' . bin2hex(random_bytes(6));
     if (!mkdir($rateLimitDirectory, 0700)) return false;
-    putenv('DT_RATE_LIMIT_DIR=' . $rateLimitDirectory);
-    $primaryIp = '198.51.100.' . random_int(1, 254);
-    $legacyIp = '203.0.113.' . random_int(1, 254);
-    $adminPrimaryIp = '192.0.2.' . random_int(1, 254);
-    $adminLegacyIp = '192.0.2.' . random_int(1, 254);
+    putenv(PHP_OS_FAMILY === 'Windows' ? 'DT_RATE_LIMIT_DIR' : 'DT_RATE_LIMIT_DIR=' . $rateLimitDirectory);
+    $primaryIp = authFixtureAddress('forgot_password');
+    $legacyIp = authFixtureAddress('forgot_password');
+    $adminPrimaryIp = authFixtureAddress('admin_forgot_password');
+    $adminLegacyIp = authFixtureAddress('admin_forgot_password');
     $primary = invoke_endpoint('api/auth.php', ['csrf_token' => 'test-csrf'], [], [
         'action' => 'forgot_password', 'identity' => 'known-customer@example.test', 'csrf_token' => 'test-csrf'
     ], ['REMOTE_ADDR' => $primaryIp]);
@@ -4184,13 +4198,13 @@ run_test("Sec55.4x4c: Legacy auth route logout actions return confirmed JSON suc
 run_test("Sec55.4x4d: Legacy auth route allows five failed logins and rate-limits the sixth", function() {
     $rateLimitDirectory = rtrim((string)(getenv('TMPDIR') ?: sys_get_temp_dir()), '/\\') . DIRECTORY_SEPARATOR . 'dt_auth_route_test_' . bin2hex(random_bytes(6));
     if (!mkdir($rateLimitDirectory, 0700)) return false;
-    putenv('DT_RATE_LIMIT_DIR=' . $rateLimitDirectory);
+    putenv(PHP_OS_FAMILY === 'Windows' ? 'DT_RATE_LIMIT_DIR' : 'DT_RATE_LIMIT_DIR=' . $rateLimitDirectory);
     $statuses = [];
     $forgotStatuses = [];
     $resetStatuses = [];
     try {
         $identity = 'route-test-' . bin2hex(random_bytes(4)) . '@example.test';
-        $ip = '198.51.100.254';
+        $ip = authFixtureAddress('login', $identity);
         for ($attempt = 0; $attempt < 6; $attempt++) {
             $response = invoke_endpoint('api/auth/index.php', ['csrf_token' => 'test-csrf'], [], [
                 'action' => 'login', 'identity' => $identity, 'password' => 'invalid-password', 'csrf_token' => 'test-csrf'
@@ -4210,12 +4224,14 @@ run_test("Sec55.4x4d: Legacy auth route allows five failed logins and rate-limit
 run_test("Sec55.4x4e: Main auth endpoint rate-limits login attempts", function() {
     $rateLimitDirectory = rtrim((string)(getenv('TMPDIR') ?: sys_get_temp_dir()), '/\\') . DIRECTORY_SEPARATOR . 'dt_auth_main_test_' . bin2hex(random_bytes(6));
     if (!mkdir($rateLimitDirectory, 0700)) return false;
-    putenv('DT_RATE_LIMIT_DIR=' . $rateLimitDirectory);
+    putenv(PHP_OS_FAMILY === 'Windows' ? 'DT_RATE_LIMIT_DIR' : 'DT_RATE_LIMIT_DIR=' . $rateLimitDirectory);
     $statuses = [];
     $forgotStatuses = [];
     try {
         $identity = 'main-route-test-' . bin2hex(random_bytes(4)) . '@example.test';
-        $ip = '198.51.100.253';
+        $ip = authFixtureAddress('login', $identity);
+        $forgotIp = authFixtureAddress('forgot_password');
+        $resetIp = authFixtureAddress('reset_password');
         for ($attempt = 0; $attempt < 6; $attempt++) {
             $response = invoke_endpoint('api/auth.php', ['csrf_token' => 'test-csrf'], [], [
                 'action' => 'login', 'identity' => $identity, 'password' => 'invalid-password', 'csrf_token' => 'test-csrf'
@@ -4225,13 +4241,13 @@ run_test("Sec55.4x4e: Main auth endpoint rate-limits login attempts", function()
         for ($attempt = 0; $attempt < 3; $attempt++) {
             $response = invoke_endpoint('api/auth.php', ['csrf_token' => 'test-csrf'], [], [
                 'action' => 'forgot_password', 'identity' => 'reset-test@example.test', 'csrf_token' => 'test-csrf'
-            ], ['REMOTE_ADDR' => '198.51.100.252']);
+            ], ['REMOTE_ADDR' => $forgotIp]);
             $forgotStatuses[] = $response['status'];
         }
         for ($attempt = 0; $attempt < 4; $attempt++) {
             $response = invoke_endpoint('api/auth.php', ['csrf_token' => 'test-csrf'], [], [
                 'action' => 'reset_password', 'token' => 'invalid-reset-token', 'new_password' => 'NewPass@123', 'csrf_token' => 'test-csrf'
-            ], ['REMOTE_ADDR' => '198.51.100.251']);
+            ], ['REMOTE_ADDR' => $resetIp]);
             $resetStatuses[] = $response['status'];
         }
     } finally {

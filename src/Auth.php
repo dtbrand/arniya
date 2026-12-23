@@ -50,16 +50,21 @@ class Auth
     }
 
     /** Replace the customer session after authentication and bind it to the current password hash. */
-    private static function establishCustomerSession(array $user, string $passwordHash): void
+    private static function establishCustomerSession(array $user, string $passwordHash): ?array
     {
         try {
-            if (session_status() === PHP_SESSION_ACTIVE) session_regenerate_id(true);
+            $rotated = session_status() === PHP_SESSION_ACTIVE && session_regenerate_id(true);
         } catch (\Throwable $error) {
-            error_log('Customer session ID rotation failed: ' . $error->getMessage());
+            $rotated = false;
+        }
+        if (!$rotated) {
+            error_log('Customer session ID rotation failed.');
+            return ['success' => false, 'message' => 'A secure session could not be started. Please sign in again.'];
         }
         $_SESSION['user'] = $user;
         $_SESSION[self::CUSTOMER_SESSION_FINGERPRINT_KEY] = hash('sha256', $passwordHash);
         $_SESSION['user_type'] = (string)($user['type'] ?? 'retail');
+        return null;
     }
 
     /** Confirm a live customer row still has the credential that created this session. */
@@ -219,7 +224,8 @@ class Auth
                                 'status' => 'active'
                             ];
 
-                            self::establishCustomerSession($user, (string)$existing['password_hash']);
+                            $failure = self::establishCustomerSession($user, (string)$existing['password_hash']);
+                            if ($failure !== null) return $failure;
 
                             return [
                                 'success' => true,
@@ -263,7 +269,8 @@ class Auth
                     'status' => 'active'
                 ];
 
-                self::establishCustomerSession($user, $passwordHash);
+                $failure = self::establishCustomerSession($user, $passwordHash);
+                if ($failure !== null) return $failure;
 
                 return ['success' => true, 'message' => 'Registration successful! Welcome to DT Brand\'s.', 'user' => $user];
             } catch (\Throwable $e) {
@@ -288,7 +295,8 @@ class Auth
                                 'state' => $dupRow['state'] ?? $state,
                                 'status' => 'active'
                             ];
-                            self::establishCustomerSession($user, (string)$dupRow['password_hash']);
+                            $failure = self::establishCustomerSession($user, (string)$dupRow['password_hash']);
+                            if ($failure !== null) return $failure;
                             return ['success' => true, 'message' => 'Welcome back! You are logged in.', 'user' => $user, 'already_registered' => true];
                         }
                     } catch (\Throwable $ex) {}
@@ -393,7 +401,8 @@ class Auth
                             'status' => $customer['status'] ?? 'active'
                         ];
 
-                        self::establishCustomerSession($user, (string)$hash);
+                        $failure = self::establishCustomerSession($user, (string)$hash);
+                        if ($failure !== null) return $failure;
 
                         \RateLimiter::clear('login', $rateKey);
 
@@ -1451,8 +1460,12 @@ class Auth
                 }
 
                 $newHash = password_hash($newPassword, PASSWORD_BCRYPT);
-                $upStmt = $pdo->prepare("UPDATE customers SET password_hash = ? WHERE id = ?");
-                $upStmt->execute([$newHash, $customerId]);
+                // Retire outstanding recovery links in the same write. A concurrent
+                // credential change must win over this now-stale verification.
+                $upStmt = $pdo->prepare("UPDATE customers
+                    SET password_hash = ?, reset_token = NULL, reset_expires = NULL
+                    WHERE id = ? AND password_hash = ?");
+                $upStmt->execute([$newHash, $customerId, $row['password_hash']]);
                 if ($upStmt->rowCount() !== 1) {
                     return ['success' => false, 'message' => 'Your password could not be changed right now. Please try again shortly.'];
                 }

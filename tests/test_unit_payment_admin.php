@@ -136,7 +136,30 @@ class PaymentAdminTestSuite
         $simulationEndpoint = (string)file_get_contents(__DIR__ . '/../api/payment/test_webhook.php');
         $this->assert('Legacy webhook simulation endpoint refuses to create fake captured transactions', str_contains($simulationEndpoint, 'http_response_code(501)') && !str_contains($simulationEndpoint, 'recordTransaction('));
         $createOrderSource = (string)file_get_contents(__DIR__ . '/../api/payment/create_order.php');
-        $this->assert('Checkout requires successful ledger persistence before confirming any payment intent', substr_count($createOrderSource, '!$persistPaymentIntent([') === 6);
+        // Local methods need a successful write. Provider reservations also
+        // need the inserted ID so the remote order can be attached later.
+        $this->assert('Ledger writes require a positive transaction ID',
+            str_contains($createOrderSource, 'return PaymentManager::recordTransaction($intent) > 0;'));
+        foreach (['direct_upi', 'cod', 'whatsapp_pay', 'neft'] as $method) {
+            $case = "case '{$method}':";
+            $start = strpos($createOrderSource, $case);
+            $next = strpos($createOrderSource, 'case ', ($start ?: 0) + strlen($case));
+            $branch = $start === false ? '' : substr($createOrderSource, $start, $next === false ? null : $next - $start);
+            $branch = preg_replace('/\s+/', ' ', $branch);
+            $success = strpos($branch, "'success' => true");
+            $beforeSuccess = substr($branch, 0, (int)$success);
+            $this->assert("Checkout rejects a failed {$method} ledger write before confirming success",
+                str_contains($beforeSuccess, 'if (!$persistPaymentIntent([')
+                && str_contains($beforeSuccess, "])) { http_response_code(503); echo json_encode(['success' => false,")
+                && str_contains($beforeSuccess, ']); break; }'));
+        }
+        $reservations = explode('$providerReservationId = PaymentManager::recordTransaction([', $createOrderSource);
+        array_shift($reservations);
+        $this->assert('Checkout persists both initial and replacement provider reservations', count($reservations) === 2);
+        foreach ($reservations as $index => $reservation) {
+            $this->assert('Provider reservation ' . ($index + 1) . ' rejects a missing ledger ID before provider creation',
+                preg_match('~\]\);\s*if\s*\(\$providerReservationId <= 0\)\s*\{\s*\$rejectPaymentStart\(503,.*?payment_reservation_failed.*?\}\s*\$newProviderReservation = true;~s', $reservation) === 1);
+        }
     }
 
     private function testManualOrderCodFeePreview(): void

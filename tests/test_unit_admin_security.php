@@ -287,7 +287,7 @@ $aboutSettingsCaller = (string)file_get_contents(__DIR__ . '/../admin/cms/about.
 it('Contact and About CMS settings callers attach CSRF tokens', str_contains($contactSettingsCaller, "window.dtAdminFetch('/api/settings.php'") && !str_contains($contactSettingsCaller, "fetch('/api/settings.php'") && str_contains($aboutSettingsCaller, "window.dtAdminFetch('/api/settings.php'") && !str_contains($aboutSettingsCaller, "fetch('/api/settings.php'"));
 it('Settings API limits reads and writes to explicit store, shipping, and CMS editor keys', str_contains($settingsApiSource, '$settingsEditorKeys = [') && str_contains($settingsApiSource, '!in_array($key, $settingsEditorKeys, true)') && str_contains($settingsApiSource, 'in_array($singleKey, $settingsEditorKeys, true)') && str_contains($settingsApiSource, 'in_array($r[\'key_name\'], $settingsEditorKeys, true)') && str_contains($settingsApiSource, 'One or more settings fields are unsupported.') && str_contains($settingsApiSource, "'maintenance_mode'") === false);
 
-$ordersApiSource = (string)file_get_contents(__DIR__ . '/../api/orders.php');
+$ordersApiSource = str_replace("\r\n", "\n", (string)file_get_contents(__DIR__ . '/../api/orders.php'));
 it('Order shipping and billing address mutation validates CSRF', str_contains($ordersApiSource, "dt_api_require_admin('update order shipping and billing addresses');") && str_contains($ordersApiSource, "dt_api_require_admin('update order shipping and billing addresses');\n            dt_api_require_csrf(") && str_contains($ordersApiSource, 'shipping_pincode') && str_contains($ordersApiSource, 'billing_pincode'));
 foreach (['../admin/orders/assets/js/order-view.js', '../admin/shipping/tracking.php'] as $orderCaller) {
     $orderCallerSource = (string)file_get_contents(__DIR__ . '/' . $orderCaller);
@@ -798,7 +798,7 @@ it('Shared report CSV sanitizer handles whitespace-prefixed formulas', strpos($r
 it('Report CSV exports require verified live database data and reject seeded demo rows', substr_count($reportManagerSource, "['data_status'] ?? 'unavailable') !== 'database'") >= 12);
 $apiGuardSource = file_get_contents(dirname(__DIR__) . '/api/_guard.php');
 it('Report API export action is resolved through the export permission guard', strpos($reportApiSource, "dt_api_require_admin('access financial and sales reports');") !== false && strpos($reportApiSource, "\$rawAction = \$_GET['action']") !== false && strpos($reportApiSource, '$action = strtolower(trim($rawAction))') !== false && strpos($apiGuardSource, 'export|download') !== false && strpos($apiGuardSource, "return 'export';") !== false);
-$userIndexSource = file_get_contents(dirname(__DIR__) . '/admin/users/index.php');
+$userIndexSource = str_replace("\r\n", "\n", (string)file_get_contents(dirname(__DIR__) . '/admin/users/index.php'));
 it('Secondary Add Staff action is disabled when persistent account storage is unavailable', strpos($userIndexSource, "+ Add Staff\n                    </button>") !== false && strpos($userIndexSource, "!\$usersAreLive ? 'disabled title=\"Persistent account storage is unavailable\"' : ''") !== false);
 foreach ($userAdminPages as $fullPath) {
     $content = file_get_contents($fullPath);

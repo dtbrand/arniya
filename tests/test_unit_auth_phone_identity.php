@@ -46,11 +46,13 @@ if (!mkdir($rateLimitDir, 0700, true)) {
     fwrite(STDERR, "Could not create isolated auth test rate-limit directory.\n");
     exit(1);
 }
-putenv('DT_RATE_LIMIT_DIR=' . $rateLimitDir);
+// Windows fileperms() cannot attest to POSIX 0700 for a custom directory.
+// Exercise the normal application store with a unique test identity there.
+putenv(PHP_OS_FAMILY === 'Windows' ? 'DT_RATE_LIMIT_DIR' : 'DT_RATE_LIMIT_DIR=' . $rateLimitDir);
 putenv('ADMIN_EMAIL=');
 putenv('ADMIN_PASSWORD=');
 putenv('ADMIN_PHONE=');
-$_SERVER['REMOTE_ADDR'] = '198.51.100.' . random_int(1, 254);
+$_SERVER['REMOTE_ADDR'] = '2001:db8::' . bin2hex(random_bytes(2)) . ':' . bin2hex(random_bytes(2));
 
 $registration = Auth::register([
     'name' => 'Indian Customer', 'phone' => '+91 98765 43210', 'email' => 'indian@example.test', 'password' => 'IndianPass123'
@@ -60,6 +62,10 @@ $customerLogin = Auth::login('09876543210', 'IndianPass123');
 $junkPhoneLogin = Auth::login('text 9876543210', 'IndianPass123');
 $adminLogin = Auth::adminLogin('+91 98765 43210', 'IndianAdmin123');
 
+foreach (['09876543210', 'text 9876543210'] as $identity) {
+    RateLimiter::clear('login', $_SERVER['REMOTE_ADDR'] . ':' . $identity);
+}
+RateLimiter::clear('admin_login', $_SERVER['REMOTE_ADDR'] . ':+91 98765 43210');
 $files = glob($rateLimitDir . '/ratelimit_*') ?: [];
 foreach ($files as $file) @unlink($file);
 @rmdir($rateLimitDir);

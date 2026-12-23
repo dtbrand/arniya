@@ -13,6 +13,8 @@ jobs:
   php-qa:
     name: PHP Syntax, Unit, and API Security Tests
     runs-on: ubuntu-latest
+    env:
+      TMPDIR: /tmp
     steps:
       - name: Checkout Code
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
@@ -34,13 +36,22 @@ jobs:
         run: php scripts/lint-all.php
 
       - name: Run PHPUnit Test Suite
-        run: vendor/bin/phpunit --configuration phpunit.xml
+        run: vendor/bin/phpunit --configuration phpunit.xml --fail-on-skipped
 
       - name: Run Comprehensive Application Regression Suite
         run: php scripts/comprehensive-test.php
 
       - name: Run API Security Regression Suite
         run: php tests/test_unit_api_security_headers_uploads.php
+
+      - name: Verify authentication, payment ledger and filesystem protections
+        run: |
+          php tests/test_unit_auth_phone_identity.php
+          php tests/test_unit_admin_security.php
+          php tests/test_unit_system_dangerous_reauth_rate_limit.php
+          php tests/test_unit_payment_admin.php
+          php tests/test_unit_backup_safety.php
+          php tests/test_unit_system_error_log_symlink_safety.php
 
       - name: Run Cashfree Webhook Integration Regression Suite
         run: php tests/test_cashfree_webhook_integration.php
@@ -220,6 +231,11 @@ jobs:
 
       - name: Verify Candidate Database Backup and Restore Round Trip
         run: php tests/integration/mysql_backup_restore_roundtrip.php
+
+      - name: Verify generated and existing SQL snapshots
+        run: |
+          php scripts/restore-test.php
+          php scripts/restore-test.php
 
       - name: Verify Payment Intent Order-Row Concurrency Lock
         run: php tests/integration/mysql_payment_intent_lock.php

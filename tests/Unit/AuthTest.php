@@ -695,6 +695,20 @@ class AuthTest extends TestCase
         $this->assertStringContainsString('already exists', strtolower((string)($second['message'] ?? '')));
     }
 
+    public function testCustomerIdentityIsNotInstalledWithoutAnActiveSession(): void
+    {
+        $this->assertTrue(session_write_close());
+        try {
+            $before = $_SESSION;
+            $establish = new \ReflectionMethod(Auth::class, 'establishCustomerSession');
+            $failure = $establish->invoke(null, ['id' => 42], 'fixture-hash');
+            $this->assertFalse($failure['success']);
+            $this->assertSame($before, $_SESSION);
+        } finally {
+            session_start();
+        }
+    }
+
     public function testLoginSuccessAndFailureWithSqlite(): void
     {
         $pdo = $this->createSqliteAuthDb();
@@ -708,7 +722,9 @@ class AuthTest extends TestCase
         ")->execute([$hash]);
 
         // 1. Successful login by phone
+        $previousSessionId = session_id();
         $loginPhone = Auth::login('9898989898', 'Passcode@999');
+        $this->assertNotSame($previousSessionId, session_id());
         $this->assertTrue($loginPhone['success']);
         $this->assertEquals('Boutique Queen', $loginPhone['user']['name']);
         $this->assertEquals('reseller', $loginPhone['user']['type']);
@@ -828,14 +844,27 @@ class AuthTest extends TestCase
         $this->assertSame('pending', $retailerApplication['kyc_status']);
         $this->assertSame('active', $retailerApplication['status']);
 
+        $pendingToken = bin2hex(random_bytes(32));
+        $pendingDigest = hash('sha256', $pendingToken);
+        $pdo->prepare("UPDATE customers SET reset_token = ?, reset_expires = datetime('now', '+30 minutes') WHERE id = ?")
+            ->execute([$pendingDigest, $customerId]);
+        $recovery = $pdo->prepare('SELECT reset_token, reset_expires FROM customers WHERE id = ?');
+
         // 2. Change Password with wrong old password -> fails
         $badOld = Auth::changePassword($customerId, 'WrongOldPass', 'NewPass@456');
         $this->assertFalse($badOld['success']);
+        $recovery->execute([$customerId]);
+        $this->assertSame($pendingDigest, $recovery->fetchColumn());
+        $recovery->closeCursor();
         $this->assertStringContainsString('current password does not match', strtolower((string)($badOld['message'] ?? '')));
 
         // 3. Change Password with correct old password -> succeeds
         $goodChange = Auth::changePassword($customerId, 'OldPass@123', 'NewPass@456');
         $this->assertTrue($goodChange['success']);
+        $recovery->execute([$customerId]);
+        $this->assertSame([null, null], $recovery->fetch(PDO::FETCH_NUM));
+        $recovery->closeCursor();
+        $this->assertFalse(Auth::resetPassword($pendingToken, 'UnusedPass@789')['success']);
 
         // 4. Verify login with new password succeeds
         Auth::logout();
