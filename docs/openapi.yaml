@@ -2,25 +2,25 @@ openapi: 3.0.3
 info:
   title: "DT Brand's & Jai Hanuman Tex — Enterprise Commerce & CRM API"
   description: "Official REST API specification for DT Brand's wholesale, reseller, retail, multi-gateway payments, and WhatsApp CRM platform."
-  version: "3.5.0"
+  version: '3.5.0'
   contact:
     name: "DT Brand's & Jai Hanuman Tex Engineering Desk"
-    email: "care@jaihanumantex.in"
-    url: "https://jaihanumantex.in/contact"
+    email: 'care@jaihanumantex.in'
+    url: 'https://jaihanumantex.in/contact'
 servers:
-  - url: "https://jaihanumantex.in"
-    description: "Hostinger Production Server"
-  - url: "http://localhost"
-    description: "Local Development Server"
+  - url: 'https://jaihanumantex.in'
+    description: 'Hostinger Production Server'
+  - url: 'http://localhost'
+    description: 'Local Development Server'
 
 paths:
   /health.php:
     get:
-      summary: "System Health & Database Connectivity"
-      description: "Returns uptime, server timestamp, MySQL connectivity status, and service health."
+      summary: 'System Health & Database Connectivity'
+      description: 'Returns uptime, server timestamp, MySQL connectivity status, and service health.'
       responses:
         '200':
-          description: "System is healthy"
+          description: 'System is healthy'
           content:
             application/json:
               schema:
@@ -28,21 +28,21 @@ paths:
                 properties:
                   status:
                     type: string
-                    example: "healthy"
+                    example: 'healthy'
                   timestamp:
                     type: string
-                    example: "2026-09-06T04:00:00Z"
+                    example: '2026-09-06T04:00:00Z'
                   database:
                     type: string
-                    example: "connected"
+                    example: 'connected'
                   version:
                     type: string
-                    example: "3.5.0"
+                    example: '3.5.0'
 
   /api/cart.php:
     post:
-      summary: "Calculate Shopping Cart & Validate Items"
-      description: "Computes subtotal, tiered volume discounts, promo coupons, role-based pricing (Retail, Wholesaler, Reseller), and Indian GST."
+      summary: 'Calculate Shopping Cart & Validate Items'
+      description: 'Computes subtotal, tiered volume discounts, promo coupons, role-based pricing (Retail, Wholesaler, Reseller), and Indian GST.'
       requestBody:
         required: true
         content:
@@ -63,20 +63,20 @@ paths:
                         example: 2
                       color:
                         type: string
-                        example: "Royal Peacock Blue"
+                        example: 'Royal Peacock Blue'
                       size:
                         type: string
-                        example: "Free Size (6.3m)"
+                        example: 'Free Size (6.3m)'
                 coupon:
                   type: string
-                  example: "WELCOME10"
+                  example: 'WELCOME10'
                 user_type:
                   type: string
                   enum: [customer, wholesale, reseller, retailer]
                   default: customer
       responses:
         '200':
-          description: "Cart calculated successfully"
+          description: 'Cart calculated successfully'
           content:
             application/json:
               schema:
@@ -115,8 +115,8 @@ paths:
 
   /api/orders.php:
     get:
-      summary: "Fetch Orders Ledger"
-      description: "Retrieves customer or admin orders with channel filters and status badges."
+      summary: 'Fetch Orders Ledger'
+      description: 'Retrieves customer or admin orders with channel filters and status badges.'
       parameters:
         - name: channel
           in: query
@@ -132,10 +132,10 @@ paths:
             default: all
       responses:
         '200':
-          description: "Orders array returned"
+          description: 'Orders array returned'
     post:
-      summary: "Create New Order"
-      description: "Submits a new order, creates line items, records customer details, and initializes payment session."
+      summary: 'Create New Order'
+      description: 'Submits a new order, creates line items, records customer details, and initializes payment session.'
       requestBody:
         required: true
         content:
@@ -145,13 +145,13 @@ paths:
               properties:
                 customer_name:
                   type: string
-                  example: "Pooja Sharma"
+                  example: 'Pooja Sharma'
                 customer_phone:
                   type: string
-                  example: "9876543210"
+                  example: '9876543210'
                 shipping_address:
                   type: string
-                  example: "102 Ring Road, Surat, Gujarat"
+                  example: '102 Ring Road, Surat, Gujarat'
                 payment_method:
                   type: string
                   enum: [upi, razorpay, cashfree, cod, whatsapp]
@@ -161,12 +161,12 @@ paths:
                     type: object
       responses:
         '200':
-          description: "Order created successfully"
+          description: 'Order created successfully'
 
   /api/products.php:
     get:
-      summary: "Browse Product Catalogue"
-      description: "Search products by name, SKU, fabric, category, and price range with wholesale lot pricing support."
+      summary: 'Browse Product Catalogue'
+      description: 'Search products by name, SKU, fabric, category, and price range with wholesale lot pricing support.'
       parameters:
         - name: search
           in: query
@@ -198,7 +198,7 @@ paths:
             default: 0
       responses:
         '200':
-          description: "Current product page and total filtered result count returned"
+          description: 'Current product page and total filtered result count returned'
           content:
             application/json:
               schema:
@@ -230,8 +230,8 @@ paths:
 
   /api/search.php:
     get:
-      summary: "Search the Published Product Catalogue"
-      description: "Returns role-visible products, active categories, and saved featured suggestions. Search text is limited to 120 characters; category filters are limited to 100 characters."
+      summary: 'Search the Published Product Catalogue'
+      description: 'Returns role-visible products, active categories, and saved featured suggestions. Search text is limited to 120 characters; category filters are limited to 100 characters.'
       parameters:
         - name: q
           in: query
@@ -255,7 +255,7 @@ paths:
             default: 15
       responses:
         '200':
-          description: "Search suggestions and total match count returned"
+          description: 'Search suggestions and total match count returned'
           content:
             application/json:
               schema:
@@ -293,8 +293,8 @@ paths:
 
   /api/coupons.php:
     post:
-      summary: "Validate Promotional Coupon"
-      description: "Validates promo code against live `coupons` table and computes discount cap."
+      summary: 'Validate Promotional Coupon'
+      description: 'Validates promo code against live `coupons` table and computes discount cap.'
       requestBody:
         required: true
         content:
@@ -304,18 +304,18 @@ paths:
               properties:
                 code:
                   type: string
-                  example: "FESTIVE20"
+                  example: 'FESTIVE20'
                 subtotal:
                   type: number
                   example: 10000.00
       responses:
         '200':
-          description: "Coupon validation result"
+          description: 'Coupon validation result'
 
   /api/customers.php:
     get:
-      summary: "Fetch Customers Roster"
-      description: "Requires an authenticated admin session and the applicable customers permission. The `action` selector supports the roster and bounded customer-ledger reads."
+      summary: 'Fetch Customers Roster'
+      description: 'Requires an authenticated admin session and the applicable customers permission. The `action` selector supports the roster and bounded customer-ledger reads.'
       parameters:
         - name: action
           in: query
@@ -325,7 +325,7 @@ paths:
             default: list
         - name: id
           in: query
-          description: "Customer ID required for credit receipt and balance-adjustment history."
+          description: 'Customer ID required for credit receipt and balance-adjustment history.'
           schema:
             type: integer
             minimum: 0
@@ -341,20 +341,20 @@ paths:
             type: string
       responses:
         '200':
-          description: "Customer roster or requested customer ledger history returned"
+          description: 'Customer roster or requested customer ledger history returned'
         '400':
-          description: "Invalid action, customer ID, or filter"
+          description: 'Invalid action, customer ID, or filter'
         '401':
-          description: "Admin session required"
+          description: 'Admin session required'
         '403':
-          description: "Admin role lacks the requested customer permission"
+          description: 'Admin role lacks the requested customer permission'
         '404':
-          description: "Customer not found for the requested history action"
+          description: 'Customer not found for the requested history action'
         '503':
-          description: "Customer ledger storage is unavailable"
+          description: 'Customer ledger storage is unavailable'
     post:
-      summary: "Create or Manage Customer Records"
-      description: "Requires an authenticated admin session, the permission for the selected action, and a CSRF token. Send the token with `X-CSRF-Token` or `X-XSRF-Token`; URL-encoded forms may also include `csrf_token`."
+      summary: 'Create or Manage Customer Records'
+      description: 'Requires an authenticated admin session, the permission for the selected action, and a CSRF token. Send the token with `X-CSRF-Token` or `X-XSRF-Token`; URL-encoded forms may also include `csrf_token`.'
       requestBody:
         required: true
         content:
@@ -364,10 +364,22 @@ paths:
               properties:
                 csrf_token:
                   type: string
-                  description: "Use a supported CSRF header for JSON requests."
+                  description: 'Use a supported CSRF header for JSON requests.'
                 action:
                   type: string
-                  enum: [create, update, delete, update_status, update_type, update_kyc_status, update_credit, record_credit_receipt, adjust_balance, log_export]
+                  enum:
+                    [
+                      create,
+                      update,
+                      delete,
+                      update_status,
+                      update_type,
+                      update_kyc_status,
+                      update_credit,
+                      record_credit_receipt,
+                      adjust_balance,
+                      log_export,
+                    ]
                 name:
                   type: string
                 phone:
@@ -378,7 +390,7 @@ paths:
                 id:
                   type: integer
                   minimum: 0
-                  description: "Required by update, delete, and customer-scoped actions."
+                  description: 'Required by update, delete, and customer-scoped actions.'
           application/x-www-form-urlencoded:
             schema:
               type: object
@@ -387,7 +399,19 @@ paths:
                   type: string
                 action:
                   type: string
-                  enum: [create, update, delete, update_status, update_type, update_kyc_status, update_credit, record_credit_receipt, adjust_balance, log_export]
+                  enum:
+                    [
+                      create,
+                      update,
+                      delete,
+                      update_status,
+                      update_type,
+                      update_kyc_status,
+                      update_credit,
+                      record_credit_receipt,
+                      adjust_balance,
+                      log_export,
+                    ]
                 id:
                   type: integer
                   minimum: 0
@@ -400,20 +424,20 @@ paths:
                   enum: [retail, wholesale, reseller]
       responses:
         '200':
-          description: "Operation executed successfully"
+          description: 'Operation executed successfully'
         '400':
-          description: "Validation error"
+          description: 'Validation error'
         '401':
-          description: "Admin session required"
+          description: 'Admin session required'
         '403':
-          description: "Admin role lacks the requested customer permission, or the CSRF token is invalid"
+          description: 'Admin role lacks the requested customer permission, or the CSRF token is invalid'
         '404':
-          description: "Customer not found"
+          description: 'Customer not found'
         '503':
-          description: "Persistent customer or audit storage is unavailable"
+          description: 'Persistent customer or audit storage is unavailable'
     delete:
-      summary: "Delete a Customer"
-      description: "Requires an authenticated admin session, the customers.delete permission, and a valid `X-CSRF-Token` or `X-XSRF-Token` header. The ID may be sent as a query parameter or in a JSON body."
+      summary: 'Delete a Customer'
+      description: 'Requires an authenticated admin session, the customers.delete permission, and a valid `X-CSRF-Token` or `X-XSRF-Token` header. The ID may be sent as a query parameter or in a JSON body.'
       parameters:
         - name: id
           in: query
@@ -433,22 +457,22 @@ paths:
                   minimum: 0
       responses:
         '200':
-          description: "Customer deleted and the audit event persisted"
+          description: 'Customer deleted and the audit event persisted'
         '400':
-          description: "Invalid customer ID"
+          description: 'Invalid customer ID'
         '401':
-          description: "Admin session required"
+          description: 'Admin session required'
         '403':
-          description: "Admin role lacks customer delete permission, or the CSRF token is invalid"
+          description: 'Admin role lacks customer delete permission, or the CSRF token is invalid'
         '404':
-          description: "Customer not found"
+          description: 'Customer not found'
         '503':
-          description: "Persistent customer or audit storage is unavailable"
+          description: 'Persistent customer or audit storage is unavailable'
 
   /api/expenses.php:
     get:
-      summary: "List or Export Operating Expenses"
-      description: "Requires `reports.manage_expenses`. CSV export additionally requires the separate `reports.export` permission and is limited to 1,000 matching entries."
+      summary: 'List or Export Operating Expenses'
+      description: 'Requires `reports.manage_expenses`. CSV export additionally requires the separate `reports.export` permission and is limited to 1,000 matching entries.'
       parameters:
         - name: action
           in: query
@@ -484,20 +508,20 @@ paths:
             maximum: 33334
       responses:
         '200':
-          description: "Expense entries returned as JSON, or matching ledger rows returned as CSV for action=export"
+          description: 'Expense entries returned as JSON, or matching ledger rows returned as CSV for action=export'
         '400':
-          description: "Invalid action, date, category, search, or page filter"
+          description: 'Invalid action, date, category, search, or page filter'
         '401':
-          description: "Admin session required"
+          description: 'Admin session required'
         '403':
-          description: "Missing reports.manage_expenses or reports.export permission"
+          description: 'Missing reports.manage_expenses or reports.export permission'
         '413':
-          description: "CSV export contains more than 1,000 entries"
+          description: 'CSV export contains more than 1,000 entries'
         '503':
-          description: "Expense ledger storage is unavailable"
+          description: 'Expense ledger storage is unavailable'
     post:
-      summary: "Record or Reverse an Operating Expense"
-      description: "Requires `reports.manage_expenses` and a valid CSRF token. Send CSRF using `X-CSRF-Token`, `X-XSRF-Token`, or a supported form field. Expense entries are append-only; corrections use a linked reversal."
+      summary: 'Record or Reverse an Operating Expense'
+      description: 'Requires `reports.manage_expenses` and a valid CSRF token. Send CSRF using `X-CSRF-Token`, `X-XSRF-Token`, or a supported form field. Expense entries are append-only; corrections use a linked reversal.'
       requestBody:
         required: true
         content:
@@ -513,7 +537,7 @@ paths:
                   type: string
                 amount:
                   type: string
-                  description: "Positive INR amount with at most two decimal places; required for create."
+                  description: 'Positive INR amount with at most two decimal places; required for create.'
                 category:
                   type: string
                   enum: [rent, utilities, freight, packaging, wages, marketing, office, repairs, fees, tax, other]
@@ -535,11 +559,11 @@ paths:
                 entry_id:
                   type: integer
                   minimum: 1
-                  description: "Original expense ID; required for reverse."
+                  description: 'Original expense ID; required for reverse.'
                 reason:
                   type: string
                   maxLength: 500
-                  description: "Reason for the reversal; required for reverse."
+                  description: 'Reason for the reversal; required for reverse.'
           application/x-www-form-urlencoded:
             schema:
               type: object
@@ -568,26 +592,26 @@ paths:
                   type: string
       responses:
         '200':
-          description: "Expense entry recorded or linked reversal appended"
+          description: 'Expense entry recorded or linked reversal appended'
         '400':
-          description: "Invalid action or expense fields"
+          description: 'Invalid action or expense fields'
         '401':
-          description: "Admin session required"
+          description: 'Admin session required'
         '403':
-          description: "Missing reports.manage_expenses permission or invalid CSRF token"
+          description: 'Missing reports.manage_expenses permission or invalid CSRF token'
         '404':
-          description: "Original expense entry was not found for reversal"
+          description: 'Original expense entry was not found for reversal'
         '409':
-          description: "Idempotency conflict or expense already reversed"
+          description: 'Idempotency conflict or expense already reversed'
         '413':
-          description: "JSON request exceeds the 1 MB request limit"
+          description: 'JSON request exceeds the 1 MB request limit'
         '503':
-          description: "Expense ledger or audit storage is unavailable"
+          description: 'Expense ledger or audit storage is unavailable'
 
   /api/payments.php:
     get:
-      summary: "Get Payment Gateway Methods"
-      description: "Returns the active, checkout-supported gateways and safe public configuration for the requested channel. Gateway entries reflect saved active configuration; Razorpay and Cashfree are disabled when their public application key is missing. Unsupported wallet and hardcoded bank-transfer entries are omitted."
+      summary: 'Get Payment Gateway Methods'
+      description: 'Returns the active, checkout-supported gateways and safe public configuration for the requested channel. Gateway entries reflect saved active configuration; Razorpay and Cashfree are disabled when their public application key is missing. Unsupported wallet and hardcoded bank-transfer entries are omitted.'
       parameters:
         - name: channel
           in: query
@@ -597,12 +621,12 @@ paths:
             default: retail
       responses:
         '200':
-          description: "Configured payment methods returned without provider secrets"
+          description: 'Configured payment methods returned without provider secrets'
         '400':
-          description: "Unknown channel value"
+          description: 'Unknown channel value'
     post:
-      summary: "Legacy payment actions (retired)"
-      description: "Write actions return HTTP 410. Use /api/payment/create_order.php and /api/payment/verify.php, which validate order ownership, saved amount, and gateway capture."
+      summary: 'Legacy payment actions (retired)'
+      description: 'Write actions return HTTP 410. Use /api/payment/create_order.php and /api/payment/verify.php, which validate order ownership, saved amount, and gateway capture.'
       requestBody:
         required: true
         content:
@@ -619,18 +643,18 @@ paths:
                   type: string
       responses:
         '410':
-          description: "Legacy action retired; use current owner-checked payment endpoints"
+          description: 'Legacy action retired; use current owner-checked payment endpoints'
 
   /api/settings.php:
     get:
-      summary: "Retrieve System & Contact Settings"
-      description: "Returns showroom address, telephone numbers, support emails, business hours, and payment configurations."
+      summary: 'Retrieve System & Contact Settings'
+      description: 'Returns showroom address, telephone numbers, support emails, business hours, and payment configurations.'
       responses:
         '200':
-          description: "Settings object returned"
+          description: 'Settings object returned'
     post:
-      summary: "Update System Settings"
-      description: "Super Admin and Admin action to update company metadata and concierge contact details."
+      summary: 'Update System Settings'
+      description: 'Super Admin and Admin action to update company metadata and concierge contact details.'
       requestBody:
         required: true
         content:
@@ -639,14 +663,14 @@ paths:
               type: object
       responses:
         '200':
-          description: "Settings saved successfully"
+          description: 'Settings saved successfully'
         '403':
-          description: "Forbidden: Insufficient privileges"
+          description: 'Forbidden: Insufficient privileges'
 
   /api/webhooks/razorpay.php:
     post:
-      summary: "Razorpay Webhook Handler"
-      description: "Secure webhook receiver requiring `HTTP_X_RAZORPAY_SIGNATURE` HMAC-SHA256 authentication."
+      summary: 'Razorpay Webhook Handler'
+      description: 'Secure webhook receiver requiring `HTTP_X_RAZORPAY_SIGNATURE` HMAC-SHA256 authentication.'
       parameters:
         - name: X-Razorpay-Signature
           in: header
@@ -655,16 +679,16 @@ paths:
             type: string
       responses:
         '200':
-          description: "Webhook processed and ledger updated"
+          description: 'Webhook processed and ledger updated'
         '401':
-          description: "Unauthorized: Invalid or missing webhook signature"
+          description: 'Unauthorized: Invalid or missing webhook signature'
         '503':
-          description: "Service Unavailable: Webhook secret unconfigured"
+          description: 'Service Unavailable: Webhook secret unconfigured'
 
   /api/webhooks/cashfree.php:
     post:
-      summary: "Cashfree Webhook Handler"
-      description: "Secure webhook receiver requiring `HTTP_X_WEBHOOK_SIGNATURE` and `HTTP_X_WEBHOOK_TIMESTAMP`."
+      summary: 'Cashfree Webhook Handler'
+      description: 'Secure webhook receiver requiring `HTTP_X_WEBHOOK_SIGNATURE` and `HTTP_X_WEBHOOK_TIMESTAMP`.'
       parameters:
         - name: X-Webhook-Signature
           in: header
@@ -678,16 +702,16 @@ paths:
             type: string
       responses:
         '200':
-          description: "Payment captured, stock decremented, and transaction recorded"
+          description: 'Payment captured, stock decremented, and transaction recorded'
         '401':
-          description: "Unauthorized: Invalid or missing signature/timestamp"
+          description: 'Unauthorized: Invalid or missing signature/timestamp'
         '503':
-          description: "Service Unavailable: Webhook secret unconfigured"
+          description: 'Service Unavailable: Webhook secret unconfigured'
 
   /api/system/backup.php:
     get:
-      summary: "List or Download Database Backup Snapshots"
-      description: "Requires an authenticated Super Admin session. GET supports listing verified snapshots or downloading one; snapshot creation and verification use POST."
+      summary: 'List or Download Database Backup Snapshots'
+      description: 'Requires an authenticated Super Admin session. GET supports listing verified snapshots or downloading one; snapshot creation and verification use POST.'
       parameters:
         - name: action
           in: query
@@ -697,27 +721,27 @@ paths:
             default: list
         - name: name
           in: query
-          description: "Canonical snapshot filename, required when action is download."
+          description: 'Canonical snapshot filename, required when action is download.'
           required: false
           schema:
             type: string
             pattern: '^dt_snapshot_[A-Za-z0-9_]+\.sql$'
       responses:
         '200':
-          description: "Verified snapshot list or SQL snapshot file stream returned"
+          description: 'Verified snapshot list or SQL snapshot file stream returned'
         '400':
-          description: "Invalid action or snapshot filename"
+          description: 'Invalid action or snapshot filename'
         '401':
-          description: "Admin session required"
+          description: 'Admin session required'
         '403':
-          description: "Super Admin access required"
+          description: 'Super Admin access required'
         '404':
-          description: "Verified snapshot not found"
+          description: 'Verified snapshot not found'
         '405':
-          description: "HTTP method is not supported for this action"
+          description: 'HTTP method is not supported for this action'
     post:
-      summary: "Create or Verify a Database Backup Snapshot"
-      description: "Requires an authenticated Super Admin session and a valid CSRF token. This endpoint reads `application/x-www-form-urlencoded` fields from the request body."
+      summary: 'Create or Verify a Database Backup Snapshot'
+      description: 'Requires an authenticated Super Admin session and a valid CSRF token. This endpoint reads `application/x-www-form-urlencoded` fields from the request body.'
       requestBody:
         required: true
         content:
@@ -731,23 +755,23 @@ paths:
                   enum: [create, verify]
                 name:
                   type: string
-                  description: "Canonical snapshot filename, required when action is verify."
+                  description: 'Canonical snapshot filename, required when action is verify.'
                   pattern: '^dt_snapshot_[A-Za-z0-9_]+\.sql$'
                 csrf_token:
                   type: string
-                  description: "Alternatively send the token in the X-CSRF-Token or X-XSRF-Token header."
+                  description: 'Alternatively send the token in the X-CSRF-Token or X-XSRF-Token header.'
       responses:
         '200':
-          description: "Snapshot created or verification result returned"
+          description: 'Snapshot created or verification result returned'
         '400':
-          description: "Invalid action or snapshot filename"
+          description: 'Invalid action or snapshot filename'
         '401':
-          description: "Admin session required"
+          description: 'Admin session required'
         '403':
-          description: "Super Admin access required, or the CSRF token is invalid"
+          description: 'Super Admin access required, or the CSRF token is invalid'
         '404':
-          description: "Snapshot to verify was not found"
+          description: 'Snapshot to verify was not found'
         '405':
-          description: "HTTP method is not supported for this action"
+          description: 'HTTP method is not supported for this action'
         '503':
-          description: "Database or backup storage is unavailable"
+          description: 'Database or backup storage is unavailable'
