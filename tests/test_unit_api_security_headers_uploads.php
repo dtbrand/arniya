@@ -1159,13 +1159,13 @@ run_test("Sec55.4m4d: System log API preserves database read failures with fallb
         && array_reduce($logRows, static fn(bool $onlyFallback, array $row): bool => $onlyFallback && ($row['channel'] ?? '') === 'php_error', true);
 });
 
-run_test("Sec55.4m4e: System settings API exposes schema read failures", function() {
+run_test("Sec55.4m4e: Maintenance settings API exposes schema read failures", function() {
     $session = [
         'admin_logged_in' => true,
         'admin_user' => ['id' => 1, 'role' => 'super_admin'],
         'csrf_token' => 'system-settings-read-test-csrf',
     ];
-    $res = invoke_endpoint('api/system.php', $session, ['action' => 'settings', 'section' => 'general'], [], [], [
+    $res = invoke_endpoint('api/system.php', $session, ['action' => 'settings', 'section' => 'maintenance'], [], [], [
         'CREATE TABLE settings (key_name TEXT NOT NULL UNIQUE)',
     ]);
     return $res['status'] === 200
@@ -1243,7 +1243,7 @@ run_test("Sec55.4m5a: Generic settings writes cannot bypass maintenance re-auth"
     ], [], $schema);
 
     return $generalBypass['status'] === 400
-        && ($generalBypass['json']['error'] ?? '') === 'unsupported_settings_field'
+        && ($generalBypass['json']['error'] ?? '') === 'invalid_settings_section'
         && ($generalBypass['inspect'] ?? null) === []
         && $maintenanceBypass['status'] === 400
         && ($maintenanceBypass['json']['error'] ?? '') === 'unsupported_settings_field'
@@ -1252,7 +1252,7 @@ run_test("Sec55.4m5a: Generic settings writes cannot bypass maintenance re-auth"
         && ($crossSectionWrite['json']['error'] ?? '') === 'invalid_settings_section';
 });
 
-run_test("Sec55.4m5a1: System settings API rejects general options without runtime behavior", function() {
+run_test("Sec55.4m5a1: Legacy general settings writes are rejected", function() {
     $csrf = 'system-general-inert-options-csrf';
     $session = [
         'admin_logged_in' => true,
@@ -1271,13 +1271,50 @@ run_test("Sec55.4m5a1: System settings API rejects general options without runti
             $key => '1',
         ], [], $schema, "SELECT value FROM settings WHERE key_name = '{$key}'");
         if ($result['status'] !== 400
-            || ($result['json']['error'] ?? '') !== 'unsupported_settings_field'
+            || ($result['json']['error'] ?? '') !== 'invalid_settings_section'
             || ($result['inspect'] ?? null) !== []) {
             return false;
         }
     }
 
     return true;
+});
+
+run_test("Sec55.4m5a2: Legacy system settings writes cannot bypass dedicated module owners", function() {
+    $csrf = 'system-dedicated-settings-csrf';
+    $session = [
+        'admin_logged_in' => true,
+        'admin_user' => ['id' => 1, 'role' => 'super_admin'],
+        'csrf_token' => $csrf,
+    ];
+    $schema = [
+        'CREATE TABLE settings (id INTEGER PRIMARY KEY AUTOINCREMENT, key_name TEXT UNIQUE NOT NULL, value TEXT, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)',
+    ];
+    $sections = [
+        'general' => 'site_name',
+        'mail' => 'smtp_host',
+        'seo' => 'meta_title',
+        'b2b' => 'min_wholesale_order',
+        'payments' => 'enable_upi',
+        'security' => 'enforce_2fa',
+        'notifications_settings' => 'email_notify_orders',
+    ];
+    foreach ($sections as $section => $key) {
+        $res = invoke_endpoint('api/system.php', $session, [], [
+            'action' => $section,
+            '_csrf' => $csrf,
+            $key => '1',
+        ], [], $schema, "SELECT value FROM settings WHERE key_name = '{$key}'");
+        if ($res['status'] !== 400
+            || ($res['json']['error'] ?? '') !== 'invalid_settings_section'
+            || ($res['inspect'] ?? null) !== []) {
+            return false;
+        }
+    }
+
+    $read = invoke_endpoint('api/system.php', $session, ['action' => 'settings', 'section' => 'seo'], [], [], $schema);
+    return $read['status'] === 400
+        && ($read['json']['error'] ?? '') === 'invalid_settings_section';
 });
 
 run_test("Sec55.4m5b: Maintenance settings reject malformed ETA values before persistence", function() {

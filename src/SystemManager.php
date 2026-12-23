@@ -28,16 +28,9 @@ class SystemManager
 {
     private const EXECUTABLE_CRON_JOBS = ['order_timeout_cleanup', 'backup_hourly_snapshot'];
     private const SETTINGS_SECTION_KEYS = [
-        // Legacy feature switches and pagination/debug values have no runtime
-        // consumers. Keep them out of the writable settings contract until a
-        // real UI and application behavior are implemented for each option.
-        'general' => ['site_name', 'tagline', 'admin_email', 'support_phone', 'whatsapp_number', 'timezone', 'currency_code', 'currency_symbol', 'date_format', 'app_name', 'app_url', 'store_email', 'store_phone', 'store_whatsapp', 'currency', 'business_address', 'upi_vpa'],
-        'mail' => ['mail_driver', 'smtp_host', 'smtp_port', 'smtp_user', 'smtp_username', 'smtp_pass', 'smtp_password', 'smtp_encryption', 'from_email', 'from_name', 'mail_from_email', 'mail_from_name'],
-        'seo' => ['meta_title', 'meta_description', 'meta_keywords', 'og_image', 'canonical_url', 'ga_id', 'gsc_verification', 'robots'],
-        'b2b' => ['min_order_qty', 'min_order_amount', 'gst_required', 'wholesale_discount_pct', 'credit_days_allowed', 'min_wholesale_order', 'min_reseller_order', 'cod_min_order', 'cod_max_order', 'cod_fee', 'reseller_commission_pct', 'credit_period_days', 'low_stock_threshold', 'auto_approve_wholesale', 'auto_approve_reseller', 'require_gst_wholesale', 'require_pan_reseller'],
-        'payments' => ['upi_id', 'upi_merchant_code', 'razorpay_key_id', 'razorpay_key_secret', 'razorpay_webhook_secret', 'razorpay_mode', 'cashfree_app_id', 'cashfree_secret_key', 'cashfree_secret', 'cashfree_mode', 'upi_vpa_primary', 'upi_mcc', 'upi_qr_expiry_min', 'enable_cod', 'enable_upi', 'enable_razorpay', 'enable_cashfree'],
-        'security' => ['session_lifetime_min', 'max_login_attempts', 'lockout_minutes', 'enforce_2fa', 'require_strong_passwords', 'ip_whitelist', 'session_timeout', 'lockout_duration', 'min_password_length', 'audit_retention_days', 'log_retention_days', 'force_https', 'enable_2fa', 'rate_limit_api', 'log_all_requests'],
-        'notifications_settings' => ['whatsapp_notify_orders', 'email_notify_orders', 'sms_notify_orders', 'telegram_notify_orders'],
+        // This endpoint owns only the live maintenance configuration. Store,
+        // payment, integration, SEO, pricing, and access settings are handled
+        // by dedicated modules with their own persistence and validation.
         'maintenance' => ['maintenance_message', 'maintenance_eta', 'maintenance_whitelist_ips'],
     ];
 

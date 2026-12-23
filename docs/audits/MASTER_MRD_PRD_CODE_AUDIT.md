@@ -2574,3 +2574,10 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - Removed these six fields from the writable/readable section contract. Existing real profile and contact keys remain available for compatibility, while the separate General Store Settings editor continues to expose only its supported fields. The Settings overview now says currency and timezone are fixed instead of implying timezone can be changed there.
 - Added unit and API regressions proving each unsupported key is rejected before persistence and added an assertion for the corrected overview copy.
 - Validation: PHPUnit (305 tests, 1,914 assertions), settings/schema suite (47/47), API security suite, PHPStan (0 errors), PHP syntax checks, and `git diff --check`.
+
+## 386. Follow-up — route system settings through their owning modules
+
+- The legacy `api/system.php` settings writer accepted `general`, `mail`, `seo`, `b2b`, `payments`, `security`, and notification keys into the generic `settings` table even though the live editors persist through separate profile, integration, SEO metadata, pricing, payment gateway, and access-control owners. These writes could report success without changing the active configuration.
+- Restricted the SystemManager settings contract to maintenance message, ETA, and IP allowlist fields. The legacy action name remains for the live maintenance form; other legacy write sections and section-specific reads now return `invalid_settings_section`. Existing database rows are not deleted, and the dedicated owner APIs and pages remain unchanged.
+- Updated settings-shape and API regressions to cover every retired section, rejection before persistence, maintenance read failures, and the maintenance-only section shape.
+- Validation: PHPUnit (305 tests, 1,919 assertions), API security suite (404/404), admin regression suite (181/181), settings/schema suite (47/47), PHPStan (0 errors), PHP syntax checks, and `git diff --check`.

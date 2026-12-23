@@ -864,9 +864,9 @@ assertTest("SystemManager::getBackupHistory retrieves snapshot backups list", is
 
 // 8. Settings Management
 $settings = $sysManager->getSettings();
-assertTest("SystemManager::getSettings returns full configuration dictionary", is_array($settings) && isset($settings['general']));
-$generalSettings = $sysManager->getSettings('general');
-assertTest("SystemManager::getSettings('general') returns persisted section shape", is_array($generalSettings) && array_key_exists('site_name', $generalSettings));
+assertTest("SystemManager::getSettings returns maintenance configuration dictionary", is_array($settings) && isset($settings['maintenance']));
+$maintenanceSettings = $sysManager->getSettings('maintenance');
+assertTest("SystemManager::getSettings('maintenance') returns persisted section shape", is_array($maintenanceSettings) && array_key_exists('maintenance_message', $maintenanceSettings));
 
 // 9. Dangerous Operations Gatekeeper
 $_SESSION['admin_user'] = ['id' => 1, 'role' => 'super_admin', 'name' => 'Gautam Sethi'];

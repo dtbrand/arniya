@@ -38,15 +38,15 @@ final class SystemSettingsReadStateTest extends TestCase
     public function testConfirmedEmptySettingsAreDifferentFromAQueryFailureAndWritesFailClosed(): void
     {
         $manager = SystemManager::getInstance($this->pdo);
-        $empty = $manager->getSettingsReadResult('general');
+        $empty = $manager->getSettingsReadResult('maintenance');
         $this->assertSame('database', $empty['status']);
-        $this->assertSame('', $empty['settings']['site_name']);
+        $this->assertSame('', $empty['settings']['maintenance_message']);
 
         $this->pdo->exec('DROP TABLE settings');
         $this->pdo->exec('CREATE TABLE settings (key_name TEXT NOT NULL UNIQUE)');
-        $failed = $manager->getSettingsReadResult('general');
+        $failed = $manager->getSettingsReadResult('maintenance');
         $this->assertSame('query_error', $failed['status']);
-        $this->assertSame('', $manager->getSettings('general')['site_name']);
+        $this->assertSame('', $manager->getSettings('maintenance')['maintenance_message']);
 
         $save = $manager->updateSettings(['site_name' => 'Blocked update']);
         $this->assertFalse($save['success']);
@@ -55,12 +55,12 @@ final class SystemSettingsReadStateTest extends TestCase
 
     public function testSettingsReadPreservesStoredValuesAndSectionShape(): void
     {
-        $this->pdo->exec("INSERT INTO settings (key_name, value) VALUES ('site_name', 'Saved Store')");
-        $result = SystemManager::getInstance($this->pdo)->getSettingsReadResult('general');
+        $this->pdo->exec("INSERT INTO settings (key_name, value) VALUES ('maintenance_message', 'Saved maintenance message')");
+        $result = SystemManager::getInstance($this->pdo)->getSettingsReadResult('maintenance');
 
         $this->assertSame('database', $result['status']);
-        $this->assertSame('Saved Store', $result['settings']['site_name']);
-        $this->assertArrayHasKey('support_phone', $result['settings']);
+        $this->assertSame('Saved maintenance message', $result['settings']['maintenance_message']);
+        $this->assertArrayHasKey('maintenance_eta', $result['settings']);
     }
 
     public function testSettingsApiExposesReadState(): void

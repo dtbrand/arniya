@@ -155,6 +155,15 @@ if ($method === 'GET') {
                 $rejectInvalidGetField('section');
                 break;
             }
+            if ($section !== '' && $sm->getAllowedSettingsKeys($section) === null) {
+                http_response_code(400);
+                echo json_encode([
+                    'success' => false,
+                    'error' => 'invalid_settings_section',
+                    'message' => 'The requested settings section is managed by its dedicated module or is unavailable.',
+                ]);
+                break;
+            }
             $settingsReadResult = $sm->getSettingsReadResult($section ?: null);
             echo json_encode([
                 'success' => true,
@@ -281,7 +290,7 @@ if ($method === 'POST') {
 
     switch ($action) {
 
-        // ── General Settings Save ─────────────────────────
+        // ── Maintenance Settings Save (legacy action name) ─
         case 'general':
         case 'mail':
         case 'seo':
