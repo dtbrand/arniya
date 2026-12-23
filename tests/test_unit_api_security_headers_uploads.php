@@ -4425,6 +4425,50 @@ run_test("Sec55.4z4b1: Retailer KYC validates phone, requires persistent storage
     }
     return true;
 });
+run_test("Sec55.4z4b2: Retailer GST profile saves business name without replacing the contact name", function() {
+    $schema = "CREATE TABLE customers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, business_name TEXT NULL, phone TEXT NOT NULL UNIQUE,
+        email TEXT NULL, type TEXT NOT NULL, city TEXT NULL, state TEXT NULL, tier TEXT NULL,
+        credit_limit NUMERIC DEFAULT 0, outstanding_balance NUMERIC DEFAULT 0, total_orders INTEGER DEFAULT 0,
+        lifetime_spend NUMERIC DEFAULT 0, commission_rate NUMERIC DEFAULT 0, gstin TEXT NULL,
+        gst_verified INTEGER DEFAULT 0, pan TEXT NULL, status TEXT NOT NULL, created_at TEXT NULL,
+        kyc_status TEXT NOT NULL DEFAULT 'unverified', password_hash TEXT NULL
+    )";
+    $response = invoke_endpoint(
+        'api/retailer.php',
+        ['csrf_token' => 'retailer-gst-test-csrf', 'user' => ['id' => 202, 'type' => 'retailer']],
+        [],
+        [
+            'action' => 'update_gst',
+            'csrf_token' => 'retailer-gst-test-csrf',
+            'gst_type' => 'gst',
+            'company_name' => 'Verified Textile House',
+            'gstin' => '24AAAAA0000A1Z5',
+            'pan' => 'AAAAA0000A',
+        ],
+        [],
+        [
+            'DROP TABLE customers',
+            $schema,
+            "INSERT INTO customers (id, name, business_name, phone, type, gstin, gst_verified, status, kyc_status, password_hash)
+             VALUES (202, 'Personal Contact', 'Old Firm', '9876500202', 'retailer', NULL, 0, 'active', 'verified', 'retailer-gst-test-hash')",
+        ],
+        'SELECT name, business_name, gstin, pan FROM customers WHERE id = 202',
+        false,
+        true
+    );
+    return $response['status'] === 200
+        && ($response['json']['success'] ?? false) === true
+        && ($response['inspect'][0]['name'] ?? '') === 'Personal Contact'
+        && ($response['inspect'][0]['business_name'] ?? '') === 'Verified Textile House'
+        && ($response['inspect'][0]['gstin'] ?? '') === '24AAAAA0000A1Z5'
+        && ($response['inspect'][0]['pan'] ?? '') === 'AAAAA0000A';
+});
+run_test("Sec55.4z4b3: Retailer GST save refreshes the canonical saved business name in browser state", function() {
+    $script = (string)file_get_contents(__DIR__ . '/../assets/js/retailer.js');
+    return str_contains($script, "var savedBusinessName = res.user && typeof res.user.business_name === 'string' ? res.user.business_name : compName;")
+        && str_contains($script, 'user.business_name = savedBusinessName;');
+});
 run_test("Sec55.4z4c: Reseller portal rejects malformed customer selectors and contact fields", function() {
     $userId = invoke_endpoint('api/reseller.php', null, ['action' => 'get_dashboard', 'user_id' => ['1']]);
     $phone = invoke_endpoint('api/reseller.php', null, ['action' => 'get_dashboard', 'phone' => ['9876543210']]);

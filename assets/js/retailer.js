@@ -429,8 +429,10 @@
                 if (res.success) {
                     var userRaw = localStorage.getItem('dtbrands_user');
                     var user = userRaw ? JSON.parse(userRaw) : {};
-                    user.companyName = compName;
-                    user.company_name = compName;
+                    var savedBusinessName = res.user && typeof res.user.business_name === 'string' ? res.user.business_name : compName;
+                    user.companyName = savedBusinessName;
+                    user.company_name = savedBusinessName;
+                    user.business_name = savedBusinessName;
                     user.gst_number = gstin;
                     user.gstin = gstin;
                     user.gst_type = isGst ? 'gst' : 'non_gst';

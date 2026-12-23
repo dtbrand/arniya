@@ -306,7 +306,7 @@ try {
 
         $updateData = ['gstin' => $gstin, 'pan' => $pan];
         if (!empty($compName)) {
-            $updateData['name'] = $compName;
+            $updateData['business_name'] = $compName;
         }
 
         $res = Auth::updateProfile($userId, $updateData);

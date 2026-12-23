@@ -1338,3 +1338,9 @@
 - The admin pending queue only selected pending accounts of trade types. Existing active `retail` customers whose KYC application was pending were therefore hidden from review.
 - The queue now includes retail, retailer, wholesale, and reseller records when either account activation or KYC review is pending. Updated the queue description and added a regression for the widened filter.
 - Validation: API Security suite (407/407), Customer Management suite (100/100), changed-file PHP syntax, and `git diff --check`; no production customer data was used.
+
+## 544. Save retailer GST business names without overwriting contact names
+
+- The GST Profile form sent its company name through the personal `name` field, so saving a tax profile could overwrite the account contact while leaving the registered business name stale.
+- The API now writes that value to `business_name`. The retailer page syncs its cached company/business-name fields from the saved API response. Added persistence and client-state regressions.
+- Validation: API Security suite (409/409), changed-file PHP syntax, `node --check` for the retailer script, and `git diff --check`; synthetic account data only.
