@@ -1967,21 +1967,8 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? [], JSON
             return sum + (priceNum * (parseInt(item.qty || item.quantity || 1, 10) || 1));
         }, 0);
 
-        var resolvedChannel = 'customer';
-        if (window.DT_LOGGED_USER && (window.DT_LOGGED_USER.type || window.DT_LOGGED_USER.role)) {
-            resolvedChannel = String(window.DT_LOGGED_USER.type || window.DT_LOGGED_USER.role).toLowerCase();
-            if (resolvedChannel === 'wholesale') resolvedChannel = 'wholesaler';
-        } else if (window.location.pathname.indexOf('wholesale') !== -1) {
-            resolvedChannel = 'wholesaler';
-        } else if (window.location.pathname.indexOf('retailer') !== -1) {
-            resolvedChannel = 'retailer';
-        } else if (window.location.pathname.indexOf('reseller') !== -1) {
-            resolvedChannel = 'reseller';
-        }
-
         var phoneEl = document.getElementById('coWhatsApp');
         var phoneVal = phoneEl ? phoneEl.value.trim() : '';
-        var custId = (window.DT_LOGGED_USER && window.DT_LOGGED_USER.id) ? String(window.DT_LOGGED_USER.id) : '';
 
         if (applyBtn) {
             applyBtn.disabled = true;
@@ -1991,11 +1978,9 @@ window.DT_SAVED_ADDRESSES = <?php echo json_encode($coSavedAddresses ?? [], JSON
         var qs = new URLSearchParams({
             action: 'validate',
             code: code,
-            subtotal: String(subtotal),
-            channel: resolvedChannel
+            subtotal: String(subtotal)
         });
         if (phoneVal) qs.set('phone', phoneVal);
-        if (custId) qs.set('customer_id', custId);
 
         fetch('/api/coupons.php?' + qs.toString(), { credentials: 'same-origin' })
             .then(function(r) { return r.json(); })

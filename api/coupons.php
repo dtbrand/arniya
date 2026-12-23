@@ -17,10 +17,12 @@ require_once __DIR__ . '/cors.php';
 cors_json();
 require_once __DIR__ . '/../src/Database.php';
 require_once __DIR__ . '/../src/DiscountEngine.php';
+require_once __DIR__ . '/../src/Auth.php';
 require_once __DIR__ . '/_guard.php';
 
 use DTBrand\Database;
 use DTBrand\DiscountEngine;
+use DTBrand\Auth;
 
 /** Persist coupon mutation evidence in the same transaction as the mutation. */
 function dt_coupon_write_audit(PDO $pdo, ?int $couponId, string $code, string $action, string $details): void
@@ -237,9 +239,32 @@ try {
     if ($action === 'validate') {
         $code = $couponValidationInput['code'];
         $subtotal = $couponValidationInput['subtotal'];
-        $channel = $couponValidationInput['channel'];
         $phone = $couponValidationInput['phone'];
-        $customerId = $couponValidationInput['customer_id'];
+        $customerId = null;
+        $channel = 'customer';
+
+        // Public callers may suggest identity fields for compatibility, but
+        // logged-in pricing and redemption limits must use the live account.
+        if (dt_api_is_admin()) {
+            $adminChannel = dt_api_normalize_role($couponValidationInput['channel']);
+            $channel = in_array($adminChannel, ['customer', 'retail', 'wholesale', 'retailer', 'reseller'], true)
+                ? $adminChannel
+                : 'customer';
+            $customerId = $couponValidationInput['customer_id'];
+        } else {
+            $currentUser = Auth::getCurrentUser();
+            if (!empty($currentUser['id'])) {
+                $activeCustomer = dt_api_get_active_customer($currentUser);
+                if ($activeCustomer !== null) {
+                    $channel = dt_api_normalize_role((string)($activeCustomer['type'] ?? 'customer'));
+                    if ($channel === 'retail' || !in_array($channel, ['customer', 'wholesale', 'retailer', 'reseller'], true)) {
+                        $channel = 'customer';
+                    }
+                    $phone = (string)($activeCustomer['phone'] ?? '');
+                    $customerId = (int)$activeCustomer['id'];
+                }
+            }
+        }
 
         if ($code === '') {
             echo json_encode(['success' => false, 'discount' => 0, 'message' => 'Please enter a coupon code.']);

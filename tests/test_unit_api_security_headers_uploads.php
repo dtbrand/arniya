@@ -4946,6 +4946,28 @@ run_test("Sec55.4z13: Public coupon validation rejects malformed input values", 
         && $subtotal['status'] === 400
         && $customer['status'] === 400;
 });
+run_test("Sec55.4z13a: Coupon previews derive logged-in role and redemption identity from the saved account", function() {
+    $setupSql = [
+        "CREATE TABLE coupons (id INTEGER PRIMARY KEY, code TEXT NOT NULL, title TEXT DEFAULT '', discount_type TEXT NOT NULL, discount_value REAL NOT NULL, min_order_value REAL DEFAULT 0, min_order_amount REAL DEFAULT 0, max_discount REAL DEFAULT 0, usage_limit INTEGER DEFAULT 0, used_count INTEGER DEFAULT 0, times_used INTEGER DEFAULT 0, per_user_limit INTEGER DEFAULT 0, channel TEXT DEFAULT 'all', status TEXT DEFAULT 'active', starts_at TEXT NULL, expires_at TEXT NULL)",
+        "CREATE TABLE coupon_usages (id INTEGER PRIMARY KEY, coupon_id INTEGER NULL, coupon_code TEXT NOT NULL, order_id INTEGER NULL, order_number TEXT NULL, customer_id INTEGER NULL, customer_phone TEXT NULL, customer_name TEXT NULL, order_subtotal REAL DEFAULT 0, discount_amount REAL DEFAULT 0, channel TEXT DEFAULT 'customer', created_at TEXT DEFAULT CURRENT_TIMESTAMP)",
+        "INSERT INTO coupons (id,code,title,discount_type,discount_value,min_order_value,max_discount,usage_limit,per_user_limit,channel,status) VALUES (1,'TRADEONLY','Trade only','percentage',10,0,100,100,0,'wholesaler','active'),(2,'ONEUSE','One use','percentage',10,0,100,100,1,'all','active')",
+        "INSERT INTO coupon_usages (id,coupon_code,customer_id,customer_phone) VALUES (1,'ONEUSE',1,'919100000001')"
+    ];
+    $query = ['action' => 'validate', 'code' => 'TRADEONLY', 'subtotal' => '1000', 'channel' => 'wholesale', 'customer_id' => '1', 'phone' => '919100000001'];
+    $guestSpoof = invoke_endpoint('api/coupons.php', null, $query, [], [], $setupSql);
+    $retailSpoof = invoke_endpoint('api/coupons.php', ['user' => ['id' => 2, 'name' => 'Retail Test', 'type' => 'retail']], $query, [], [], $setupSql);
+    $wholesaleSpoof = invoke_endpoint('api/coupons.php', ['user' => ['id' => 1, 'name' => 'Wholesale Test', 'type' => 'wholesale']], array_merge($query, ['channel' => 'customer', 'customer_id' => '2', 'phone' => '919100000002']), [], [], $setupSql);
+    $identitySpoof = invoke_endpoint('api/coupons.php', ['user' => ['id' => 1, 'name' => 'Wholesale Test', 'type' => 'wholesale']], array_merge($query, ['code' => 'ONEUSE', 'channel' => 'customer', 'customer_id' => '2', 'phone' => '919100000002']), [], [], $setupSql);
+    return $guestSpoof['status'] === 200
+        && ($guestSpoof['json']['success'] ?? true) === false
+        && $retailSpoof['status'] === 200
+        && ($retailSpoof['json']['success'] ?? true) === false
+        && $wholesaleSpoof['status'] === 200
+        && ($wholesaleSpoof['json']['success'] ?? false) === true
+        && $identitySpoof['status'] === 200
+        && ($identitySpoof['json']['success'] ?? true) === false
+        && str_contains(strtolower((string)($identitySpoof['json']['message'] ?? '')), 'maximum allowed times');
+});
 run_test("Sec55.4z14: Coupon admin actions reject malformed field types", function() {
     $create = invoke_endpoint('api/coupons.php', null, [], ['action' => 'create', 'title' => ['Bad']]);
     $exponentMoney = invoke_endpoint('api/coupons.php', null, [], ['action' => 'create', 'discount_value' => '1e2']);

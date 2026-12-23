@@ -2638,3 +2638,10 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - Checkout now reads the live `kyc_status` and uses one role resolver for its cart calculation. Trade pricing requires an active customer row and verified KYC; pending retailer applications stay on customer pricing, and verified retailers receive their promoted role from the database even if the browser session still has the old retail type.
 - Added role-resolution regressions for pending trade accounts, pending retailer applications, verified retailer promotion, and inactive accounts.
 - Validation: PHPUnit (315 tests, 2,002 assertions), API security suite (418/418), cart/checkout suite (40/40), PHPStan on changed production files, PHP syntax checks, and `git diff --check`.
+
+## 395. Follow-up — bind coupon previews to the real shopper
+
+- The public coupon-validation endpoint accepted the caller's requested channel, customer ID, and phone. A shopper could preview a trade-only coupon using a forged channel or use another customer's ID/phone to get past the preview's per-user limit. Checkout still recalculated the saved order, but the coupon UI could claim an ineligible discount was applied or show the wrong identity's limit result.
+- Coupon previews now resolve signed-in role, phone, and customer ID from the active database-backed session. Guests are always checked as customer channel and may supply only their checkout phone for the guest redemption-limit lookup. Admin previews retain their authenticated channel selection. The checkout browser no longer sends a role or customer ID to the public validator.
+- Added endpoint regressions for forged retail-to-wholesale channel, server-derived wholesale eligibility, and fake identity attempts against a per-user redemption limit.
+- Validation: API security suite (419/419), coupon/discount suite (65/65), PHPStan on `api/coupons.php`, PHP syntax checks, and `git diff --check`.
