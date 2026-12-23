@@ -60,6 +60,10 @@ if (!in_array($action, $allowed, true)) {
 dt_api_require_admin('manage expenses', 'reports');
 
 if ($method === 'GET') {
+    if ($action === 'export') {
+        dt_api_require_admin('export', 'reports');
+    }
+
     $filters = [];
     foreach (['from_date', 'to_date', 'category', 'search'] as $field) {
         if (!isset($_GET[$field])) continue;

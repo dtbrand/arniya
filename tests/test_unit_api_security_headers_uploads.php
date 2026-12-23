@@ -201,6 +201,23 @@ run_test("Sec55.1c: Operating expense API gates ledger access and validates date
         'description' => 'Gateway statement fee', 'incurred_on' => '2026-12-20', 'vendor' => 'Payment provider',
         'reference_text' => 'FEE-2026-12', 'idempotency_key' => str_repeat('6', 32),
     ], ['REQUEST_METHOD' => 'POST'], [$expenseSchema], 'SELECT entry_type, amount_signed, category, description, recorded_by FROM operating_expense_ledger');
+    $expenseExportSchema = "CREATE TABLE operating_expense_ledger (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, entry_type TEXT NOT NULL, amount_signed DECIMAL(12,2) NOT NULL,
+        category TEXT NOT NULL, description TEXT NOT NULL, incurred_on TEXT NOT NULL, vendor TEXT NULL,
+        reference_text TEXT NULL, reverses_entry_id INTEGER NULL, idempotency_hash TEXT NOT NULL,
+        request_fingerprint TEXT NOT NULL, recorded_by INTEGER NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )";
+    $expenseExportRow = "INSERT INTO operating_expense_ledger
+        (entry_type, amount_signed, category, description, incurred_on, vendor, reference_text, idempotency_hash, request_fingerprint)
+        VALUES ('expense', 42.50, 'fees', 'Gateway statement fee', '2026-12-20', 'Payment provider', 'FEE-2026-12', 'expense-export-test', 'expense-export-test')";
+    $managerExpenseGrant = "INSERT INTO admin_role_permissions (role_slug, module, action) VALUES ('manager', 'reports', 'manage_expenses')";
+    $managerExportGrant = "INSERT INTO admin_role_permissions (role_slug, module, action) VALUES ('manager', 'reports', 'export')";
+    $expenseExportDenied = invoke_endpoint('api/expenses.php', $manager, ['action' => 'export'], [], [], [
+        "UPDATE users SET role = 'manager' WHERE id = 2", $expenseExportSchema, $expenseExportRow, $managerExpenseGrant,
+    ]);
+    $expenseExportAllowed = invoke_endpoint('api/expenses.php', $manager, ['action' => 'export'], [], [], [
+        "UPDATE users SET role = 'manager' WHERE id = 2", $expenseExportSchema, $expenseExportRow, $managerExpenseGrant, $managerExportGrant,
+    ]);
     $unauthenticated = invoke_endpoint('api/expenses.php', null, ['action' => 'list']);
     $ok = $deniedRead['status'] === 403 && ($deniedRead['json']['error'] ?? '') === 'forbidden'
         && $invalidDate['status'] === 400 && ($invalidDate['json']['error'] ?? '') === 'invalid_filter'
@@ -208,8 +225,10 @@ run_test("Sec55.1c: Operating expense API gates ledger access and validates date
         && $created['status'] === 200 && ($created['json']['success'] ?? false) === true
         && count($created['inspect'] ?? []) === 1 && (float)($created['inspect'][0]['amount_signed'] ?? 0) === 42.5
         && ($created['inspect'][0]['entry_type'] ?? '') === 'expense' && (int)($created['inspect'][0]['recorded_by'] ?? 0) === 1
+        && $expenseExportDenied['status'] === 403 && ($expenseExportDenied['json']['error'] ?? '') === 'forbidden'
+        && $expenseExportAllowed['status'] === 200 && str_contains($expenseExportAllowed['body'], 'Gateway statement fee')
         && $unauthenticated['status'] === 401 && ($unauthenticated['json']['error'] ?? '') === 'unauthorized';
-    if (!$ok) fwrite(STDERR, 'Expense API security results: ' . json_encode(array_map(static fn(array $result): array => ['status' => $result['status'], 'json' => $result['json']], [$deniedRead, $invalidDate, $missingCsrf, $unauthenticated])) . "\n");
+    if (!$ok) fwrite(STDERR, 'Expense API security results: ' . json_encode(array_map(static fn(array $result): array => ['status' => $result['status'], 'json' => $result['json']], [$deniedRead, $invalidDate, $missingCsrf, $expenseExportDenied, $expenseExportAllowed, $unauthenticated])) . "\n");
     return $ok;
 });
 
