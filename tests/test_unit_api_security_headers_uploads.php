@@ -4265,6 +4265,8 @@ run_test("Sec55.4z4b: Retailer portal rejects malformed customer selectors and c
 });
 run_test("Sec55.4z4b1: Retailer KYC validates phone, requires persistent storage, and saves canonical phone digits", function() {
     $session = ['csrf_token' => 'retailer-kyc-test-csrf'];
+    $applicationPhone = '9' . str_pad((string)random_int(0, 999999999), 9, '0', STR_PAD_LEFT);
+    $applicationIp = '203.0.113.' . random_int(1, 254);
     $basePost = [
         'action' => 'apply_kyc',
         'csrf_token' => 'retailer-kyc-test-csrf',
@@ -4273,15 +4275,15 @@ run_test("Sec55.4z4b1: Retailer KYC validates phone, requires persistent storage
     ];
     $invalidPhone = invoke_endpoint('api/retailer.php', $session, [], $basePost, [], [], null, true);
 
-    $unavailablePost = array_merge($basePost, ['phone' => '+91 98765 43210']);
-    $unavailable = invoke_endpoint('api/retailer.php', $session, [], $unavailablePost, [], [], null, true);
+    $unavailablePost = array_merge($basePost, ['phone' => '+91 ' . $applicationPhone]);
+    $unavailable = invoke_endpoint('api/retailer.php', $session, [], $unavailablePost, ['REMOTE_ADDR' => $applicationIp], [], null, true);
 
     $failedLookup = invoke_endpoint(
         'api/retailer.php',
         $session,
         [],
         $unavailablePost,
-        [],
+        ['REMOTE_ADDR' => $applicationIp],
         [
             'DROP TABLE customers',
             'CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, phone TEXT)',
@@ -4301,12 +4303,25 @@ run_test("Sec55.4z4b1: Retailer KYC validates phone, requires persistent storage
         $session,
         [],
         $unavailablePost,
-        [],
+        ['REMOTE_ADDR' => $applicationIp],
         ['DROP TABLE customers', $customerSchema],
         'SELECT phone FROM customers',
         false,
         true
     );
+    $applicationThrottlePhone = '8' . str_pad((string)random_int(0, 999999999), 9, '0', STR_PAD_LEFT);
+    $applicationThrottleIp = '192.0.2.' . random_int(1, 254);
+    $applicationThrottleResponses = [];
+    $applicationThrottlePost = array_merge($basePost, ['phone' => $applicationThrottlePhone]);
+    for ($attempt = 0; $attempt < 6; $attempt++) {
+        $applicationThrottleResponses[] = invoke_endpoint('api/retailer.php', $session, [], $applicationThrottlePost, [
+            'REMOTE_ADDR' => $applicationThrottleIp,
+        ], [], null, true);
+    }
+    $applicationThrottlePassed = count($applicationThrottleResponses) === 6
+        && count(array_filter(array_slice($applicationThrottleResponses, 0, 5), static fn(array $response): bool => $response['status'] === 503)) === 5
+        && $applicationThrottleResponses[5]['status'] === 429
+        && ($applicationThrottleResponses[5]['json']['error'] ?? '') === 'rate_limited';
 
     $statusPhoneNumber = '9' . str_pad((string)random_int(0, 999999999), 9, '0', STR_PAD_LEFT);
     $statusIp = '198.51.100.' . random_int(1, 254);
@@ -4351,8 +4366,8 @@ run_test("Sec55.4z4b1: Retailer KYC validates phone, requires persistent storage
         && (int)($failedLookup['inspect'][0]['customer_count'] ?? -1) === 0
         && $saved['status'] === 200
         && ($saved['json']['success'] ?? false) === true
-        && ($saved['json']['phone'] ?? '') === '9876543210'
-        && ($saved['inspect'][0]['phone'] ?? '') === '9876543210'
+        && ($saved['json']['phone'] ?? '') === $applicationPhone
+        && ($saved['inspect'][0]['phone'] ?? '') === $applicationPhone
         && $statusUnavailable['status'] === 503
         && ($statusUnavailable['json']['error'] ?? '') === 'customer_storage_unavailable'
         && $statusInvalidPhone['status'] === 400
@@ -4361,13 +4376,15 @@ run_test("Sec55.4z4b1: Retailer KYC validates phone, requires persistent storage
         && ($statusPhone['json']['success'] ?? false) === true
         && ($statusPhone['json']['kyc_status'] ?? '') === 'pending'
         && !isset($statusPhone['json']['customer'], $statusPhone['json']['name'], $statusPhone['json']['phone'])
-        && $kycThrottlePassed;
+        && $kycThrottlePassed
+        && $applicationThrottlePassed;
     if (!$checks) {
         throw new \RuntimeException(json_encode([
             'invalid_phone' => [$invalidPhone['status'], $invalidPhone['json']],
             'storage_unavailable' => [$unavailable['status'], $unavailable['json']],
             'lookup_unavailable' => [$failedLookup['status'], $failedLookup['json'], $failedLookup['inspect']],
             'saved' => [$saved['status'], $saved['json'], $saved['inspect']],
+            'application_throttle' => array_map(static fn(array $response): array => [$response['status'], $response['json']['error'] ?? null], $applicationThrottleResponses),
             'status_unavailable' => [$statusUnavailable['status'], $statusUnavailable['json']],
             'status_invalid_phone' => [$statusInvalidPhone['status'], $statusInvalidPhone['json']],
             'status_lookup' => [$statusPhone['status'], $statusPhone['json']],

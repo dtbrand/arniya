@@ -1314,3 +1314,9 @@
 - The public retailer KYC status endpoint accepted unlimited valid phone lookups, allowing callers to enumerate whether a phone had a verified or pending trade account. It now limits requests to 30 per client IP and 5 per normalized phone in a 15-minute window. The existing fail-closed limiter returns 503 if its counter storage cannot be checked.
 - Added an endpoint regression covering five allowed checks and a sixth `429 rate_limited` response. The test uses isolated synthetic IP and phone keys so repeated local suite runs do not inherit prior counters.
 - Validation: API Security suite (406/406), changed-file PHP syntax, and `git diff --check`; no live customer records were queried or modified.
+
+## 540. Rate-limit public retailer KYC applications
+
+- The public retailer KYC submission endpoint had CSRF protection and input validation but no request throttling. Valid submissions now use the shared fail-closed limiter with 30 requests per client IP and 5 per normalized phone in a 15-minute window. Input validation runs before consuming a rate-limit slot.
+- Added a regression that verifies five requests reach the unavailable-storage response and the sixth is rejected with `429 rate_limited`; existing canonical-phone save and KYC status checks remain covered.
+- Validation: API Security suite (406/406), changed-file PHP syntax, and `git diff --check`; all KYC API test data was synthetic.

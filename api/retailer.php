@@ -528,6 +528,10 @@ try {
             exit;
         }
 
+        $clientIp = filter_var($_SERVER['REMOTE_ADDR'] ?? '', FILTER_VALIDATE_IP) ?: 'unknown';
+        \RateLimiter::enforce('retailer_kyc_apply_ip', $clientIp, 30, 15);
+        \RateLimiter::enforce('retailer_kyc_apply_phone', $normalizedPhone, 5, 15);
+
         if ($pdo === null || Database::isMockMode()) {
             http_response_code(503);
             echo json_encode(['success' => false, 'error' => 'customer_storage_unavailable', 'message' => 'The retailer application could not be saved. Try again when customer storage is available.']);
