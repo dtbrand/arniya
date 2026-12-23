@@ -40,6 +40,32 @@ require_once __DIR__ . '/PhoneNumber.php';
 class CheckoutManager
 {
     /**
+     * Resolve checkout pricing from the live customer row. Trade pricing is
+     * available only to active trade accounts with verified business KYC.
+     */
+    public static function resolveCustomerCheckoutRole(array $customer): string
+    {
+        if (strtolower(trim((string)($customer['status'] ?? ''))) !== 'active') {
+            return 'customer';
+        }
+
+        $role = strtolower(trim((string)($customer['type'] ?? 'customer')));
+        if ($role === 'wholesaler') {
+            $role = 'wholesale';
+        }
+        if ($role === 'retail' || $role === '') {
+            return 'customer';
+        }
+
+        if (in_array($role, ['wholesale', 'retailer', 'reseller'], true)
+            && strtolower(trim((string)($customer['kyc_status'] ?? 'unverified'))) !== 'verified') {
+            return 'customer';
+        }
+
+        return in_array($role, ['wholesale', 'retailer', 'reseller'], true) ? $role : 'customer';
+    }
+
+    /**
      * Authoritatively process an incoming checkout submission through the 14-step pipeline
      *
      * @param array $payload Incoming checkout request data
@@ -81,7 +107,7 @@ class CheckoutManager
                 ];
             }
             try {
-                $uStmt = $db->prepare("SELECT type, status FROM customers WHERE id = ? LIMIT 1");
+                $uStmt = $db->prepare("SELECT type, status, kyc_status FROM customers WHERE id = ? LIMIT 1");
                 $uStmt->execute([(int)$currentUser['id']]);
                 $uRow = $uStmt->fetch(PDO::FETCH_ASSOC);
             } catch (\Throwable $e) {
@@ -100,10 +126,7 @@ class CheckoutManager
                     'error' => 'Your account is not active. Please contact support or continue as a guest.'
                 ];
             }
-            $dbRole = strtolower(trim((string)($uRow['type'] ?? 'customer')));
-            if ($dbRole === 'wholesaler') { $dbRole = 'wholesale'; }
-            if ($dbRole === 'retail' || $dbRole === '') { $dbRole = 'customer'; }
-            $resolvedRole = in_array($dbRole, ['wholesale', 'retailer', 'reseller'], true) ? $dbRole : 'customer';
+            $resolvedRole = self::resolveCustomerCheckoutRole($uRow);
         }
 
         $isTradeUser = in_array($resolvedRole, ['wholesale', 'retailer'], true);

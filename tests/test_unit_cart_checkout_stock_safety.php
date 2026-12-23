@@ -271,6 +271,27 @@ if (!empty($wishlistItems)) {
 // ── GROUP 3: SECTION 46 — 14-STEP CHECKOUT PIPELINE ──
 echo "\n--- GROUP 3: SECTION 46 — 14-STEP CHECKOUT PIPELINE ---\n";
 
+$pendingRetailerCheckoutRole = CheckoutManager::resolveCustomerCheckoutRole([
+    'type' => 'retailer', 'status' => 'active', 'kyc_status' => 'pending'
+]);
+$approvedRetailerCheckoutRole = CheckoutManager::resolveCustomerCheckoutRole([
+    'type' => 'retailer', 'status' => 'active', 'kyc_status' => 'verified'
+]);
+$pendingRetailerApplicationCheckoutRole = CheckoutManager::resolveCustomerCheckoutRole([
+    'type' => 'retail', 'requested_trade_type' => 'retailer', 'status' => 'active', 'kyc_status' => 'pending'
+]);
+$inactiveWholesaleCheckoutRole = CheckoutManager::resolveCustomerCheckoutRole([
+    'type' => 'wholesale', 'status' => 'suspended', 'kyc_status' => 'verified'
+]);
+assertTest(
+    $pendingRetailerCheckoutRole === 'customer'
+        && $approvedRetailerCheckoutRole === 'retailer'
+        && $pendingRetailerApplicationCheckoutRole === 'customer'
+        && $inactiveWholesaleCheckoutRole === 'customer'
+        && str_contains((string)file_get_contents(__DIR__ . '/../src/CheckoutManager.php'), 'SELECT type, status, kyc_status FROM customers WHERE id = ? LIMIT 1'),
+    "Checkout pricing role is derived from live account status and verified KYC"
+);
+
 // 3.1 Step 1: Empty cart rejection
 $badStep1 = CheckoutManager::processCheckout(['items' => []]);
 assertTest(

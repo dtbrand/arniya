@@ -2631,3 +2631,10 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - Cart pricing now uses the shared live-account role resolver, which checks active status, verified KYC, session credential freshness, and database availability. Pending or unverified trade accounts receive customer pricing; a newly approved retailer receives retailer pricing on its next request even when the browser still holds a retail session snapshot. Admin role-preview behavior remains unchanged.
 - Added endpoint regressions for pending retailer denial and immediate approved retailer promotion, including the returned cart-owner scope.
 - Validation: API security suite (418/418), PHP syntax checks, full PHPUnit suite, PHPStan, and `git diff --check`.
+
+## 394. Follow-up — keep checkout and saved-order pricing on the same KYC role
+
+- CheckoutManager resolved the signed-in customer's role from `type` and `status` only, while OrderManager independently required verified KYC before accepting a trade channel. For an active trade account whose KYC became pending, checkout could return trade-priced cart lines even though the persisted order was recalculated as retail, creating a response/payment amount mismatch.
+- Checkout now reads the live `kyc_status` and uses one role resolver for its cart calculation. Trade pricing requires an active customer row and verified KYC; pending retailer applications stay on customer pricing, and verified retailers receive their promoted role from the database even if the browser session still has the old retail type.
+- Added role-resolution regressions for pending trade accounts, pending retailer applications, verified retailer promotion, and inactive accounts.
+- Validation: PHPUnit (315 tests, 2,002 assertions), API security suite (418/418), cart/checkout suite (40/40), PHPStan on changed production files, PHP syntax checks, and `git diff --check`.
