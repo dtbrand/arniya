@@ -462,7 +462,8 @@ function submitNewAttribute() {
     postAttributeAction(params, 'Could not save attribute')
         .then(() => {
             if (typeof window.showToast === 'function') window.showToast('Attribute saved successfully.', 'success');
-            window.location.reload();
+            closeAddAttributeModal();
+            window.refreshAdminList('attributes');
         })
         .catch(error => {
             showAttributeError(error?.message || 'Could not reach the server. The attribute was not saved.');
@@ -477,7 +478,7 @@ function deleteAttrRow(id) {
         postAttributeAction(params, 'Delete failed. The attribute was not deleted.')
             .then(() => {
                 if (typeof window.showToast === 'function') window.showToast('Attribute deleted successfully.', 'success');
-                setTimeout(() => window.location.reload(), 400);
+                window.refreshAdminList('attributes');
             })
             .catch(error => showAttributeError(error?.message || 'Could not reach the server. The attribute was not deleted.'));
     };
@@ -527,7 +528,8 @@ function saveEditedAttribute() {
     postAttributeAction(params, 'Update failed. The attribute was not changed.')
         .then(() => {
             if (typeof window.showToast === 'function') window.showToast('Attribute updated successfully.', 'success');
-            window.location.reload();
+            closeEditAttrModal();
+            window.refreshAdminList('attributes');
         })
         .catch(error => showAttributeError(error?.message || 'Could not reach the server. The attribute was not changed.'));
 }
@@ -564,11 +566,11 @@ function handleAttrBulkAction() {
                     if (typeof window.showToast === 'function') {
                         window.showToast(`${succeeded} deleted; ${failed} failed. ${firstReason}`, 'error');
                     }
-                    if (succeeded > 0) window.setTimeout(() => window.location.reload(), 1600);
+                    if (succeeded > 0) window.refreshAdminList('attributes');
                     return;
                 }
                 if (typeof window.showToast === 'function') window.showToast(`${succeeded} attribute(s) deleted.`, 'success');
-                window.location.reload();
+                window.refreshAdminList('attributes');
             });
         };
 

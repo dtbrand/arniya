@@ -92,6 +92,15 @@
     }
 
     // Render Table Rows Dynamically
+    window.removeConfirmedCustomers = function (ids) {
+        const removed = new Set(ids.map(String));
+        const keep = customer => !removed.has(String(customer.id));
+        masterCustomers = masterCustomers.filter(keep);
+        currentList = currentList.filter(keep);
+        window.dbCustomersData = sourceRows = sourceRows.filter(keep);
+        window.renderCustomersTable(Math.max(1, Math.min(currentPage, Math.ceil(currentList.length / pageSize))));
+    };
+
     window.renderCustomersTable = function (page = 1) {
         currentPage = page;
         const tbody = document.getElementById('dtCustomersTableBody');

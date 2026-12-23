@@ -169,7 +169,7 @@ $rupeeSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
             </div>
 
             <!-- Zones Table Card -->
-            <div class="adm-card">
+            <div class="adm-card" id="shippingZonesCard">
                 <div class="adm-card-head" style="display:flex; justify-content:space-between; align-items:center;">
                     <h3 class="adm-card-title"><span>Geographic Zone Architecture</span></h3>
                     <span class="adm-badge"><?= $zonesAvailable ? count($zones) . ' Saved Zones' : 'Data unavailable' ?></span>
@@ -363,11 +363,12 @@ function saveZone() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
     })
-    .then(function(r) { return r.json(); })
+    .then(function(r) { return r.ok ? r.json() : {}; })
     .then(function(data) {
-        if (data.success) {
+        if (data?.success === true) {
             if (typeof window.showToast === 'function') window.showToast('Shipping Zone Saved: ' + data.message, 'success');
-            setTimeout(function() { window.location.reload(); }, 600);
+            closeZoneModal();
+            window.refreshAdminList('zones');
         } else {
             if (typeof window.showToast === 'function') window.showToast('Error: ' + (data.error || 'Failed to save zone.'), 'error');
         }

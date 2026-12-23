@@ -1,0 +1,64 @@
+#admSidebar, .adm-main {
+    font-family: Inter, "Plus Jakarta Sans", "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    letter-spacing: -.011em;
+}
+#admSidebar { border-right: 1px solid #e4e7ec; background: #fff; }
+#admSidebar [hidden], #admSidebar.collapsed .adm-menu-search { display: none !important; }
+.adm-menu-search {
+    margin: 12px 14px 4px;
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    border-radius: 12px;
+    background: #f8fafc;
+    color: #64748b;
+    border: 1px solid #e2e8f0;
+}
+#admSidebar #admMenuSearch {
+    flex: 1; min-width: 0; height: 40px; padding: 0; background: transparent;
+    color: #111827; border: none; outline: none; font: inherit; font-weight: 500; font-size: 13px;
+}
+.adm-menu-search:focus-within, #admSidebar a:focus-visible, .adm-main button:focus-visible {
+    outline: 2px solid #97701c; outline-offset: 2px;
+}
+#admMenuEmpty { padding: 22px 16px; font-size: 13px; color: #64748b; }
+#admSidebar .adm-sidebar-scroll { min-height: 0; scrollbar-width: thin; }
+#admSidebar .adm-nav-group { --accent: #906813; margin-bottom: 12px; }
+#admSidebar .adm-nav-group:nth-of-type(3n) { --accent: #13765b; }
+#admSidebar .adm-nav-group:nth-of-type(3n+1) { --accent: #485d90; }
+#admSidebar:not(.collapsed) .adm-nav-heading {
+    color: #526174; font-size: 10.5px; font-weight: 800; letter-spacing: .105em;
+    display: flex; align-items: center; gap: 9px; padding: 13px 16px 7px;
+}
+#admSidebar .adm-nav-heading::before {
+    content: ""; width: 14px; height: 3px; background: var(--accent); border-radius: 2px;
+}
+#admSidebar .adm-nav-item, #admSidebar .adm-nav-subitem {
+    border-radius: 10px; min-height: 40px; color: #334155;
+}
+#admSidebar .adm-nav-item { font-weight: 650; font-size: 13px; }
+#admSidebar .adm-nav-item:hover, #admSidebar .adm-nav-subitem:hover { background: #f1f5f9; }
+#admSidebar .adm-nav-item.active, #admSidebar .adm-nav-subitem.active {
+    background: #faf5e8; color: #705114; box-shadow: inset 3px 0 #b8860b;
+}
+#admSidebar .adm-nav-item.active .adm-nav-icon { color: #8a681f; }
+#admSidebar .adm-nav-submenu.open { max-height: none; }
+#admSidebar .adm-nav-subitem { font-size: 12.5px; }
+#admSidebar .adm-side-user-card { text-decoration: none; min-width: 0; }
+.adm-account-icon { background: #faf5e8; color: #805e16; padding: 7px; flex-shrink: 0; box-sizing: border-box; }
+.adm-hdr-name, .adm-side-user-name, .adm-dd-email { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.adm-main :is(.dt-btn-gold, .adm-btn-gold, .adm-btn-primary) {
+    border: 1px solid #8a681f; color: #111827; font-weight: 800;
+    background: linear-gradient(135deg,#b8860b,#d4af37 50%,#e6ca65);
+    box-shadow: inset 0 1px #ffffff66, 0 2px 8px #b8860b40;
+}
+.adm-main :is(.dt-btn-pale,.adm-btn-pale) { background: #faf5e8; color: #705114; border: 1px solid #d4af37; }
+.adm-main button:disabled { cursor: not-allowed; opacity: .6; }
+.adm-main .adm-table-responsive { overflow-x: auto; }
+@media (max-width: 1024px) {
+    #admSidebar .adm-nav-item, #admSidebar .adm-nav-subitem, .adm-main :is(.dt-btn,.adm-btn-primary) { min-height: 44px; }
+    #admSidebar #admMenuSearch { font-size: 16px; }
+    .adm-main .dt-master-kpi-grid { grid-template-columns: repeat(auto-fit,minmax(min(100%,220px),1fr)); }
+}

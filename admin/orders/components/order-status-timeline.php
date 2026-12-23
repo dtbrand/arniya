@@ -52,7 +52,7 @@ $stepTime = static function (array $step) use ($history, $order, $formatTimeline
     return 'Time not recorded';
 };
 ?>
-<div class="dt-detail-card">
+<div class="dt-detail-card" id="admOrderTimeline">
     <div class="dt-detail-card-head">
         <h3 class="dt-detail-card-title">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#8A681F" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>

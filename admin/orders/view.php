@@ -325,7 +325,8 @@ $active_subnav = "";
     </div>
 </div>
 
-<script>window.currentOrder = <?php echo json_encode($order, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE); ?>;</script>
+<script type="application/json" id="admOrderData"><?php echo json_encode($order, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE); ?></script>
+<script>window.currentOrder = JSON.parse(document.getElementById("admOrderData").textContent);</script>
 <script src="/admin/assets/js/admin.js?v=<?= @filemtime(__DIR__ . '/../assets/js/admin.js') ?: '3.2.1' ?>"></script>
 <script src="/admin/orders/assets/js/orders.js?v=<?= @filemtime(__DIR__ . '/assets/js/orders.js') ?: '3.2.1' ?>"></script>
 <script src="/admin/orders/assets/js/order-view.js?v=<?= @filemtime(__DIR__ . '/assets/js/order-view.js') ?: '3.2.1' ?>"></script>

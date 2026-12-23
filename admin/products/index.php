@@ -1095,12 +1095,12 @@ function saveProductQuickEdit(id) {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: params.toString()
-    }).then(r => r.json()).then(res => {
-        if (res && res.success) {
+    }).then(async r => r.ok ? r.json() : null).then(res => {
+        if (res?.success === true) {
             if (typeof window.showToast === 'function') {
                 window.showToast('Product quick updated in live database!');
             }
-            setTimeout(() => { window.location.reload(); }, 500);
+            window.refreshAdminList('products');
         } else {
             if (typeof window.showToast === 'function') {
                 window.showToast((res && res.message) ? res.message : 'Error updating product', 'error');
@@ -1206,7 +1206,7 @@ function processBulkAction(action) {
                     : `Saved ${affected} of ${ids.length} products; refreshing to reconcile the list.`,
                     affected === ids.length ? 'success' : 'error');
             }
-            if (affected !== ids.length) window.setTimeout(() => window.location.reload(), 600);
+            window.refreshAdminList('products');
         })
         .catch(error => {
             if (typeof window.showToast === 'function') {
@@ -1319,7 +1319,7 @@ if (typeof window.showToast === 'function') {
         if (typeof window.showToast === 'function') {
             window.showToast(data.message || `Bulk updated ${affected} products.`, 'success');
         }
-        setTimeout(() => window.location.reload(), 500);
+        window.refreshAdminList('products');
     })
     .catch(err => {
         if (typeof window.showToast === 'function') window.showToast(err.message || 'Bulk update failed. Your selection is still available.', 'error');
@@ -1342,9 +1342,7 @@ if (typeof window.showToast === 'function') {
             if (typeof window.showToast === 'function') {
                 window.showToast('Product duplicated successfully in live database!');
             }
-            setTimeout(() => {
-                window.location.reload();
-            }, 400);
+            window.refreshAdminList('products');
         } else {
             if (typeof window.showToast === 'function') {
                 window.showToast('Error duplicating: ' + (data?.message || 'The server did not confirm the duplicate.'), 'error');

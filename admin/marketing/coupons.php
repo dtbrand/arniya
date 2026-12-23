@@ -582,12 +582,12 @@ function submitNewCoupon(e) {
     params.append('expires_at', expiry ? expiry + ' 23:59:59' : '');
 
     window.dtAdminFetch('/api/coupons.php', { method: 'POST', body: params })
-        .then(res => res.json())
+        .then(res => res.ok ? res.json() : null)
         .then(data => {
-            if (data && data.success) {
+            if (data?.success === true) {
                 closeCreateCouponModal();
                 dtCouponToast(data.message || `Coupon "${code}" saved successfully!`);
-                setTimeout(() => { window.location.reload(); }, 600);
+                window.refreshAdminList('coupons');
             } else {
                 dtCouponToast((data && data.message) || `Could not save coupon "${code}".`);
             }
@@ -617,12 +617,12 @@ function submitCouponEdit(e) {
     params.append('expires_at', expiry ? expiry + ' 23:59:59' : '');
 
     window.dtAdminFetch('/api/coupons.php', { method: 'POST', body: params })
-        .then(res => res.json())
+        .then(res => res.ok ? res.json() : null)
         .then(data => {
-            if (data && data.success) {
+            if (data?.success === true) {
                 closeEditCouponModal();
                 dtCouponToast(data.message || 'Coupon rules updated.');
-                setTimeout(() => { window.location.reload(); }, 500);
+                window.refreshAdminList('coupons');
             } else {
                 dtCouponToast((data && data.message) || 'Coupon changes were not saved.');
             }
@@ -637,11 +637,11 @@ function toggleCouponStatus(id, newStatus) {
     params.append('status', newStatus);
 
     window.dtAdminFetch('/api/coupons.php', { method: 'POST', body: params })
-        .then(res => res.json())
+        .then(res => res.ok ? res.json() : null)
         .then(data => {
-            if (data && data.success) {
+            if (data?.success === true) {
                 dtCouponToast(data.message || `Coupon status updated to ${newStatus}.`);
-                setTimeout(() => { window.location.reload(); }, 500);
+                window.refreshAdminList('coupons');
             } else {
                 dtCouponToast((data && data.message) || 'Failed to update coupon status.');
             }
@@ -658,11 +658,12 @@ function deleteCoupon(id, code) {
         params.append('id', id);
 
         window.dtAdminFetch('/api/coupons.php', { method: 'POST', body: params })
-            .then(res => res.json())
+            .then(res => res.ok ? res.json() : null)
             .then(data => {
-                if (data && data.success) {
+                if (data?.success === true) {
                     const r = document.getElementById('couponRow_' + id);
                     if (r) r.remove();
+                    window.refreshAdminList('coupons');
                     dtCouponToast(data.message || `Coupon "${code}" deleted from database.`);
                 } else {
                     dtCouponToast((data && data.message) || `Could not delete coupon "${code}".`);

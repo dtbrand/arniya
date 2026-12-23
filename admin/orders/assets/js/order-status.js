@@ -163,7 +163,7 @@
                 this.closeStatusModal();
                 if (window.DT_ORDERS) window.DT_ORDERS.showToast(`Order ${orderId} fulfillment status saved. Payment status was not changed.`);
                 // Timeline, counters and filters reload from the confirmed server snapshot.
-                window.setTimeout(() => window.location.reload(), 600);
+                window.refreshAdminList('orders');
             } catch (error) {
                 delete modal.dataset.saving;
                 if (submitButton) submitButton.disabled = false;
@@ -239,7 +239,7 @@
                 delete modal.dataset.saving;
                 this.closeCancelModal();
                 if (window.DT_ORDERS) window.DT_ORDERS.showToast(`Order ${orderId} cancellation saved.`);
-                window.setTimeout(() => window.location.reload(), 600);
+                window.refreshAdminList('orders');
             } catch (error) {
                 delete modal.dataset.saving;
                 if (submitButton) submitButton.disabled = false;

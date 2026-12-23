@@ -522,7 +522,8 @@ function submitEditBrandModal() {
                 if (typeof window.showToast === 'function') {
                     window.showToast('Brand updated successfully!');
                 }
-                setTimeout(() => window.location.reload(), 500);
+                closeEditBrandModal();
+            window.refreshAdminList('brands');
             } else {
                 if (typeof window.showToast === 'function') {
                     window.showToast(res.message || 'Error updating brand', 'error');
@@ -578,7 +579,8 @@ function submitNewBrand() {
                 if (typeof window.showToast === 'function') {
                     window.showToast('Brand created successfully!');
                 }
-                setTimeout(() => window.location.reload(), 500);
+                closeAddBrandModal();
+            window.refreshAdminList('brands');
             } else {
                 if (typeof window.showToast === 'function') {
                     window.showToast(res.message || 'Error creating brand', 'error');
@@ -606,7 +608,7 @@ function deleteBrandRow(id) {
                     return;
                 }
                 if (typeof window.showToast === 'function') window.showToast('Brand deleted.', 'success');
-                setTimeout(() => window.location.reload(), 400);
+                window.refreshAdminList('brands');
             })
             .catch(() => {
                 if (typeof window.showToast === 'function') window.showToast('Could not reach the server. The brand was not confirmed as deleted.', 'error');

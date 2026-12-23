@@ -25,8 +25,11 @@ function makeAttributePage({
         ['editAttrSlug', { value: 'silk-grade' }],
         ['editAttrType', { value: 'text' }],
     ]);
-    const state = { requests: [], toasts: [], reloads: 0, timers: [], confirm: null };
+    const state = { requests: [], toasts: [], reloads: 0, refreshes: [], timers: [], confirm: null };
     const window = {
+        refreshAdminList(section) {
+            state.refreshes.push(section);
+        },
         location: {
             reload() {
                 state.reloads += 1;
@@ -134,6 +137,7 @@ test('attribute bulk delete preserves failed rows and reports successful and fai
 
     assert.equal(state.requests.length, 2);
     assert.equal(state.reloads, 0);
+    assert.deepEqual(state.refreshes, ['attributes']);
     assert.match(state.toasts[0].message, /1 deleted; 1 failed/);
     assert.equal(state.toasts[0].type, 'error');
 });

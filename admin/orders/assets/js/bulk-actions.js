@@ -175,7 +175,7 @@ function dtBulkOrdersEscapeHtml(value) {
                             : `Updated ${res.updated_count || updatedIds.length} order(s) to ${newStatus.replace(/_/g, ' ').toUpperCase()} in live database.`;
                         window.DT_ORDERS.showToast(message, res.partial ? 'warning' : 'success');
                     }
-                    window.setTimeout(() => window.location.reload(), 600);
+                    window.refreshAdminList('orders');
                 } else {
                     finishRequest();
                     if (window.DT_ORDERS) {

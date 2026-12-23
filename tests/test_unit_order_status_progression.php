@@ -453,7 +453,7 @@ if (!str_contains($bulkActions, "if (row.style.display === 'none') return;")
     || !str_contains($bulkActions, 'onFilterChanged: function()')
     || !str_contains($bulkActions, "row.dataset.filterMatch !== 'false'")
     || !str_contains($orderListClient, 'window.DT_BULK_ACTIONS.onFilterChanged()')
-    || !str_contains($bulkActions, 'window.setTimeout(() => window.location.reload(), 600)')) {
+    || !str_contains($bulkActions, "window.refreshAdminList('orders')")) {
     $failures[] = 'Order bulk selection must track visible filtered rows and refresh server-derived counters after status changes.';
 }
 if (!str_contains($orderTable, 'id="ordersPaginationControls"')
@@ -634,7 +634,7 @@ if (!str_contains($failedOrdersPage, '$filter_payment_status = "failed"')
 }
 if (!str_contains($orderStatusTimeline, "'key' => 'return_initiated', 'label' => 'Return initiated'")
     || !str_contains($orderStatusTimeline, "'key' => 'returned', 'label' => 'Returned'")
-    || !str_contains($statusClient, 'window.location.reload(), 600')) {
+    || !str_contains($statusClient, "window.refreshAdminList('orders')")) {
     $failures[] = 'The server-rendered order timeline should represent return stages without resetting to the first step.';
 }
 

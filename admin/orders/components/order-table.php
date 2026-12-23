@@ -31,7 +31,8 @@ $ordersClientPayload = json_encode(
 );
 ?>
 
-<script>window.SERVER_ORDERS = <?php echo $ordersClientPayload !== false ? $ordersClientPayload : '[]'; ?>;</script>
+<script type="application/json" id="admOrderData"><?php echo $ordersClientPayload !== false ? $ordersClientPayload : '[]'; ?></script>
+<script>window.SERVER_ORDERS = JSON.parse(document.getElementById("admOrderData").textContent);</script>
 
 <!-- ══ Bulk Action Toolbar (Active on Multi-Select) ══ -->
 <div class="dt-bulk-bar" id="ordersBulkBar">

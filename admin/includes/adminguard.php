@@ -143,6 +143,16 @@ define('DT_ADMIN_GUARD_RAN', true);
                     'orders.php' => 'orders',
                     'products.php' => 'products',
                 ];
+                // Apache preserves the clean URL in REQUEST_URI. Resolve it
+                // before applying page-specific permissions (including exports).
+                if (isset($pageModules[$section])) {
+                    if (count($segments) === 1 && is_file(dirname(__DIR__) . '/' . $section . '/index.php')) {
+                        $segments[] = 'index.php';
+                    } elseif (count($segments) === 2 && preg_match('/^[a-z0-9_-]+$/D', $segments[1])) {
+                        $segments[1] .= '.php';
+                    }
+                    $relativePath = implode('/', $segments);
+                }
                 if (count($segments) <= 1) {
                     $sectionModule = $rootPageModules[$section] ?? null;
                 } else {

@@ -86,7 +86,7 @@ $amSuper = strtolower((string)($_SESSION['admin_user']['role'] ?? '')) === 'supe
                                 <th style="text-align:right;">Actions</th>
                             </tr>
                         </thead>
-                        <tbody>
+                        <tbody id="discountsTableBody">
                             <?php if (empty($coupons)): ?>
                                 <tr><td colspan="6" style="padding:22px; text-align:center; color:#64748B;">No coupons on file. Add one to run a promotion.</td></tr>
                             <?php else: ?>
@@ -187,10 +187,12 @@ function submitCoupon() {
     params.append('max_discount', document.getElementById('cpMax').value || 0);
     params.append('per_user_limit', document.getElementById('cpPerUserLimit').value || 0);
     window.dtAdminFetch('/api/coupons.php', { method: 'POST', body: params, credentials: 'same-origin' })
-        .then(function (r) { return r.json(); })
+        .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (d) {
-            if (d && d.success === false) { showToastSafe(d.message || 'Save failed'); return; }
-            window.location.reload();
+            if (d?.success !== true) { showToastSafe(d?.message || 'Save failed'); return; }
+            closeCouponModal();
+            showToastSafe('Coupon saved.', 'success');
+            window.refreshAdminList('discounts');
         })
         .catch(function () { showToastSafe('Could not reach the server'); });
 }
@@ -202,10 +204,11 @@ function toggleCoupon(id, current, btn) {
     params.append('id', id);
     params.append('status', next);
     window.dtAdminFetch('/api/coupons.php', { method: 'POST', body: params, credentials: 'same-origin' })
-        .then(function (r) { return r.json(); })
+        .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (d) {
-            if (d && d.success === false) { showToastSafe(d.message || 'Update failed'); return; }
-            window.location.reload();
+            if (d?.success !== true) { showToastSafe(d?.message || 'Update failed'); return; }
+            showToastSafe('Coupon status updated.', 'success');
+            window.refreshAdminList('discounts');
         })
         .catch(function () { showToastSafe('Could not reach the server'); });
 }

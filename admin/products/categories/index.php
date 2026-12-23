@@ -633,7 +633,7 @@ function saveQuickEditCat(id) {
         dtCatToast(res.message || 'Category updated.');
         // Renaming re-labels products and can change counts, so the list is
         // reloaded from the database rather than patched in place.
-        setTimeout(function () { window.location.reload(); }, 700);
+        window.refreshAdminList('categories');
     }).catch(function (err) {
         if (saveBtn) { saveBtn.disabled = false; }
         dtCatToast(err && err.message ? err.message : 'The category was not updated.');
@@ -665,7 +665,7 @@ function handleCatBulkAction() {
 
         window.dtCatPost({ action: 'bulk_delete', ids: ids }).then(function (res) {
             dtCatToast(res.message || 'Done.');
-            setTimeout(function () { window.location.reload(); }, 900);
+            window.refreshAdminList('categories');
         }).catch(function (err) {
             dtCatToast(err && err.message ? err.message : 'No categories were deleted.');
         });

@@ -53,7 +53,7 @@
             body: params,
             headers: { 'X-Requested-With': 'XMLHttpRequest' }
         })
-            .then(function (res) { return res.json().catch(function () { return null; }); })
+            .then(function (res) { return res.ok ? res.json().catch(function () { return null; }) : null; })
             .then(function (json) { return !!(json && json.success); })
             .catch(function () { return false; });
     }
@@ -143,7 +143,7 @@
                     method: 'POST',
                     body: params,
                     headers: { 'X-Requested-With': 'XMLHttpRequest' }
-                }).then(function (res) { return res.json().catch(function () { return null; }); })
+                }).then(function (res) { return res.ok ? res.json().catch(function () { return null; }) : null; })
                   .then(function (json) { return !!(json && json.success); })
                   .catch(function () { return false; });
             })).then(function (results) {
@@ -155,11 +155,12 @@
                     return;
                 }
                 if (failed > 0) {
-                    toast(plural(done, 'customer') + ' deleted permanently; ' + failed + ' failed. Reload to review the saved state.');
+                    toast(plural(done, 'customer') + ' deleted permanently; ' + failed + ' failed.');
                 } else {
                     toast(plural(done, 'customer') + ' deleted permanently.');
                 }
-                setTimeout(function () { window.location.reload(); }, 600);
+                window.removeConfirmedCustomers(ids.filter(function (_, i) { return results[i]; }));
+                window.refreshAdminList('customers');
             });
         });
     };

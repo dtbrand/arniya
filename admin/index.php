@@ -888,10 +888,10 @@ $dashPayload = [
                     <div class="adm-app-hero-card">
                         <div class="adm-app-hero-top">
                             <div class="adm-app-user-meta">
-                                <img src="/assets/images/profile.png" onerror="this.src='/assets/images/product1.png';" alt="Gautam Sethi" class="adm-app-avatar">
+                                <svg class="adm-app-avatar adm-account-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2"/></svg>
                                 <div>
-                                    <div class="adm-app-greeting">Hi Gautam Sethi,</div>
-                                    <div class="adm-app-subtext">Executive Super Admin</div>
+                                    <div class="adm-app-greeting">Hi <?= $admDisplayName ?>,</div>
+                                    <div class="adm-app-subtext"><?= $admDisplayRole ?></div>
                                 </div>
                             </div>
                             <div class="adm-app-status-chip">

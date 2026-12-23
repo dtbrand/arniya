@@ -649,11 +649,12 @@ $adminCsrfToken = dt_csrf_token();
 
             <!-- Admin Profile Dropdown Container -->
             <div class="adm-hdr-profile-wrap" id="admHdrProfileWrap">
+                <?php require __DIR__ . '/adminidentity.php'; ?>
                 <button type="button" class="adm-hdr-profile" id="admHdrProfileBtn" onclick="window.toggleAdmProfileDropdown(event);" title="Account & Session Menu" aria-haspopup="true" aria-expanded="false">
-                    <img src="/assets/images/profile.png" onerror="this.src='/assets/images/product1.png';" alt="Gautam Sethi" class="adm-hdr-avatar">
+                    <svg class="adm-hdr-avatar adm-account-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2"/></svg>
                     <div class="adm-hdr-user-text">
-                        <span class="adm-hdr-name">Gautam Sethi</span>
-                        <span class="adm-hdr-title">Super Admin</span>
+                        <span class="adm-hdr-name"><?= $admDisplayName ?></span>
+                        <span class="adm-hdr-title"><?= $admDisplayRole ?></span>
                     </div>
                     <svg viewBox="0 0 24 24" width="12" height="12" stroke="currentColor" stroke-width="2.2" fill="none" class="adm-hdr-caret" id="admHdrProfileCaret"><polyline points="6 9 12 15 18 9"></polyline></svg>
                 </button>
@@ -661,11 +662,11 @@ $adminCsrfToken = dt_csrf_token();
                 <!-- Next-Level Luxury Profile Dropdown Menu -->
                 <div class="adm-profile-dropdown-menu" id="admProfileDropdownMenu" style="display: none;">
                     <div class="adm-dd-header">
-                        <img src="/assets/images/profile.png" onerror="this.src='/assets/images/product1.png';" alt="Gautam Sethi" class="adm-dd-avatar">
+                        <svg class="adm-dd-avatar adm-account-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2"/></svg>
                         <div class="adm-dd-identity">
-                            <div class="adm-dd-name">Gautam Sethi</div>
-                            <div class="adm-dd-email">admin@dtbrand.in</div>
-                            <div class="adm-dd-badge"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="vertical-align:middle; margin-right:4px;"><path d="M2 4l3 12h14l3-12-6 7-4-7-4 7-6-7zm3 16h14"></path></svg>Super Admin</div>
+                            <div class="adm-dd-name"><?= $admDisplayName ?></div>
+                            <div class="adm-dd-email"><?= $admDisplayEmail ?></div>
+                            <div class="adm-dd-badge"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="vertical-align:middle; margin-right:4px;"><path d="M2 4l3 12h14l3-12-6 7-4-7-4 7-6-7zm3 16h14"></path></svg><?= $admDisplayRole ?></div>
                         </div>
                     </div>
                     
@@ -673,19 +674,19 @@ $adminCsrfToken = dt_csrf_token();
 
                     <ul class="adm-dd-nav-list">
                         <li>
-                            <a href="/admin/settings/" class="adm-dd-item" onclick="if(typeof switchAdmTab==='function'){ switchAdmTab('settings'); window.closeAdmProfileDropdown(); return false; }">
+                            <a href="/admin/settings/" class="adm-dd-item">
                                 <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.2" fill="none"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
                                 <span>Store Settings</span>
                             </a>
                         </li>
                         <li>
-                            <a href="/admin/users/" class="adm-dd-item" onclick="if(typeof switchAdmTab==='function'){ switchAdmTab('users'); window.closeAdmProfileDropdown(); return false; }">
+                            <a href="/admin/users/" class="adm-dd-item">
                                 <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.2" fill="none"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><line x1="19" y1="8" x2="19" y2="14"></line><line x1="22" y1="11" x2="16" y2="11"></line></svg>
                                 <span>Admin Users &amp; Roles</span>
                             </a>
                         </li>
                         <li>
-                            <a href="/admin/system/" class="adm-dd-item" onclick="if(typeof switchAdmTab==='function'){ switchAdmTab('system'); window.closeAdmProfileDropdown(); return false; }">
+                            <a href="/admin/system/" class="adm-dd-item">
                                 <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.2" fill="none"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
                                 <span>System Health &amp; Logs</span>
                             </a>

@@ -175,8 +175,8 @@
                     throw new Error(data?.message || 'The product was not duplicated.');
                 }
                 if (data.success === true) {
-                    DTProducts.showToast('Product cloned successfully! Reloading...', 'success');
-                    setTimeout(() => window.location.reload(), 450);
+                    DTProducts.showToast('Product cloned successfully!', 'success');
+                    window.refreshAdminList('products');
                 }
             })
             .catch(err => {
@@ -210,7 +210,7 @@
                         const affected = Number(data.affected_count);
                         if (!Number.isInteger(affected) || affected !== ids.length) {
                             DTProducts.showToast(`Deleted ${Number.isInteger(affected) ? affected : 0} of ${ids.length} products. Refreshing to reconcile the list.`, 'error');
-                            setTimeout(() => window.location.reload(), 800);
+                            window.refreshAdminList('products');
                             return;
                         }
                         if (data.success === true) {
@@ -218,7 +218,7 @@
                             if (typeof onDone === 'function') {
                                 onDone();
                             } else {
-                                setTimeout(() => window.location.reload(), 450);
+                                window.refreshAdminList('products');
                             }
                         }
                     })

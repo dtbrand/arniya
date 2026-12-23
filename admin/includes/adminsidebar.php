@@ -445,7 +445,14 @@ if (isset($active_subnav) && !empty($active_subnav)) {
     </div>
 
     <!-- Scrollable Navigation Area -->
+    <link rel="stylesheet" href="/admin/assets/css/workspace.css?v=<?= filemtime(__DIR__.'/../assets/css/workspace.css') ?>">
+    <script defer src="/admin/assets/js/workspace.js?v=<?= filemtime(__DIR__.'/../assets/js/workspace.js') ?>"></script>
+    <label class="adm-menu-search">
+        <svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+        <input type="search" aria-label="Search admin menu" placeholder="Find a section" autocomplete="off" id="admMenuSearch">
+    </label>
     <div class="adm-sidebar-scroll">
+        <div id="admMenuEmpty" role="status" hidden>No matching sections</div>
         <!-- ── 1. MAIN ── -->
         <div class="adm-nav-group">
             <div class="adm-nav-heading">MAIN</div>
@@ -460,7 +467,6 @@ if (isset($active_subnav) && !empty($active_subnav)) {
                     <a href="/admin/whatsapp/" class="adm-nav-item <?php echo $current_nav === 'whatsapp' ? 'active' : ''; ?>" id="navItem-whatsapp" data-title="WhatsApp CRM Suite">
                         <svg class="adm-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
                         <span class="adm-nav-label">WhatsApp CRM</span>
-                        <span class="adm-nav-badge green">LIVE</span>
                         <span class="adm-nav-arrow-wrap" onclick="event.preventDefault(); event.stopPropagation(); toggleSidebarSubmenu(this);" title="Toggle submenu">
                             <svg class="adm-nav-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg>
                         </span>
@@ -993,7 +999,6 @@ if (isset($active_subnav) && !empty($active_subnav)) {
                     <a href="/admin/inventory/" class="adm-nav-item <?php echo $current_nav === 'inventory' ? 'active' : ''; ?>" id="navItem-inventory" data-title="Warehouse Inventory">
                         <svg class="adm-nav-icon" viewBox="0 0 24 24"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"></path><path d="m3.3 7 8.7 5 8.7-5"></path><path d="M12 22V12"></path></svg>
                         <span class="adm-nav-label">Inventory &amp; Stock</span>
-                        <span class="adm-nav-badge gold">HUB</span>
                         <span class="adm-nav-arrow-wrap" onclick="event.preventDefault(); event.stopPropagation(); toggleSidebarSubmenu(this);" title="Toggle submenu">
                             <svg class="adm-nav-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg>
                         </span>
@@ -1048,7 +1053,6 @@ if (isset($active_subnav) && !empty($active_subnav)) {
                     <a href="/admin/shipping/" class="adm-nav-item <?php echo $current_nav === 'shipping' ? 'active' : ''; ?>" id="navItem-shipping" data-title="Shipping Logistics">
                         <svg class="adm-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>
                         <span class="adm-nav-label">Shipping Logistics</span>
-                        <span class="adm-nav-badge gold">LOGISTICS</span>
                         <span class="adm-nav-arrow-wrap" onclick="event.preventDefault(); event.stopPropagation(); toggleSidebarSubmenu(this);" title="Toggle submenu">
                             <svg class="adm-nav-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg>
                         </span>
@@ -1109,7 +1113,6 @@ if (isset($active_subnav) && !empty($active_subnav)) {
                     <a href="/admin/payments/" class="adm-nav-item <?php echo $current_nav === 'payments' ? 'active' : ''; ?>" id="navItem-payments" data-title="Payments & Gateways">
                         <svg class="adm-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"></rect><line x1="1" y1="10" x2="23" y2="10"></line></svg>
                         <span class="adm-nav-label">Payments & Gateways</span>
-                        <span class="adm-nav-badge gold">ALL</span>
                         <span class="adm-nav-arrow-wrap" onclick="event.preventDefault(); event.stopPropagation(); toggleSidebarSubmenu(this);" title="Toggle submenu">
                             <svg class="adm-nav-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg>
                         </span>
@@ -1195,7 +1198,6 @@ if (isset($active_subnav) && !empty($active_subnav)) {
                     <a href="/admin/marketing/" class="adm-nav-item <?php echo $current_nav === 'marketing' ? 'active' : ''; ?>" id="navItem-marketing" data-title="Marketing & Offers">
                         <svg class="adm-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
                         <span class="adm-nav-label">Marketing & Offers</span>
-                        <span class="adm-nav-badge gold">PROMO</span>
                         <span class="adm-nav-arrow-wrap" onclick="event.preventDefault(); event.stopPropagation(); toggleSidebarSubmenu(this);" title="Toggle submenu">
                             <svg class="adm-nav-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg>
                         </span>
@@ -1303,7 +1305,6 @@ if (isset($active_subnav) && !empty($active_subnav)) {
                     <a href="/admin/cms/" class="adm-nav-item <?php echo $current_nav === 'cms' ? 'active' : ''; ?>" id="navItem-cms" data-title="CMS & Storefront Pages">
                         <svg class="adm-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
                         <span class="adm-nav-label">CMS Pages</span>
-                        <span class="adm-nav-badge gold">PAGES</span>
                         <span class="adm-nav-arrow-wrap" onclick="event.preventDefault(); event.stopPropagation(); toggleSidebarSubmenu(this);" title="Toggle submenu">
                             <svg class="adm-nav-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg>
                         </span>
@@ -1366,7 +1367,6 @@ if (isset($active_subnav) && !empty($active_subnav)) {
                         <?php if ($sb_notif_failed_count > 0): ?>
                             <span class="adm-nav-badge crimson" title="<?= $sb_notif_failed_count ?> failed messages in DLQ"><?= $sb_notif_failed_count ?>!</span>
                         <?php else: ?>
-                            <span class="adm-nav-badge gold">HUB</span>
                         <?php endif; ?>
                         <span class="adm-nav-arrow-wrap" onclick="event.preventDefault(); event.stopPropagation(); toggleSidebarSubmenu(this);" title="Toggle submenu">
                             <svg class="adm-nav-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg>
@@ -1439,7 +1439,6 @@ if (isset($active_subnav) && !empty($active_subnav)) {
                             <line x1="6" y1="20" x2="6" y2="14"></line>
                         </svg>
                         <span class="adm-nav-label">Reports &amp; Analytics</span>
-                        <span class="adm-nav-badge gold">PRO</span>
                         <span class="adm-nav-arrow-wrap">
                             <svg class="adm-nav-arrow" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5">
                                 <polyline points="6 9 12 15 18 9"></polyline>
@@ -1554,7 +1553,6 @@ if (isset($active_subnav) && !empty($active_subnav)) {
                             <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
                         </svg>
                         <span class="adm-nav-label">Admin Security</span>
-                        <span class="adm-nav-badge gold">RBAC</span>
                         <span class="adm-nav-arrow-wrap">
                             <svg class="adm-nav-arrow" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5">
                                 <polyline points="6 9 12 15 18 9"></polyline>
@@ -1623,7 +1621,6 @@ if (isset($active_subnav) && !empty($active_subnav)) {
                             <polyline points="10 9 9 9 8 9"></polyline>
                         </svg>
                         <span class="adm-nav-label">Audit Logs</span>
-                        <span class="adm-nav-badge gold">AUDIT</span>
                         <span class="adm-nav-arrow-wrap">
                             <svg class="adm-nav-arrow" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5">
                                 <polyline points="6 9 12 15 18 9"></polyline>
@@ -1665,7 +1662,6 @@ if (isset($active_subnav) && !empty($active_subnav)) {
                             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l-.06-.06a1.65 1.65 0 0 0-.33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
                         </svg>
                         <span class="adm-nav-label">Integrations</span>
-                        <span class="adm-nav-badge gold">API</span>
                         <span class="adm-nav-arrow-wrap">
                             <svg class="adm-nav-arrow" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5">
                                 <polyline points="6 9 12 15 18 9"></polyline>
@@ -1927,7 +1923,6 @@ if (isset($active_subnav) && !empty($active_subnav)) {
                             <line x1="21" y1="12" x2="9" y2="12"></line>
                         </svg>
                         <span class="adm-nav-label">Sign Out</span>
-                        <span class="adm-nav-badge crimson">EXIT</span>
                     </a>
                 </li>
             </ul>
@@ -1936,13 +1931,14 @@ if (isset($active_subnav) && !empty($active_subnav)) {
 
     <!-- ══ SIDEBAR FOOTER: ADMIN IDENTITY & LOGOUT BUTTON ══ -->
     <div class="adm-sidebar-footer" id="admSidebarFooter">
-        <div class="adm-side-user-card" onclick="if(typeof switchAdmTab==='function'){ switchAdmTab('settings'); } else { window.location.href='/admin/settings/'; }" title="Admin Account Settings">
-            <img src="/assets/images/profile.png" onerror="this.src='/assets/images/product1.png';" alt="Gautam Sethi" class="adm-side-user-avatar">
+        <?php require __DIR__ . '/adminidentity.php'; ?>
+                <a class="adm-side-user-card" href="/admin/settings/" title="Admin Account Settings">
+            <svg class="adm-side-user-avatar adm-account-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2"/></svg>
             <div class="adm-side-user-details">
-                <div class="adm-side-user-name">Gautam Sethi</div>
-                <div class="adm-side-user-role">Super Admin</div>
+                <div class="adm-side-user-name"><?= $admDisplayName ?></div>
+                <div class="adm-side-user-role"><?= $admDisplayRole ?></div>
             </div>
-        </div>
+        </a>
         <button type="button" class="adm-sidebar-logout-btn" id="admSidebarLogoutBtn" onclick="event.stopPropagation(); window.dtAdminLogout(event);" title="Sign Out of Admin Console" aria-label="Sign Out">
             <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2.2" fill="none">
                 <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>

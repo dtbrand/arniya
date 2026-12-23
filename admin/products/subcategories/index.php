@@ -246,7 +246,7 @@ function deleteSubcat(id, name) {
             .then(({ response, data }) => {
                 if (!response.ok || !data || data.success !== true) throw new Error((data && data.message) || 'The subcategory was not deleted.');
                 if (typeof window.showToast === 'function') window.showToast(data.message || 'Subcategory deleted.', 'success');
-                setTimeout(() => window.location.reload(), 400);
+                window.refreshAdminList('subcategories');
             })
             .catch(err => {
                 if (typeof window.showToast === 'function') window.showToast(err && err.message ? err.message : 'The subcategory was not deleted.', 'error');

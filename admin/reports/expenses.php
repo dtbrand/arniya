@@ -189,7 +189,7 @@ $ledgerAmountTotal = (float)($ledger['amount_total'] ?? 0);
                 <div class="adm-table-responsive">
                     <table class="adm-table" style="min-width:1040px;">
                         <thead><tr><th>Date / Entry</th><th>Category &amp; Description</th><th>Vendor / Reference</th><th style="text-align:right;">Signed INR</th><th>Correction</th><th>Recorded</th></tr></thead>
-                        <tbody>
+                        <tbody id="expensesTableBody">
                         <?php if (!$ledgerAvailable): ?>
                             <tr><td colspan="6" style="text-align:center;padding:32px;color:#991B1B;">The expense ledger could not be read.</td></tr>
                         <?php elseif ($entries === []): ?>
@@ -251,7 +251,9 @@ async function submitExpenseRequest(payload, button) {
         if (!response.ok || !result.success) throw new Error(result.message || 'Expense request was not saved.');
         window.DTExpenseIdempotency.clearExpenseRequestKey(payload, idempotencyKey);
         window.showToast?.(result.message || 'Expense ledger updated.', 'success');
-        window.location.reload();
+        if (payload.action === 'create') document.getElementById('expenseCreateForm')?.reset();
+        await window.refreshAdminList('expenses');
+        if (actionButton) { actionButton.disabled = false; actionButton.textContent = oldText; }
     } catch (error) {
         window.showToast?.(error.message || 'Expense request failed. No success was confirmed.', 'error');
         if (actionButton) { actionButton.disabled = false; actionButton.textContent = oldText; }
@@ -263,11 +265,13 @@ document.getElementById('expenseCreateForm')?.addEventListener('submit', event =
     const values = new FormData(form);
     submitExpenseRequest({action:'create', csrf_token:form.dataset.csrf, amount:String(values.get('amount') || ''), category:String(values.get('category') || ''), description:String(values.get('description') || '').trim(), incurred_on:String(values.get('incurred_on') || ''), vendor:String(values.get('vendor') || '').trim(), reference_text:String(values.get('reference_text') || '').trim()}, event.submitter || form.querySelector('button[type="submit"]'));
 });
-document.querySelectorAll('.expenseReverseForm').forEach(form => form.addEventListener('submit', event => {
+document.addEventListener('submit', event => {
+    const form = event.target;
+    if (!form.matches('.expenseReverseForm')) return;
     event.preventDefault();
     const values = new FormData(form);
     submitExpenseRequest({action:'reverse', csrf_token:form.dataset.csrf, entry_id:form.dataset.entryId, reason:String(values.get('reason') || '').trim()}, event.submitter || form.querySelector('button[type="submit"]'));
-}));
+});
 function downloadExpenseCsv() {
     const params = new URLSearchParams(new FormData(document.querySelector('.dt-expense-toolbar')));
     params.set('action', 'export');
