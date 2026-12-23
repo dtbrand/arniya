@@ -871,12 +871,15 @@ document.addEventListener('DOMContentLoaded', function() {
                         dtCustomerToast((data && data.message) || `"${name}" was NOT saved. Your changes are still on screen.`);
                         return;
                     }
+                    const profileSaveMessage = typeof data.message === 'string' && data.message.trim()
+                        ? data.message.trim()
+                        : `Customer "${name}" saved to database.`;
 
                     /* The memo is a separate row in customer_notes, so it is a
                         second request. The profile is already saved at this point;
                         if the note fails, say so instead of implying both stored. */
                     if (!memo) {
-                        dtCustomerToast(`Customer "${name}" saved to database!`);
+                        dtCustomerToast(profileSaveMessage);
                         setTimeout(() => { window.location.href = `/admin/customers/view.php?id=${id}`; }, 500);
                         return;
                     }
@@ -890,14 +893,14 @@ document.addEventListener('DOMContentLoaded', function() {
                         .then(r => r.json().catch(() => ({ success: false })))
                         .then(nd => {
                             if (nd && nd.success) {
-                                dtCustomerToast(`Customer "${name}" and the staff note were saved!`);
+                                dtCustomerToast(profileSaveMessage + ' Staff note saved.');
                             } else {
-                                dtCustomerToast('Profile saved, but the staff note was not: ' + ((nd && nd.message) || 'notes storage is unavailable.'));
+                                dtCustomerToast(profileSaveMessage + ' Staff note was not saved: ' + ((nd && nd.message) || 'notes storage is unavailable.'));
                             }
                             setTimeout(() => { window.location.href = `/admin/customers/view.php?id=${id}`; }, 900);
                         })
                         .catch(() => {
-                            dtCustomerToast('Profile saved, but the staff note could not be sent.');
+                            dtCustomerToast(profileSaveMessage + ' Staff note could not be sent.');
                             setTimeout(() => { window.location.href = `/admin/customers/view.php?id=${id}`; }, 900);
                         });
                 })

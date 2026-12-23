@@ -7167,8 +7167,11 @@ run_test("Sec61.6j: Admin edits to verified trade identity force pending KYC and
     ], [], $setup,
         "SELECT name,business_name,gstin,gst_verified,pan,kyc_status,status,(SELECT COUNT(*) FROM audit_logs WHERE action='customer_profile_updated' AND entity_id='1') AS audit_count FROM customers WHERE id=1");
     $saved = $response['inspect'][0] ?? [];
+    $editSource = (string)file_get_contents(__DIR__ . '/../admin/customers/edit.php');
     return $response['status'] === 200
         && ($response['json']['success'] ?? false) === true
+        && str_contains((string)($response['json']['message'] ?? ''), 'KYC review is pending')
+        && str_contains((string)($response['json']['message'] ?? ''), 'GSTIN administrator verification was cleared')
         && ($saved['name'] ?? '') === 'Wholesale Test'
         && ($saved['business_name'] ?? '') === 'New Textile House'
         && ($saved['gstin'] ?? '') === '24BBBBB1111B1Z6'
@@ -7176,7 +7179,8 @@ run_test("Sec61.6j: Admin edits to verified trade identity force pending KYC and
         && ($saved['pan'] ?? '') === 'ABCDE1234F'
         && ($saved['kyc_status'] ?? '') === 'pending'
         && ($saved['status'] ?? '') === 'pending'
-        && (int)($saved['audit_count'] ?? 0) === 1;
+        && (int)($saved['audit_count'] ?? 0) === 1
+        && str_contains($editSource, 'const profileSaveMessage = typeof data.message');
 });
 
 run_test("Sec61.6a: Trade-credit receipt action requires admin CSRF and validates positive INR paise amounts", function() {

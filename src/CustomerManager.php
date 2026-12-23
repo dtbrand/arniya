@@ -491,7 +491,12 @@ class CustomerManager
                     return ['success' => false, 'message' => 'That customer no longer exists.'];
                 }
             }
-            return ['success' => true, 'id' => $id, 'message' => 'Customer updated successfully!'];
+            $message = 'Customer updated successfully!';
+            if ($isTrade && $tradeIdentityChanged) {
+                $message = 'Trade identity changed. KYC review is pending and trade access is paused until approval.';
+                if ($gstinChanged) $message .= ' GSTIN administrator verification was cleared.';
+            }
+            return ['success' => true, 'id' => $id, 'message' => $message];
         } catch (\Throwable $e) {
             error_log('CustomerManager::update failed: ' . $e->getMessage());
             return ['success' => false, 'message' => 'The customer could not be updated. Verify the details and try again.'];

@@ -1363,3 +1363,9 @@
 - The audited customer edit path could change a verified trade account's business name, GSTIN, or PAN while keeping its previous verified KYC and active status. Replacing GSTIN also left the previous administrator GST verification flag attached to the new number.
 - Customer updates now validate submitted GSTIN/PAN, prevent removing the final valid trade identifier, and move changed trade identities to pending KYC with pending account status. Changing GSTIN clears its administrator verification flag; changing only the business name or PAN retains verification of the unchanged GSTIN. The customer API's existing transaction and audit write still wrap the update.
 - Validation: API Security suite (415/415), CustomerManager PHPUnit (27 tests/140 assertions), changed-file PHP syntax, and `git diff --check`; all customer rows were synthetic.
+
+## 548. Show the KYC consequence in the admin customer editor
+
+- The admin customer editor ignored the API's save message and always showed a generic success toast. Staff could change a verified trade identity and miss that KYC had returned to pending and GST verification was cleared.
+- CustomerManager now returns a specific success message for trade identity changes. The editor shows that message for both profile-only saves and saves that also submit a staff memo, so the review consequence remains visible.
+- Validation: API Security suite (415/415), CustomerManager PHPUnit (27 tests/140 assertions), changed-file PHP syntax, and `git diff --check`; all customer rows were synthetic.
