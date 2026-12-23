@@ -92,18 +92,9 @@ try {
     if (!empty($_SESSION['admin_logged_in'])) {
         $userType = in_array($rawUserType, ['wholesale', 'retailer', 'reseller', 'customer'], true) ? $rawUserType : 'wholesale';
     } elseif ($authUserId > 0) {
-        $db = Database::getConnection();
-        $verifiedType = 'customer';
-        if ($db) {
-            try {
-                $uStmt = $db->prepare("SELECT type, status FROM customers WHERE id = ? LIMIT 1");
-                $uStmt->execute([$authUserId]);
-                $uRow = $uStmt->fetch(\PDO::FETCH_ASSOC);
-                if ($uRow && ($uRow['status'] ?? '') === 'active') {
-                    $verifiedType = strtolower(trim((string)$uRow['type']));
-                }
-            } catch (\Throwable $e) {}
-        }
+        // Use the shared live-account resolver so pending or unverified trade
+        // accounts cannot receive trade pricing through cart recalculation.
+        $verifiedType = dt_api_resolve_customer_role($currentUser);
         if ($verifiedType === 'wholesaler') { $verifiedType = 'wholesale'; }
         if ($verifiedType === 'retail') { $verifiedType = 'customer'; }
         $userType = in_array($verifiedType, ['wholesale', 'retailer', 'reseller'], true) ? $verifiedType : 'customer';

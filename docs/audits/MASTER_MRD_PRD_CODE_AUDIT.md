@@ -2624,3 +2624,10 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - Identity edits through the admin profile, customer self-service, and B2B tax profile now restart KYC review for a pending retailer application. They clear stale GST verification when the GSTIN changes and preserve retail access during review. The admin queue labels retailer applications clearly and offers application rejection without suspending the retail account.
 - Added CustomerManager, Auth, API-security, admin, and migration regressions, including a real API test for promotion plus its durable role/status audit.
 - Validation: PHPUnit (315 tests, 2,002 assertions), API security suite (417/417), admin regression suite (181/181), customer-management suite (100/100), retailer phone-identity suite (7/7), PHP syntax checks, and `git diff --check`.
+
+## 393. Follow-up — enforce verified trade access in cart pricing
+
+- The cart endpoint independently resolved a customer's role from `type` and `status`, without checking trade KYC. An active retailer or wholesale account with pending KYC could therefore receive trade pricing during cart recalculation, even though catalog and authenticated account guards require verified KYC.
+- Cart pricing now uses the shared live-account role resolver, which checks active status, verified KYC, session credential freshness, and database availability. Pending or unverified trade accounts receive customer pricing; a newly approved retailer receives retailer pricing on its next request even when the browser still holds a retail session snapshot. Admin role-preview behavior remains unchanged.
+- Added endpoint regressions for pending retailer denial and immediate approved retailer promotion, including the returned cart-owner scope.
+- Validation: API security suite (418/418), PHP syntax checks, full PHPUnit suite, PHPStan, and `git diff --check`.

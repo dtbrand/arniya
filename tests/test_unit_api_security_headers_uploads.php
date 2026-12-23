@@ -3522,6 +3522,25 @@ run_test("Sec55.4x2c: Cart API confirms the session owner and rejects stale-page
         && str_contains($api, '!hash_equals($cartOwner, $expectedCartOwner)');
 });
 
+run_test("Sec55.4x2d: Cart trade pricing requires verified live KYC and recognizes approved retailer promotion", function() {
+    $setupSql = [
+        "INSERT INTO customers (id,name,phone,type,requested_trade_type,status,kyc_status,lifetime_spend,password_hash) VALUES (6,'Pending Retailer','919100000006','retailer','retailer','active','pending',0,'api-test-password-6'), (7,'Approved Retailer','919100000007','retailer',NULL,'active','verified',0,'api-test-password-7')"
+    ];
+    $pendingSession = ['user' => ['id' => 6, 'name' => 'Pending Retailer', 'type' => 'retail']];
+    $approvedSession = ['user' => ['id' => 7, 'name' => 'Approved Retailer', 'type' => 'retail']];
+    $pending = invoke_endpoint('api/cart.php', $pendingSession, ['action' => 'view'], [], [], $setupSql);
+    $approved = invoke_endpoint('api/cart.php', $approvedSession, ['action' => 'view'], [], [], $setupSql);
+    $api = (string)file_get_contents(__DIR__ . '/../api/cart.php');
+    return $pending['status'] === 200
+        && ($pending['json']['user_type'] ?? '') === 'customer'
+        && ($pending['json']['cart_owner'] ?? '') === 'account:customer:6'
+        && $approved['status'] === 200
+        && ($approved['json']['user_type'] ?? '') === 'retailer'
+        && ($approved['json']['cart_owner'] ?? '') === 'account:retailer:7'
+        && str_contains($api, 'dt_api_resolve_customer_role($currentUser)')
+        && !str_contains($api, 'SELECT type, status FROM customers WHERE id = ? LIMIT 1');
+});
+
 run_test("Sec55.4x2a: Cart API rejects malformed selectors and item lists before mutation", function() {
     $badAction = invoke_endpoint('api/cart.php', null, [], ['action' => ['clear']]);
     $badItem = invoke_endpoint('api/cart.php', null, [], ['action' => 'add', 'item' => ['product_id' => ['1']]]);
