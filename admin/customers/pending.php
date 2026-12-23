@@ -41,7 +41,8 @@ if ($pdo === null || Database::isMockMode()) {
             SELECT `id`, `name`, `business_name`, `phone`, `email`, `type`, `city`, `state`,
                    `gstin`, `pan`, `kyc_status`, `created_at`
             FROM `customers`
-            WHERE `status` = 'pending' AND `type` IN ('wholesale', 'retailer', 'reseller')
+            WHERE `type` IN ('retail', 'retailer', 'wholesale', 'reseller')
+              AND (`status` = 'pending' OR `kyc_status` = 'pending')
             ORDER BY `created_at` DESC
         ");
         $pendingRows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
@@ -82,7 +83,7 @@ $pendingCount = count($pendingRows);
                             </span>
                         </h1>
                         <p class="dt-cust-subtitle">
-                            Wholesale, retailer and reseller applications. Mark KYC verified only after reviewing the submitted business identity; an account cannot be activated before that decision.
+                            Retail, wholesale, retailer and reseller accounts awaiting activation or KYC review. Verify KYC only after reviewing the submitted business identity.
                         </p>
                     </div>
                     <div class="dt-cust-actions">

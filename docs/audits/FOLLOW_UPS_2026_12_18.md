@@ -1331,4 +1331,10 @@
 
 - Retailer KYC submission appended the shop name to the contact's `name` and left `business_name` unchanged for existing customers. The endpoint now saves the contact name and optional shop name separately for both new and existing records; omitting a shop name preserves the saved business name.
 - Added synthetic API regressions for new-account insertion and existing-account update, including persisted contact name, business name, and pending KYC status.
-- Validation: API Security suite (406/406), changed-file PHP syntax, and `git diff --check`; no production customer data was used.
+- Validation: API Security suite (407/407), changed-file PHP syntax, and `git diff --check`; no production customer data was used.
+
+## 543. Include active retail KYC applications in the admin review queue
+
+- The admin pending queue only selected pending accounts of trade types. Existing active `retail` customers whose KYC application was pending were therefore hidden from review.
+- The queue now includes retail, retailer, wholesale, and reseller records when either account activation or KYC review is pending. Updated the queue description and added a regression for the widened filter.
+- Validation: API Security suite (407/407), Customer Management suite (100/100), changed-file PHP syntax, and `git diff --check`; no production customer data was used.

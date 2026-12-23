@@ -2526,6 +2526,12 @@ run_test("Sec55.4r14: Trade KYC queue displays the registered business name", fu
         && str_contains($queue, 'htmlspecialchars($businessName, ENT_QUOTES, \'UTF-8\')');
 });
 
+run_test("Sec55.4r14a: KYC queue includes active retail customers awaiting KYC review", function() {
+    $queue = (string)file_get_contents(__DIR__ . '/../admin/customers/pending.php');
+    return str_contains($queue, "WHERE `type` IN ('retail', 'retailer', 'wholesale', 'reseller')")
+        && str_contains($queue, "AND (`status` = 'pending' OR `kyc_status` = 'pending')");
+});
+
 run_test("Sec55.4r7: Checkout cart names and metadata render as text instead of HTML", function() {
     $checkout = (string)file_get_contents(__DIR__ . '/../Shared/checkout.php');
     $rendererStart = strpos($checkout, 'window.renderCheckoutItems = function()');
