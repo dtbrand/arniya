@@ -215,6 +215,13 @@ define('DT_ADMIN_GUARD_RAN', true);
                     && (string)($_GET['export'] ?? '') === 'csv') {
                     $pageAction = 'export';
                 }
+                if ($relativePath === 'reports/revenue.php'
+                    && in_array(strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')), ['GET', 'HEAD'], true)
+                    && isset($_GET['download']) && is_string($_GET['download'])
+                    && in_array($_GET['download'], ['pnl', 'csv', 'excel'], true)) {
+                    $sectionModule = 'reports';
+                    $pageAction = 'export';
+                }
                 if ($relativePath === 'reports/gst.php'
                     && in_array(strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')), ['GET', 'HEAD'], true)
                     && (string)($_GET['download'] ?? '') === 'recorded_gst') {

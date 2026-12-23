@@ -20,6 +20,7 @@ if (!AdminSecurityManager::checkCurrentPermission('reports', 'manage_expenses'))
     http_response_code(403);
     exit('Your admin role cannot access the operating expense ledger.');
 }
+$canExport = AdminSecurityManager::checkCurrentPermission('reports', 'export');
 
 $readText = static function (array $source, string $key, int $maxLength): string {
     $value = $source[$key] ?? '';
@@ -116,7 +117,9 @@ $ledgerAmountTotal = (float)($ledger['amount_total'] ?? 0);
                 </div>
                 <div style="display:flex;gap:8px;flex-wrap:wrap;">
                     <a href="/admin/reports/" class="dt-btn dt-btn-pale" style="text-decoration:none;">All Reports</a>
-                    <button type="button" class="dt-btn dt-btn-gold" onclick="downloadExpenseCsv()">Export filtered CSV</button>
+                    <?php if ($canExport): ?>
+                        <button type="button" class="dt-btn dt-btn-gold" onclick="downloadExpenseCsv()">Export filtered CSV</button>
+                    <?php endif; ?>
                 </div>
             </div>
 

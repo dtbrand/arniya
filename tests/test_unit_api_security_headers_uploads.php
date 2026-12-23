@@ -232,6 +232,47 @@ run_test("Sec55.1c: Operating expense API gates ledger access and validates date
     return $ok;
 });
 
+run_test("Sec55.1d: OpenAPI customer, expense, and backup contracts match live routes", function() {
+    $customerApi = (string)file_get_contents(__DIR__ . '/../api/customers.php');
+    $backupApi = (string)file_get_contents(__DIR__ . '/../api/system/backup.php');
+    $expenseApi = (string)file_get_contents(__DIR__ . '/../api/expenses.php');
+    $openApi = (string)file_get_contents(__DIR__ . '/../docs/openapi.yaml');
+    $customerStart = strpos($openApi, '  /api/customers.php:');
+    $customerEnd = $customerStart === false ? false : strpos($openApi, "\n  /api/expenses.php:", $customerStart);
+    $expenseStart = strpos($openApi, '  /api/expenses.php:');
+    $expenseEnd = $expenseStart === false ? false : strpos($openApi, "\n  /api/payments.php:", $expenseStart);
+    $backupStart = strpos($openApi, '  /api/system/backup.php:');
+    if ($customerStart === false || $customerEnd === false || $expenseStart === false || $expenseEnd === false || $backupStart === false) return false;
+    $customerSpec = substr($openApi, $customerStart, $customerEnd - $customerStart);
+    $expenseSpec = substr($openApi, $expenseStart, $expenseEnd - $expenseStart);
+    $backupSpec = substr($openApi, $backupStart);
+    foreach (['list', 'credit_receipts', 'balance_adjustments'] as $action) {
+        if (!str_contains($customerApi, "'{$action}'") || !str_contains($customerSpec, $action)) return false;
+    }
+    $customerActions = ['create', 'update', 'delete', 'update_status', 'update_type', 'update_kyc_status', 'update_credit', 'record_credit_receipt', 'adjust_balance', 'log_export'];
+    foreach ($customerActions as $action) {
+        if (!str_contains($customerApi, "'{$action}'") || !str_contains($customerSpec, $action)) return false;
+    }
+    return str_contains($customerApi, "\$requestMethod === 'DELETE' ? ['delete']")
+        && str_contains($customerSpec, '    delete:')
+        && str_contains($customerSpec, 'application/x-www-form-urlencoded:')
+        && str_contains($customerSpec, 'X-CSRF-Token')
+        && str_contains($backupApi, "'list' => 'GET'")
+        && str_contains($backupApi, "'download' => 'GET'")
+        && str_contains($backupApi, "'create' => 'POST'")
+        && str_contains($backupApi, "'verify' => 'POST'")
+        && str_contains($backupSpec, 'enum: [list, download]')
+        && str_contains($backupSpec, 'enum: [create, verify]')
+        && str_contains($backupSpec, 'name:')
+        && !str_contains($backupSpec, '- name: file')
+        && str_contains($expenseApi, "['list', 'export']")
+        && str_contains($expenseApi, "['create', 'reverse']")
+        && str_contains($expenseSpec, 'enum: [list, export]')
+        && str_contains($expenseSpec, 'enum: [create, reverse]')
+        && str_contains($expenseSpec, 'reports.manage_expenses')
+        && str_contains($expenseSpec, 'reports.export');
+});
+
 run_test("Sec55.2: api/notifications.php Blocks Unauthenticated Access (401)", function() {
     $res = invoke_endpoint('api/notifications.php', null, ['action' => 'list']);
     return $res['status'] === 401 && ($res['json']['error'] ?? '') === 'unauthorized';

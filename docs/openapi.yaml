@@ -315,8 +315,20 @@ paths:
   /api/customers.php:
     get:
       summary: "Fetch Customers Roster"
-      description: "Admin authenticated endpoint to list registered customers with type and tier filtering."
+      description: "Requires an authenticated admin session and the applicable customers permission. The `action` selector supports the roster and bounded customer-ledger reads."
       parameters:
+        - name: action
+          in: query
+          schema:
+            type: string
+            enum: [list, credit_receipts, balance_adjustments]
+            default: list
+        - name: id
+          in: query
+          description: "Customer ID required for credit receipt and balance-adjustment history."
+          schema:
+            type: integer
+            minimum: 0
         - name: type
           in: query
           schema:
@@ -329,12 +341,20 @@ paths:
             type: string
       responses:
         '200':
-          description: "Customer roster array returned"
+          description: "Customer roster or requested customer ledger history returned"
+        '400':
+          description: "Invalid action, customer ID, or filter"
+        '401':
+          description: "Admin session required"
         '403':
-          description: "Forbidden: Admin session required"
+          description: "Admin role lacks the requested customer permission"
+        '404':
+          description: "Customer not found for the requested history action"
+        '503':
+          description: "Customer ledger storage is unavailable"
     post:
-      summary: "Create, Update, or Delete Customer"
-      description: "Performs CRM mutations on customer identity, credit limits, and partnership tiers."
+      summary: "Create or Manage Customer Records"
+      description: "Requires an authenticated admin session, the permission for the selected action, and a CSRF token. Send the token with `X-CSRF-Token` or `X-XSRF-Token`; URL-encoded forms may also include `csrf_token`."
       requestBody:
         required: true
         content:
@@ -342,9 +362,35 @@ paths:
             schema:
               type: object
               properties:
+                csrf_token:
+                  type: string
+                  description: "Use a supported CSRF header for JSON requests."
                 action:
                   type: string
-                  enum: [create, update, delete, update_status]
+                  enum: [create, update, delete, update_status, update_type, update_kyc_status, update_credit, record_credit_receipt, adjust_balance, log_export]
+                name:
+                  type: string
+                phone:
+                  type: string
+                type:
+                  type: string
+                  enum: [retail, wholesale, reseller]
+                id:
+                  type: integer
+                  minimum: 0
+                  description: "Required by update, delete, and customer-scoped actions."
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                csrf_token:
+                  type: string
+                action:
+                  type: string
+                  enum: [create, update, delete, update_status, update_type, update_kyc_status, update_credit, record_credit_receipt, adjust_balance, log_export]
+                id:
+                  type: integer
+                  minimum: 0
                 name:
                   type: string
                 phone:
@@ -357,8 +403,186 @@ paths:
           description: "Operation executed successfully"
         '400':
           description: "Validation error"
+        '401':
+          description: "Admin session required"
         '403':
-          description: "Forbidden: Admin session required"
+          description: "Admin role lacks the requested customer permission, or the CSRF token is invalid"
+        '404':
+          description: "Customer not found"
+        '503':
+          description: "Persistent customer or audit storage is unavailable"
+    delete:
+      summary: "Delete a Customer"
+      description: "Requires an authenticated admin session, the customers.delete permission, and a valid `X-CSRF-Token` or `X-XSRF-Token` header. The ID may be sent as a query parameter or in a JSON body."
+      parameters:
+        - name: id
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id:
+                  type: integer
+                  minimum: 0
+      responses:
+        '200':
+          description: "Customer deleted and the audit event persisted"
+        '400':
+          description: "Invalid customer ID"
+        '401':
+          description: "Admin session required"
+        '403':
+          description: "Admin role lacks customer delete permission, or the CSRF token is invalid"
+        '404':
+          description: "Customer not found"
+        '503':
+          description: "Persistent customer or audit storage is unavailable"
+
+  /api/expenses.php:
+    get:
+      summary: "List or Export Operating Expenses"
+      description: "Requires `reports.manage_expenses`. CSV export additionally requires the separate `reports.export` permission and is limited to 1,000 matching entries."
+      parameters:
+        - name: action
+          in: query
+          schema:
+            type: string
+            enum: [list, export]
+            default: list
+        - name: from_date
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: to_date
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: category
+          in: query
+          schema:
+            type: string
+            enum: [rent, utilities, freight, packaging, wages, marketing, office, repairs, fees, tax, other]
+        - name: search
+          in: query
+          schema:
+            type: string
+            maxLength: 120
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 33334
+      responses:
+        '200':
+          description: "Expense entries returned as JSON, or matching ledger rows returned as CSV for action=export"
+        '400':
+          description: "Invalid action, date, category, search, or page filter"
+        '401':
+          description: "Admin session required"
+        '403':
+          description: "Missing reports.manage_expenses or reports.export permission"
+        '413':
+          description: "CSV export contains more than 1,000 entries"
+        '503':
+          description: "Expense ledger storage is unavailable"
+    post:
+      summary: "Record or Reverse an Operating Expense"
+      description: "Requires `reports.manage_expenses` and a valid CSRF token. Send CSRF using `X-CSRF-Token`, `X-XSRF-Token`, or a supported form field. Expense entries are append-only; corrections use a linked reversal."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [create, reverse]
+                csrf_token:
+                  type: string
+                amount:
+                  type: string
+                  description: "Positive INR amount with at most two decimal places; required for create."
+                category:
+                  type: string
+                  enum: [rent, utilities, freight, packaging, wages, marketing, office, repairs, fees, tax, other]
+                description:
+                  type: string
+                  maxLength: 500
+                incurred_on:
+                  type: string
+                  format: date
+                vendor:
+                  type: string
+                  maxLength: 120
+                reference_text:
+                  type: string
+                  maxLength: 100
+                idempotency_key:
+                  type: string
+                  pattern: '^[a-fA-F0-9]{32}$'
+                entry_id:
+                  type: integer
+                  minimum: 1
+                  description: "Original expense ID; required for reverse."
+                reason:
+                  type: string
+                  maxLength: 500
+                  description: "Reason for the reversal; required for reverse."
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [create, reverse]
+                csrf_token:
+                  type: string
+                amount:
+                  type: string
+                category:
+                  type: string
+                  enum: [rent, utilities, freight, packaging, wages, marketing, office, repairs, fees, tax, other]
+                description:
+                  type: string
+                incurred_on:
+                  type: string
+                  format: date
+                idempotency_key:
+                  type: string
+                entry_id:
+                  type: integer
+                reason:
+                  type: string
+      responses:
+        '200':
+          description: "Expense entry recorded or linked reversal appended"
+        '400':
+          description: "Invalid action or expense fields"
+        '401':
+          description: "Admin session required"
+        '403':
+          description: "Missing reports.manage_expenses permission or invalid CSRF token"
+        '404':
+          description: "Original expense entry was not found for reversal"
+        '409':
+          description: "Idempotency conflict or expense already reversed"
+        '413':
+          description: "JSON request exceeds the 1 MB request limit"
+        '503':
+          description: "Expense ledger or audit storage is unavailable"
 
   /api/payments.php:
     get:
@@ -462,20 +686,68 @@ paths:
 
   /api/system/backup.php:
     get:
-      summary: "Database Backup Snapshots"
-      description: "Super Admin authenticated endpoint to trigger on-demand database dumps or download verified snapshots."
+      summary: "List or Download Database Backup Snapshots"
+      description: "Requires an authenticated Super Admin session. GET supports listing verified snapshots or downloading one; snapshot creation and verification use POST."
       parameters:
         - name: action
           in: query
           schema:
             type: string
-            enum: [list, create, download]
-        - name: file
+            enum: [list, download]
+            default: list
+        - name: name
           in: query
+          description: "Canonical snapshot filename, required when action is download."
+          required: false
           schema:
             type: string
+            pattern: '^dt_snapshot_[A-Za-z0-9_]+\.sql$'
       responses:
         '200':
-          description: "Backup list or snapshot file stream returned"
+          description: "Verified snapshot list or SQL snapshot file stream returned"
+        '400':
+          description: "Invalid action or snapshot filename"
+        '401':
+          description: "Admin session required"
         '403':
-          description: "Forbidden: Authenticated Super Admin session required"
+          description: "Super Admin access required"
+        '404':
+          description: "Verified snapshot not found"
+        '405':
+          description: "HTTP method is not supported for this action"
+    post:
+      summary: "Create or Verify a Database Backup Snapshot"
+      description: "Requires an authenticated Super Admin session and a valid CSRF token. This endpoint reads `application/x-www-form-urlencoded` fields from the request body."
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [create, verify]
+                name:
+                  type: string
+                  description: "Canonical snapshot filename, required when action is verify."
+                  pattern: '^dt_snapshot_[A-Za-z0-9_]+\.sql$'
+                csrf_token:
+                  type: string
+                  description: "Alternatively send the token in the X-CSRF-Token or X-XSRF-Token header."
+      responses:
+        '200':
+          description: "Snapshot created or verification result returned"
+        '400':
+          description: "Invalid action or snapshot filename"
+        '401':
+          description: "Admin session required"
+        '403':
+          description: "Super Admin access required, or the CSRF token is invalid"
+        '404':
+          description: "Snapshot to verify was not found"
+        '405':
+          description: "HTTP method is not supported for this action"
+        '503':
+          description: "Database or backup storage is unavailable"

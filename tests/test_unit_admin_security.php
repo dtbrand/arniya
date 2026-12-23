@@ -70,6 +70,7 @@ it("Catalog Staff has permission products:create", $manager->hasPermission('cata
 it("Catalog Staff denied payments:refund", $manager->hasPermission('catalog_staff', 'payments', 'refund') === false);
 it("Support Staff has permission reviews:approve", $manager->hasPermission('support_staff', 'reviews', 'approve') === true);
 it("Support Staff denied system:manage_settings", $manager->hasPermission('support_staff', 'system', 'manage_settings') === false);
+it("Support Staff can view reports but cannot export them", $manager->hasPermission('support_staff', 'reports', 'view') && !$manager->hasPermission('support_staff', 'reports', 'export'));
 it("Restricted Staff starts with no module access", $manager->hasPermission('staff', 'products', 'view') === false && $manager->getRolePermissions('staff') === []);
 
 if (in_array('sqlite', PDO::getAvailableDrivers(), true)) {
@@ -83,6 +84,10 @@ if (in_array('sqlite', PDO::getAvailableDrivers(), true)) {
     it("Role permission save records its security event before commit", (int)$permissionPdo->query("SELECT COUNT(*) FROM security_events WHERE category = 'security_policy'")->fetchColumn() === 1);
     it("An explicitly empty role matrix revokes baseline permissions", !$permissionManager->hasPermission('manager', 'orders', 'view'));
     it("An explicitly empty role matrix renders with no permissions", $permissionManager->getRolePermissions('manager') === []);
+    $expenseManagerOnly = $permissionManager->saveRolePermissions('manager', ['reports' => ['manage_expenses']]);
+    it("Expense manager permission does not imply CSV export access", ($expenseManagerOnly['success'] ?? false) === true && $permissionManager->hasPermission('manager', 'reports', 'manage_expenses') && !$permissionManager->hasPermission('manager', 'reports', 'export'));
+    $expenseManagerAndExport = $permissionManager->saveRolePermissions('manager', ['reports' => ['manage_expenses', 'export']]);
+    it("Expense export permission is granted independently in the role matrix", ($expenseManagerAndExport['success'] ?? false) === true && $permissionManager->hasPermission('manager', 'reports', 'manage_expenses') && $permissionManager->hasPermission('manager', 'reports', 'export'));
     $badMatrix = $permissionManager->saveRolePermissions('manager', ['unknown_module' => ['view']]);
     it("Unsupported module grants are rejected", ($badMatrix['success'] ?? true) === false);
     $superMatrix = $permissionManager->saveRolePermissions('super_admin', []);
@@ -713,10 +718,13 @@ $paymentsReconciliationSource = file_get_contents(dirname(__DIR__) . '/admin/pay
 it('Payment ledger and reconciliation downloads require payments export permission', str_contains($adminGuardSource, "'payments/index.php', 'payments/reconciliation.php'") && str_contains($paymentsIndexSource, "\$_GET['export'] ?? ''") && str_contains($paymentsReconciliationSource, "\$_GET['export'] ?? ''"));
 $gstReportSource = file_get_contents(dirname(__DIR__) . '/admin/reports/gst.php');
 it('Recorded GST CSV download requires reports export permission and formula-safe cells', str_contains($adminGuardSource, "\$relativePath === 'reports/gst.php'") && str_contains($adminGuardSource, "\$_GET['download'] ?? ''") && str_contains($gstReportSource, "(?:[\\t\\r]|[\\s\\x00-\\x1F]*[=+@-])"));
+$revenueReportSource = (string)file_get_contents(dirname(__DIR__) . '/admin/reports/revenue.php');
+it('Revenue P&L downloads require the separate reports export permission', str_contains($adminGuardSource, "\$relativePath === 'reports/revenue.php'") && str_contains($adminGuardSource, "['pnl', 'csv', 'excel']") && str_contains($adminGuardSource, "\$pageAction = 'export';") && str_contains($revenueReportSource, "\$_GET['download']") && str_contains($revenueReportSource, "ReportManager::exportToCsv('revenue', \$range)"));
 $expenseLedgerPageSource = (string)file_get_contents(dirname(__DIR__) . '/admin/reports/expenses.php');
 $expenseRetrySource = (string)file_get_contents(dirname(__DIR__) . '/admin/reports/assets/js/expense-idempotency.js');
 $expenseApiSource = (string)file_get_contents(dirname(__DIR__) . '/api/expenses.php');
 it('Operating expense page requires a report admin guard and the dedicated manage permission', str_contains($expenseLedgerPageSource, 'require_once $__dtg;') && str_contains($expenseLedgerPageSource, "checkCurrentPermission('reports', 'manage_expenses')"));
+it('Operating expense CSV control is hidden unless the separate reports export grant is present', str_contains($expenseLedgerPageSource, "\$canExport = AdminSecurityManager::checkCurrentPermission('reports', 'export');") && str_contains($expenseLedgerPageSource, '<?php if ($canExport): ?>') && str_contains($expenseLedgerPageSource, 'Export filtered CSV'));
 it('Operating expense writes require report permission, CSRF, bounded JSON, and explicit expense actions', str_contains($expenseApiSource, "dt_api_require_admin('manage expenses', 'reports')") && str_contains($expenseApiSource, 'dt_api_require_csrf(') && str_contains($expenseApiSource, "['create', 'reverse']") && str_contains($expenseApiSource, 'request_too_large') && str_contains($expenseApiSource, 'invalid_json'));
 it('Operating expense UI persists hashed retry identity across reloads and fails closed when session storage is unavailable', str_contains($expenseLedgerPageSource, '$rupeeSvg') && !str_contains($expenseLedgerPageSource, '₹') && str_contains($expenseLedgerPageSource, '/admin/reports/assets/js/expense-idempotency.js') && str_contains($expenseRetrySource, 'sessionStorage') && str_contains($expenseRetrySource, 'requestFingerprint') && str_contains($expenseRetrySource, 'No expense request was sent.'));
 $reportsIndexSource = (string)file_get_contents(dirname(__DIR__) . '/admin/reports/index.php');
