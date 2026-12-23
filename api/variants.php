@@ -246,6 +246,9 @@ try {
             default => 'edit product variants',
         };
         dt_api_require_admin($permissionIntent);
+        if ($variantStockChangeRequested) {
+            dt_api_require_module_permission('inventory', 'adjust_stock', 'change product variant stock');
+        }
         dt_api_require_csrf();
         $pdo = Database::getConnection();
 

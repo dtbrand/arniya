@@ -514,22 +514,38 @@ run_test("Sec55.3a2d: Creating a brand cannot upsert and overwrite an existing s
         && !str_contains($brandApi, 'ON DUPLICATE KEY UPDATE');
 });
 
-run_test("Sec55.3a3: Return lifecycle decisions consistently require approval permission", function() {
+run_test("Sec55.3a3: Every actual return lifecycle intent requires approval permission", function() {
     $originalMethod = $_SERVER['REQUEST_METHOD'] ?? null;
+    $originalGet = $_GET ?? [];
+    $originalPost = $_POST ?? [];
     $_SERVER['REQUEST_METHOD'] = 'POST';
-    $intents = [
-        'reject return request',
-        'schedule return pickup',
-        'record return receipt',
-        'complete return inspection'
+    $_GET = [];
+    $_POST = [];
+    $expectedIntents = [
+        'approve' => 'approve return request',
+        'reject' => 'reject return request',
+        'schedule_pickup' => 'schedule return pickup',
+        'mark_received' => 'record return receipt',
+        'mark_inspected' => 'complete return inspection',
     ];
-    foreach ($intents as $intent) {
+    $source = (string)file_get_contents(__DIR__ . '/../api/returns.php');
+    foreach ($expectedIntents as $action => $intent) {
+        if (!str_contains($source, "'{$action}' => '{$intent}'")) {
+            if ($originalMethod === null) unset($_SERVER['REQUEST_METHOD']); else $_SERVER['REQUEST_METHOD'] = $originalMethod;
+            $_GET = $originalGet;
+            $_POST = $originalPost;
+            return false;
+        }
         if (dt_api_permission_action_for_module('orders', $intent) !== 'approve') {
             if ($originalMethod === null) unset($_SERVER['REQUEST_METHOD']); else $_SERVER['REQUEST_METHOD'] = $originalMethod;
+            $_GET = $originalGet;
+            $_POST = $originalPost;
             return false;
         }
     }
     if ($originalMethod === null) unset($_SERVER['REQUEST_METHOD']); else $_SERVER['REQUEST_METHOD'] = $originalMethod;
+    $_GET = $originalGet;
+    $_POST = $originalPost;
     return true;
 });
 
@@ -2508,7 +2524,10 @@ run_test("Sec55.4r26: Internal customer notes commit with metadata-only audit ev
     if ($createStart === false || $deleteStart === false) return false;
     $create = substr($api, $createStart, $deleteStart - $createStart);
     $delete = substr($api, $deleteStart);
-    return str_contains($api, "dt_api_require_admin('read or write customer notes')")
+    return str_contains($api, "'GET' => 'view customer notes'")
+        && str_contains($api, "'DELETE' => 'delete customer notes'")
+        && str_contains($api, "default => 'edit customer notes'")
+        && str_contains($api, 'dt_api_require_admin($notePermissionIntent)')
         && str_contains($api, 'dt_api_require_csrf()')
         && str_contains($api, 'function dt_notes_record_audit(')
         && str_contains($create, 'Audit storage is unavailable; the note was not saved.')
@@ -2520,6 +2539,22 @@ run_test("Sec55.4r26: Internal customer notes commit with metadata-only audit ev
         && str_contains($delete, '$stmt->rowCount() !== 1')
         && str_contains($api, 'Note content was excluded from the audit record.')
         && str_contains($api, 'function_exists(\'mb_strlen\')');
+});
+
+run_test("Sec55.4r26a: Customer note deletion requires delete permission, not customer edit", function() {
+    $session = [
+        'admin_logged_in' => true,
+        'admin_user' => ['id' => 2, 'role' => 'admin'],
+        'csrf_token' => 'customer-note-delete-csrf',
+    ];
+    $schema = [
+        "INSERT INTO admin_role_permissions (role_slug,module,action) VALUES ('admin','customers','view'),('admin','customers','edit')",
+    ];
+    $response = invoke_endpoint('api/customer_notes.php', $session, ['id' => '1'], [], [
+        'REQUEST_METHOD' => 'DELETE',
+        'HTTP_X_CSRF_TOKEN' => 'customer-note-delete-csrf',
+    ], $schema);
+    return $response['status'] === 403 && ($response['json']['error'] ?? '') === 'forbidden';
 });
 
 run_test("Sec55.4r27: Customer notes reject malformed IDs, text, flags, and methods", function() {
@@ -6896,6 +6931,36 @@ run_test("Sec61.3b: Variant stock writes require retry-safe request keys", funct
         && $matrix['status'] === 400 && ($matrix['json']['error'] ?? '') === 'idempotency_key_required'
         && $bulk['status'] === 400 && ($bulk['json']['error'] ?? '') === 'idempotency_key_required'
         && $malformed['status'] === 400 && ($malformed['json']['error'] ?? '') === 'invalid_idempotency_key';
+});
+
+run_test("Sec61.3e: Variant stock changes require the separate inventory adjustment grant", function() {
+    $catalogStaff = [
+        'admin_logged_in' => true,
+        'admin_user' => ['id' => 3, 'name' => 'Test Catalog', 'role' => 'catalog_staff'],
+        'csrf_token' => 'variant-stock-permission-csrf',
+    ];
+    $requestKey = str_repeat('a', 64);
+    $csrf = 'variant-stock-permission-csrf';
+    $create = invoke_endpoint('api/variants.php', $catalogStaff, [], [
+        'action' => 'create', 'product_id' => 1, 'sku' => 'VARIANT-RBAC-1', 'stock_qty' => 3,
+        'idempotency_key' => $requestKey, 'csrf_token' => $csrf,
+    ]);
+    $save = invoke_endpoint('api/variants.php', $catalogStaff, [], [
+        'action' => 'save', 'id' => 1, 'product_id' => 1, 'stock_qty' => 3,
+        'idempotency_key' => $requestKey, 'csrf_token' => $csrf,
+    ]);
+    $matrix = invoke_endpoint('api/variants.php', $catalogStaff, [], [
+        'action' => 'generate_matrix', 'product_id' => 1, 'color_ids' => [], 'size_ids' => [],
+        'base_stock' => 3, 'idempotency_key' => $requestKey, 'csrf_token' => $csrf,
+    ]);
+    $bulk = invoke_endpoint('api/variants.php', $catalogStaff, [], [
+        'action' => 'bulk_update', 'variants' => [['id' => 1, 'stock_qty' => 3]],
+        'idempotency_key' => $requestKey, 'csrf_token' => $csrf,
+    ]);
+    foreach ([$create, $save, $matrix, $bulk] as $response) {
+        if ($response['status'] !== 403 || ($response['json']['error'] ?? '') !== 'forbidden') return false;
+    }
+    return true;
 });
 
 run_test("Sec61.3c: Variant edits preserve saved stock when stock_qty is omitted", function() {

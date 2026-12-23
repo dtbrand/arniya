@@ -2,18 +2,21 @@
 
 **Updated:** 2026-12-23 (Asia/Kolkata)  
 **Branch:** `main`  
-**Starting revision for this pass:** `ce68f87904004119b49783ae78ecfa94ceb5a260`
+**Starting revision for this pass:** `8a7c2b68d307b8d4975951afffde11f36255b407`
 
 This is the working progress record for the V8 project audit supplied on 2026-12-23. The supplied mirror describes a repository snapshot from 2026-12-18, so its findings are treated as leads and rechecked against the current source before being called open or fixed.
 
 ## Completed in this pass
 
-| Area                     | Change                                                                                                                                                                                                  | Evidence                                           |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| WhatsApp link generation | Bounded link type, UTF-8 text fields, and INR amount input; order links require a valid order number. Decimal amounts keep paise instead of rounding to whole rupees.                                   | `api/whatsapp.php`; regression `Sec55.3b2`         |
-| Admin permissions        | `archive products` and `restore product` now resolve to dedicated RBAC actions instead of falling through to `edit`; delete intent still takes precedence.                                              | `api/_guard.php`; regression `Sec55.3a2e`          |
-| API security             | Added malformed type, oversized text, fractional-paise, missing order number, and valid decimal amount cases.                                                                                           | `tests/test_unit_api_security_headers_uploads.php` |
-| Quality checks           | Current pass: API security 421/421; PHPUnit 315 tests / 2,002 assertions; PHP lint 690 files / 0 errors; PHPStan on `api/_guard.php`: pass. Previous pass: WhatsApp API 12/12 and WhatsApp suite 49/49. | Commands run on this working tree with PHP 8.5.13  |
+| Area                     | Change                                                                                                                                                                                              | Evidence                                           |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| WhatsApp link generation | Bounded link type, UTF-8 text fields, and INR amount input; order links require a valid order number. Decimal amounts keep paise instead of rounding to whole rupees.                               | `api/whatsapp.php`; regression `Sec55.3b2`         |
+| Admin permissions        | `archive products` and `restore product` now resolve to dedicated RBAC actions instead of falling through to `edit`; delete intent still takes precedence.                                          | `api/_guard.php`; regression `Sec55.3a2e`          |
+| Return workflow          | `schedule_pickup` now uses an intent that maps to the `orders.approve` grant, matching the other guarded return lifecycle transitions.                                                              | `api/returns.php`; regression `Sec55.3a3`          |
+| Variant inventory        | Variant create, save, matrix generation, and bulk updates that change stock now also require the separate `inventory.adjust_stock` grant. Catalog edit access alone cannot change inventory counts. | `api/variants.php`; regression `Sec61.3e`          |
+| Customer notes           | Read, create, and delete intents now map to separate customer grants; `customers.edit` no longer authorizes DELETE on private internal notes.                                                       | `api/customer_notes.php`; regression `Sec55.4r26a` |
+| API security             | Coverage checks return lifecycle intents and denies unauthorized variant-stock and customer-note mutations before they reach storage.                                                               | `tests/test_unit_api_security_headers_uploads.php` |
+| Quality checks           | API security 423/423; admin security 1,320/1,320; PHPUnit 315 tests / 2,002 assertions; PHP lint 690/690; PHPStan on changed APIs: pass with a 512 MB CLI limit.                                    | Commands run on this working tree with PHP 8.5.13  |
 
 Earlier commits already on `main` include trade KYC/role enforcement and coupon preview identity binding (`ca06476b`, `cef5e6d1`, `5c5d2568`). Their existence is recorded from Git history; this pass did not re-run every earlier test group.
 
@@ -23,6 +26,7 @@ Earlier commits already on `main` include trade KYC/role enforcement and coupon 
 - WhatsApp outbound dispatch and provider health remain explicitly unavailable. APIs return a failure and state that no message was sent; this is an integration dependency, not a verified live connector.
 - Hostinger deployment is blocked because the required FTP target and confirmation variables are not configured in this environment. No production upload was attempted.
 - The system `composer` executable fails Phar signature verification in this Termux environment. Project-installed `vendor/bin/phpunit` and `vendor/bin/phpstan` ran successfully; this is an environment tooling issue, not a project Composer validation result.
+- The system PHPStan default memory limit (128 MB) was insufficient for the two-file analysis; rerunning with `--memory-limit=512M` completed without findings.
 
 ## Next work queue
 

@@ -34,7 +34,12 @@ require_once __DIR__ . '/_guard.php';
 use DTBrand\Database;
 use DTBrand\AuditManager;
 
-dt_api_require_admin('read or write customer notes');
+$notePermissionIntent = match ($method) {
+    'GET' => 'view customer notes',
+    'DELETE' => 'delete customer notes',
+    default => 'edit customer notes',
+};
+dt_api_require_admin($notePermissionIntent);
 if ($method !== 'GET') {
     dt_api_require_csrf();
 }

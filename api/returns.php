@@ -183,7 +183,7 @@ if (!isset($actionMap[$action])) {
 $adminIntent = [
     'approve' => 'approve return request',
     'reject' => 'reject return request',
-    'schedule_pickup' => 'record external return pickup reference',
+    'schedule_pickup' => 'schedule return pickup',
     'mark_received' => 'record return receipt',
     'mark_inspected' => 'complete return inspection'
 ][$action];
