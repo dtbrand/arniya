@@ -64,6 +64,16 @@ try {
     $isAdmin = dt_api_is_admin();
     $authUserId = (int)($currentUser['id'] ?? 0);
 
+    // Customer-account wishlist access is an admin customer-data operation.
+    // The storefront endpoint is intentionally public for guest/self access,
+    // so require the matching customer permission explicitly when an admin
+    // targets a registered account. Reads need customers.view; writes need
+    // customers.edit. This keeps concierge access while honoring staff RBAC.
+    if ($isAdmin && $requestedCustomerId > 0) {
+        $adminIntent = $action === 'view' ? 'view customer wishlist' : 'edit customer wishlist';
+        dt_api_require_admin($adminIntent, 'customers');
+    }
+
     // ── IDOR GUARD (Section 45: A user must never access another user's wishlist by changing an ID) ──
     if (!WishlistManager::validateAccess($requestedCustomerId, $currentUser, $isAdmin)) {
         http_response_code(403);

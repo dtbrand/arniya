@@ -80,7 +80,7 @@ if (!function_exists('dt_api_require_admin')) {
         $path = preg_replace('~^.*?/api/~', '', $path) ?? '';
         $path = strtolower(trim($path, '/'));
         $routes = [
-            'admin_security.php' => 'users', 'users.php' => 'users',
+            'admin_security.php' => 'users', 'users.php' => 'users', 'download_product_media.php' => 'products',
             'products.php' => 'products', 'products/index.php' => 'products', 'products/import.php' => 'products', 'products/export.php' => 'products', 'pricing.php' => 'products',
             'attributes.php' => 'products', 'brands.php' => 'products', 'categories.php' => 'products', 'categories/index.php' => 'products',
             'variants.php' => 'products', 'upload.php' => 'products', 'media/index.php' => 'products', 'media/delete.php' => 'products',

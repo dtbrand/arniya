@@ -153,6 +153,11 @@ try {
         if ($action === 'my_orders') {
             $currentUser = Auth::getCurrentUser();
             $isAdmin = dt_api_is_admin();
+            if ($isAdmin) {
+                // Admin customer lookups expose full order records and legacy
+                // phone matches; require the normal order read grant first.
+                dt_api_require_admin('view customer order history', 'orders');
+            }
             if (!$isAdmin && !empty($currentUser['id'])) {
                 $activeCustomer = dt_api_get_active_customer($currentUser);
                 if ($activeCustomer === null) {
@@ -225,6 +230,9 @@ try {
 
             $currentUser = Auth::getCurrentUser();
             $isAdmin = dt_api_is_admin();
+            if ($isAdmin) {
+                dt_api_require_admin('view order details', 'orders');
+            }
             if (!$isAdmin && !empty($currentUser['id'])) {
                 $activeCustomer = dt_api_get_active_customer($currentUser);
                 if ($activeCustomer === null) {

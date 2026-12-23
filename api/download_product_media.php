@@ -47,6 +47,11 @@ try {
     \DTBrand\Auth::initSession();
     $downloadUser = \DTBrand\Auth::getCurrentUser();
     $downloadIsAdmin = dt_api_is_admin();
+    if ($downloadIsAdmin) {
+        // This endpoint can return draft product metadata, so admin access is
+        // governed by the products export grant instead of the session marker.
+        dt_api_require_admin('export product media', 'products');
+    }
     $downloadRole = $downloadIsAdmin ? 'admin' : dt_api_resolve_customer_role($downloadUser);
     if ($downloadRole === 'retail') $downloadRole = 'customer';
 

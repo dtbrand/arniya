@@ -3617,6 +3617,34 @@ run_test("Sec55.4x1d: Admin wishlist views never import the administrator sessio
         && (int)($response['inspect'][0]['saved_count'] ?? -1) === 0;
 });
 
+run_test("Sec55.4x1f: Admin customer wishlist access honors view and edit permissions", function() {
+    $support = [
+        'admin_logged_in' => true,
+        'admin_user' => ['id' => 5, 'role' => 'support_staff'],
+        'csrf_token' => 'wishlist-admin-csrf',
+    ];
+    $setup = [
+        "CREATE TABLE products (id INTEGER PRIMARY KEY, sku TEXT, title TEXT, slug TEXT, category_id INTEGER DEFAULT 0, category_name TEXT DEFAULT '', mrp REAL DEFAULT 0, retail_price REAL DEFAULT 0, wholesale_price REAL DEFAULT 0, reseller_price REAL DEFAULT 0, stock_qty INTEGER DEFAULT 3, primary_image TEXT DEFAULT '', status TEXT DEFAULT 'in_stock', selling_type TEXT DEFAULT 'single_piece')",
+        "INSERT INTO products (id, sku, title, slug, mrp, retail_price, stock_qty, status) VALUES (1, 'WISH-RBAC-1', 'Wishlist RBAC Product', 'wishlist-rbac-product', 1000, 800, 3, 'in_stock')",
+        'CREATE TABLE product_media (id INTEGER PRIMARY KEY, product_id INTEGER, image_url TEXT, is_primary INTEGER DEFAULT 0, sort_order INTEGER DEFAULT 0)',
+        'CREATE TABLE product_variants (id INTEGER PRIMARY KEY, product_id INTEGER, sku TEXT, color_name TEXT, size_name TEXT, stock_qty INTEGER DEFAULT 0, status TEXT DEFAULT \'active\')',
+        'CREATE TABLE reviews (id INTEGER PRIMARY KEY, product_id INTEGER, status TEXT, rating INTEGER)',
+        'CREATE TABLE wishlist_items (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL, product_id INTEGER NOT NULL, variant_id INTEGER NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP)',
+        'INSERT INTO wishlist_items (customer_id, product_id) VALUES (5, 1)',
+    ];
+    $view = invoke_endpoint('api/wishlist.php', $support, ['action' => 'view', 'customer_id' => '5'], [], [], $setup);
+    $edit = invoke_endpoint('api/wishlist.php', $support, [], [
+        'action' => 'clear', 'customer_id' => '5', 'csrf_token' => 'wishlist-admin-csrf',
+    ], ['REQUEST_METHOD' => 'POST'], $setup, 'SELECT COUNT(*) AS saved_count FROM wishlist_items WHERE customer_id = 5');
+
+    return $view['status'] === 200
+        && ($view['json']['success'] ?? false) === true
+        && (int)($view['json']['count'] ?? 0) === 1
+        && $edit['status'] === 403
+        && ($edit['json']['error'] ?? '') === 'forbidden'
+        && (int)($edit['inspect'][0]['saved_count'] ?? -1) === 1;
+});
+
 run_test("Sec55.4x1e: Wishlist writes reject stale-page account ownership", function() {
     $api = (string)file_get_contents(__DIR__ . '/../api/wishlist.php');
     $session = ['user' => ['id' => 2, 'name' => 'Retail Test', 'type' => 'retail'], 'csrf_token' => 'test-csrf'];
@@ -5026,6 +5054,28 @@ run_test("Sec55.4z7: API privileged shortcuts require a persisted admin session"
     }
     $upiStatus = (string)file_get_contents(__DIR__ . '/../api/payments/upi_status.php');
     return str_contains($upiStatus, 'PhoneNumber::ownershipKey') && !str_contains($upiStatus, 'substr($digits, -10)');
+});
+run_test("Sec55.4z7a: Restricted admins cannot read customer orders or draft product media without module grants", function() {
+    $unprivilegedStaff = ['admin_logged_in' => true, 'admin_user' => ['id' => 4, 'role' => 'staff']];
+    $myOrders = invoke_endpoint('api/orders.php', $unprivilegedStaff, ['action' => 'my_orders', 'customer_id' => '5']);
+    $orderDetails = invoke_endpoint('api/orders.php', $unprivilegedStaff, ['action' => 'details', 'order_id' => 'ORDER-RESTRICTED-1']);
+    $mediaJson = invoke_endpoint('api/download_product_media.php', $unprivilegedStaff, ['mode' => 'json', 'id' => '1']);
+    $mediaZip = invoke_endpoint('api/download_product_media.php', $unprivilegedStaff, ['mode' => 'zip', 'id' => '1']);
+    $ordersViewer = ['admin_logged_in' => true, 'admin_user' => ['id' => 5, 'role' => 'support_staff']];
+    $catalogExporter = ['admin_logged_in' => true, 'admin_user' => ['id' => 3, 'role' => 'catalog_staff']];
+    $authorizedOrderLookup = invoke_endpoint('api/orders.php', $ordersViewer, ['action' => 'details', 'order_id' => 'ORDER-RESTRICTED-1']);
+    $authorizedMediaLookup = invoke_endpoint('api/download_product_media.php', $catalogExporter, ['mode' => 'json', 'id' => '1']);
+    $mediaSource = (string)file_get_contents(__DIR__ . '/../api/download_product_media.php');
+    $guardSource = (string)file_get_contents(__DIR__ . '/../api/_guard.php');
+
+    return $myOrders['status'] === 403 && ($myOrders['json']['error'] ?? '') === 'forbidden'
+        && $orderDetails['status'] === 403 && ($orderDetails['json']['error'] ?? '') === 'forbidden'
+        && $mediaJson['status'] === 403 && ($mediaJson['json']['error'] ?? '') === 'forbidden'
+        && $mediaZip['status'] === 403 && ($mediaZip['json']['error'] ?? '') === 'forbidden'
+        && $authorizedOrderLookup['status'] === 404
+        && $authorizedMediaLookup['status'] === 404
+        && str_contains($mediaSource, "dt_api_require_admin('export product media', 'products')")
+        && str_contains($guardSource, "'download_product_media.php' => 'products'");
 });
 run_test("Sec55.4z8: UPI status polling rejects malformed and oversized order numbers", function() {
     $malformed = invoke_endpoint('api/payments/upi_status.php', null, ['order_number' => ['ORDER-1']]);
