@@ -624,7 +624,7 @@ try {
         echo json_encode([
             'success' => true,
             'kyc_status' => $cust['kyc_status'] ?? 'unverified',
-            'is_verified' => (($cust['kyc_status'] ?? '') === 'verified' || ($cust['status'] ?? '') === 'active'),
+            'is_verified' => (($cust['kyc_status'] ?? '') === 'verified'),
             'tier' => $cust['tier'] ?? null
         ]);
         exit;

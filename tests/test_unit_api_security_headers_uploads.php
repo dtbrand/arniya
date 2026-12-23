@@ -4339,7 +4339,7 @@ run_test("Sec55.4z4b1: Retailer KYC validates phone, requires persistent storage
             gst_verified INTEGER, pan TEXT, status TEXT, created_at TEXT, kyc_status TEXT
         )",
         "INSERT INTO customers VALUES (99, 'Private KYC Name', NULL, '" . $statusPhoneNumber . "', NULL, 'retailer', NULL, NULL,
-            'KYC Pending', 0, 0, 0, 0, 0, NULL, 0, NULL, 'pending', CURRENT_TIMESTAMP, 'pending')",
+            'KYC Pending', 0, 0, 0, 0, 0, NULL, 0, NULL, 'active', CURRENT_TIMESTAMP, 'pending')",
     ]);
     $statusInvalidPhone = invoke_endpoint('api/retailer.php', null, [
         'action' => 'check_status', 'phone' => '123',
@@ -4375,6 +4375,7 @@ run_test("Sec55.4z4b1: Retailer KYC validates phone, requires persistent storage
         && $statusPhone['status'] === 200
         && ($statusPhone['json']['success'] ?? false) === true
         && ($statusPhone['json']['kyc_status'] ?? '') === 'pending'
+        && ($statusPhone['json']['is_verified'] ?? true) === false
         && !isset($statusPhone['json']['customer'], $statusPhone['json']['name'], $statusPhone['json']['phone'])
         && $kycThrottlePassed
         && $applicationThrottlePassed;

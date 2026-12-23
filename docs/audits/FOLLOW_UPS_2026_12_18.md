@@ -1320,3 +1320,9 @@
 - The public retailer KYC submission endpoint had CSRF protection and input validation but no request throttling. Valid submissions now use the shared fail-closed limiter with 30 requests per client IP and 5 per normalized phone in a 15-minute window. Input validation runs before consuming a rate-limit slot.
 - Added a regression that verifies five requests reach the unavailable-storage response and the sixth is rejected with `429 rate_limited`; existing canonical-phone save and KYC status checks remain covered.
 - Validation: API Security suite (406/406), changed-file PHP syntax, and `git diff --check`; all KYC API test data was synthetic.
+
+## 541. Derive retailer verification only from KYC approval
+
+- The public KYC status response treated any active customer account as KYC verified. An active retail account whose retailer application was pending could therefore receive contradictory `kyc_status: pending` and `is_verified: true` values.
+- `is_verified` now becomes true only for the explicit `kyc_status: verified` state. Added a regression for an active account with pending KYC.
+- Validation: API Security suite (406/406), changed-file PHP syntax, and `git diff --check`; only synthetic customer data was used.
