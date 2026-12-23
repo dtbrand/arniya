@@ -4308,12 +4308,14 @@ run_test("Sec55.4z4b1: Retailer KYC validates phone, requires persistent storage
         true
     );
 
+    $statusPhoneNumber = '9' . str_pad((string)random_int(0, 999999999), 9, '0', STR_PAD_LEFT);
+    $statusIp = '198.51.100.' . random_int(1, 254);
     $statusUnavailable = invoke_endpoint('api/retailer.php', null, [
-        'action' => 'check_status', 'phone' => '+91 98765 43210',
-    ], [], [], [], null, true);
+        'action' => 'check_status', 'phone' => '+91 ' . $statusPhoneNumber,
+    ], [], ['REMOTE_ADDR' => $statusIp], [], null, true);
     $statusPhone = invoke_endpoint('api/retailer.php', null, [
-        'action' => 'check_status', 'phone' => '+91 98765 43210',
-    ], [], [], [
+        'action' => 'check_status', 'phone' => '+91 ' . $statusPhoneNumber,
+    ], [], ['REMOTE_ADDR' => $statusIp], [
         'DROP TABLE customers',
         "CREATE TABLE customers (
             id INTEGER PRIMARY KEY, name TEXT, business_name TEXT, phone TEXT, email TEXT, type TEXT,
@@ -4321,12 +4323,24 @@ run_test("Sec55.4z4b1: Retailer KYC validates phone, requires persistent storage
             total_orders INTEGER, lifetime_spend NUMERIC, commission_rate NUMERIC, gstin TEXT,
             gst_verified INTEGER, pan TEXT, status TEXT, created_at TEXT, kyc_status TEXT
         )",
-        "INSERT INTO customers VALUES (99, 'Private KYC Name', NULL, '9876543210', NULL, 'retailer', NULL, NULL,
+        "INSERT INTO customers VALUES (99, 'Private KYC Name', NULL, '" . $statusPhoneNumber . "', NULL, 'retailer', NULL, NULL,
             'KYC Pending', 0, 0, 0, 0, 0, NULL, 0, NULL, 'pending', CURRENT_TIMESTAMP, 'pending')",
     ]);
     $statusInvalidPhone = invoke_endpoint('api/retailer.php', null, [
         'action' => 'check_status', 'phone' => '123',
     ]);
+    $throttlePhone = '8' . str_pad((string)random_int(0, 999999999), 9, '0', STR_PAD_LEFT);
+    $throttleIp = '192.0.2.' . random_int(1, 254);
+    $throttleResponses = [];
+    for ($attempt = 0; $attempt < 6; $attempt++) {
+        $throttleResponses[] = invoke_endpoint('api/retailer.php', null, [
+            'action' => 'check_status', 'phone' => $throttlePhone,
+        ], [], ['REMOTE_ADDR' => $throttleIp], [], null, true);
+    }
+    $kycThrottlePassed = count($throttleResponses) === 6
+        && count(array_filter(array_slice($throttleResponses, 0, 5), static fn(array $response): bool => $response['status'] === 503)) === 5
+        && $throttleResponses[5]['status'] === 429
+        && ($throttleResponses[5]['json']['error'] ?? '') === 'rate_limited';
 
     $checks = $invalidPhone['status'] === 400
         && ($invalidPhone['json']['error'] ?? '') === 'invalid_phone'
@@ -4346,7 +4360,8 @@ run_test("Sec55.4z4b1: Retailer KYC validates phone, requires persistent storage
         && $statusPhone['status'] === 200
         && ($statusPhone['json']['success'] ?? false) === true
         && ($statusPhone['json']['kyc_status'] ?? '') === 'pending'
-        && !isset($statusPhone['json']['customer'], $statusPhone['json']['name'], $statusPhone['json']['phone']);
+        && !isset($statusPhone['json']['customer'], $statusPhone['json']['name'], $statusPhone['json']['phone'])
+        && $kycThrottlePassed;
     if (!$checks) {
         throw new \RuntimeException(json_encode([
             'invalid_phone' => [$invalidPhone['status'], $invalidPhone['json']],
@@ -4356,6 +4371,7 @@ run_test("Sec55.4z4b1: Retailer KYC validates phone, requires persistent storage
             'status_unavailable' => [$statusUnavailable['status'], $statusUnavailable['json']],
             'status_invalid_phone' => [$statusInvalidPhone['status'], $statusInvalidPhone['json']],
             'status_lookup' => [$statusPhone['status'], $statusPhone['json']],
+            'status_throttle' => array_map(static fn(array $response): array => [$response['status'], $response['json']['error'] ?? null], $throttleResponses),
         ], JSON_UNESCAPED_SLASHES) ?: 'Retailer KYC outcome details could not be encoded.');
     }
     return true;

@@ -1308,3 +1308,9 @@
 - Razorpay and Cashfree payment verification previously committed the provider capture in the same transaction as order payment and stock settlement. Inventory or audit failure could roll back the verified capture row after the gateway had already charged the customer. Cashfree webhooks had the same encompassing transaction.
 - Verified capture evidence now commits first; order payment, inventory decrement, and inventory-ledger writing remain a separate atomic settlement. Cashfree webhook retries reuse the one durable capture row. The verification API returns HTTP 202 with an explicit reconciliation state when capture is saved but settlement fails, and checkout does not show order success or clear the cart in that state.
 - Validation: PaymentManager PHPUnit (22 tests/164 assertions), Cashfree webhook integration (8/8, including failed settlement then same-event retry), Payment Admin suite (200/200), changed-file PHP syntax, and `git diff --check`. Provider requests and production payment data were not used.
+
+## 539. Rate-limit public retailer KYC status lookups
+
+- The public retailer KYC status endpoint accepted unlimited valid phone lookups, allowing callers to enumerate whether a phone had a verified or pending trade account. It now limits requests to 30 per client IP and 5 per normalized phone in a 15-minute window. The existing fail-closed limiter returns 503 if its counter storage cannot be checked.
+- Added an endpoint regression covering five allowed checks and a sixth `429 rate_limited` response. The test uses isolated synthetic IP and phone keys so repeated local suite runs do not inherit prior counters.
+- Validation: API Security suite (406/406), changed-file PHP syntax, and `git diff --check`; no live customer records were queried or modified.

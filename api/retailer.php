@@ -19,6 +19,7 @@ require_once __DIR__ . '/../src/Auth.php';
 require_once __DIR__ . '/../src/CustomerManager.php';
 require_once __DIR__ . '/../src/OrderManager.php';
 require_once __DIR__ . '/../src/ProductCatalog.php';
+require_once __DIR__ . '/../src/RateLimiter.php';
 require_once __DIR__ . '/_guard.php';
 require_once __DIR__ . '/_b2b_helpers.php';
 
@@ -599,6 +600,9 @@ try {
             echo json_encode(['success' => false, 'error' => 'invalid_phone', 'message' => 'Enter a valid 10-digit Indian mobile number.']);
             exit;
         }
+        $clientIp = filter_var($_SERVER['REMOTE_ADDR'] ?? '', FILTER_VALIDATE_IP) ?: 'unknown';
+        \RateLimiter::enforce('retailer_kyc_status_ip', $clientIp, 30, 15);
+        \RateLimiter::enforce('retailer_kyc_status_phone', $normalizedPhone, 5, 15);
         if ($pdo === null || Database::isMockMode()) {
             http_response_code(503);
             echo json_encode(['success' => false, 'error' => 'customer_storage_unavailable', 'message' => 'Retailer verification status is temporarily unavailable.']);
