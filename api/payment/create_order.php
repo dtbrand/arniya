@@ -72,6 +72,11 @@ if (!isset($gatewayMethods[$gateway])) {
     exit;
 }
 
+$isAdmin = dt_api_is_admin();
+if ($isAdmin) {
+    dt_api_require_module_permission('payments', 'approve', 'create a customer payment intent');
+}
+
 $db = Database::getConnection();
 if ($db === null || Database::isMockMode()) {
     http_response_code(503);
@@ -96,10 +101,10 @@ if (!$order) {
     exit;
 }
 
-// Only the order owner, its guest checkout session, or an administrator may
-// create a payment intent. Amount and method remain sourced from the saved row.
+// Only the order owner, its guest checkout session, or an admin with the
+// payments.approve grant may create a payment intent. Amount and method remain
+// sourced from the saved row.
 $currentUser = Auth::getCurrentUser();
-$isAdmin = dt_api_is_admin();
 $userId = (int)($currentUser['id'] ?? 0);
 if (!$isAdmin && $userId > 0) {
     $activeCustomer = dt_api_get_active_customer($currentUser);

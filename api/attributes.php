@@ -110,6 +110,10 @@ if ($method !== 'GET') {
     };
     dt_api_require_admin($attributePermissionIntent);
     dt_api_require_csrf();
+} elseif (dt_api_is_admin()) {
+    // Admin reads include inactive taxonomy rows for catalog maintenance, so
+    // use the same products.view grant as product catalog reads.
+    dt_api_require_admin('view product attributes', 'products');
 }
 
 $db = Database::getConnection();

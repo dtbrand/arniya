@@ -42,6 +42,9 @@ if (!is_string($rawOrderNumber)) {
 }
 $orderNumber = trim($rawOrderNumber);
 $isAdmin = dt_api_is_admin();
+if ($isAdmin) {
+    dt_api_require_module_permission('payments', 'view', 'view customer payment status');
+}
 
 if ($orderNumber === '' || strlen($orderNumber) > 100) {
     http_response_code(400);

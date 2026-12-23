@@ -85,6 +85,7 @@ if (!function_exists('dt_api_require_admin')) {
             'attributes.php' => 'products', 'brands.php' => 'products', 'categories.php' => 'products', 'categories/index.php' => 'products',
             'variants.php' => 'products', 'upload.php' => 'products', 'media/index.php' => 'products', 'media/delete.php' => 'products',
             'orders.php' => 'orders', 'orders/index.php' => 'orders', 'returns.php' => 'orders', 'customers.php' => 'customers', 'customers/index.php' => 'customers', 'customer_notes.php' => 'customers',
+            'payment/create_order.php' => 'payments', 'payment/verify.php' => 'payments', 'payments/upi_status.php' => 'payments',
             'customer_addresses.php' => 'customers', 'coupons.php' => 'coupons',
             'shipping.php' => 'shipping', 'shipping/index.php' => 'shipping', 'shipping/test.php' => 'shipping',
             'payments/upi_verify.php' => 'payments', 'reviews.php' => 'reviews',

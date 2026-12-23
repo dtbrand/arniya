@@ -5084,17 +5084,62 @@ run_test("Sec55.4z7b: Admin product detail, listing, and search require products
     $bySku = invoke_endpoint('api/products.php', $unprivilegedStaff, ['sku' => 'DRAFT-1']);
     $list = invoke_endpoint('api/products.php', $unprivilegedStaff, ['limit' => '1']);
     $search = invoke_endpoint('api/search.php', $unprivilegedStaff, ['q' => 'draft']);
+    $attributeSetup = [
+        'CREATE TABLE product_attributes (id INTEGER PRIMARY KEY, name TEXT, slug TEXT, type TEXT, values_json TEXT, status TEXT, created_at TEXT, updated_at TEXT)',
+        "INSERT INTO product_attributes VALUES (1, 'Fabric', 'fabric', 'text', '[]', 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), (2, 'Internal Grade', 'internal-grade', 'text', '[]', 'inactive', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+    ];
+    $attributes = invoke_endpoint('api/attributes.php', $unprivilegedStaff, ['action' => 'list'], [], [], $attributeSetup);
     $authorizedProduct = invoke_endpoint('api/products.php', $catalogViewer, ['id' => '1']);
     $authorizedSearch = invoke_endpoint('api/search.php', $catalogViewer, ['q' => 'draft']);
+    $authorizedAttributes = invoke_endpoint('api/attributes.php', $catalogViewer, ['action' => 'list'], [], [], $attributeSetup);
+    $publicAttributes = invoke_endpoint('api/attributes.php', null, ['action' => 'list'], [], [], $attributeSetup);
     $guard = (string)file_get_contents(__DIR__ . '/../api/_guard.php');
 
     return $byId['status'] === 403 && ($byId['json']['error'] ?? '') === 'forbidden'
         && $bySku['status'] === 403 && ($bySku['json']['error'] ?? '') === 'forbidden'
         && $list['status'] === 403 && ($list['json']['error'] ?? '') === 'forbidden'
         && $search['status'] === 403 && ($search['json']['error'] ?? '') === 'forbidden'
+        && $attributes['status'] === 403 && ($attributes['json']['error'] ?? '') === 'forbidden'
         && $authorizedProduct['status'] === 404
         && $authorizedSearch['status'] === 200
+        && $authorizedAttributes['status'] === 200
+        && (int)($authorizedAttributes['json']['count'] ?? 0) === 2
+        && $publicAttributes['status'] === 200
+        && (int)($publicAttributes['json']['count'] ?? 0) === 1
         && str_contains($guard, "'search.php' => 'products'");
+});
+run_test("Sec55.4z7c: Admin payment status and payment writes require payments grants", function() {
+    $unprivilegedStaff = [
+        'admin_logged_in' => true,
+        'admin_user' => ['id' => 4, 'role' => 'staff'],
+        'csrf_token' => 'restricted-payment-csrf',
+    ];
+    $status = invoke_endpoint('api/payments/upi_status.php', $unprivilegedStaff, ['order_number' => 'ORDER-1']);
+    $create = invoke_endpoint('api/payment/create_order.php', $unprivilegedStaff, [], [
+        'gateway' => 'razorpay', 'order_number' => 'ORDER-1', 'csrf_token' => 'restricted-payment-csrf',
+    ]);
+    $verify = invoke_endpoint('api/payment/verify.php', $unprivilegedStaff, [], [
+        'gateway' => 'razorpay', 'order_number' => 'ORDER-1', 'csrf_token' => 'restricted-payment-csrf',
+    ]);
+    $paymentsAdmin = [
+        'admin_logged_in' => true,
+        'admin_user' => ['id' => 2, 'role' => 'admin'],
+        'csrf_token' => 'payments-admin-csrf',
+    ];
+    $authorizedStatus = invoke_endpoint('api/payments/upi_status.php', $paymentsAdmin, ['order_number' => 'ORDER-1']);
+    $authorizedCreate = invoke_endpoint('api/payment/create_order.php', $paymentsAdmin, [], [
+        'gateway' => 'razorpay', 'order_number' => 'ORDER-1', 'csrf_token' => 'payments-admin-csrf',
+    ]);
+    $authorizedVerify = invoke_endpoint('api/payment/verify.php', $paymentsAdmin, [], [
+        'gateway' => 'razorpay', 'order_number' => 'ORDER-1', 'csrf_token' => 'payments-admin-csrf',
+    ]);
+
+    return $status['status'] === 403 && ($status['json']['error'] ?? '') === 'forbidden'
+        && $create['status'] === 403 && ($create['json']['error'] ?? '') === 'forbidden'
+        && $verify['status'] === 403 && ($verify['json']['error'] ?? '') === 'forbidden'
+        && $authorizedStatus['status'] !== 403
+        && $authorizedCreate['status'] !== 403
+        && $authorizedVerify['status'] !== 403;
 });
 run_test("Sec55.4z8: UPI status polling rejects malformed and oversized order numbers", function() {
     $malformed = invoke_endpoint('api/payments/upi_status.php', null, ['order_number' => ['ORDER-1']]);

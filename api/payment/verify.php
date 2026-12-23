@@ -57,6 +57,11 @@ if (!in_array($gateway, ['razorpay', 'direct_upi', 'cashfree'], true)
     exit;
 }
 
+$isAdmin = dt_api_is_admin();
+if ($isAdmin) {
+    dt_api_require_module_permission('payments', 'approve', 'verify a customer payment');
+}
+
 $db = Database::getConnection();
 if ($db === null || Database::isMockMode()) {
     http_response_code(503);
@@ -80,7 +85,6 @@ if (!$savedOrder) {
 }
 
 $currentUser = Auth::getCurrentUser();
-$isAdmin = dt_api_is_admin();
 $userId = (int)($currentUser['id'] ?? 0);
 if (!$isAdmin && $userId > 0) {
     $activeCustomer = dt_api_get_active_customer($currentUser);
