@@ -566,6 +566,15 @@ if ($method === 'POST') {
                 ]);
                 break;
             }
+            if (!SystemManager::cronJobHasHandler($job)) {
+                http_response_code(400);
+                echo json_encode([
+                    'success' => false,
+                    'error' => 'unsupported_cron_job',
+                    'message' => 'This registered job has no executable handler, so its schedule cannot be changed.',
+                ]);
+                break;
+            }
             $ok = $sm->saveCronSchedule($job, $schedule, $csrfToken, $adminId);
             echo json_encode([
                 'success' => $ok,

@@ -118,7 +118,7 @@ $page_title    = 'Cron Scheduler — DT Brand\'s';
                                 &nbsp;|&nbsp; Last run: <?= htmlspecialchars($lastRun ?? 'Never') ?>
                                 &nbsp;|&nbsp; Next: <?= htmlspecialchars($nextRun ?? '—') ?>
                             </div>
-                            <?php if ($canManageCron): ?>
+                            <?php if ($canManageCron && $hasHandler): ?>
                             <div class="sys-cron-editor" hidden style="margin-top:10px;max-width:420px;">
                                 <label class="sys-field-label" for="<?= $jobId ?>-schedule">Five-field cron schedule</label>
                                 <input class="sys-input sys-cron-schedule-input" id="<?= $jobId ?>-schedule" type="text" maxlength="64" autocomplete="off" spellcheck="false" value="<?= htmlspecialchars((string)($job['schedule'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" aria-describedby="<?= $jobId ?>-help">
@@ -145,10 +145,14 @@ $page_title    = 'Cron Scheduler — DT Brand\'s';
                             <?php endif; ?>
 
                             <?php if ($canManageCron): ?>
+                            <?php if ($hasHandler): ?>
                             <button type="button" class="sys-btn-pale" style="font-size:11px;padding:5px 10px;" aria-expanded="false" onclick="sysCronEdit(this)">
                                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"/></svg>
                                 Edit Schedule
                             </button>
+                            <?php else: ?>
+                            <span class="sys-health-badge warn" title="Schedule editing is unavailable until this job has an executable handler." style="font-size:.65rem;">Schedule unavailable</span>
+                            <?php endif; ?>
 
                             <!-- Enable/Disable Toggle -->
                             <label class="sys-toggle" title="<?= !$hasHandler ? ($enabled ? 'Unsupported job is active; click to pause it.' : 'No executable handler is available, so this job cannot be enabled.') : ($enabled ? 'Click to disable' : 'Click to enable') ?>">

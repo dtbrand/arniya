@@ -41,16 +41,27 @@ final class CronScheduleAdminTest extends TestCase
     public function testValidScheduleIsPersistedWithCalculatedNextRunAndInvalidOrMissingJobsAreRejected(): void
     {
         $manager = SystemManager::getInstance($this->pdo);
+        $this->pdo->exec("INSERT INTO cron_jobs (job_code, schedule, next_run_at) VALUES ('order_timeout_cleanup', '*/30 * * * *', NULL)");
 
-        $this->assertTrue($manager->saveCronSchedule('test_job', '*/15 * * * *'));
-        $saved = $this->pdo->query("SELECT schedule, next_run_at FROM cron_jobs WHERE job_code = 'test_job'")->fetch(\PDO::FETCH_ASSOC);
+        $this->assertTrue($manager->saveCronSchedule('order_timeout_cleanup', '*/15 * * * *'));
+        $saved = $this->pdo->query("SELECT schedule, next_run_at FROM cron_jobs WHERE job_code = 'order_timeout_cleanup'")->fetch(\PDO::FETCH_ASSOC);
         $this->assertSame('*/15 * * * *', $saved['schedule']);
         $this->assertNotEmpty($saved['next_run_at']);
-        $this->assertFalse($manager->saveCronSchedule('test_job', '61 * * * *'));
+        $this->assertFalse($manager->saveCronSchedule('order_timeout_cleanup', '61 * * * *'));
         $this->assertFalse($manager->saveCronSchedule('missing_job', '0 * * * *'));
 
-        $unchanged = $this->pdo->query("SELECT schedule FROM cron_jobs WHERE job_code = 'test_job'")->fetchColumn();
+        $unchanged = $this->pdo->query("SELECT schedule FROM cron_jobs WHERE job_code = 'order_timeout_cleanup'")->fetchColumn();
         $this->assertSame('*/15 * * * *', $unchanged);
+    }
+
+    public function testUnsupportedCronCannotSaveAnInertSchedule(): void
+    {
+        $manager = SystemManager::getInstance($this->pdo);
+
+        $this->assertFalse($manager->saveCronSchedule('test_job', '*/15 * * * *'));
+        $saved = $this->pdo->query("SELECT schedule, next_run_at FROM cron_jobs WHERE job_code = 'test_job'")->fetch(\PDO::FETCH_ASSOC);
+        $this->assertSame('0 * * * *', $saved['schedule']);
+        $this->assertNull($saved['next_run_at']);
     }
 
     public function testUnsupportedCronCannotBeEnabledButCanBePaused(): void

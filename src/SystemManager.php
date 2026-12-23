@@ -3128,7 +3128,8 @@ HTML;
      */
     public function saveCronSchedule(string $job, string $schedule, string $csrfToken = '', ?int $adminId = null): bool
     {
-        if (!$this->databaseAvailable() || !CronSchedule::isValid($schedule)) return false;
+        $job = trim($job);
+        if (!$this->databaseAvailable() || !self::cronJobHasHandler($job) || !CronSchedule::isValid($schedule)) return false;
         try {
             $before = $this->pdo->prepare('SELECT `schedule`, `next_run_at` FROM `cron_jobs` WHERE `job_code` = ? LIMIT 1');
             $before->execute([$job]);

@@ -1317,6 +1317,30 @@ run_test("Sec55.4m5a2: Legacy system settings writes cannot bypass dedicated mod
         && ($read['json']['error'] ?? '') === 'invalid_settings_section';
 });
 
+run_test("Sec55.4m5a3: Cron schedules cannot be saved for jobs without handlers", function() {
+    $csrf = 'system-cron-unhandled-schedule-csrf';
+    $session = [
+        'admin_logged_in' => true,
+        'admin_user' => ['id' => 1, 'role' => 'super_admin'],
+        'csrf_token' => $csrf,
+    ];
+    $schema = [
+        'CREATE TABLE cron_jobs (job_code TEXT PRIMARY KEY, schedule TEXT NOT NULL, next_run_at TEXT NULL)',
+        "INSERT INTO cron_jobs (job_code, schedule, next_run_at) VALUES ('legacy_inventory_sync', '0 * * * *', NULL)",
+    ];
+    $res = invoke_endpoint('api/system.php', $session, [], [
+        'action' => 'cron_save',
+        '_csrf' => $csrf,
+        'job' => 'legacy_inventory_sync',
+        'schedule' => '*/15 * * * *',
+    ], [], $schema, "SELECT schedule, next_run_at FROM cron_jobs WHERE job_code = 'legacy_inventory_sync'");
+    return $res['status'] === 400
+        && ($res['json']['error'] ?? '') === 'unsupported_cron_job'
+        && ($res['inspect'][0]['schedule'] ?? null) === '0 * * * *'
+        && array_key_exists('next_run_at', $res['inspect'][0] ?? [])
+        && $res['inspect'][0]['next_run_at'] === null;
+});
+
 run_test("Sec55.4m5b: Maintenance settings reject malformed ETA values before persistence", function() {
     $csrf = 'maintenance-eta-validation-csrf';
     $session = [

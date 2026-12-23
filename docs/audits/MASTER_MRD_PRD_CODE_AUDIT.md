@@ -2588,3 +2588,10 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - Removed the stale setting read and labeled the log viewer `Automatic retention: off`, with a tooltip that explains logs remain until an administrator flushes them.
 - Added a settings/schema regression so the page cannot present the unenforced legacy value as active.
 - Validation: settings/schema suite (48/48), API security suite, complete PHPUnit suite, PHPStan, changed-file PHP syntax checks, and `git diff --check`.
+
+## 388. Follow-up — block inert schedules for cron jobs without handlers
+
+- Cron toggle and manual-run paths already rejected jobs without executable handlers, but the schedule editor and `saveCronSchedule()` still accepted their schedule changes. Those saved values could never execute.
+- Schedule updates now require an implemented handler in both the SystemManager service and API. The admin page hides the schedule editor for unsupported jobs and labels scheduling unavailable; supported job controls remain available.
+- Added unit, API, and cron-surface regressions proving an unsupported job's schedule and next-run values stay unchanged.
+- Validation: Cron schedule suite, API security suite, complete PHPUnit suite, admin regression suite, PHPStan, changed-file PHP syntax checks, and `git diff --check`.
