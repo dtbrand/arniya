@@ -81,7 +81,7 @@ if (!function_exists('dt_api_require_admin')) {
         $path = strtolower(trim($path, '/'));
         $routes = [
             'admin_security.php' => 'users', 'users.php' => 'users', 'download_product_media.php' => 'products',
-            'products.php' => 'products', 'products/index.php' => 'products', 'products/import.php' => 'products', 'products/export.php' => 'products', 'pricing.php' => 'products',
+            'products.php' => 'products', 'search.php' => 'products', 'products/index.php' => 'products', 'products/import.php' => 'products', 'products/export.php' => 'products', 'pricing.php' => 'products',
             'attributes.php' => 'products', 'brands.php' => 'products', 'categories.php' => 'products', 'categories/index.php' => 'products',
             'variants.php' => 'products', 'upload.php' => 'products', 'media/index.php' => 'products', 'media/delete.php' => 'products',
             'orders.php' => 'orders', 'orders/index.php' => 'orders', 'returns.php' => 'orders', 'customers.php' => 'customers', 'customers/index.php' => 'customers', 'customer_notes.php' => 'customers',

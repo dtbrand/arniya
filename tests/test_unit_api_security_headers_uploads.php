@@ -5077,6 +5077,25 @@ run_test("Sec55.4z7a: Restricted admins cannot read customer orders or draft pro
         && str_contains($mediaSource, "dt_api_require_admin('export product media', 'products')")
         && str_contains($guardSource, "'download_product_media.php' => 'products'");
 });
+run_test("Sec55.4z7b: Admin product detail, listing, and search require products.view", function() {
+    $unprivilegedStaff = ['admin_logged_in' => true, 'admin_user' => ['id' => 4, 'role' => 'staff']];
+    $catalogViewer = ['admin_logged_in' => true, 'admin_user' => ['id' => 3, 'role' => 'catalog_staff']];
+    $byId = invoke_endpoint('api/products.php', $unprivilegedStaff, ['id' => '1']);
+    $bySku = invoke_endpoint('api/products.php', $unprivilegedStaff, ['sku' => 'DRAFT-1']);
+    $list = invoke_endpoint('api/products.php', $unprivilegedStaff, ['limit' => '1']);
+    $search = invoke_endpoint('api/search.php', $unprivilegedStaff, ['q' => 'draft']);
+    $authorizedProduct = invoke_endpoint('api/products.php', $catalogViewer, ['id' => '1']);
+    $authorizedSearch = invoke_endpoint('api/search.php', $catalogViewer, ['q' => 'draft']);
+    $guard = (string)file_get_contents(__DIR__ . '/../api/_guard.php');
+
+    return $byId['status'] === 403 && ($byId['json']['error'] ?? '') === 'forbidden'
+        && $bySku['status'] === 403 && ($bySku['json']['error'] ?? '') === 'forbidden'
+        && $list['status'] === 403 && ($list['json']['error'] ?? '') === 'forbidden'
+        && $search['status'] === 403 && ($search['json']['error'] ?? '') === 'forbidden'
+        && $authorizedProduct['status'] === 404
+        && $authorizedSearch['status'] === 200
+        && str_contains($guard, "'search.php' => 'products'");
+});
 run_test("Sec55.4z8: UPI status polling rejects malformed and oversized order numbers", function() {
     $malformed = invoke_endpoint('api/payments/upi_status.php', null, ['order_number' => ['ORDER-1']]);
     $oversized = invoke_endpoint('api/payments/upi_status.php', null, ['order_number' => str_repeat('A', 101)]);

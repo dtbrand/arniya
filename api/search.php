@@ -45,6 +45,9 @@ $currentUser = Auth::getCurrentUser();
 $userRole = 'guest';
 $isAdmin = dt_api_is_admin();
 if ($isAdmin) {
+    // Admin search is role-enriched and can include draft catalog fields and
+    // wholesale prices, so the admin's products.view grant must be explicit.
+    dt_api_require_admin('view product search results', 'products');
     $userRole = 'admin';
 } elseif ($currentUser) {
     $userRole = dt_api_resolve_customer_role($currentUser);

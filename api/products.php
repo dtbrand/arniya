@@ -74,6 +74,11 @@ try {
     if ($requestedRole === 'retail') { $requestedRole = 'customer'; }
 
     $isAdmin = dt_api_is_admin();
+    if ($isAdmin && strtoupper((string)$method) === 'GET') {
+        // Public catalog reads remain open to shoppers; an admin session can
+        // also reveal drafts and every price tier, so require products.view.
+        dt_api_require_admin('view products', 'products');
+    }
     if ($isAdmin) {
         $userRole = in_array($requestedRole, ['wholesale', 'retailer', 'reseller', 'customer', 'guest'], true) ? $requestedRole : 'admin';
     } elseif ($sessionRole !== 'guest') {
