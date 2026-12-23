@@ -513,54 +513,72 @@ try {
             exit;
         }
 
+        $normalizedPhone = \DTBrand\PhoneNumber::normalizeIndianMobile($phone);
+        if ($normalizedPhone === null) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_phone', 'message' => 'Enter a valid 10-digit Indian mobile number.']);
+            exit;
+        }
+        $phone = $normalizedPhone;
+
         if (!empty($gstin) && !preg_match('/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/', $gstin)) {
             http_response_code(400);
             echo json_encode(['success' => false, 'error' => 'Invalid GSTIN format (e.g. 24AAAAA0000A1Z5)']);
             exit;
         }
 
-        if ($pdo !== null && !Database::isMockMode()) {
-            $existing = CustomerManager::getByPhone($phone);
-            $authUserId = (int)($currentUser['id'] ?? 0);
-            if ($existing && !dt_api_is_admin() && (int)$existing['id'] !== $authUserId) {
-                http_response_code(401);
-                echo json_encode(['success' => false, 'error' => 'This phone is already registered. Please sign in to submit or update KYC details.']);
-                exit;
-            }
-            if ($existing) {
-                $stmt = $pdo->prepare("
-                    UPDATE customers
-                    SET name = ?, email = COALESCE(?, email), gstin = COALESCE(?, gstin), pan = COALESCE(?, pan),
-                        city = COALESCE(?, city), state = COALESCE(?, state), kyc_status = 'pending'
-                    WHERE id = ?
-                ");
-                $stmt->execute([
-                    $name . ($shopName ? " ({$shopName})" : ''),
-                    $email ?: null,
-                    $gstin ?: null,
-                    $pan ?: null,
-                    $city ?: null,
-                    $state ?: null,
-                    (int)$existing['id']
-                ]);
-            } else {
-                $stmt = $pdo->prepare("
-                    INSERT INTO customers
-                    (name, business_name, phone, email, type, city, state, gstin, pan, kyc_status, tier, status, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'B2B Verified Tier 1', 'pending', NOW())
-                ");
-                $stmt->execute([
-                    $name . ($shopName ? " ({$shopName})" : ''),
-                    $shopName ?: null,
-                    $phone,
-                    $email ?: null,
-                    $businessType,
-                    $city,
-                    $state,
-                    $gstin ?: null,
-                    $pan ?: null
-                ]);
-            }
+        if ($pdo === null || Database::isMockMode()) {
+            http_response_code(503);
+            echo json_encode(['success' => false, 'error' => 'customer_storage_unavailable', 'message' => 'The retailer application could not be saved. Try again when customer storage is available.']);
+            exit;
+        }
+
+        $existing = CustomerManager::getByPhone($phone);
+        $lookupStatus = CustomerManager::getLookupStatus();
+        if (!in_array($lookupStatus, ['found', 'not_found'], true)) {
+            http_response_code(503);
+            echo json_encode(['success' => false, 'error' => 'customer_lookup_unavailable', 'message' => 'The retailer application could not be checked against existing customer records. Try again shortly.']);
+            exit;
+        }
+        $authUserId = (int)($currentUser['id'] ?? 0);
+        if ($existing && !dt_api_is_admin() && (int)$existing['id'] !== $authUserId) {
+            http_response_code(401);
+            echo json_encode(['success' => false, 'error' => 'This phone is already registered. Please sign in to submit or update KYC details.']);
+            exit;
+        }
+        if ($existing) {
+            $stmt = $pdo->prepare("
+                UPDATE customers
+                SET name = ?, email = COALESCE(?, email), gstin = COALESCE(?, gstin), pan = COALESCE(?, pan),
+                    city = COALESCE(?, city), state = COALESCE(?, state), kyc_status = 'pending'
+                WHERE id = ?
+            ");
+            $stmt->execute([
+                $name . ($shopName ? " ({$shopName})" : ''),
+                $email ?: null,
+                $gstin ?: null,
+                $pan ?: null,
+                $city ?: null,
+                $state ?: null,
+                (int)$existing['id']
+            ]);
+        } else {
+            $stmt = $pdo->prepare("
+                INSERT INTO customers
+                (name, business_name, phone, email, type, city, state, gstin, pan, kyc_status, tier, status, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'B2B Verified Tier 1', 'pending', NOW())
+            ");
+            $stmt->execute([
+                $name . ($shopName ? " ({$shopName})" : ''),
+                $shopName ?: null,
+                $phone,
+                $email ?: null,
+                $businessType,
+                $city,
+                $state,
+                $gstin ?: null,
+                $pan ?: null
+            ]);
         }
 
         echo json_encode([
@@ -575,12 +593,24 @@ try {
     // ── 5. CHECK KYC STATUS (GET) ──
     if ($action === 'check_status') {
         $phone = trim((string)($data['phone'] ?? ($_GET['phone'] ?? '')));
-        $cust = null;
+        $normalizedPhone = \DTBrand\PhoneNumber::normalizeIndianMobile($phone);
+        if ($normalizedPhone === null) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_phone', 'message' => 'Enter a valid 10-digit Indian mobile number.']);
+            exit;
+        }
+        if ($pdo === null || Database::isMockMode()) {
+            http_response_code(503);
+            echo json_encode(['success' => false, 'error' => 'customer_storage_unavailable', 'message' => 'Retailer verification status is temporarily unavailable.']);
+            exit;
+        }
 
-        if (!empty($phone) && $pdo !== null && !Database::isMockMode()) {
-            $stmt = $pdo->prepare("SELECT id, kyc_status, status, tier FROM customers WHERE phone = ? LIMIT 1");
-            $stmt->execute([$phone]);
-            $cust = $stmt->fetch(\PDO::FETCH_ASSOC);
+        $cust = CustomerManager::getByPhone($normalizedPhone);
+        $lookupStatus = CustomerManager::getLookupStatus();
+        if (!in_array($lookupStatus, ['found', 'not_found'], true)) {
+            http_response_code(503);
+            echo json_encode(['success' => false, 'error' => 'customer_lookup_unavailable', 'message' => 'Retailer verification status could not be confirmed. Try again shortly.']);
+            exit;
         }
 
         echo json_encode([

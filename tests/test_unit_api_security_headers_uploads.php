@@ -4263,6 +4263,103 @@ run_test("Sec55.4z4b: Retailer portal rejects malformed customer selectors and c
         && $phone['status'] === 400
         && ($phone['json']['error'] ?? '') === 'invalid_field';
 });
+run_test("Sec55.4z4b1: Retailer KYC validates phone, requires persistent storage, and saves canonical phone digits", function() {
+    $session = ['csrf_token' => 'retailer-kyc-test-csrf'];
+    $basePost = [
+        'action' => 'apply_kyc',
+        'csrf_token' => 'retailer-kyc-test-csrf',
+        'name' => 'KYC Test Retailer',
+        'phone' => '123',
+    ];
+    $invalidPhone = invoke_endpoint('api/retailer.php', $session, [], $basePost, [], [], null, true);
+
+    $unavailablePost = array_merge($basePost, ['phone' => '+91 98765 43210']);
+    $unavailable = invoke_endpoint('api/retailer.php', $session, [], $unavailablePost, [], [], null, true);
+
+    $failedLookup = invoke_endpoint(
+        'api/retailer.php',
+        $session,
+        [],
+        $unavailablePost,
+        [],
+        [
+            'DROP TABLE customers',
+            'CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, phone TEXT)',
+        ],
+        'SELECT COUNT(*) AS customer_count FROM customers'
+    );
+
+    $customerSchema = "CREATE TABLE customers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, business_name TEXT NULL, phone TEXT NOT NULL UNIQUE,
+        email TEXT NULL, type TEXT NOT NULL, city TEXT NULL, state TEXT NULL, tier TEXT NULL,
+        credit_limit NUMERIC DEFAULT 0, outstanding_balance NUMERIC DEFAULT 0, total_orders INTEGER DEFAULT 0,
+        lifetime_spend NUMERIC DEFAULT 0, commission_rate NUMERIC DEFAULT 0, gstin TEXT NULL, pan TEXT NULL,
+        status TEXT NOT NULL, created_at TEXT NULL, kyc_status TEXT NOT NULL DEFAULT 'unverified'
+    )";
+    $saved = invoke_endpoint(
+        'api/retailer.php',
+        $session,
+        [],
+        $unavailablePost,
+        [],
+        ['DROP TABLE customers', $customerSchema],
+        'SELECT phone FROM customers',
+        false,
+        true
+    );
+
+    $statusUnavailable = invoke_endpoint('api/retailer.php', null, [
+        'action' => 'check_status', 'phone' => '+91 98765 43210',
+    ], [], [], [], null, true);
+    $statusPhone = invoke_endpoint('api/retailer.php', null, [
+        'action' => 'check_status', 'phone' => '+91 98765 43210',
+    ], [], [], [
+        'DROP TABLE customers',
+        "CREATE TABLE customers (
+            id INTEGER PRIMARY KEY, name TEXT, business_name TEXT, phone TEXT, email TEXT, type TEXT,
+            city TEXT, state TEXT, tier TEXT, credit_limit NUMERIC, outstanding_balance NUMERIC,
+            total_orders INTEGER, lifetime_spend NUMERIC, commission_rate NUMERIC, gstin TEXT,
+            gst_verified INTEGER, pan TEXT, status TEXT, created_at TEXT, kyc_status TEXT
+        )",
+        "INSERT INTO customers VALUES (99, 'Private KYC Name', NULL, '9876543210', NULL, 'retailer', NULL, NULL,
+            'KYC Pending', 0, 0, 0, 0, 0, NULL, 0, NULL, 'pending', CURRENT_TIMESTAMP, 'pending')",
+    ]);
+    $statusInvalidPhone = invoke_endpoint('api/retailer.php', null, [
+        'action' => 'check_status', 'phone' => '123',
+    ]);
+
+    $checks = $invalidPhone['status'] === 400
+        && ($invalidPhone['json']['error'] ?? '') === 'invalid_phone'
+        && $unavailable['status'] === 503
+        && ($unavailable['json']['error'] ?? '') === 'customer_storage_unavailable'
+        && $failedLookup['status'] === 503
+        && ($failedLookup['json']['error'] ?? '') === 'customer_lookup_unavailable'
+        && (int)($failedLookup['inspect'][0]['customer_count'] ?? -1) === 0
+        && $saved['status'] === 200
+        && ($saved['json']['success'] ?? false) === true
+        && ($saved['json']['phone'] ?? '') === '9876543210'
+        && ($saved['inspect'][0]['phone'] ?? '') === '9876543210'
+        && $statusUnavailable['status'] === 503
+        && ($statusUnavailable['json']['error'] ?? '') === 'customer_storage_unavailable'
+        && $statusInvalidPhone['status'] === 400
+        && ($statusInvalidPhone['json']['error'] ?? '') === 'invalid_phone'
+        && $statusPhone['status'] === 200
+        && ($statusPhone['json']['success'] ?? false) === true
+        && ($statusPhone['json']['kyc_status'] ?? '') === 'pending'
+        && !isset($statusPhone['json']['customer'], $statusPhone['json']['name'], $statusPhone['json']['phone']);
+    if (!$checks) {
+        throw new \RuntimeException(json_encode([
+            'invalid_phone' => [$invalidPhone['status'], $invalidPhone['json']],
+            'storage_unavailable' => [$unavailable['status'], $unavailable['json']],
+            'lookup_unavailable' => [$failedLookup['status'], $failedLookup['json'], $failedLookup['inspect']],
+            'saved' => [$saved['status'], $saved['json'], $saved['inspect']],
+            'status_unavailable' => [$statusUnavailable['status'], $statusUnavailable['json']],
+            'status_invalid_phone' => [$statusInvalidPhone['status'], $statusInvalidPhone['json']],
+            'status_lookup' => [$statusPhone['status'], $statusPhone['json']],
+        ], JSON_UNESCAPED_SLASHES) ?: 'Retailer KYC outcome details could not be encoded.');
+    }
+    return true;
+});
 run_test("Sec55.4z4c: Reseller portal rejects malformed customer selectors and contact fields", function() {
     $userId = invoke_endpoint('api/reseller.php', null, ['action' => 'get_dashboard', 'user_id' => ['1']]);
     $phone = invoke_endpoint('api/reseller.php', null, ['action' => 'get_dashboard', 'phone' => ['9876543210']]);

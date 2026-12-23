@@ -167,8 +167,8 @@ echo "✅ PASS: Unauthenticated reseller delete_address blocked.\n";
 
 // 13. Test retailer check_status returns only public verification status (no private PII dump)
 $res = testApiEndpoint(__DIR__ . '/../api/retailer.php', 'GET', ['action' => 'check_status', 'phone' => '917046363528']);
-assert($res !== null && $res['success'] === true && !isset($res['customer']), "retailer check_status must not leak customer record");
-echo "✅ PASS: Retailer check_status does not leak full customer record.\n";
+assert($res !== null && !isset($res['customer']) && !isset($res['name']) && !isset($res['phone']), "retailer check_status must not leak customer record or report storage failure as a public status");
+echo "✅ PASS: Retailer check_status returns only its limited status fields or an explicit unavailable response.\n";
 
 // 14. Test unauthenticated get_order_details with arbitrary order_id tampering
 $res = testApiEndpoint(__DIR__ . '/../api/retailer.php', 'GET', ['action' => 'get_order_details', 'order_id' => '1']);

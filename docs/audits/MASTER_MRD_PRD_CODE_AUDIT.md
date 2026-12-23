@@ -2609,3 +2609,10 @@ For detailed admin navigation options, module-specific gaps, and the next-level 
 - Phone lookups now set a fresh status on every path: `found`, `not_found`, `unavailable`, or `query_error`. Query exceptions are logged and marked as errors; address status is reset because phone lookup alone does not read the address table.
 - Added regressions for found-to-missing, invalid, unavailable, and SQL-error transitions.
 - Validation: focused CustomerManager tests, full PHPUnit suite, customer/admin regressions, PHPStan, changed-file PHP syntax checks, and `git diff --check`.
+
+## 391. Follow-up — fail closed for retailer KYC storage and phone values
+
+- Retailer KYC submission skipped persistence when customer storage was unavailable but still returned a successful queued-application response. New customer phone values were also inserted without the canonical Indian mobile normalization used by CustomerManager.
+- KYC submission now rejects invalid phone values, persists normalized digits, returns HTTP 503 when storage is unavailable, and stops before writes when the existing-customer lookup fails. KYC status reads use the same normalized, state-aware lookup and no longer convert storage outages into a successful `unverified` response.
+- Added endpoint regressions for invalid phones, unavailable storage, lookup errors, canonical saved values, restricted status responses, and saved KYC status reads.
+- Validation: retailer KYC endpoint regressions, API security suite, full PHPUnit suite, customer/admin regressions, PHPStan, PHP syntax, and `git diff --check`.
