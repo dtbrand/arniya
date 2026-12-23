@@ -785,8 +785,8 @@ class Auth
     }
 
     /**
-     * Return the current customer only when the live database row is active.
-     * Public storefront rendering uses this to avoid trusting stale role data.
+     * Return a customer only while the live account is active and any trade KYC is verified.
+     * Public pages must use this instead of trusting stale session role data.
      */
     public static function getVerifiedCurrentUser(): ?array
     {
@@ -804,7 +804,7 @@ class Auth
             $stmt = $pdo->prepare("SELECT id, name, business_name, phone, email, type, city, state, tier, gstin, gst_verified, pan, kyc_status, credit_limit, outstanding_balance, commission_rate, status FROM customers WHERE id = ? LIMIT 1");
             $stmt->execute([$userId]);
             $row = $stmt->fetch(\PDO::FETCH_ASSOC);
-            $isBusinessAccount = $row && in_array(strtolower((string)($row['type'] ?? '')), ['wholesale', 'retailer', 'reseller'], true);
+            $isBusinessAccount = $row && in_array(strtolower((string)($row['type'] ?? '')), ['wholesale', 'wholesaler', 'retailer', 'reseller'], true);
             $kycNotVerified = $isBusinessAccount && strtolower((string)($row['kyc_status'] ?? 'unverified')) !== 'verified';
             if (!$row || strtolower((string)($row['status'] ?? '')) !== 'active' || $kycNotVerified) {
                 self::logout();
@@ -911,6 +911,8 @@ class Auth
 
                 $fields = [];
                 $params = [];
+                $kycIdentityConditions = [];
+                $kycIdentityParams = [];
 
                 if ((isset($data['name']) || isset($data['company_name']) || isset($data['business_name'])) && $name !== '') {
                     $fields[] = "`name` = ?";
@@ -919,6 +921,8 @@ class Auth
                 if (array_key_exists('business_name', $data)) {
                     $fields[] = "`business_name` = ?";
                     $params[] = ($businessName !== '' ? $businessName : null);
+                    $kycIdentityConditions[] = "COALESCE(`business_name`, '') <> ?";
+                    $kycIdentityParams[] = $businessName;
                 }
                 if (isset($data['phone']) && $phoneClean !== '') {
                     $fields[] = "`phone` = ?";
@@ -944,10 +948,21 @@ class Auth
                     $params[] = ($gstin !== '' ? $gstin : '');
                     $fields[] = "`gstin` = ?";
                     $params[] = ($gstin !== '' ? $gstin : null);
+                    $kycIdentityConditions[] = "COALESCE(`gstin`, '') <> ?";
+                    $kycIdentityParams[] = ($gstin !== '' ? $gstin : '');
                 }
                 if (isset($data['pan'])) {
                     $fields[] = "`pan` = ?";
                     $params[] = ($pan !== '' ? $pan : null);
+                    $kycIdentityConditions[] = "COALESCE(`pan`, '') <> ?";
+                    $kycIdentityParams[] = ($pan !== '' ? $pan : '');
+                }
+                if ($kycIdentityConditions !== []) {
+                    $kycStatusAssignment = "`kyc_status` = CASE WHEN LOWER(COALESCE(`type`, 'retail')) IN ('wholesale', 'wholesaler', 'retailer', 'reseller') AND (" . implode(' OR ', $kycIdentityConditions) . ") THEN 'pending' ELSE `kyc_status` END";
+                    // MySQL evaluates single-table UPDATE assignments left to right, so
+                    // check the old identity before assigning its new business/tax values.
+                    array_unshift($fields, $kycStatusAssignment);
+                    $params = array_merge($kycIdentityParams, $params);
                 }
 
                 if (!empty($fields)) {

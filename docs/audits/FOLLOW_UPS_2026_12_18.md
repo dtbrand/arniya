@@ -1344,3 +1344,9 @@
 - The GST Profile form sent its company name through the personal `name` field, so saving a tax profile could overwrite the account contact while leaving the registered business name stale.
 - The API now writes that value to `business_name`. The retailer page syncs its cached company/business-name fields from the saved API response. Added persistence and client-state regressions.
 - Validation: API Security suite (409/409), changed-file PHP syntax, `node --check` for the retailer script, and `git diff --check`; synthetic account data only.
+
+## 545. Re-review changed trade identities and enforce KYC on portal pages
+
+- GST profile saves previously dropped PAN when the UI omitted it and left trade KYC verified after a business name, GSTIN, or PAN change. Tax profile updates now preserve omitted PAN values, reject removing the last GSTIN/PAN identity, and atomically move changed trade identity to pending review; unchanged identity stays verified and unchanged GST retains its admin verification flag. The SQL evaluates the old identifiers for the KYC decision before writing replacement values, matching MySQL's left-to-right single-table assignment behavior.
+- Wholesale, retailer, and reseller pages now load through `Auth::getVerifiedCurrentUser()`, which rejects inactive or unverified trade sessions before rendering server-side account data. Legacy `wholesaler` role values are treated as business accounts for KYC enforcement. The GST UI reflects the review state and avoids claiming live tax verification.
+- Validation: API Security suite (411/411), Auth PHPUnit (33 tests/174 assertions), changed-file PHP syntax, `node --check` for the retailer script, and `git diff --check`; all account data was synthetic.

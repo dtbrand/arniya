@@ -26,7 +26,7 @@ use DTBrand\Auth;
 
 Auth::initSession();
 $csrfToken = Auth::generateCsrfToken();
-$currentUser = Auth::getCurrentUser();
+$currentUser = Auth::getVerifiedCurrentUser();
 $isAdminUser = Auth::isAdminLoggedIn();
 $b2bRoleMismatch = false;
 $dbUser = null;

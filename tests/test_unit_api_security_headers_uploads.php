@@ -4443,31 +4443,128 @@ run_test("Sec55.4z4b2: Retailer GST profile saves business name without replacin
             'csrf_token' => 'retailer-gst-test-csrf',
             'gst_type' => 'gst',
             'company_name' => 'Verified Textile House',
-            'gstin' => '24AAAAA0000A1Z5',
-            'pan' => 'AAAAA0000A',
+            'gstin' => '24BBBBB1111B1Z6',
         ],
         [],
         [
             'DROP TABLE customers',
             $schema,
-            "INSERT INTO customers (id, name, business_name, phone, type, gstin, gst_verified, status, kyc_status, password_hash)
-             VALUES (202, 'Personal Contact', 'Old Firm', '9876500202', 'retailer', NULL, 0, 'active', 'verified', 'retailer-gst-test-hash')",
+            "INSERT INTO customers (id, name, business_name, phone, type, gstin, gst_verified, pan, status, kyc_status, password_hash)
+             VALUES (202, 'Personal Contact', 'Old Firm', '9876500202', 'retailer', '24AAAAA0000A1Z5', 1, 'AAAAA0000A', 'active', 'verified', 'retailer-gst-test-hash')",
         ],
-        'SELECT name, business_name, gstin, pan FROM customers WHERE id = 202',
+        'SELECT name, business_name, gstin, pan, kyc_status, gst_verified FROM customers WHERE id = 202',
+        false,
+        true
+    );
+    $unchangedIdentity = invoke_endpoint(
+        'api/retailer.php',
+        ['csrf_token' => 'retailer-gst-test-csrf', 'user' => ['id' => 203, 'type' => 'retailer']],
+        [],
+        [
+            'action' => 'update_gst',
+            'csrf_token' => 'retailer-gst-test-csrf',
+            'gst_type' => 'gst',
+            'company_name' => 'Verified Textile House',
+            'gstin' => '24BBBBB1111B1Z6',
+        ],
+        [],
+        [
+            'DROP TABLE customers',
+            $schema,
+            "INSERT INTO customers (id, name, business_name, phone, type, gstin, gst_verified, pan, status, kyc_status, password_hash)
+             VALUES (203, 'Personal Contact', 'Verified Textile House', '9876500203', 'retailer', '24BBBBB1111B1Z6', 1, 'AAAAA0000A', 'active', 'verified', 'retailer-gst-test-hash')",
+        ],
+        'SELECT kyc_status, gst_verified, pan FROM customers WHERE id = 203',
+        false,
+        true
+    );
+    $removeOnlyTaxId = invoke_endpoint(
+        'api/retailer.php',
+        ['csrf_token' => 'retailer-gst-test-csrf', 'user' => ['id' => 204, 'type' => 'retailer']],
+        [],
+        [
+            'action' => 'update_gst',
+            'csrf_token' => 'retailer-gst-test-csrf',
+            'gst_type' => 'non_gst',
+            'company_name' => 'Identity Safe Shop',
+            'gstin' => '',
+        ],
+        [],
+        [
+            'DROP TABLE customers',
+            $schema,
+            "INSERT INTO customers (id, name, business_name, phone, type, gstin, gst_verified, pan, status, kyc_status, password_hash)
+             VALUES (204, 'Identity Contact', 'Identity Safe Shop', '9876500204', 'retailer', '24AAAAA0000A1Z5', 1, NULL, 'active', 'verified', 'retailer-gst-test-hash')",
+        ],
+        'SELECT gstin, kyc_status FROM customers WHERE id = 204',
+        false,
+        true
+    );
+    $invalidPan = invoke_endpoint(
+        'api/retailer.php',
+        ['csrf_token' => 'retailer-gst-test-csrf', 'user' => ['id' => 205, 'type' => 'retailer']],
+        [],
+        [
+            'action' => 'update_gst',
+            'csrf_token' => 'retailer-gst-test-csrf',
+            'gst_type' => 'gst',
+            'company_name' => 'Identity Safe Shop',
+            'gstin' => '24AAAAA0000A1Z5',
+            'pan' => 'NOT-A-PAN',
+        ],
+        [],
+        [
+            'DROP TABLE customers',
+            $schema,
+            "INSERT INTO customers (id, name, business_name, phone, type, gstin, gst_verified, pan, status, kyc_status, password_hash)
+             VALUES (205, 'Identity Contact', 'Identity Safe Shop', '9876500205', 'retailer', '24AAAAA0000A1Z5', 1, 'AAAAA0000A', 'active', 'verified', 'retailer-gst-test-hash')",
+        ],
+        'SELECT pan, kyc_status FROM customers WHERE id = 205',
         false,
         true
     );
     return $response['status'] === 200
         && ($response['json']['success'] ?? false) === true
+        && ($response['json']['pan'] ?? '') === 'AAAAA0000A'
+        && ($response['json']['kyc_status'] ?? '') === 'pending'
         && ($response['inspect'][0]['name'] ?? '') === 'Personal Contact'
         && ($response['inspect'][0]['business_name'] ?? '') === 'Verified Textile House'
-        && ($response['inspect'][0]['gstin'] ?? '') === '24AAAAA0000A1Z5'
-        && ($response['inspect'][0]['pan'] ?? '') === 'AAAAA0000A';
+        && ($response['inspect'][0]['gstin'] ?? '') === '24BBBBB1111B1Z6'
+        && ($response['inspect'][0]['pan'] ?? '') === 'AAAAA0000A'
+        && ($response['inspect'][0]['gst_verified'] ?? null) === 0
+        && ($response['inspect'][0]['kyc_status'] ?? '') === 'pending'
+        && $unchangedIdentity['status'] === 200
+        && ($unchangedIdentity['json']['success'] ?? false) === true
+        && ($unchangedIdentity['inspect'][0]['kyc_status'] ?? '') === 'verified'
+        && ($unchangedIdentity['inspect'][0]['gst_verified'] ?? null) === 1
+        && ($unchangedIdentity['inspect'][0]['pan'] ?? '') === 'AAAAA0000A'
+        && $removeOnlyTaxId['status'] === 409
+        && ($removeOnlyTaxId['json']['error'] ?? '') === 'trade_identity_required'
+        && ($removeOnlyTaxId['inspect'][0]['gstin'] ?? '') === '24AAAAA0000A1Z5'
+        && ($removeOnlyTaxId['inspect'][0]['kyc_status'] ?? '') === 'verified'
+        && $invalidPan['status'] === 400
+        && ($invalidPan['json']['error'] ?? '') === 'invalid_pan'
+        && ($invalidPan['inspect'][0]['pan'] ?? '') === 'AAAAA0000A'
+        && ($invalidPan['inspect'][0]['kyc_status'] ?? '') === 'verified';
 });
 run_test("Sec55.4z4b3: Retailer GST save refreshes the canonical saved business name in browser state", function() {
     $script = (string)file_get_contents(__DIR__ . '/../assets/js/retailer.js');
     return str_contains($script, "var savedBusinessName = res.user && typeof res.user.business_name === 'string' ? res.user.business_name : compName;")
         && str_contains($script, 'user.business_name = savedBusinessName;');
+});
+run_test("Sec55.4z4b4: Trade portal pages use live active-and-KYC-verified sessions", function() {
+    $authSource = (string)file_get_contents(__DIR__ . '/../src/Auth.php');
+    if (!str_contains($authSource, "['wholesale', 'wholesaler', 'retailer', 'reseller']")) return false;
+    foreach (['wholesale.php', 'retailer.php', 'reseller.php'] as $portal) {
+        $source = (string)file_get_contents(__DIR__ . '/../' . $portal);
+        if (!str_contains($source, 'Auth::getVerifiedCurrentUser()') || str_contains($source, 'Auth::getCurrentUser()')) return false;
+    }
+    return true;
+});
+run_test("Sec55.4z4b5: Trade KYC reset compares old identity values before the SQL update changes them", function() {
+    $authSource = (string)file_get_contents(__DIR__ . '/../src/Auth.php');
+    return str_contains($authSource, 'array_unshift($fields, $kycStatusAssignment);')
+        && str_contains($authSource, '$params = array_merge($kycIdentityParams, $params);');
 });
 run_test("Sec55.4z4c: Reseller portal rejects malformed customer selectors and contact fields", function() {
     $userId = invoke_endpoint('api/reseller.php', null, ['action' => 'get_dashboard', 'user_id' => ['1']]);

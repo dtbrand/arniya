@@ -303,8 +303,32 @@ try {
             echo json_encode(['success' => false, 'error' => 'Invalid GSTIN format (e.g. 24AAAAA0000A1Z5)']);
             exit;
         }
+        if ($pan !== '' && !preg_match('/^[A-Z]{5}[0-9]{4}[A-Z]$/', $pan)) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'invalid_pan', 'message' => 'Enter a valid 10-character PAN.']);
+            exit;
+        }
 
-        $updateData = ['gstin' => $gstin, 'pan' => $pan];
+        $existingTaxProfile = CustomerManager::getById($userId);
+        if ($existingTaxProfile === null) {
+            $taxProfileLookupStatus = CustomerManager::getLookupStatus();
+            http_response_code(in_array($taxProfileLookupStatus, ['found', 'not_found'], true) ? 404 : 503);
+            echo json_encode(['success' => false, 'error' => 'tax_profile_unavailable', 'message' => 'The saved tax profile could not be confirmed. Please retry shortly.']);
+            exit;
+        }
+        $existingType = strtolower(trim((string)($existingTaxProfile['type'] ?? '')));
+        $effectivePan = array_key_exists('pan', $data) ? $pan : strtoupper(trim((string)($existingTaxProfile['pan'] ?? '')));
+        if ($gstin === '' && in_array($existingType, ['wholesale', 'wholesaler', 'retailer', 'reseller'], true)
+            && !preg_match('/^[A-Z]{5}[0-9]{4}[A-Z]$/', $effectivePan)) {
+            http_response_code(409);
+            echo json_encode(['success' => false, 'error' => 'trade_identity_required', 'message' => 'Keep a valid PAN on this trade account before removing its GSTIN.']);
+            exit;
+        }
+
+        $updateData = ['gstin' => $gstin];
+        if (array_key_exists('pan', $data)) {
+            $updateData['pan'] = $pan;
+        }
         if (!empty($compName)) {
             $updateData['business_name'] = $compName;
         }
@@ -320,10 +344,11 @@ try {
 
         echo json_encode([
             'success' => true,
-            'message' => 'GST & Business Tax credentials verified and updated',
-            'gstin' => $gstin,
-            'pan' => $pan,
-            'company_name' => $compName,
+            'message' => 'GST and business tax profile saved.',
+            'gstin' => $freshUser['gstin'] ?? $gstin,
+            'pan' => $freshUser['pan'] ?? $pan,
+            'company_name' => $freshUser['business_name'] ?? $compName,
+            'kyc_status' => $freshUser['kyc_status'] ?? null,
             'user' => $freshUser
         ]);
         exit;

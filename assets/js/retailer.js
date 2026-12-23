@@ -409,7 +409,7 @@
             }
 
             var btn = e && e.target ? e.target.querySelector('button[type="submit"]') : null;
-            if (btn) { btn.disabled = true; btn.textContent = 'Verifying & Saving...'; }
+            if (btn) { btn.disabled = true; btn.textContent = 'Saving Tax Profile...'; }
 
             fetch('/api/retailer.php', {
                 method: 'POST',
@@ -436,6 +436,7 @@
                     user.gst_number = gstin;
                     user.gstin = gstin;
                     user.gst_type = isGst ? 'gst' : 'non_gst';
+                    if (res.user && typeof res.user.kyc_status === 'string') user.kyc_status = res.user.kyc_status;
                     localStorage.setItem('dtbrands_user', JSON.stringify(user));
 
                     var bFull = document.getElementById('addrPreviewBillingFull');
@@ -443,7 +444,9 @@
                         var base = bFull.textContent.split('(GSTIN:')[0].trim();
                         bFull.textContent = base + ' (GSTIN: ' + String(gstin) + ')';
                     }
-                    window.showWsToast('GST Tax Profile updated in live database!', 'success');
+                    window.showWsToast(res.user && res.user.kyc_status === 'pending'
+                        ? 'Tax profile saved. Changed business identity is pending administrator KYC review.'
+                        : 'GST and business tax profile saved.', 'success');
                 } else {
                     window.showWsToast(res.error || 'Invalid GST details', 'error');
                 }
