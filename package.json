@@ -25,7 +25,7 @@
     "@lhci/cli": "^0.18.0",
     "@playwright/test": "^1.50.1",
     "eslint": "^9.21.0",
-    "globals": "^15.15.0",
+    "globals": "^17.15.1",
     "prettier": "^3.5.2",
     "stylelint": "^16.14.1",
     "stylelint-config-standard": "^37.0.0"
